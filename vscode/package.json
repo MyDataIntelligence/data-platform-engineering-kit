@@ -1,0 +1,2612 @@
+{
+  "name": "data-platform-engineering-kit",
+  "displayName": "Data Platform Engineering Kit",
+  "description": "A thin status bar and panel over the dpek CLI: story, branch, pull request, pipeline, review threads, Fabric runs and watch events. Actions open in your chat (Copilot Chat or opencode).",
+  "version": "1.0.0",
+  "publisher": "FerronHooi",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MyDataIntelligence/data-platform-engineering-kit",
+    "directory": "vscode"
+  },
+  "icon": "resources/icon.png",
+  "engines": {
+    "vscode": "^1.95.0",
+    "node": ">=18"
+  },
+  "categories": [
+    "Other",
+    "SCM Providers"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "dpekBar",
+          "title": "DPEK",
+          "icon": "resources/hub.svg"
+        }
+      ]
+    },
+    "views": {
+      "explorer": [
+        {
+          "id": "dpek.worktreeSets",
+          "name": "Worktree Sets",
+          "visibility": "collapsed",
+          "when": "config.dpek.sidebarViews"
+        },
+        {
+          "id": "dpek.myStories",
+          "name": "My Stories",
+          "visibility": "collapsed",
+          "when": "config.dpek.sidebarViews"
+        },
+        {
+          "id": "dpek.learn",
+          "name": "Learn",
+          "visibility": "collapsed"
+        }
+      ],
+      "dpekBar": [
+        {
+          "type": "webview",
+          "id": "dpek.bar",
+          "name": "DPEK",
+          "icon": "resources/hub.svg"
+        }
+      ]
+    },
+    "commands": [
+      { "command": "dpek.improve", "title": "DPEK: Verbetervoorstellen" },
+      { "command": "dpek.inbox", "title": "DPEK: Story Inbox" },
+      { "command": "dpek.recall", "title": "DPEK: Mijn kennis (Search Local Knowledge)" },
+      { "command": "dpek.remember", "title": "DPEK: Remember Markdown Privately" },
+      {
+        "command": "dpek.refresh",
+        "title": "DPEK: Refresh status",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "dpek.showBar",
+        "title": "DPEK: Show the bar"
+      },
+      {
+        "command": "dpek.reposet.open",
+        "title": "Open Repositories on a Branch...",
+        "category": "DPEK",
+        "icon": "$(repo-forked)",
+        "shortTitle": "Open Repo Set"
+      },
+      {
+        "command": "dpek.reposet.openGroup",
+        "title": "Open on branch...",
+        "category": "DPEK",
+        "icon": "$(repo-forked)"
+      },
+      {
+        "command": "dpek.actions",
+        "title": "DPEK: Actions (send to chat)..."
+      },
+      {
+        "command": "dpek.sendToChat",
+        "title": "DPEK: Send a command to chat"
+      },
+      {
+        "command": "dpek.openPr",
+        "title": "DPEK: Open the pull request in the browser"
+      },
+      {
+        "command": "dpek.openLog",
+        "title": "DPEK: Open the log"
+      },
+      {
+        "command": "dpek.installHelp",
+        "title": "DPEK: How to install the dpek CLI"
+      },
+      {
+        "command": "dpek.performance.report",
+        "title": "DPEK: Show Performance Report"
+      },
+      {
+        "command": "dpek.performance.export",
+        "title": "DPEK: Export Performance Log"
+      },
+      {
+        "command": "dpek.performance.advisor",
+        "title": "DPEK: Performance Advisor"
+      },
+      {
+        "command": "dpek.git.resetToRef",
+        "title": "Reset to Branch or Commit...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.git.checkMergeConflicts",
+        "title": "Check for Merge Conflicts...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.git.cleanUpUnrelated",
+        "title": "Clean Up Unrelated Changes...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.git.squash",
+        "title": "Squash Branch Commits...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.git.switchBranch",
+        "title": "Switch Branch...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.create",
+        "title": "Create Worktrees...",
+        "category": "DPEK",
+        "icon": "$(add)"
+      },
+      {
+        "command": "dpek.worktrees.openSet",
+        "title": "Open Set in New Window",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.openSetHere",
+        "title": "Open Set in This Window",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.openInNewWindow",
+        "title": "Open This Set in New Window",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.addRepos",
+        "title": "Add Repositories to Set...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.syncSet",
+        "title": "Sync Set (fetch + fast-forward)",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.pushSet",
+        "title": "Push Set...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.createPullRequests",
+        "title": "Create Pull Requests...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.removeSet",
+        "title": "Remove Set...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.removeRepoFromSet",
+        "title": "Remove from Set...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.cleanup",
+        "title": "Clean Up Worktrees...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.revealSet",
+        "title": "Reveal Set Folder",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.saveGroup",
+        "title": "Save Repo Group...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.deleteGroup",
+        "title": "Delete Repo Group...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.setActions",
+        "title": "Set Actions...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.worktrees.refresh",
+        "title": "Refresh Worktree Sets",
+        "category": "DPEK",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "dpek.chat.story-run",
+        "title": "Run the story",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.start",
+        "title": "Start story...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.commit",
+        "title": "Commit message / commit...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.pr",
+        "title": "Create Pull Request...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.pr-update",
+        "title": "Update Pull Request...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.review",
+        "title": "Process review comments...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.pipeline-fix",
+        "title": "Fix the failing pipeline...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.watch",
+        "title": "Follow this PR until merged",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.fabric-failures",
+        "title": "Explain the Fabric failures...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.explain",
+        "title": "Explain this change...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.finish",
+        "title": "Finish story...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.story",
+        "title": "Write story from idea...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.refine",
+        "title": "Refine story...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.review-pr",
+        "title": "Review someone else's PR...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.cherry-pick",
+        "title": "Cherry-Pick to Other Repositories...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.release",
+        "title": "Create release...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.wiki",
+        "title": "Update the wiki...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.chat.test",
+        "title": "Run or generate Robot tests...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.editor.ask",
+        "title": "Ask question about the selection...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.editor.suggestFix",
+        "title": "Suggest fix for the selection...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.thread.resolve",
+        "title": "Resolve",
+        "category": "DPEK",
+        "icon": "$(check)"
+      },
+      {
+        "command": "dpek.thread.wontFix",
+        "title": "Won't fix",
+        "category": "DPEK",
+        "icon": "$(circle-slash)"
+      },
+      {
+        "command": "dpek.thread.reactivate",
+        "title": "Reactivate",
+        "category": "DPEK",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "dpek.thread.fixInChat",
+        "title": "Fix in chat",
+        "category": "DPEK",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "dpek.thread.reply",
+        "title": "Reply",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.thread.applySuggestion",
+        "title": "Apply Suggestion",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.learn.open",
+        "title": "Learn: Open a lesson",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.learn.tour",
+        "title": "Learn: Guided tour of a lesson",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.learn.refresh",
+        "title": "Learn: Refresh",
+        "category": "DPEK",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "dpek.learn.forget",
+        "title": "Learn: Remove a lesson",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.learn.markConcept",
+        "title": "Learn: Mark concept as learned / open",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.stories.refresh",
+        "title": "Refresh My Stories",
+        "category": "DPEK",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "dpek.stories.open",
+        "title": "Open Story...",
+        "category": "DPEK",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "dpek.stories.link",
+        "title": "Link Branches...",
+        "category": "DPEK",
+        "icon": "$(link)"
+      },
+      {
+        "command": "dpek.stories.markCurrent",
+        "title": "Mark as Current ★",
+        "category": "DPEK",
+        "icon": "$(star-full)"
+      },
+      {
+        "command": "dpek.stories.markOld",
+        "title": "Mark as Old",
+        "category": "DPEK",
+        "icon": "$(history)"
+      },
+      {
+        "command": "dpek.stories.markParked",
+        "title": "Mark as Parked",
+        "category": "DPEK",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "dpek.stories.label",
+        "title": "Change Label...",
+        "category": "DPEK",
+        "icon": "$(tag)"
+      },
+      {
+        "command": "dpek.stories.unlink",
+        "title": "Unlink from Story",
+        "category": "DPEK",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "dpek.stories.remove",
+        "title": "Remove Branch and Worktree...",
+        "category": "DPEK",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "dpek.stories.openWorktree",
+        "title": "Open Worktree in New Window",
+        "category": "DPEK",
+        "icon": "$(empty-window)"
+      },
+      {
+        "command": "dpek.newWorktreeSet",
+        "title": "New Worktree Set...",
+        "category": "DPEK",
+        "icon": "$(add)"
+      },
+      {
+        "command": "dpek.recentSets",
+        "title": "Recent Worktree Sets...",
+        "category": "DPEK",
+        "icon": "$(history)"
+      },
+      {
+        "command": "dpek.recentStories",
+        "title": "Recent Stories...",
+        "category": "DPEK",
+        "icon": "$(history)"
+      },
+      {
+        "command": "dpek.openRepoSet",
+        "title": "Open Worktree Set...",
+        "category": "DPEK",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "dpek.openStory",
+        "title": "Open Story...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.openRecentSet",
+        "title": "Open Recent Worktree Set",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.openRecentStory",
+        "title": "Open Recent Story",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.getRecents",
+        "title": "Get Recent Sets and Stories",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.reposet.menu",
+        "title": "Open Repo Set Menu",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.recent",
+        "title": "Recent Worktree Sets and Stories...",
+        "category": "DPEK",
+        "icon": "$(history)"
+      },
+      {
+        "command": "dpek.openRecent",
+        "title": "Open Recent Worktree Set or Story",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.robot.run",
+        "title": "Run Robot Test...",
+        "category": "DPEK",
+        "icon": "$(play)"
+      },
+      {
+        "command": "dpek.bar.openStory",
+        "title": "Open Story...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.openRepository",
+        "title": "Open Repository...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.openRecent",
+        "title": "Open Recent (item)",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.openSet",
+        "title": "Open Worktree Set (item)",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.removeSet",
+        "title": "Remove Worktree Set...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.switchBranch",
+        "title": "Switch Branch of a Repository in the Set",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.newStoryBranch",
+        "title": "New Branch for the Story...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.openInOwnWindow",
+        "title": "Open in Own Window...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.refreshStatus",
+        "title": "Refresh Pull Requests of the Set",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.refreshComments",
+        "title": "Refresh Pull Request Comments",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.showComment",
+        "title": "Show Pull Request Comment",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.pipelineRuns",
+        "title": "Pipeline Runs",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.pipelineRun",
+        "title": "Pipeline Run Details",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.pipelineLog",
+        "title": "Pipeline Step Log",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.pipelineStatus",
+        "title": "Pipeline Run Status",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.pipelineRerunPlan",
+        "title": "Rerun Pipeline: Read the Form",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.pipelineRerun",
+        "title": "Rerun Pipeline...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.pipelineRerunFailed",
+        "title": "Rerun Failed Jobs",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.pipelineCancel",
+        "title": "Cancel Pipeline Run",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.pipelineFix",
+        "title": "Fix Pipeline with Agent",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.pipelineRetryNow",
+        "title": "Pipelines: Try Again Now",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.openReposAsSet",
+        "title": "Open Repositories as a Set",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.changeStart",
+        "title": "Change with Agent...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.changeState",
+        "title": "Change with Agent: State",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.changePush",
+        "title": "Change with Agent: Push to Feature Branch",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.changeDiscard",
+        "title": "Change with Agent: Discard",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.changeStop",
+        "title": "Change with Agent: Stop",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.changeVerify",
+        "title": "Change with Agent: Run Checks (temporary copy)",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.changeToWorkingCopy",
+        "title": "Change with Agent: Open as Working Copy",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.changeSuggestFiles",
+        "title": "Change with Agent: Related Files",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.askStart",
+        "title": "Ask Agent about Selected...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.askState",
+        "title": "Ask Agent: State",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.askAllow",
+        "title": "Ask Agent: Allow More Files",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.askApply",
+        "title": "Ask Agent: Apply in Feature Branch",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.askOpenAsSet",
+        "title": "Ask Agent: Open These Repos as Set",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.askDiscard",
+        "title": "Ask Agent: Discard",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseProjects",
+        "title": "Repositories: Projects",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseProject",
+        "title": "Repositories: Project Page",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseRepo",
+        "title": "Repositories: Repository Page",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseItems",
+        "title": "Repositories: Folder",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseFile",
+        "title": "Repositories: File",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseBranches",
+        "title": "Repositories: Branches",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseHistory",
+        "title": "Repositories: History",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseDiff",
+        "title": "Repositories: Commit Diff",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseBlame",
+        "title": "Repositories: Annotate",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseFind",
+        "title": "Repositories: Go to File",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseSearch",
+        "title": "Repositories: Search Code",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.searchAll",
+        "title": "Search Everywhere in Azure DevOps",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.searchAllStop",
+        "title": "Search Everywhere: Stop",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseSuggestBranch",
+        "title": "Repositories: Suggest Branch Name",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browsePush",
+        "title": "Repositories: Save to a New Branch",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseCreatePr",
+        "title": "Repositories: Create Pull Request",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseRetryNow",
+        "title": "Repositories: Try Again Now",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiList",
+        "title": "Wiki: List Wikis",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiTree",
+        "title": "Wiki: Page Tree",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiPage",
+        "title": "Wiki: Read Page",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiTemplates",
+        "title": "Wiki: Page Templates",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiPublish",
+        "title": "Wiki: Publish Page",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiCreate",
+        "title": "Wiki: New Page",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiMovePlan",
+        "title": "Wiki: Plan Move",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiMove",
+        "title": "Wiki: Move Page",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiHistory",
+        "title": "Wiki: Page History",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiRevisionDiff",
+        "title": "Wiki: Diff Two Versions",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiSearch",
+        "title": "Wiki: Search",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiAttachment",
+        "title": "Wiki: Read Attachment",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiUpload",
+        "title": "Wiki: Upload Attachment",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiAskAgent",
+        "title": "Wiki: Ask the Agent About This Page",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiUpdateFromBranch",
+        "title": "Wiki: Update From This Branch",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiRetryNow",
+        "title": "Wiki: Try Again Now",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiDelete",
+        "title": "Wiki: Delete Page",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiUpdateApply",
+        "title": "Wiki: Publish Update",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiUpdateDiscard",
+        "title": "Wiki: Discard Update",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiUpdateStart",
+        "title": "Wiki: Update Wiki with Context From...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.wikiUpdateState",
+        "title": "Wiki: Update State",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browsePipelines",
+        "title": "Browse Pipelines",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browsePipeline",
+        "title": "Browse Pipeline",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseRunPlan",
+        "title": "Run Pipeline: Read the Form",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseRun",
+        "title": "Run Pipeline...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseArtifacts",
+        "title": "Run Artifacts",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseArtifactFiles",
+        "title": "Run Artifact Files",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseArtifactOpen",
+        "title": "Open Run Artifact",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseDraftCreate",
+        "title": "New Draft Pipeline...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseDrafts",
+        "title": "Draft Pipelines",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.teamShow",
+        "title": "Team Settings (read)",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.teamSchema",
+        "title": "Team Settings Schema",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.teamValidate",
+        "title": "Validate team.yaml",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.teamPreview",
+        "title": "Preview Team Template",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.teamEdit",
+        "title": "Edit Team File",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.teamInit",
+        "title": "Set Up Team Settings",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.browseDraftDelete",
+        "title": "Delete Draft Pipeline",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.commitAll",
+        "title": "Commit All Repositories of the Set...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.createPullRequests",
+        "title": "Create Pull Requests for the Story...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.measureSets",
+        "title": "Measure the Sets on This PC",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.checkClean",
+        "title": "Check Which Sets Can Be Removed",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.undoLast",
+        "title": "Undo the Last Change to the Set",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.pushAll",
+        "title": "Push All Repositories of the Set",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.updateAll",
+        "title": "Update All Repositories of the Set",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.otherBranch",
+        "title": "Other Branch...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.linkBranch",
+        "title": "Link Branch to the Story",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.addRepository",
+        "title": "Add Repository to the Set...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.renameSet",
+        "title": "Rename Set...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.removeRepository",
+        "title": "Remove Repository from the Set...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.lookIn",
+        "title": "Folders to Look In...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.reopenLast",
+        "title": "Continue Where You Were",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.refresh",
+        "title": "Look Again for Repositories and Sets",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.loadRemoteRepositories",
+        "title": "Search Azure DevOps Repositories",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.refreshRemoteRepositories",
+        "title": "Refresh the Azure DevOps Repositories of the Search",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.signInAzureDevOps",
+        "title": "Sign In to Azure DevOps",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.cloneRepository",
+        "title": "Clone Repository from Azure DevOps...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.openCheckout",
+        "title": "Open a Checked-Out Branch...",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storySettings",
+        "title": "Work Items: Settings",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storySaveSettings",
+        "title": "Work Items: Save Settings",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyProjects",
+        "title": "Work Items: Projects",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyTeams",
+        "title": "Work Items: Teams",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyAreas",
+        "title": "Work Items: Area Paths",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyIterations",
+        "title": "Work Items: Iterations",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyList",
+        "title": "Work Items: List",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyBoard",
+        "title": "Work Items: Board",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyShow",
+        "title": "Work Items: Work Item",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyMove",
+        "title": "Work Items: Move on Board",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyEdit",
+        "title": "Work Items: Edit",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyTask",
+        "title": "Work Items: Tick Task",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyAddTask",
+        "title": "Work Items: Add Task",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyComment",
+        "title": "Work Items: Comment",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyRefineAsk",
+        "title": "Work Items: Ask for Refinement",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyRefine",
+        "title": "Work Items: Refinement Proposal",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyRefineApply",
+        "title": "Work Items: Apply Refinement",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyStart",
+        "title": "Work Items: Start Work",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyForm",
+        "title": "Work Items: New Form",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyNew",
+        "title": "Work Items: New Work Item",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyDraftAsk",
+        "title": "Work Items: Ask for a Draft",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyDraft",
+        "title": "Work Items: Read Draft",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyLink",
+        "title": "Work Items: Link to Story",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyFixBranch",
+        "title": "Work Items: Create Fix Branch",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyRetryNow",
+        "title": "Work Items: Try Again Now",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyAction",
+        "title": "Work Items: Run Agent Action",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyPrompt",
+        "title": "Work Items: Agent Prompt",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyPromptSave",
+        "title": "Work Items: Save Agent Prompt",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyPromptReset",
+        "title": "Work Items: Reset Agent Prompt",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyPrompts",
+        "title": "Work Items: Agent Prompts",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.storyRunState",
+        "title": "Work Items: Run State",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.criteriaStatus",
+        "title": "Work Items: Criteria Status",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.criteriaProposal",
+        "title": "Work Items: Criteria Proposal",
+        "category": "DPEK"
+      },
+      {
+        "command": "dpek.bar.criteriaApply",
+        "title": "Work Items: Apply Criteria",
+        "category": "DPEK"
+      }
+    ],
+    "configuration": {
+      "title": "DPEK",
+      "properties": {
+        "dpek.chatTarget": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "copilot",
+            "opencode"
+          ],
+          "default": "auto",
+          "description": "Where actions go. auto: an open opencode terminal if there is one, otherwise Copilot Chat. The text is put in the chat input; you press Enter yourself."
+        },
+        "dpek.refreshIntervalSeconds": {
+          "type": "number",
+          "default": 60,
+          "minimum": 15,
+          "description": "How often, at most, the status is read again after dpek wrote a command of this branch that changes it (a pull request, a push, a pipeline run); longer after a slow read. It is also read when the window opens, on a branch switch, when the window gets the focus back after 5 minutes, and while a pipeline of the branch runs (after 1, 2, 4 and then every 5 minutes). No polling, and nothing while the window is not focused. Fabric answers are kept three times this long (at least 3 minutes)."
+        },
+        "dpek.fabric.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Fabric section (runs and failures of the branch's feature workspace via dpek fabric). Hidden automatically when the branch has no workspace."
+        },
+        "dpek.cliPath": {
+          "type": "string",
+          "default": "dpek",
+          "description": "The dpek command. Change this only when dpek is not on the PATH."
+        },
+        "dpek.timeoutSeconds": {
+          "type": "number",
+          "default": 30,
+          "minimum": 5,
+          "description": "Time limit for one dpek call."
+        },
+        "dpek.chatAgentName": {
+          "type": "string",
+          "default": "dpek",
+          "description": "The Copilot Chat agent selected when an action opens the chat (installed by dpek skills install). When it is not installed the default agent is used and the install command is offered once."
+        },
+        "dpek.chatAgentMode": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open Copilot Chat in agent mode, so the slash commands (/pr, /review, ...) of the dpek pack work."
+        },
+        "dpek.worktrees.setsRoot": {
+          "type": "string",
+          "default": "",
+          "description": "Folder that holds the worktree sets (one folder per branch). Empty: C:\\git\\worktrees on Windows, ~/git/worktrees elsewhere."
+        },
+        "dpek.worktrees.repoRoots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Folders scanned for repositories when creating a set. Empty: the parent folders of the workspace folders."
+        },
+        "dpek.worktrees.scanDepth": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 5,
+          "description": "How many folder levels below each repo root are scanned for repositories."
+        },
+        "dpek.worktrees.baseBranches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "staging",
+            "main"
+          ],
+          "description": "Base branches offered for a new branch in a set."
+        },
+        "dpek.performanceLog.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep a local performance log of what the extension costs: activation per phase, commands, status reads, every child process (git, dpek, az), timers, watchers, notifications, and every 30-60 s the event-loop delay, CPU and memory of the extension host. JSON lines under the extension's global storage (perf/), at most 10 MB per day, 7 days kept, never sent anywhere. No tokens, e-mail addresses or file contents. See DPEK: Show Performance Report."
+        },
+        "dpek.performanceAdvisor.notify": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check once a day for all windows together, in a window that has the focus (the first time 10 minutes after the start), what makes git, node and VS Code slow here (dpek doctor --perf) and offer one finding as a notification: at most one notification a day, each finding at most once. A check that fails in the background is written to the Data Platform Engineering Kit log, not shown. All findings are in DPEK: Performance Advisor."
+        },
+        "dpek.performanceAdvisor.adminDryRun": {
+          "type": "boolean",
+          "default": false,
+          "description": "Administrator changes of the Performance Advisor (Defender exclusions) only show what would run, without the UAC prompt. For trying it out."
+        },
+        "dpek.performanceLog.level": {
+          "type": "string",
+          "enum": [
+            "basic",
+            "verbose"
+          ],
+          "default": "basic",
+          "enumDescriptions": [
+            "One host sample per minute; timers and watchers as counts in the sample.",
+            "One host sample every 30 s, plus a line per timer fire and watcher event."
+          ],
+          "description": "How much the performance log keeps."
+        },
+        "dpek.worktrees.cleanupReminder": {
+          "type": "string",
+          "enum": [
+            "weekly",
+            "off"
+          ],
+          "default": "weekly",
+          "description": "Ask to clean up worktrees whose pull request is completed or abandoned, whose story is done, or that are merged (and that have no local work), and worktree sets and worktrees you have not used for 7 days or more (personal threshold: staleAfterDays in the dpek settings.json); an unused one with local work or an open pull request is listed but never ticked. At most once a week, sooner when three or more can go, never more than once a day, never while the window is not focused. Clean Up Worktrees... always works."
+        },
+        "dpek.worktrees.remote": {
+          "type": "string",
+          "default": "origin",
+          "description": "Remote used to fetch, sync and push sets."
+        },
+        "dpek.storyWorktrees.autoMarkCurrent": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "auto",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Ask once when you clearly work in another branch of the story than its ★",
+            "Move the ★ yourself, with an Undo button",
+            "Never"
+          ],
+          "default": "ask",
+          "description": "The ★ of a story follows the branch you really work in (saves, edits, focus time, commits; counted locally in story-worktrees.json)."
+        },
+        "dpek.set": {
+          "type": "object",
+          "scope": "window",
+          "default": null,
+          "description": "Written by dpek into the .code-workspace of a repo set (story, group, branch, mode, repositories); the status bar shows it. Not meant to be edited."
+        },
+        "dpek.reposRoot": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The folder with your clones for the repo opener (New Worktree Set, Repositories on a branch). A repository that is not cloned yet is cloned here. Empty: team.yaml `reposRoot`, else the folder the current repository is in."
+        },
+        "dpek.sidebarViews": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show the Worktree Sets and My Stories views in the Explorer sidebar. Off by default: the title bar buttons (Open Story, Open Repository, Recent) do the same."
+        },
+        "dpek.behindTarget": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "auto",
+            "off"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "Ask once per new stand when a repository is behind its target branch (team.yaml, else staging, else main).",
+            "Update by itself when there are no conflicts and no uncommitted work in the way; otherwise ask. A line with Undo follows.",
+            "Never look at the target branch."
+          ],
+          "description": "What to do when a repository of the set is behind its target branch. Looking costs one git fetch per repository: when the set opens, after an Update or Push, when the overview menu opens, and when the window gets focus back after 30 minutes."
+        },
+        "dpek.openIn": {
+          "type": "string",
+          "enum": [
+            "new",
+            "this"
+          ],
+          "default": "new",
+          "description": "Where a set or repository from the buttons opens. An empty window is always reused."
+        },
+        "dpek.continueWhereYouWere": {
+          "type": "boolean",
+          "default": true,
+          "description": "In a window with no folder, offer to open the set or repository you worked in last."
+        },
+        "dpek.pycharmGitExtensionId": {
+          "type": "string",
+          "default": "",
+          "description": "Extra id of the PyCharm Git extension (publisher.name). Without that extension installed, Data Platform Engineering Kit shows one status bar item with the story or set of the window; with it, PyCharm Git shows it in the title bar."
+        },
+        "dpek.prComments": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "default": "on",
+          "enumDescriptions": [
+            "Show the review comments of the pull requests of the set (or of the open repository) in the editor and as a count in the Explorer.",
+            "No review comments in the editor or the Explorer; nothing is read for them."
+          ],
+          "description": "Review comments of pull requests in the editor (Reply, Resolve, Apply Suggestion) and as a count in the Explorer. They are read with the pull requests (one dpek call for all of them): when a set opens, when the overview opens, when the window gets focus back after 5 minutes, and on a refresh. Opening a file reads nothing."
+        },
+        "dpek.searchWithoutFocus": {
+          "type": "boolean",
+          "default": false,
+          "description": "Test windows only: the search of the left menu may read the Azure DevOps list while the window has no focus (a minimised test window). Normally the list is never read without focus."
+        }
+      }
+    },
+    "submenus": [
+      {
+        "id": "dpek.cm.Group",
+        "label": "DPEK"
+      },
+      {
+        "id": "dpek.cm.Branch",
+        "label": "Branch"
+      },
+      {
+        "id": "dpek.cm.DevOps",
+        "label": "DevOps"
+      },
+      {
+        "id": "dpek.cm.Pr",
+        "label": "Pull request"
+      },
+      {
+        "id": "dpek.cm.Pipeline",
+        "label": "Pipeline"
+      },
+      {
+        "id": "dpek.cm.Wiki",
+        "label": "Project wiki"
+      },
+      {
+        "id": "dpek.cm.Robot",
+        "label": "Robot tests"
+      },
+      {
+        "id": "dpek.cm.Editor",
+        "label": "DPEK"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "submenu": "dpek.cm.Group",
+          "when": "workspaceFolderCount > 0",
+          "group": "7_dpek@1"
+        },
+        {
+          "command": "dpek.robot.run",
+          "when": "resourceExtname == .robot",
+          "group": "7_dpek@2"
+        }
+      ],
+      "dpek.cm.Group": [
+        {
+          "submenu": "dpek.cm.Branch",
+          "group": "1_branch@1"
+        },
+        {
+          "submenu": "dpek.cm.DevOps",
+          "group": "2_hub@1"
+        },
+        {
+          "submenu": "dpek.cm.Pr",
+          "group": "2_hub@2"
+        },
+        {
+          "submenu": "dpek.cm.Pipeline",
+          "group": "2_hub@3"
+        },
+        {
+          "submenu": "dpek.cm.Wiki",
+          "group": "2_hub@4"
+        },
+        {
+          "submenu": "dpek.cm.Robot",
+          "group": "2_hub@5"
+        }
+      ],
+      "dpek.cm.Branch": [
+        {
+          "command": "dpek.git.resetToRef",
+          "group": "1_branch@1"
+        },
+        {
+          "command": "dpek.git.checkMergeConflicts",
+          "group": "1_branch@2"
+        },
+        {
+          "command": "dpek.git.cleanUpUnrelated",
+          "group": "1_branch@3"
+        },
+        {
+          "command": "dpek.git.squash",
+          "group": "1_branch@4"
+        },
+        {
+          "command": "dpek.git.switchBranch",
+          "group": "1_branch@5"
+        }
+      ],
+      "scm/title": [
+        {
+          "submenu": "dpek.cm.Branch",
+          "when": "scmProvider == git",
+          "group": "9_dpek@1"
+        },
+        {
+          "submenu": "dpek.cm.DevOps",
+          "when": "scmProvider == git",
+          "group": "9_dpek@2"
+        },
+        {
+          "submenu": "dpek.cm.Pr",
+          "when": "scmProvider == git",
+          "group": "9_dpek@2"
+        },
+        {
+          "submenu": "dpek.cm.Pipeline",
+          "when": "scmProvider == git",
+          "group": "9_dpek@2"
+        },
+        {
+          "command": "dpek.chat.commit",
+          "when": "scmProvider == git",
+          "group": "9_dpek@3"
+        },
+        {
+          "command": "dpek.reposet.open",
+          "when": "scmProvider == git",
+          "group": "navigation@0"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "submenu": "dpek.cm.Branch",
+          "when": "scmProvider == git",
+          "group": "9_dpek@1"
+        }
+      ],
+      "scm/resourceGroup/context": [
+        {
+          "submenu": "dpek.cm.Branch",
+          "when": "scmProvider == git",
+          "group": "9_dpek@1"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "dpek.reposet.open",
+          "when": "view == dpek.worktreeSets",
+          "group": "navigation@0"
+        },
+        {
+          "command": "dpek.worktrees.create",
+          "when": "view == dpek.worktreeSets",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dpek.worktrees.refresh",
+          "when": "view == dpek.worktreeSets",
+          "group": "navigation@2"
+        },
+        {
+          "command": "dpek.worktrees.cleanup",
+          "when": "view == dpek.worktreeSets",
+          "group": "1_manage@1"
+        },
+        {
+          "command": "dpek.worktrees.saveGroup",
+          "when": "view == dpek.worktreeSets",
+          "group": "2_groups@1"
+        },
+        {
+          "command": "dpek.worktrees.deleteGroup",
+          "when": "view == dpek.worktreeSets",
+          "group": "2_groups@2"
+        },
+        {
+          "command": "dpek.learn.refresh",
+          "when": "view == dpek.learn",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dpek.stories.open",
+          "when": "view == dpek.myStories",
+          "group": "navigation@0"
+        },
+        {
+          "command": "dpek.stories.link",
+          "when": "view == dpek.myStories",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dpek.stories.refresh",
+          "when": "view == dpek.myStories",
+          "group": "navigation@2"
+        },
+        {
+          "command": "dpek.robot.run",
+          "when": "view == dpek.bar",
+          "group": "navigation@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "dpek.reposet.openGroup",
+          "when": "view == dpek.worktreeSets && viewItem == dpekGroup",
+          "group": "inline@1"
+        },
+        {
+          "command": "dpek.reposet.openGroup",
+          "when": "view == dpek.worktreeSets && viewItem == dpekGroup",
+          "group": "1_open@1"
+        },
+        {
+          "command": "dpek.worktrees.openSet",
+          "when": "view == dpek.worktreeSets && viewItem == dpekSet",
+          "group": "1_open@1"
+        },
+        {
+          "command": "dpek.worktrees.openSetHere",
+          "when": "view == dpek.worktreeSets && viewItem == dpekSet",
+          "group": "1_open@2"
+        },
+        {
+          "command": "dpek.worktrees.addRepos",
+          "when": "view == dpek.worktreeSets && viewItem == dpekSet",
+          "group": "2_edit@1"
+        },
+        {
+          "command": "dpek.worktrees.syncSet",
+          "when": "view == dpek.worktreeSets && viewItem == dpekSet",
+          "group": "3_git@1"
+        },
+        {
+          "command": "dpek.worktrees.pushSet",
+          "when": "view == dpek.worktreeSets && viewItem == dpekSet",
+          "group": "3_git@2"
+        },
+        {
+          "command": "dpek.worktrees.createPullRequests",
+          "when": "view == dpek.worktreeSets && viewItem == dpekSet",
+          "group": "3_git@3"
+        },
+        {
+          "command": "dpek.worktrees.revealSet",
+          "when": "view == dpek.worktreeSets && viewItem == dpekSet",
+          "group": "4_files@1"
+        },
+        {
+          "command": "dpek.worktrees.removeSet",
+          "when": "view == dpek.worktreeSets && viewItem == dpekSet",
+          "group": "9_remove@1"
+        },
+        {
+          "command": "dpek.worktrees.removeRepoFromSet",
+          "when": "view == dpek.worktreeSets && viewItem == dpekSetRepo",
+          "group": "9_remove@1"
+        },
+        {
+          "command": "dpek.learn.tour",
+          "when": "view == dpek.learn && viewItem == dpekLesson",
+          "group": "1_learn@1"
+        },
+        {
+          "command": "dpek.learn.forget",
+          "when": "view == dpek.learn && viewItem == dpekLesson",
+          "group": "9_remove@1"
+        },
+        {
+          "command": "dpek.learn.markConcept",
+          "when": "view == dpek.learn && viewItem == dpekLearnConcept",
+          "group": "1_learn@1"
+        },
+        {
+          "command": "dpek.stories.open",
+          "when": "view == dpek.myStories && viewItem == dpekStory",
+          "group": "inline@0"
+        },
+        {
+          "command": "dpek.stories.link",
+          "when": "view == dpek.myStories && viewItem == dpekStory",
+          "group": "inline@1"
+        },
+        {
+          "command": "dpek.stories.markCurrent",
+          "when": "view == dpek.myStories && viewItem =~ /^dpekStoryBranch-(old|parked)/",
+          "group": "inline@0"
+        },
+        {
+          "command": "dpek.stories.markOld",
+          "when": "view == dpek.myStories && viewItem =~ /^dpekStoryBranch-(current|parked)/",
+          "group": "inline@1"
+        },
+        {
+          "command": "dpek.stories.markCurrent",
+          "when": "view == dpek.myStories && viewItem =~ /^dpekStoryBranch-(old|parked)/",
+          "group": "1_star@0"
+        },
+        {
+          "command": "dpek.stories.markOld",
+          "when": "view == dpek.myStories && viewItem =~ /^dpekStoryBranch-(current|parked)/",
+          "group": "1_star@1"
+        },
+        {
+          "command": "dpek.stories.markParked",
+          "when": "view == dpek.myStories && viewItem =~ /^dpekStoryBranch-(current|old)/",
+          "group": "1_star@2"
+        },
+        {
+          "command": "dpek.stories.label",
+          "when": "view == dpek.myStories && viewItem =~ /^dpekStoryBranch-/",
+          "group": "1_star@3"
+        },
+        {
+          "command": "dpek.stories.openWorktree",
+          "when": "view == dpek.myStories && viewItem =~ /^dpekStoryBranch-.*-wt$/",
+          "group": "2_open@0"
+        },
+        {
+          "command": "dpek.stories.unlink",
+          "when": "view == dpek.myStories && viewItem =~ /^dpekStoryBranch-/",
+          "group": "3_remove@0"
+        },
+        {
+          "command": "dpek.stories.remove",
+          "when": "view == dpek.myStories && viewItem =~ /^dpekStoryBranch-/",
+          "group": "3_remove@1"
+        }
+      ],
+      "dpek.cm.DevOps": [
+        {
+          "command": "dpek.chat.story",
+          "group": "1_x@1"
+        },
+        {
+          "command": "dpek.chat.refine",
+          "group": "1_x@2"
+        },
+        {
+          "command": "dpek.chat.start",
+          "group": "1_x@3"
+        },
+        {
+          "command": "dpek.chat.story-run",
+          "group": "1_x@4"
+        },
+        {
+          "command": "dpek.chat.finish",
+          "group": "1_x@5"
+        }
+      ],
+      "dpek.cm.Pr": [
+        {
+          "command": "dpek.chat.pr",
+          "group": "1_x@1"
+        },
+        {
+          "command": "dpek.chat.pr-update",
+          "group": "1_x@2"
+        },
+        {
+          "command": "dpek.chat.review",
+          "group": "1_x@3"
+        },
+        {
+          "command": "dpek.chat.review-pr",
+          "group": "1_x@4"
+        },
+        {
+          "command": "dpek.chat.watch",
+          "group": "1_x@5"
+        },
+        {
+          "command": "dpek.chat.cherry-pick",
+          "group": "1_x@6"
+        },
+        {
+          "command": "dpek.chat.release",
+          "group": "1_x@7"
+        },
+        {
+          "command": "dpek.chat.explain",
+          "group": "1_x@8"
+        }
+      ],
+      "dpek.cm.Pipeline": [
+        {
+          "command": "dpek.chat.pipeline-fix",
+          "group": "1_x@1"
+        }
+      ],
+      "dpek.cm.Wiki": [
+        {
+          "command": "dpek.chat.wiki",
+          "group": "1_x@1"
+        }
+      ],
+      "dpek.cm.Robot": [
+        {
+          "command": "dpek.robot.run",
+          "group": "0_run@1"
+        },
+        {
+          "command": "dpek.chat.test",
+          "group": "1_x@1"
+        }
+      ],
+      "timeline/item/context": [
+        {
+          "command": "dpek.chat.cherry-pick",
+          "group": "9_dpek@1"
+        }
+      ],
+      "dpek.cm.Editor": [
+        {
+          "command": "dpek.editor.ask",
+          "group": "1_x@1"
+        },
+        {
+          "command": "dpek.editor.suggestFix",
+          "group": "1_x@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "submenu": "dpek.cm.Editor",
+          "when": "editorHasSelection && resourceScheme == file",
+          "group": "9_dpek@1"
+        }
+      ],
+      "comments/commentThread/title": [
+        {
+          "command": "dpek.thread.resolve",
+          "group": "inline@1",
+          "when": "commentController == dpek && commentThread == dpekOpen"
+        },
+        {
+          "command": "dpek.thread.wontFix",
+          "group": "inline@2",
+          "when": "commentController == dpek && commentThread == dpekOpen"
+        },
+        {
+          "command": "dpek.thread.fixInChat",
+          "group": "inline@3",
+          "when": "commentController == dpek && commentThread == dpekOpen"
+        },
+        {
+          "command": "dpek.thread.reactivate",
+          "group": "inline@1",
+          "when": "commentController == dpek && commentThread == dpekResolved"
+        }
+      ],
+      "comments/commentThread/context": [
+        {
+          "command": "dpek.thread.reply",
+          "group": "inline",
+          "when": "commentController == dpek"
+        },
+        {
+          "command": "dpek.thread.resolve",
+          "group": "inline@2",
+          "when": "commentController == dpek && commentThread == dpekOpen"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "dpek.thread.resolve",
+          "when": "false"
+        },
+        {
+          "command": "dpek.thread.wontFix",
+          "when": "false"
+        },
+        {
+          "command": "dpek.thread.reactivate",
+          "when": "false"
+        },
+        {
+          "command": "dpek.thread.fixInChat",
+          "when": "false"
+        },
+        {
+          "command": "dpek.thread.reply",
+          "when": "false"
+        },
+        {
+          "command": "dpek.stories.markCurrent",
+          "when": "false"
+        },
+        {
+          "command": "dpek.stories.markOld",
+          "when": "false"
+        },
+        {
+          "command": "dpek.stories.markParked",
+          "when": "false"
+        },
+        {
+          "command": "dpek.stories.label",
+          "when": "false"
+        },
+        {
+          "command": "dpek.stories.unlink",
+          "when": "false"
+        },
+        {
+          "command": "dpek.stories.remove",
+          "when": "false"
+        },
+        {
+          "command": "dpek.stories.openWorktree",
+          "when": "false"
+        },
+        {
+          "command": "dpek.openStory",
+          "when": "false"
+        },
+        {
+          "command": "dpek.openRecentSet",
+          "when": "false"
+        },
+        {
+          "command": "dpek.openRecentStory",
+          "when": "false"
+        },
+        {
+          "command": "dpek.getRecents",
+          "when": "false"
+        },
+        {
+          "command": "dpek.reposet.menu",
+          "when": "false"
+        },
+        {
+          "command": "dpek.openRecent",
+          "when": "false"
+        },
+        {
+          "command": "dpek.recentSets",
+          "when": "false"
+        },
+        {
+          "command": "dpek.recentStories",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.openRecent",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.openSet",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.removeSet",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.switchBranch",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.newStoryBranch",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.openInOwnWindow",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.refreshStatus",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.commitAll",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.createPullRequests",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.measureSets",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.checkClean",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.undoLast",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.pushAll",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.updateAll",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.otherBranch",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.linkBranch",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.addRepository",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.renameSet",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.removeRepository",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.refresh",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.loadRemoteRepositories",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.cloneRepository",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.openCheckout",
+          "when": "false"
+        },
+        {
+          "command": "dpek.thread.applySuggestion",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.showComment",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.pipelineRuns",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.pipelineRun",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.pipelineLog",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.pipelineStatus",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.pipelineRerunPlan",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.pipelineRerun",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.pipelineRerunFailed",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.pipelineCancel",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.pipelineFix",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.pipelineRetryNow",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.openReposAsSet",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.changeStart",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.changeState",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.changePush",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.changeDiscard",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.changeStop",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.changeVerify",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.changeToWorkingCopy",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.changeSuggestFiles",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.askStart",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.askState",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.askAllow",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.askApply",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.askOpenAsSet",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.askDiscard",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseProjects",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseProject",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseRepo",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseItems",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseFile",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseBranches",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseHistory",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseDiff",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseBlame",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseFind",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseSearch",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.searchAll",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.searchAllStop",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseSuggestBranch",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browsePush",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseCreatePr",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseRetryNow",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiList",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiTree",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiPage",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiTemplates",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiPublish",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiCreate",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiMovePlan",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiMove",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiHistory",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiRevisionDiff",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiSearch",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiAttachment",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiUpload",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiAskAgent",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiUpdateFromBranch",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiRetryNow",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiDelete",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiUpdateApply",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiUpdateDiscard",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiUpdateStart",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.wikiUpdateState",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browsePipelines",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browsePipeline",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseRunPlan",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseRun",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseArtifacts",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseArtifactFiles",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseArtifactOpen",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseDraftCreate",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseDrafts",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.teamShow",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.teamSchema",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.teamValidate",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.teamPreview",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.teamEdit",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.teamInit",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.browseDraftDelete",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storySettings",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storySaveSettings",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyProjects",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyTeams",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyAreas",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyIterations",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyList",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyBoard",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyShow",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyMove",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyEdit",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyTask",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyAddTask",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyComment",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyRefineAsk",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyRefine",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyRefineApply",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyStart",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyForm",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyNew",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyDraftAsk",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyDraft",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyLink",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyFixBranch",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyRetryNow",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyAction",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyPrompt",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyPromptSave",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyPromptReset",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyPrompts",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.storyRunState",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.criteriaStatus",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.criteriaProposal",
+          "when": "false"
+        },
+        {
+          "command": "dpek.bar.criteriaApply",
+          "when": "false"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "dpek.reposet.open",
+          "group": "navigation@0"
+        },
+        {
+          "command": "dpek.robot.run",
+          "when": "resourceExtname == .robot",
+          "group": "navigation@1"
+        }
+      ],
+      "comments/comment/title": [
+        {
+          "command": "dpek.thread.applySuggestion",
+          "group": "inline@1",
+          "when": "commentController == dpek && comment == dpekSuggestion"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "dpek.worktreeSets",
+        "contents": "No worktree sets yet.\n[Create worktrees](command:dpek.worktrees.create)\nOne branch in several repositories, in one folder and one workspace."
+      },
+      {
+        "view": "dpek.learn",
+        "contents": "No lessons yet.\nAsk your chat for /leer on a pull request or branch: it explains the change with pictures and saves it here, in your personal store."
+      },
+      {
+        "view": "explorer",
+        "contents": "[Continue where you were](command:dpek.bar.reopenLast)\n[Open Story...](command:dpek.bar.openStory)\n[Open Repository...](command:dpek.bar.openRepository)",
+        "when": "workbenchState == empty"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "dpek.reposet.open",
+        "key": "ctrl+alt+b",
+        "mac": "cmd+alt+b"
+      },
+      {
+        "command": "dpek.bar.reopenLast",
+        "key": "ctrl+alt+r",
+        "mac": "cmd+alt+r",
+        "when": "workbenchState == empty"
+      }
+    ],
+    "colors": [
+      {
+        "id": "dpek.prComments.unreadForeground",
+        "description": "The count of a file or folder in the Explorer with a pull request comment you have not seen yet.",
+        "defaults": {
+          "dark": "#3794FF",
+          "light": "#1A85FF",
+          "highContrast": "#3794FF",
+          "highContrastLight": "#0F4A85"
+        }
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "vitest run",
+    "package": "npm run build && node -e \"require('fs').mkdirSync('../build',{recursive:true})\" && vsce package --no-dependencies --out ../build/"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.6",
+    "@types/vscode": "^1.95.0",
+    "@vscode/codicons": "^0.0.46-24",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.0",
+    "mermaid": "^11.17.2",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}

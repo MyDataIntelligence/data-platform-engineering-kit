@@ -1,0 +1,835 @@
+[
+  {
+    "id": "plan-first",
+    "tab": "refinen",
+    "show": "on on - on on -",
+    "label": [
+      "Plan eerst",
+      "Plan first"
+    ],
+    "help": [
+      "eerst het uitvoeringsplan, pas na jouw OK beginnen",
+      "the plan first, start only after your OK"
+    ],
+    "how": [
+      "na het ja eerst het uitvoeringsplan per repository (dpek story plan-file) en wacht op mijn OK vóór de eerste wijziging",
+      "after the yes first the plan per repository (dpek story plan-file) and wait for my OK before the first change"
+    ],
+    "tabFor": {
+      "research": "aanpak"
+    }
+  },
+  {
+    "id": "refine",
+    "tab": "refinen",
+    "show": "off - - - - -",
+    "applies": "storyNotBug",
+    "label": [
+      "Story refinen",
+      "Refine story"
+    ],
+    "help": [
+      "criteria scherp en toetsbaar maken vóór het bouwen",
+      "make the criteria sharp and testable before building"
+    ],
+    "crit": [
+      "Story #{story} eerst gerefined: de acceptatiecriteria scherp en toetsbaar, bijgewerkt na het ja van de gebruiker (dpek story refine --id {story} --body-file <bestand>)",
+      "Story #{story} refined first: the acceptance criteria sharp and testable, updated after the user said yes (dpek story refine --id {story} --body-file <file>)"
+    ],
+    "short": [
+      "story gerefined",
+      "story refined"
+    ],
+    "plan": [
+      "Refinen: <welke criteria vaag zijn of missen> -> voorstel voor de nieuwe criteria; bijwerken pas na het ja",
+      "Refine: <which criteria are vague or missing> -> a proposal for the new criteria; updated only after the yes"
+    ],
+    "check": [
+      "dpek story show --id {story} (de criteria zijn te lezen)",
+      "dpek story show --id {story} (the criteria can be read)"
+    ]
+  },
+  {
+    "id": "reproduce",
+    "tab": "refinen",
+    "show": "- on - - - -",
+    "label": [
+      "Bug reproduceren",
+      "Reproduce bug"
+    ],
+    "help": [
+      "eerst een test die rood is, na de fix groen",
+      "first a test that is red, green after the fix"
+    ],
+    "short": [
+      "bug gereproduceerd en weg",
+      "bug reproduced and gone"
+    ],
+    "plan": [
+      "Reproduceren: <de reprostappen of de foutregel> -> test <bestand::test> is nu rood, na de fix groen",
+      "Reproduce: <the repro steps or the error line> -> test <file::test> is red now, green after the fix"
+    ],
+    "check": [
+      "dpek workitem get --id {story} --full; de test die de bug laat zien is aan te wijzen",
+      "dpek workitem get --id {story} --full; the test that shows the bug can be named"
+    ]
+  },
+  {
+    "id": "minimal",
+    "tab": "bouwen",
+    "show": "off off - - off on",
+    "auto": "minimal",
+    "label": [
+      "Minimaal",
+      "Minimal"
+    ],
+    "help": [
+      "alleen de nodige regels, geen refactor of extra tests",
+      "only the lines needed, no refactoring or extra tests"
+    ],
+    "short": [
+      "minimale diff",
+      "minimal diff"
+    ],
+    "how": [
+      "houd de diff minimaal",
+      "keep the diff minimal"
+    ]
+  },
+  {
+    "id": "thorough",
+    "tab": "bouwen",
+    "show": "off off - - off -",
+    "auto": "thorough",
+    "label": [
+      "Grondig",
+      "Thorough"
+    ],
+    "help": [
+      "sterk model, alle tests, code-review vóór de PR",
+      "strong model, every test, a code review before the PR"
+    ],
+    "crit": [
+      "Grondig: alle tests gedraaid, niet alleen de gewijzigde, en een code-review vóór de PR met de bevindingen verwerkt",
+      "Thorough: every test run, not only the changed ones, and a code review before the PR with its findings processed"
+    ],
+    "short": [
+      "alle tests + review",
+      "all tests + review"
+    ],
+    "how": [
+      "eerst onderzoek met de subagent dpek-researcher, het sterke model",
+      "research first with the subagent dpek-researcher, the strong model"
+    ]
+  },
+  {
+    "id": "fast",
+    "tab": "bouwen",
+    "show": "off off - - off on",
+    "auto": "fast",
+    "label": [
+      "Snel",
+      "Fast"
+    ],
+    "help": [
+      "kortste route, goedkoop model",
+      "shortest route, cheap model"
+    ],
+    "how": [
+      "de snelle route (/fast)",
+      "the fast route (/fast)"
+    ]
+  },
+  {
+    "id": "fabric-try",
+    "tab": "aanpak",
+    "show": "- - - off - -",
+    "applies": "fabric",
+    "label": [
+      "Fabric uitproberen",
+      "Try in Fabric"
+    ],
+    "help": [
+      "een proef draaien in de feature-workspace",
+      "run a trial in the feature workspace"
+    ],
+    "crit": [
+      "Uitgeprobeerd in de feature-workspace: wat draaide, met welke uitkomst (dpek fabric run --wait, dpek fabric sql); daarna opgeruimd",
+      "Tried in the feature workspace: what ran, with which outcome (dpek fabric run --wait, dpek fabric sql); cleaned up afterwards"
+    ],
+    "short": [
+      "proef in Fabric",
+      "trial in Fabric"
+    ],
+    "check": [
+      "dpek fabric branch-workspace (de feature-workspace bestaat)",
+      "dpek fabric branch-workspace (the feature workspace exists)"
+    ]
+  },
+  {
+    "id": "subagents",
+    "tab": "bouwen",
+    "show": "off off - off off -",
+    "label": [
+      "Subagents",
+      "Subagents"
+    ],
+    "help": [
+      "werk verdelen over subagents (per repo)",
+      "split the work over subagents (per repo)"
+    ],
+    "how": [
+      "verdeel het werk met de skill orchestrate",
+      "split the work with the skill orchestrate"
+    ],
+    "tabFor": {
+      "research": "aanpak"
+    }
+  },
+  {
+    "id": "since-green",
+    "tab": "bronnen",
+    "show": "- - on - - -",
+    "label": [
+      "Sinds groen",
+      "Since green"
+    ],
+    "help": [
+      "wat veranderde sinds de laatste groene run",
+      "what changed since the last green run"
+    ],
+    "crit": [
+      "Wat veranderde sinds de laatste groene run bekeken, verdachten eerst (dpek pipeline since-green --run <id>; Fabric: dpek fabric failures --item I --since-green)",
+      "What changed since the last green run looked at, suspects first (dpek pipeline since-green --run <id>; Fabric: dpek fabric failures --item I --since-green)"
+    ],
+    "short": [
+      "wijzigingen sinds groen",
+      "changes since green"
+    ],
+    "check": [
+      "de rode run is bekend: de link van de gebruiker, of dpek pipeline runs --branch {branch}",
+      "the red run is known: the user's link, or dpek pipeline runs --branch {branch}"
+    ]
+  },
+  {
+    "id": "pipeline-log",
+    "tab": "bronnen",
+    "show": "- - on - - -",
+    "auto": "pipeline",
+    "label": [
+      "Pipeline-log",
+      "Pipeline log"
+    ],
+    "help": [
+      "de foute stap en de foutregel",
+      "the failed step and the error line"
+    ],
+    "crit": [
+      "De foute stap en de foutregel uit de pipeline-log (dpek pipeline logs --failed)",
+      "The failed step and the error line from the pipeline log (dpek pipeline logs --failed)"
+    ],
+    "short": [
+      "foutregel uit de pipeline",
+      "error line from the pipeline"
+    ]
+  },
+  {
+    "id": "fabric-run",
+    "tab": "bronnen",
+    "show": "- - off - - -",
+    "applies": "fabric",
+    "auto": "fabric",
+    "label": [
+      "Fabric-run",
+      "Fabric run"
+    ],
+    "help": [
+      "de gefaalde cel en de oorzaak",
+      "the failed cell and its cause"
+    ],
+    "crit": [
+      "De gefaalde cel en de oorzaak uit de Fabric-run (dpek fabric failures --workspace W)",
+      "The failed cell and its cause from the Fabric run (dpek fabric failures --workspace W)"
+    ],
+    "short": [
+      "oorzaak uit de Fabric-run",
+      "cause from the Fabric run"
+    ]
+  },
+  {
+    "id": "robot-log",
+    "tab": "bronnen",
+    "show": "- - off - - -",
+    "applies": "robot",
+    "auto": "robot",
+    "label": [
+      "Robot-log",
+      "Robot log"
+    ],
+    "help": [
+      "de gefaalde test en zijn stap",
+      "the failed test and its step"
+    ],
+    "crit": [
+      "De gefaalde Robot-test en zijn stap uit de log (dpek robot logs --run <id>)",
+      "The failed Robot test and its step from the log (dpek robot logs --run <id>)"
+    ],
+    "short": [
+      "gefaalde Robot-test",
+      "failed Robot test"
+    ]
+  },
+  {
+    "id": "known-errors",
+    "tab": "hulp",
+    "show": "- - on - - -",
+    "label": [
+      "Bekende fouten",
+      "Known errors"
+    ],
+    "help": [
+      "de foutenlijst van het team",
+      "the team's list of errors"
+    ],
+    "crit": [
+      "Gezocht in de bekende fouten van het team (dpek errors search \"<foutregel>\")",
+      "Searched the team's known errors (dpek errors search \"<error line>\")"
+    ],
+    "short": [
+      "bekende fouten gezocht",
+      "known errors searched"
+    ]
+  },
+  {
+    "id": "recall",
+    "tab": "hulp",
+    "show": "- - on - - -",
+    "label": [
+      "Eerdere oplossingen",
+      "Earlier fixes"
+    ],
+    "help": [
+      "Mijn kennis: wat eerder werkte",
+      "My knowledge: what worked before"
+    ],
+    "crit": [
+      "Gezocht in eerdere oplossingen, getoetst aan de code van nu (dpek insights recall --query \"<fout>\")",
+      "Searched earlier fixes, checked against the code of now (dpek insights recall --query \"<error>\")"
+    ],
+    "short": [
+      "eerdere oplossingen gezocht",
+      "earlier fixes searched"
+    ]
+  },
+  {
+    "id": "diagnose-agents",
+    "tab": "hulp",
+    "show": "- - off - - -",
+    "label": [
+      "Subagents per bron",
+      "Subagents per source"
+    ],
+    "help": [
+      "elke bron tegelijk laten uitzoeken",
+      "look into every source at once"
+    ],
+    "how": [
+      "laat elke bron uitzoeken door een eigen subagent dpek-diagnose, naast elkaar",
+      "let a subagent dpek-diagnose look into each source, side by side"
+    ]
+  },
+  {
+    "id": "unit-tests",
+    "tab": "bouwen",
+    "show": "off off - - off off",
+    "label": [
+      "Unittests schrijven",
+      "Write unit tests"
+    ],
+    "help": [
+      "nieuwe tests bij de wijziging",
+      "new tests with the change"
+    ],
+    "crit": [
+      "Nieuwe unittests bij de wijziging geschreven en groen (dpek test changed --run)",
+      "New unit tests written with the change and green (dpek test changed --run)"
+    ],
+    "short": [
+      "nieuwe unittests groen",
+      "new unit tests green"
+    ],
+    "plan": [
+      "Nieuwe unittests: <welke tests, in welk bestand>; nooit meer test dan code",
+      "New unit tests: <which tests, in which file>; never more test than code"
+    ]
+  },
+  {
+    "id": "integration-test",
+    "tab": "bouwen",
+    "show": "off off - - off -",
+    "label": [
+      "Integratietest schrijven",
+      "Write integration test"
+    ],
+    "help": [
+      "nieuwe of aangepaste integratie-/Robot-test",
+      "a new or changed integration/Robot test"
+    ],
+    "crit": [
+      "Een integratietest (of Robot-test) die deze wijziging dekt, gemaakt of aangepast",
+      "An integration test (or Robot test) that covers this change, written or adjusted"
+    ],
+    "short": [
+      "integratietest geschreven",
+      "integration test written"
+    ],
+    "plan": [
+      "Integratietest schrijven: <welke test, in welk bestand of welke suite>; hij controleert <...>",
+      "Write an integration test: <which test, in which file or suite>; it checks <...>"
+    ]
+  },
+  {
+    "id": "run-tests",
+    "tab": "testen",
+    "show": "on on - - off on",
+    "label": [
+      "Tests draaien",
+      "Run tests"
+    ],
+    "help": [
+      "bestaande tests van de gewijzigde bestanden",
+      "the existing tests of the changed files"
+    ],
+    "crit": [
+      "De tests van de gewijzigde bestanden groen (dpek test changed --run)",
+      "The tests of the changed files green (dpek test changed --run)"
+    ],
+    "short": [
+      "tests groen",
+      "tests green"
+    ],
+    "check": [
+      "dpek test changed (welke tests er voor deze wijziging draaien)",
+      "dpek test changed (which tests run for this change)"
+    ]
+  },
+  {
+    "id": "preflight",
+    "tab": "bouwen",
+    "show": "on on - - off off",
+    "applies": "preflight",
+    "label": [
+      "Preflight",
+      "Preflight"
+    ],
+    "help": [
+      "deploy job lokaal draaien vóór de push",
+      "run the deploy job locally before the push"
+    ],
+    "crit": [
+      "Raakt de wijziging job- of DDL-YAML: de deploy job lokaal groen vóór de push (dpek preflight --plan)",
+      "When the change touches job or DDL YAML: the deploy job green locally before the push (dpek preflight --plan)"
+    ],
+    "short": [
+      "preflight groen",
+      "preflight green"
+    ],
+    "plan": [
+      "Preflight: dpek preflight --plan; een rode stap eerst lokaal oplossen, dan pas pushen",
+      "Preflight: dpek preflight --plan; fix a red step locally before the push"
+    ],
+    "check": [
+      "dpek preflight steps (de stappen van de deploy job zijn te lezen)",
+      "dpek preflight steps (the steps of the deploy job can be read)"
+    ]
+  },
+  {
+    "id": "fabric",
+    "tab": "testen",
+    "show": "on off - - off -",
+    "applies": "fabric",
+    "label": [
+      "Fabric testen",
+      "Fabric test"
+    ],
+    "help": [
+      "draaien in de feature-workspace en de data checken",
+      "run in the feature workspace and check the data"
+    ],
+    "crit": [
+      "Fabric getest: het item gedraaid tot het einde en de data gecontroleerd met een query; de uitkomst als bewijs (dpek fabric run --wait, dpek fabric sql)",
+      "Tested in Fabric: the item run to the end and the data checked with a query; the outcome as proof (dpek fabric run --wait, dpek fabric sql)"
+    ],
+    "short": [
+      "Fabric-run groen, data klopt",
+      "Fabric run green, data right"
+    ],
+    "plan": [
+      "Fabric testen: <notebook of pipeline> in <de feature-workspace>, parameters <...>; draaien en wachten: dpek fabric run --workspace W --item I --wait; data checken: dpek fabric sql --workspace W --item <lakehouse> --query \"select ...\" -> verwacht <aantal rijen gelijk, kolom gevuld>; rood: dpek fabric failures --item I --since-green, alles in één keer fixen, opnieuw draaien",
+      "Fabric test: <notebook or pipeline> in <the feature workspace>, parameters <...>; run and wait: dpek fabric run --workspace W --item I --wait; check the data: dpek fabric sql --workspace W --item <lakehouse> --query \"select ...\" -> expect <row count equal, column filled>; red: dpek fabric failures --item I --since-green, fix everything at once, run again"
+    ],
+    "check": [
+      "dpek fabric branch-workspace (de feature-workspace) en dpek fabric items --workspace W (het item en de lakehouse bestaan)",
+      "dpek fabric branch-workspace (the feature workspace) and dpek fabric items --workspace W (the item and the lakehouse exist)"
+    ]
+  },
+  {
+    "id": "data-diff",
+    "tab": "testen",
+    "show": "off off - - off -",
+    "applies": "dataChecks",
+    "label": [
+      "Data vóór/na",
+      "Data before/after"
+    ],
+    "help": [
+      "tabel met data vóór en na in de PR",
+      "a table of the data before and after in the PR"
+    ],
+    "crit": [
+      "De tabel Data vóór/na in de PR, uit beide workspaces gemeten (dpek pr data-diff --write)",
+      "The table Data before/after in the PR, measured in both workspaces (dpek pr data-diff --write)"
+    ],
+    "short": [
+      "data vóór/na in de PR",
+      "data before/after in the PR"
+    ],
+    "check": [
+      "dpek fabric branch-workspace (de feature-workspace bestaat; de tabellen staan in team.yaml dataChecks)",
+      "dpek fabric branch-workspace (the feature workspace exists; the tables are in team.yaml dataChecks)"
+    ]
+  },
+  {
+    "id": "integration",
+    "tab": "testen",
+    "show": "on off - - off off",
+    "label": [
+      "Integratietest",
+      "Integration test"
+    ],
+    "help": [
+      "Robot- of integratiepipeline draaien tot groen",
+      "run the Robot or integration pipeline until green"
+    ],
+    "short": [
+      "integratietest groen",
+      "integration test green"
+    ],
+    "plan": [
+      "Integratietest: <welke pipeline of Robot-suite>, starten en volgen tot het einde (dpek wait --run <id>); rood: dpek pipeline since-green --run <id>",
+      "Integration test: <which pipeline or Robot suite>, start and follow to the end (dpek wait --run <id>); red: dpek pipeline since-green --run <id>"
+    ]
+  },
+  {
+    "id": "criteria",
+    "tab": "testen",
+    "show": "off - - - - -",
+    "applies": "storyNotBug",
+    "label": [
+      "AC-bewijs",
+      "AC proof"
+    ],
+    "help": [
+      "elk acceptatiecriterium aantoonbaar bewezen",
+      "every acceptance criterion proven"
+    ],
+    "crit": [
+      "Elk acceptatiecriterium van story #{story} bewezen (dpek criteria record)",
+      "Every acceptance criterion of story #{story} proven (dpek criteria record)"
+    ],
+    "short": [
+      "criteria bewezen",
+      "criteria proven"
+    ],
+    "check": [
+      "dpek story show --id {story} (de criteria zijn er en toetsbaar)",
+      "dpek story show --id {story} (the criteria are there and testable)"
+    ]
+  },
+  {
+    "id": "pr",
+    "tab": "pr",
+    "show": "on on - - off on",
+    "label": [
+      "PR maken",
+      "Make PR"
+    ],
+    "help": [
+      "teamtemplate ingevuld, testbewijs erin",
+      "team template filled, test proof in it"
+    ],
+    "short": [
+      "PR met testbewijs",
+      "PR with test proof"
+    ],
+    "plan": [
+      "PR maken: vóór de PR bekijk jij zelf de wijziging, in opencode met /diff branch (per bestand afvinken met m); daarna dpek pr create met het testbewijs",
+      "Make the PR: before the PR you look at the change yourself, in opencode with /diff branch (mark each file with m); then dpek pr create with the test proof"
+    ],
+    "check": [
+      "de doelbranch {target} bestaat op origin",
+      "the target branch {target} exists on origin"
+    ]
+  },
+  {
+    "id": "draft",
+    "tab": "pr",
+    "show": "off off - - off off",
+    "label": [
+      "Als draft",
+      "As draft"
+    ],
+    "help": [
+      "PR niet op klaar voor review zetten",
+      "do not set the PR ready for review"
+    ],
+    "how": [
+      "de PR blijft draft (dpek pr create --draft), niet op klaar voor review",
+      "the PR stays a draft (dpek pr create --draft), not ready for review"
+    ]
+  },
+  {
+    "id": "pipeline",
+    "tab": "pr",
+    "show": "on on - - off on",
+    "label": [
+      "Pipeline groen",
+      "Pipeline green"
+    ],
+    "help": [
+      "PR-pipeline volgen, rood zelf fixen",
+      "follow the PR pipeline, fix red yourself"
+    ],
+    "crit": [
+      "De PR-pipeline en de checks gevolgd tot klaar en groen (dpek wait); rood: oorzaak zoeken (dpek pipeline since-green --run <id>), fixen, opnieuw",
+      "The PR pipeline and the checks followed until done and green (dpek wait); red: find the cause (dpek pipeline since-green --run <id>), fix, again"
+    ],
+    "short": [
+      "PR-pipeline groen",
+      "PR pipeline green"
+    ]
+  },
+  {
+    "id": "comments",
+    "tab": "review",
+    "show": "on on - - off -",
+    "label": [
+      "Reacties verwerken",
+      "Process comments"
+    ],
+    "help": [
+      "elke reviewthread beantwoord, ook Sonar",
+      "every review thread answered, Sonar too"
+    ],
+    "crit": [
+      "Alle reviewreacties verwerkt, ook die van Sonar: elke thread beantwoord of opgelost",
+      "Every review comment processed, Sonar's too: each thread answered or resolved"
+    ],
+    "short": [
+      "reacties verwerkt",
+      "comments processed"
+    ]
+  },
+  {
+    "id": "release",
+    "tab": "review",
+    "show": "off off - - off -",
+    "label": [
+      "Cherry-pick",
+      "Cherry-pick"
+    ],
+    "help": [
+      "na de merge naar de releasebranch",
+      "after the merge to the release branch"
+    ],
+    "crit": [
+      "Na de merge ook naar de releasebranch(es) (dpek cherry-pick --from <pr> --to <branch>)",
+      "After the merge also to the release branch(es) (dpek cherry-pick --from <pr> --to <branch>)"
+    ],
+    "short": [
+      "cherry-pick gedaan",
+      "cherry-pick done"
+    ],
+    "check": [
+      "welke releasebranch(es): de story of team.yaml zegt het; anders vragen",
+      "which release branch(es): the story or team.yaml says; else ask"
+    ]
+  },
+  {
+    "id": "cause",
+    "tab": "daarna",
+    "show": "- - on - - -",
+    "label": [
+      "Oorzaak + bewijs",
+      "Cause + proof"
+    ],
+    "help": [
+      "foutregel, commit of wijziging, de run",
+      "error line, commit or change, the run"
+    ],
+    "crit": [
+      "De oorzaak met bewijs: de foutregel, de commit of wijziging die hem veroorzaakte, en de link naar de run",
+      "The cause with proof: the error line, the commit or change that caused it, and the link to the run"
+    ],
+    "short": [
+      "oorzaak met bewijs",
+      "cause with proof"
+    ]
+  },
+  {
+    "id": "fix",
+    "tab": "daarna",
+    "show": "- - off - - -",
+    "label": [
+      "Ook fixen",
+      "Fix it too"
+    ],
+    "help": [
+      "na de oorzaak verder als Bug, met een PR",
+      "after the cause go on as a Bug, with a PR"
+    ],
+    "crit": [
+      "Gefixt: de kleinste fix gepusht met een PR, de run opnieuw groen",
+      "Fixed: the smallest fix pushed with a PR, the run green again"
+    ],
+    "short": [
+      "gefixt, run groen",
+      "fixed, run green"
+    ],
+    "how": [
+      "na de oorzaak de fix als Bug: test, PR, pipeline groen",
+      "after the cause the fix as a Bug: test, PR, pipeline green"
+    ]
+  },
+  {
+    "id": "bug-item",
+    "tab": "daarna",
+    "show": "- - off - - -",
+    "label": [
+      "Bug aanmaken",
+      "Create bug"
+    ],
+    "help": [
+      "workitem met de oorzaak en het bewijs",
+      "a work item with the cause and the proof"
+    ],
+    "crit": [
+      "Een Bug aangemaakt met de oorzaak en het bewijs, na het ja van de gebruiker (dpek workitem create --type Bug --title <t> --body-file <bestand>)",
+      "A Bug created with the cause and the proof, after the user said yes (dpek workitem create --type Bug --title <t> --body-file <file>)"
+    ],
+    "short": [
+      "bug aangemaakt",
+      "bug created"
+    ]
+  },
+  {
+    "id": "report",
+    "tab": "afronden",
+    "show": "- - - on - -",
+    "label": [
+      "Rapport",
+      "Report"
+    ],
+    "help": [
+      "opties, uitkomst van proeven en advies",
+      "options, outcome of the probes and advice"
+    ],
+    "crit": [
+      "Een rapport: de vraag, de opties met voor- en nadelen, wat de proeven lieten zien, het advies (dpek research template, dpek research save)",
+      "A report: the question, the options with pros and cons, what the probes showed, the advice (dpek research template, dpek research save)"
+    ],
+    "short": [
+      "rapport met advies",
+      "report with advice"
+    ],
+    "plan": [
+      "Rapport: de vraag; de opties met voor- en nadelen; wat de proeven lieten zien (met bewijs); het advies en onder welke voorwaarden",
+      "Report: the question; the options with pros and cons; what the probes showed (with proof); the advice and on which conditions"
+    ]
+  },
+  {
+    "id": "stories",
+    "tab": "afronden",
+    "show": "- - - off - -",
+    "label": [
+      "Stories voorstellen",
+      "Propose stories"
+    ],
+    "help": [
+      "stories uit de uitkomst, aanmaken na jouw ja",
+      "stories from the outcome, created after your yes"
+    ],
+    "crit": [
+      "Voorstellen voor stories uit de uitkomst; aanmaken pas na het ja van de gebruiker (dpek story create)",
+      "Proposals for stories from the outcome; created only after the user said yes (dpek story create)"
+    ],
+    "short": [
+      "stories voorgesteld",
+      "stories proposed"
+    ]
+  },
+  {
+    "id": "wiki",
+    "tab": "afronden",
+    "show": "off off - off off -",
+    "auto": "wiki",
+    "label": [
+      "Wiki bijwerken",
+      "Update wiki"
+    ],
+    "help": [
+      "gekoppelde pagina bijwerken, link in het doel",
+      "update the linked page, link in the goal"
+    ],
+    "short": [
+      "wiki bijgewerkt",
+      "wiki updated"
+    ]
+  },
+  {
+    "id": "workitem",
+    "tab": "afronden",
+    "show": "off off - - - -",
+    "applies": "story",
+    "label": [
+      "Story-comment",
+      "Story comment"
+    ],
+    "help": [
+      "reactie op de story met de uitkomst",
+      "a comment on the story with the outcome"
+    ],
+    "crit": [
+      "Story #{story} bijgewerkt met een comment over de uitkomst (dpek workitem comment --id {story} --text-file <bestand>)",
+      "Story #{story} updated with a comment on the outcome (dpek workitem comment --id {story} --text-file <file>)"
+    ],
+    "short": [
+      "story-comment geplaatst",
+      "story comment posted"
+    ]
+  },
+  {
+    "id": "remember",
+    "tab": "afronden",
+    "tabFor": {
+      "diagnose": "daarna"
+    },
+    "show": "off off off - off -",
+    "label": [
+      "Oplossing vastleggen",
+      "Record the fix"
+    ],
+    "help": [
+      "in Mijn kennis, voor de volgende keer",
+      "in My knowledge, for next time"
+    ],
+    "crit": [
+      "De oplossing vastgelegd in Mijn kennis, na een geslaagde hertest (dpek insights remember --technical <bestand>)",
+      "The fix recorded in My knowledge, after a passed retest (dpek insights remember --technical <file>)"
+    ],
+    "short": [
+      "oplossing vastgelegd",
+      "fix recorded"
+    ]
+  }
+]

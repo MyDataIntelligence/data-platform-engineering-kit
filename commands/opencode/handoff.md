@@ -1,0 +1,5 @@
+---
+description: Hand over my open work as a short note
+---
+Run `dpek handoff` (with `--to <name>` when the input names a colleague) and show the note. `--clipboard`, or `--wiki` (the one write), only when the input asks for it. 0 questions.
+Arguments: $ARGUMENTS

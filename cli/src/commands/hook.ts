@@ -1,0 +1,177 @@
+// `dpek hook stop|start|watch --client claude|codex|copilot|opencode`: what dpek does inside an agent client's hooks
+// (installed with `dpek hooks install`). Never in the way: anything that goes wrong ends quietly (exit 0, no answer).
+//   stop   the agent wants to end its turn while the goal of this folder is not reached: it is told to go on, with the
+//          open criteria and how to record each ({"decision":"block","reason":...}: Claude Code, Codex and Copilot alike).
+//          The brake: six blocks in a row without a criterion passing, and the turn may end.
+//   start  a new chat, a resumed one or one after compaction gets where this branch stands and the goal with its open
+//          criteria, from local files only (no network): no "waar was ik" round trip.
+//   watch  after `dpek pr create`, `dpek commit --push` or `dpek pipeline run`: waits for the branch's pipeline (at most
+//          90 minutes) and wakes the chat with the outcome (exit 2: Claude Code's asyncRewake; the opencode plugin
+//          dpek-watch.js reads the same exit code). One watcher per branch at a time.
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse } from "../lib/args.js";
+import type { Ctx } from "../lib/context.js";
+import { configHome } from "../lib/configHome.js";
+import { DpekError } from "../lib/errors.js";
+
+type Client = "claude" | "codex" | "copilot" | "opencode";
+const CLIENTS: Client[] = ["claude", "codex", "copilot", "opencode"];
+export const HOOK_USAGE = "usage: dpek hook stop|start|watch --client claude|codex|copilot|opencode [--command '<shell command>'] [--delay <seconds>]";
+
+/** A watcher that has something to say: exit 2 wakes the chat (Claude Code asyncRewake), its text goes to stderr. */
+export class HookReport extends DpekError {
+  readonly exitCode = 2;
+  readonly quiet = true;
+}
+
+/** Another dpek command in this process, its output kept: the hook builds its answer from it. */
+async function capture(argv: string[], ctx: Ctx): Promise<{ code: number; out: string }> {
+  const { main, commands } = await import("../router.js");
+  const lines: string[] = [];
+  const code = await main(argv, { ...ctx, out: (l: string) => void lines.push(l), err: (l: string) => void lines.push(l) }, commands);
+  return { code, out: lines.join("\n").trim() };
+}
+
+/** The JSON the client piped in; {} when there is none (a hook started by hand, a test). */
+function input(ctx: Ctx): Record<string, any> {
+  try {
+    const text = ctx.stdin ? ctx.stdin() : process.stdin.isTTY ? "" : readFileSync(0, "utf8");
+    return text.trim() ? (JSON.parse(text) as Record<string, any>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function dutch(ctx: Ctx): Promise<boolean> {
+  try {
+    const { repoRoot } = await import("../lib/git.js");
+    const { loadTeam } = await import("../lib/team.js");
+    const { teamLanguage } = await import("../lib/language.js");
+    return String(teamLanguage(loadTeam(repoRoot(ctx.cwd))) ?? "en").toLowerCase().startsWith("nl");
+  } catch {
+    return false;
+  }
+}
+
+const safe = (x: string) => x.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80) || "none";
+const stateFile = (ctx: Ctx, name: string) => join(configHome(ctx.env), "sessions", name);
+function readState<T>(file: string): T | undefined {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as T;
+  } catch {
+    return undefined;
+  }
+}
+function writeState(file: string, value: unknown): void {
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, JSON.stringify(value), "utf8");
+}
+
+type Check = { id: string | number; reached: boolean; state: string | null; goal: string | null; criteria?: { n: number; text: string; result: string; record?: string }[]; missing?: string[] };
+
+/** The stop hook: the goal of this folder is not reached, so the turn goes on, with what is still open. */
+async function stop(ctx: Ctx, data: Record<string, any>): Promise<string | undefined> {
+  const r = await capture(["goal", "check", "--json"], ctx);
+  if (r.code !== 0) return undefined;
+  let c: Check;
+  try {
+    c = JSON.parse(r.out.split("\n").find((l) => l.startsWith("{")) ?? "") as Check;
+  } catch {
+    return undefined;
+  }
+  if (c.reached || c.state !== "active") return undefined;
+  const open = (c.criteria ?? []).filter((x) => x.result !== "pass");
+  const passed = (c.criteria ?? []).length - open.length;
+  // the brake: six blocks in a row while no criterion passed (and the goal stayed the same): the turn may end
+  const file = stateFile(ctx, `hook-stop-${safe(String(data.session_id ?? data.sessionId ?? "chat"))}.json`);
+  const before = readState<{ goal: string; passed: number; blocks: number }>(file);
+  const blocks = before && before.goal === c.goal && before.passed >= passed ? before.blocks + 1 : 1;
+  const nl = await dutch(ctx);
+  if (blocks > 6) {
+    ctx.err(nl ? "dpek: het doel is nog niet bereikt, maar zes keer zonder voortgang: de beurt mag eindigen; zeg wat er blokkeert" : "dpek: the goal is not reached, but six times without progress: the turn may end; say what blocks it");
+    return undefined;
+  }
+  writeState(file, { goal: c.goal, passed, blocks });
+  const lines = [
+    nl ? `dpek: het doel is nog niet bereikt, ga door: ${c.goal}` : `dpek: the goal is not reached yet, go on: ${c.goal}`,
+    ...open.map((x) => `${x.n}) ${x.text}${x.record ? `\n   ${nl ? "bewezen? leg vast" : "proven? record it"}: ${x.record}` : ""}`),
+    ...(c.missing ?? []).filter((m) => !/^criterion \d+ /.test(m)).map((m) => `- ${m}`),
+    nl
+      ? "Kan een criterium echt niet (rechten, een keuze van de gebruiker)? Zeg waarom en zet het doel op pauze: dpek goal pause"
+      : "Can a criterion really not be met (access, a choice of the user)? Say why and pause the goal: dpek goal pause",
+  ];
+  return JSON.stringify({ decision: "block", reason: lines.join("\n") });
+}
+
+/** The start hook: where this branch stands and the goal with its open criteria, from local files only. */
+async function start(ctx: Ctx, client: Client): Promise<string | undefined> {
+  const status = await capture(["status", "--resume"], ctx);
+  const parts: string[] = [];
+  if (status.code === 0 && status.out) parts.push(status.out.split("\n").slice(0, 20).join("\n"));
+  try {
+    const { goalStory, readGoal } = await import("../lib/goal.js");
+    const g = readGoal(ctx, goalStory(ctx));
+    if (g && g.state === "active") {
+      const open = (g.criteria ?? []).map((x, i) => ({ ...x, n: i + 1 })).filter((x) => x.result !== "pass");
+      parts.push([`goal: ${g.text}`, ...open.map((x) => `open ${x.n}) ${x.text}`), "check: dpek goal check"].join("\n"));
+    }
+  } catch {
+    /* no goal here */
+  }
+  if (!parts.length) return undefined;
+  const context = `dpek (where this work stands, read at the start of this chat):\n${parts.join("\n\n")}`.slice(0, 4000);
+  if (client === "opencode") return context;
+  return JSON.stringify(client === "copilot" ? { additionalContext: context } : { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } });
+}
+
+const WATCHED = /\bdpek\s+(?:pr\s+create\b|commit\b[^\n]*--push\b|pipeline\s+run\b)/;
+const WATCH_MS = 95 * 60_000;
+
+/** The watcher: after a push, a new PR or a pipeline started, wait for the branch's pipeline and report its outcome. */
+async function watch(ctx: Ctx, data: Record<string, any>, command: string | undefined, delaySeconds: number): Promise<void> {
+  const cmd = command ?? String(data.tool_input?.command ?? data.toolArgs?.command ?? "");
+  if (!WATCHED.test(cmd)) return;
+  const { repoRoot, currentBranch } = await import("../lib/git.js");
+  const branch = currentBranch(repoRoot(ctx.cwd));
+  if (!branch || branch === "HEAD") return;
+  // one watcher per branch: a second push while the first waits needs no second watcher
+  const lock = stateFile(ctx, `watch-${safe(branch)}.json`);
+  const now = (ctx.now ?? Date.now)();
+  if (existsSync(lock) && now - statSync(lock).mtimeMs < WATCH_MS) return;
+  writeState(lock, { branch, startedAt: new Date(now).toISOString(), pid: process.pid });
+  try {
+    if (delaySeconds > 0) await (ctx.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))))(delaySeconds * 1000);
+    const r = await capture(["wait", "--branch", branch, "--background", "--max", "90m"], ctx);
+    // a wait that could not run (no Azure DevOps remote, not signed in) wakes no chat: the agent follows the pipeline itself
+    if (r.code !== 0 || !r.out) return;
+    const nl = await dutch(ctx);
+    const red = /\b(failed|failure|rood|red|canceled|cancelled|error)\b/i.test(r.out);
+    const next = red
+      ? nl ? "Rood: zoek eerst de oorzaak (dpek pipeline since-green --run <id>), fix alles in één keer en push opnieuw." : "Red: find the cause first (dpek pipeline since-green --run <id>), fix everything at once and push again."
+      : nl ? "Klaar: ga verder met het doel (dpek goal check)." : "Done: go on with the goal (dpek goal check).";
+    throw new HookReport(`${nl ? `de pipeline van ${branch} is klaar` : `the pipeline of ${branch} is done`}:\n${r.out}\n${next}`);
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+export async function run(argv: string[], ctx: Ctx): Promise<void> {
+  const [sub, ...rest] = argv;
+  const p = parse(rest, { client: { type: "string" }, command: { type: "string" }, delay: { type: "string" } });
+  const v = p.values as { client?: string; command?: string; delay?: string };
+  const client = (v.client ?? "claude") as Client;
+  if (!["stop", "start", "watch"].includes(sub ?? "") || !CLIENTS.includes(client)) throw new DpekError(HOOK_USAGE);
+  // dpek's hooks off for this shell or this machine: DPEK_HOOKS=off
+  if (/^(off|0|false|no)$/i.test(ctx.env.DPEK_HOOKS ?? "")) return;
+  const data = input(ctx);
+  try {
+    if (sub === "watch") return await watch(ctx, data, v.command, Number(v.delay ?? 0) || 0);
+    const answer = sub === "stop" ? await stop(ctx, data) : await start(ctx, client);
+    if (answer) ctx.out(answer);
+  } catch (e) {
+    if (e instanceof HookReport) throw e;
+    // a hook is never in the way: one line on stderr, the agent goes on as without it
+    ctx.err(`dpek hook ${sub}: ${(e as Error).message.split("\n")[0]}`);
+  }
+}

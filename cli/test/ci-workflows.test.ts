@@ -1,0 +1,199 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+
+interface Step {
+  id?: string;
+  name?: string;
+  if?: string;
+  run?: string;
+  shell?: string;
+  uses?: string;
+  with?: Record<string, unknown>;
+}
+interface Job {
+  if?: string;
+  needs?: string;
+  permissions?: Record<string, string>;
+  "runs-on": string;
+  strategy?: { matrix: Record<string, string[]> };
+  steps: Step[];
+  // a job that runs another workflow (workflow_call)
+  uses?: string;
+  with?: Record<string, string>;
+  outputs?: Record<string, string>;
+}
+interface Workflow {
+  on: Record<string, unknown>;
+  permissions?: Record<string, string>;
+  concurrency?: { group: string; "cancel-in-progress": boolean };
+  jobs: Record<string, Job>;
+}
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const workflow = (name: string) => parse(readFileSync(join(root, ".github", "workflows", name), "utf8")) as Workflow;
+const runs = (job: Job) => (job.steps ?? []).map((s) => s.run ?? "").join("\n");
+const nodeOf = (job: Job) => job.steps.find((s) => s.uses === "actions/setup-node@v4")?.with?.["node-version"];
+
+/** Whether Node `major`.0.0 meets an engines range in the forms npm packages write (">=a.b.c", ">= a", "^a.b.c || >=d"). */
+const accepts = (range: string, major: number) =>
+  range.split("||").some((part) => {
+    const m = /^\s*(>=|\^)?\s*v?(\d+)(?:\.(\d+|x))?(?:\.(\d+|x))?\s*$/.exec(part);
+    if (!m) return false;
+    const [a, b, c] = [Number(m[2]), Number(m[3]) || 0, Number(m[4]) || 0];
+    return m[1] === ">=" ? a < major || (a === major && b === 0 && c === 0) : a === major && b === 0 && c === 0;
+  });
+
+describe("the Node that package.json promises", () => {
+  const pkg = JSON.parse(readFileSync(join(root, "cli", "package.json"), "utf8")) as { engines: { node: string } };
+  const lowest = Number(/^>=(\d+)/.exec(pkg.engines.node)?.[1]);
+
+  it("is accepted by every package the CLI installs: npm installs it there without EBADENGINE", () => {
+    const lock = JSON.parse(readFileSync(join(root, "cli", "package-lock.json"), "utf8")) as { packages: Record<string, { dev?: boolean; engines?: { node?: string } }> };
+    expect(lock.packages[""].engines?.node).toBe(pkg.engines.node);
+    const refused = Object.entries(lock.packages)
+      .filter(([name, p]) => name && !p.dev && p.engines?.node && !accepts(p.engines.node, lowest))
+      .map(([name, p]) => `${name.replace(/^.*node_modules\//, "")} ${p.engines?.node}`);
+    expect(refused).toEqual([]);
+  });
+
+  it("is the Node CI tests, packs and installs the CLI on, and that install refuses a package that does not accept it", () => {
+    const ci = workflow("ci.yml");
+    const tarball = workflow("tarball.yml");
+    expect([ci.jobs.test, ci.jobs.windows, tarball.jobs.pack, tarball.jobs.install].map(nodeOf)).toEqual([lowest, lowest, lowest, lowest]);
+    expect(runs(tarball.jobs.install)).toContain('npm install -g --engine-strict --ignore-scripts "./$tgz"');
+  });
+});
+
+describe("the ci workflow (.github/workflows/ci.yml)", () => {
+  const ci = workflow("ci.yml");
+  const tarball = workflow("tarball.yml");
+
+  it("installs the packed tarball on Linux and on Windows for every pull request, and starts dpek there", () => {
+    expect(Object.keys(ci.on)).toContain("pull_request");
+    expect(ci.jobs.tarball).toMatchObject({ if: "github.event_name != 'schedule'", uses: "./.github/workflows/tarball.yml" });
+    expect(ci.jobs.tarball.with).toBeUndefined(); // the tarball of this commit, not a published version
+    expect(runs(tarball.jobs.pack)).toContain("npm pack");
+    const install = tarball.jobs.install;
+    expect(install.needs).toBe("pack");
+    expect(install.strategy?.matrix.os).toEqual(["ubuntu-latest", "windows-latest"]);
+    expect(install["runs-on"]).toBe("${{ matrix.os }}");
+    expect(runs(install)).toContain('npm install -g --engine-strict --ignore-scripts "./$tgz"');
+    expect(runs(install)).toContain("said=$(dpek --version)");
+    expect(runs(install)).toContain("dpek doctor --json --offline");
+    // Windows: also through the files npm makes for PowerShell and cmd, the way a user starts dpek
+    const windows = install.steps.find((s) => s.shell === "powershell");
+    expect(windows?.if).toBe("runner.os == 'Windows'");
+    expect(windows?.run).toContain('cmd /c "dpek --version"');
+    expect(windows?.run).toContain("dpek doctor --json --offline | ConvertFrom-Json");
+  });
+
+  it("runs the whole suite on Windows after a working day and before a release, not for every pull request", () => {
+    expect(ci.on.schedule).toEqual([{ cron: "17 3 * * 2-6" }]);
+    const windows = ci.jobs.windows;
+    expect(windows["runs-on"]).toBe("windows-latest");
+    expect(windows.if).toBe("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.base_ref == 'main'");
+    expect(runs(windows)).toContain("npm test -- --shard=${{ matrix.shard }}/3");
+    expect(windows.strategy?.matrix.shard).toEqual([1, 2, 3]);
+    // the nightly run is the Windows suite only
+    for (const name of ["test", "tarball", "vscode"]) expect(ci.jobs[name].if).toBe("github.event_name != 'schedule'");
+  });
+
+  it("installs what the lock file says (npm ci), so a lock file out of step fails the pull request, not the release", () => {
+    const installs = [...Object.values(ci.jobs), ...Object.values(tarball.jobs)].flatMap((job) => (job.steps ?? []).map((s) => s.run ?? "").filter((run) => /^npm (ci|install|i)\b/.test(run)));
+    // the CLI (test, windows, pack) without install scripts: none of its packages needs one; the extension (vscode) as before
+    expect(installs).toEqual(["npm ci --ignore-scripts", "npm ci --ignore-scripts", "npm ci", "npm ci --ignore-scripts"]);
+  });
+
+  it("stops the run of an older push to the same pull request or branch", () => {
+    expect(ci.concurrency).toEqual({ group: "ci-${{ github.event_name }}-${{ github.ref }}", "cancel-in-progress": true });
+  });
+
+  it("gives its jobs a read-only token: test code of a pull request cannot post the live-smoke status the release gate reads", () => {
+    expect(ci.permissions).toEqual({ contents: "read" });
+    for (const [name, job] of Object.entries(ci.jobs)) expect(job.permissions, name).toBeUndefined();
+    // a called workflow gets no more than ci.yml gives it
+    for (const [name, job] of Object.entries(tarball.jobs)) expect(job.permissions, `tarball.yml ${name}`).toBeUndefined();
+  });
+});
+
+describe("npm test in every workflow", () => {
+  it("shows a failed test as a note on the pull request: npm test names its reporters, so vitest no longer adds the github-actions one", () => {
+    const names = readdirSync(join(root, ".github", "workflows")).filter((n) => /\.ya?ml$/.test(n));
+    const tests = names.flatMap((name) => Object.values(workflow(name).jobs).flatMap((job) => (job.steps ?? []).map((s) => s.run ?? "").filter((run) => /^npm test\b/.test(run))));
+    expect(tests).toHaveLength(3); // ci: test and the Windows shards; release: before a publish
+    for (const run of tests) expect(run).toMatch(/^npm test -- (.+ )?--reporter=github-actions$/);
+  });
+});
+
+describe("the release workflow (.github/workflows/release.yml)", () => {
+  const publish = workflow("release.yml").jobs.publish;
+  const at = (text: string) => publish.steps.findIndex((s) => (s.run ?? "").includes(text));
+
+  it("checks a version tag before the publish job installs, tests or publishes anything", () => {
+    const check = publish.steps[at("node scripts/check-release-tag.mjs")];
+    expect(check.if).toBe(publish.steps.find((s) => s.name === "Publish latest (version tag)")?.if); // the same tags as the publish to latest
+    // a private source repository gets no provenance statement: npm refuses that publish (E422)
+    expect(publish.steps.filter((s) => (s.run ?? "").includes("npm publish")).map((s) => s.run).join("\n")).not.toContain("--provenance");
+    expect(at("node scripts/check-release-tag.mjs")).toBeLessThan(at("npm ci"));
+    expect(at("npm ci")).toBeLessThan(at("npm publish"));
+    // the first step that runs anything: the git it starts is found through a PATH only the runner and setup-node have set
+    const before = publish.steps.slice(0, at("node scripts/check-release-tag.mjs"));
+    expect(before.map((s) => s.uses)).toEqual(["actions/checkout@v4", "actions/setup-node@v4"]);
+  });
+
+  it("publishes latest only after the live smoke passed (scripts/check-live-smoke.mjs), before it installs anything; next is not held back", () => {
+    const gate = publish.steps[at("node scripts/check-live-smoke.mjs")];
+    expect(gate, "the live smoke gate step").toBeDefined();
+    expect(gate.if).toBe(publish.steps.find((s) => s.name === "Publish latest (version tag)")?.if);
+    expect((gate as Step & { env?: Record<string, string> }).env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
+    expect(at("node scripts/check-release-tag.mjs")).toBeLessThan(at("node scripts/check-live-smoke.mjs"));
+    expect(at("node scripts/check-live-smoke.mjs")).toBeLessThan(at("npm ci"));
+    expect(publish.steps.find((s) => s.name === "Publish next (staging)")?.if).toBe("github.ref == 'refs/heads/staging'");
+  });
+
+  it("publishes one push of a branch or tag at a time and never stops a publish half-way", () => {
+    expect(workflow("release.yml").concurrency).toEqual({ group: "release-${{ github.ref }}", "cancel-in-progress": false });
+  });
+
+  it("publishes only after the tarball installed and started on Linux and on Windows, and then installs what it published", () => {
+    const release = workflow("release.yml");
+    expect(release.jobs.tarball?.uses).toBe("./.github/workflows/tarball.yml");
+    expect(release.jobs.tarball.with).toBeUndefined();
+    expect(publish.needs).toBe("tarball");
+    // afterwards: the version on npm, as a user installs it
+    expect(release.jobs.published).toMatchObject({ needs: "publish", uses: "./.github/workflows/tarball.yml", with: { version: "${{ needs.publish.outputs.version }}" } });
+    expect(publish.outputs).toEqual({ version: "${{ steps.published.outputs.version }}" });
+    const step = (name: string) => publish.steps.findIndex((s) => s.name === name);
+    const [latest, next, version] = [step("Publish latest (version tag)"), step("Publish next (staging)"), publish.steps.findIndex((s) => s.id === "published")];
+    expect([latest, next].every((i) => i >= 0), "a publish step was not found by its name").toBe(true);
+    expect(version).toBeGreaterThan(Math.max(latest, next));
+    const tarball = workflow("tarball.yml");
+    expect(tarball.jobs.pack.if).toBe("inputs.version == ''");
+    // the file npm serves for exactly that version, installed as the packed one is
+    expect(runs(tarball.jobs.install)).toContain('npm pack "data-platform-engineering-kit@$PUBLISHED"');
+    expect(runs(tarball.jobs.install)).not.toMatch(/npm (install|i) [^\n]*data-platform-engineering-kit@/);
+  });
+
+  it("publishes with one exact npm version, so a new npm release never changes a publish unseen", () => {
+    const npm = publish.steps.map((s) => s.run ?? "").filter((run) => /^npm (install|i) -g\b.*\bnpm@/.test(run));
+    expect(npm).toHaveLength(1);
+    expect(npm[0]).toMatch(/^npm install -g --ignore-scripts npm@\d+\.\d+\.\d+$/);
+  });
+
+  it("installs npm and the CLI's packages without install scripts, as ci.yml does", () => {
+    const installs = publish.steps.map((s) => s.run ?? "").filter((run) => /^npm (ci|install|i)\b/.test(run));
+    expect(installs).toHaveLength(2); // npm itself, then npm ci
+    for (const run of installs) expect(run).toContain(" --ignore-scripts");
+  });
+
+  it("writes only in the publish job: read-only by default, the GitHub release and the npm sign-in (OIDC) there alone", () => {
+    const release = workflow("release.yml");
+    expect(release.permissions).toEqual({ contents: "read" });
+    // statuses: read for the live smoke gate (the commit status live-smoke)
+    expect(publish.permissions).toEqual({ contents: "write", "id-token": "write", statuses: "read" });
+    for (const name of ["tarball", "published"]) expect(release.jobs[name].permissions).toEqual({ contents: "read" });
+  });
+});

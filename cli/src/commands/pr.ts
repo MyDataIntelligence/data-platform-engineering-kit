@@ -1,0 +1,198 @@
+import { afterPrOffer } from "../lib/learnProfile.js";
+import { parseArgs } from "node:util";
+import type { Ctx } from "../lib/context.js";
+import { DpekError } from "../lib/errors.js";
+import { setHint } from "../lib/allRepos.js";
+import { createPr, updatePr } from "../lib/pr.js";
+import { run as runChanges } from "./pr-changes.js";
+
+function parse(argv: string[], options: Record<string, { type: "string" | "boolean"; multiple?: boolean }>) {
+  try {
+    return parseArgs({ args: argv, options, allowPositionals: true });
+  } catch (e) {
+    throw new DpekError(`${(e as Error).message}`);
+  }
+}
+
+/**
+ * PowerShell drops an empty `""` argument on the way to a program: `--replace-text ""` arrives as `--replace-text` with nothing
+ * (or the next flag) after it, and the parser said "argument missing". The empty value is put back for these flags.
+ */
+export function withEmptyValues(argv: string[], flags: string[]): string[] {
+  const out: string[] = [];
+  argv.forEach((a, i) => {
+    out.push(a);
+    if (flags.includes(a) && (i + 1 === argv.length || /^--[a-z]/.test(argv[i + 1]))) out.push("");
+  });
+  return out;
+}
+
+function num(v: unknown, flag: string): number | undefined {
+  if (v === undefined) return undefined;
+  const n = Number(String(v).replace(/^AB#/i, ""));
+  if (!Number.isInteger(n) || n <= 0) throw new DpekError(`${flag} must be a number`);
+  return n;
+}
+
+export const PR_USAGE = [
+  "dpek pr create [--summary-text \"<1-2 sentences>\"] [--body-file f.md] [--title t] [--target b] [--draft] [--work-item n] [--dry-run] [--as-is] [--anyway] [--overwrite-sections] [--tldr \"<one sentence>\"]",
+  "    One call: pushes the branch, fills the team template (story link, commits, empty sections) and opens the PR.",
+  "    The branch has a PR already: every section someone filled there stays, only empty ones (nothing, the empty-section text, a TODO, the template's own text) are filled; --overwrite-sections writes all sections anew.",
+  "    A vague section for the reader's actions (user actions, migration, ...) is refused: name files, fields old -> new, how to check. --as-is skips that check.",
+  "    The story's acceptance criteria become the section Acceptatiecriteria with \"N/M bewezen\" on top (a neutral count; the answer names the open ones). Only when team.yaml says pullRequest.draftUntilCriteriaProven: true: not all proven is exit 5 with the choices (test first, --draft, --anyway).",
+  "    On top comes the TL;DR: the first sentence of the summary (else the title; --tldr gives your own) with \"Ready to merge.\" or \"Not ready to merge yet.\", and below it only what dpek has a fact for: the integration test recorded with pr tests add, the pipeline of the PR, the story's criteria. Never unit tests or lint. Off: pullRequest.tldr: false in team.yaml or settings.json.",
+  "dpek pr update [--pr <url|N>] --section \"<heading>\" (--append-text \"<text>\" | --append-file f | --replace-text \"<text>\" | --replace-file f)",
+  "    Changes ONE section and keeps the rest. Short text inline, long prose from a file. --replace-text \"\" empties the section (it gets the team's empty-section text).",
+  "dpek pr update [--pr <url|N>] --remove-section \"<heading>\" [--remove-section ...] | --no-criteria | --criteria",
+  "    --remove-section takes a section out of the description (not there: one line, no error). --no-criteria takes out the acceptance-criteria table and its count line and keeps them out of this PR (--criteria allows them again); for every PR: pullRequest.criteriaInDescription: false in team.yaml or in the user's settings.json.",
+  "dpek pr update [--pr <url|N>] [--body-file f.md] [--title t] [--draft true|false] [--target b]   (--body-file merges the \"## <heading>\" sections it contains; a file without one is refused when the PR has sections an author fills: use --section; with only sections dpek writes it is the text above them)",
+  "dpek pr tldr [--pr <url|N>] [--text \"<one sentence>\"] [--json]",
+  "    Makes the TL;DR on top of the description fresh now (the pipeline as it stands, the recorded integration test, the criteria table), or writes it into a PR that has none. dpek pr update, pr fill, pr tests add, pr checks, pr requeue, dpek wait and dpek watch do the same by themselves; this is for a pipeline that ended while no dpek command looked. --text: your own sentence from now on (--text \"\": the first sentence of the summary again).",
+  "dpek pr template [--pr <url|N>] [--section \"<heading>\"] [--json]",
+  "    The template of the PR's target: per field (Change type, Release summary, ...) the allowed values (template text, comments, option lists and the PR-validation script), the value now and a suggestion with why and the alternatives.",
+  "dpek pr fill [--pr <url|N>] [--section \"<heading>\"] [--set \"<field>=<value>\"]... [--overwrite] [--dry-run] [--no-requeue] [--json]",
+  "    Fills the empty fields of the required template sections (the release metadata of a branch template) in one call, only with allowed values; shows before -> after, writes the PR and requeues a PR validation that failed on the old text.",
+  "    Empty is also: a value that starts with TODO, or the template's own text. A field that has a value changes only when --set names it (--overwrite replaces no other field).",
+  "dpek pr show|explain|checks|requeue|abandon|reactivate|publish|draft ... [--pr] <N | full link>   (pr status = pr explain)",
+  "    A number is a PR of this repository; a full link works for a PR of any repository or project of that organisation, from any folder. Without one: the open PR of the current branch (pr complete needs it named).",
+  "dpek pr impact [--target b] [--json]",
+  "    What changed in the platform contract (team.yaml pullRequest.userImpact) and which user files still use removed keys: the facts for the user-actions section.",
+  "dpek pr changes [--pr <url|N>]",
+  "dpek pr threads --todo [--pr <url|N>] [--json]",
+  "    The open review threads and what happened to each: they are to-do points (status, pr update and wait put them there); a reply closes or parks the point.",
+].join("\n");
+
+export async function run(argv: string[], ctx: Ctx): Promise<void> {
+  const [sub, ...rest] = argv;
+  if (!sub || sub === "--help" || sub === "help" || rest.includes("--help")) {
+    ctx.out(PR_USAGE);
+    return;
+  }
+  if (sub === "changes") return runChanges(rest, ctx);
+  if (sub === "template" || sub === "fill") {
+    let parsed;
+    try {
+      parsed = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          pr: { type: "string" },
+          section: { type: "string" },
+          set: { type: "string", multiple: true },
+          overwrite: { type: "boolean" },
+          "dry-run": { type: "boolean" },
+          "no-requeue": { type: "boolean" },
+          json: { type: "boolean" },
+        },
+      });
+    } catch (e) {
+      throw new DpekError((e as Error).message);
+    }
+    const v = parsed.values;
+    const run = await import("../lib/prFillRun.js");
+    const pr = v.pr ?? parsed.positionals[0];
+    if (sub === "template") return void ctx.out(await run.prTemplateInfo(ctx, { pr, section: v.section, json: v.json }));
+    ctx.out(await run.prFill(ctx, { pr, section: v.section, set: v.set, overwrite: v.overwrite, dryRun: v["dry-run"], noRequeue: v["no-requeue"], json: v.json }));
+    return;
+  }
+  if (sub === "tldr") {
+    const parsed = parse(withEmptyValues(rest, ["--text"]), { pr: { type: "string" }, text: { type: "string" }, json: { type: "boolean" } });
+    const v = parsed.values;
+    ctx.out(await (await import("../lib/prTldr.js")).prTldr(ctx, { pr: (v.pr as string | undefined) ?? parsed.positionals[0], text: v.text as string | undefined, json: v.json as boolean | undefined }));
+    return;
+  }
+  if (sub === "impact") {
+    const v = parse(rest, { target: { type: "string" }, json: { type: "boolean" } }).values;
+    ctx.out(await (await import("../lib/prImpact.js")).prImpact(ctx, { target: v.target as string | undefined, json: v.json as boolean | undefined }));
+    return;
+  }
+  if (sub === "create") {
+    const v = parse(rest, {
+      title: { type: "string" },
+      "summary-text": { type: "string" },
+      "body-file": { type: "string" },
+      target: { type: "string" },
+      draft: { type: "boolean" },
+      "work-item": { type: "string" },
+      "dry-run": { type: "boolean" },
+      "no-notes": { type: "boolean" },
+      "as-is": { type: "boolean" },
+      anyway: { type: "boolean" },
+      "overwrite-sections": { type: "boolean" },
+      tldr: { type: "string" },
+      json: { type: "boolean" },
+    }).values;
+    const notes: string[] = [];
+    const created = await createPr(ctx, {
+        notes,
+        summaryText: v["summary-text"] as string | undefined,
+        tldr: v.tldr as string | undefined,
+        title: v.title as string | undefined,
+        bodyFile: v["body-file"] as string | undefined,
+        target: v.target as string | undefined,
+        draft: v.draft as boolean | undefined,
+        workItem: num(v["work-item"], "--work-item"),
+        dryRun: v["dry-run"] as boolean | undefined,
+        noNotes: v["no-notes"] as boolean | undefined,
+        asIs: v["as-is"] as boolean | undefined,
+        anyway: v.anyway as boolean | undefined,
+        overwriteSections: v["overwrite-sections"] as boolean | undefined,
+        json: v.json as boolean | undefined,
+      });
+    ctx.out(created);
+    for (const n of notes) ctx.out(n);
+    const hint = v.json || v["dry-run"] ? "" : setHint(ctx, "pr create");
+    if (hint) ctx.out(hint);
+    const offer = v.json || v["dry-run"] ? "" : afterPrOffer(ctx);
+    if (offer) ctx.out(offer);
+    return;
+  }
+  if (sub === "update") {
+    const parsed = parse(withEmptyValues(rest, ["--replace-text"]), {
+      pr: { type: "string" },
+      "body-file": { type: "string" },
+      "remove-section": { type: "string", multiple: true },
+      "no-criteria": { type: "boolean" },
+      criteria: { type: "boolean" },
+      section: { type: "string" },
+      "append-file": { type: "string" },
+      "append-text": { type: "string" },
+      "replace-file": { type: "string" },
+      "replace-text": { type: "string" },
+      title: { type: "string" },
+      draft: { type: "string" },
+      target: { type: "string" },
+      "no-notes": { type: "boolean" },
+      "as-is": { type: "boolean" },
+      json: { type: "boolean" },
+    });
+    const v = parsed.values;
+    let draft: boolean | undefined;
+    if (v.draft !== undefined) {
+      if (v.draft !== "true" && v.draft !== "false") throw new DpekError("--draft must be true or false");
+      draft = v.draft === "true";
+    }
+    ctx.out(
+      await updatePr(ctx, {
+        pr: (v.pr as string | undefined) ?? parsed.positionals[0],
+        bodyFile: v["body-file"] as string | undefined,
+        section: v.section as string | undefined,
+        appendFile: v["append-file"] as string | undefined,
+        appendText: v["append-text"] as string | undefined,
+        replaceFile: v["replace-file"] as string | undefined,
+        replaceText: v["replace-text"] as string | undefined,
+        title: v.title as string | undefined,
+        draft,
+        target: v.target as string | undefined,
+        noNotes: v["no-notes"] as boolean | undefined,
+        asIs: v["as-is"] as boolean | undefined,
+        json: v.json as boolean | undefined,
+        removeSection: v["remove-section"] as string[] | undefined,
+        noCriteria: v["no-criteria"] as boolean | undefined,
+        criteria: v.criteria as boolean | undefined,
+      }),
+    );
+    return;
+  }
+  throw new DpekError("usage: dpek pr create|update [flags] (see README)");
+}

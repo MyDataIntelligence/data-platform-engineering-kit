@@ -1,0 +1,1061 @@
+/** @jsxImportSource @opentui/solid */
+// dpek in opencode 2.0's TUI, four places, one read of `dpek sidebar --json` (local files) shared by all. Calm: colour only
+// on the mark, each fact once, no seconds ticking.
+//   sidebar   the agent (busy, waiting for you, done, and since when) and its subagents at work, the goal (the open and red
+//             criteria), the PR in marks, the jobs, what is not pushed. A click on the head folds it to one line.
+//   prompt    one muted line under the prompt, only what is not ok; there also when the sidebar is closed; a click opens the panel.
+//   banner    one line above the prompt, only when something needs you (a red pipeline, open comments); a click runs its button.
+//   panel     /dpek (again, esc closes it, f full screen): the same with room, the story's repositories (a worktree
+//             set), the changed files (a click shows one file's diff, "+N meer" unfolds the list, g opens opencode's diff
+//             viewer), and buttons. Werk (1 2 3, only what applies) sends
+//             dpek's slash commands; Gesprek: a Afronden as it is, n a new conversation that starts with a handover, o VS Code;
+//             btw (w d x / s h u v): questions aside like opencode's /btw, the conversation stays as it is.
+// It reads again after a turn, after a dpek command and on /dpek-refresh; the PR's checks and comments (Azure DevOps) at most
+// every three minutes while a PR is open. One process per read, never two at once. Off: DPEK_HOOKS=off, or remove the folder.
+import { Plugin } from "@opencode/plugin/tui"
+import { execFile } from "./hidden-process.js"
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js"
+import { actions, agentLine, ago, askFor, evidenceLinks, runUrl, type Criterion, isAdoUrl, openerFor, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, type CheckFactsLite, fabricSummary, runRows, type FabricSummary, type Policy, type Timeline, blocker, buildsToList, chipLine, checksLine, cut, cutLeft, COLLEAGUE_ASK, fileDiffArgs, filesBlock, filetypeOf, goalCount, jobsHead, liveJobs, repoState, reposHead, reviewOnly, HANDOVER_ASK, handoverPrompt, policyMark, storyAside, subagentsAtWork, type Action, type FileChange, type Group, type Sidebar, type Tone, winArg } from "./view.ts"
+
+const LIVE_MS = 3 * 60_000
+const QUIET_MS = 4_000
+const PANEL = "dpek"
+const MARK: Record<string, string> = { pass: "✓", fail: "✗", open: "○" }
+const JOB: Record<string, string> = { running: "●", queued: "○", waiting: "⏸", failed: "✗", stale: "?", blocked: "⏸" }
+const JOB_TONE: Record<string, Tone> = { running: "base", queued: "muted", waiting: "warning", failed: "error", stale: "muted", blocked: "warning" }
+
+/** The last reason a dpek command gave nothing (shown once by the sidebar, so an empty sidebar is never a silent mystery). */
+let lastFailure = ""
+
+/** One dpek command's output; undefined when dpek is not there or fails. */
+function dpek(directory: string, args: string[]): Promise<string | undefined> {
+  return new Promise((done) => {
+    // dpek is the user's own npm-installed CLI, found on their PATH like in their shell (as dpek-watch.js does). On Windows it
+    // is dpek.cmd, which only a shell starts: every argument quoted, so a folder with a space stays one argument.
+    const win = process.platform === "win32"
+    execFile("dpek", win ? args.map(winArg) : args, { cwd: directory, timeout: 90_000, windowsHide: true, shell: win, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => { // NOSONAR
+      if (!error) return done(String(stdout))
+      lastFailure = `dpek ${args.slice(0, 2).join(" ")}: ${String(stderr || error.message).trim().split("\n").filter(Boolean).pop() ?? "failed"}`.slice(0, 160)
+      done(undefined)
+    })
+  })
+}
+
+/** One git command's output in the folder; a diff that differs exits 1 and still says it. */
+function gitOut(directory: string, args: string[]): Promise<string> {
+  return new Promise((done) => {
+    execFile("git", args, { cwd: directory, timeout: 30_000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (_error, stdout) => done(String(stdout ?? ""))) // NOSONAR
+  })
+}
+
+/** One `dpek sidebar --json`; undefined when dpek is not there or says nothing. */
+async function readSidebar(directory: string, live: boolean): Promise<Sidebar | undefined> {
+  const out = await dpek(directory, ["sidebar", "--json", ...(live ? ["--live"] : [])])
+  if (!out) return undefined
+  // the JSON is the line that starts with { (a notice before it never breaks the read)
+  const line = out.split(/\r?\n/).find((l) => l.trimStart().startsWith("{")) ?? out
+  try {
+    return JSON.parse(line) as Sidebar
+  } catch {
+    lastFailure = `dpek sidebar gave no JSON: ${out.trim().split(/\r?\n/)[0].slice(0, 120)}`
+    return undefined
+  }
+}
+
+export default Plugin.define({
+  id: "dpek.sidebar",
+  setup(context) {
+    if (/^(off|0|false|no)$/i.test(process.env.DPEK_HOOKS ?? "")) return
+    const data = context.data
+    const theme = context.theme
+    const location = context.location ?? data.location.default()
+    const directory = (location as { directory?: string } | undefined)?.directory ?? process.cwd()
+    // one state per folder: a tab on another worktree shows that folder, not the one opencode started in
+    const dirOf = (sessionID: string) => (data.session.get(sessionID)?.location as { directory?: string } | undefined)?.directory ?? directory
+    // the folder the agent runs dpek in, per conversation: a chat started outside a repository follows the repository it works in
+    const [workDirs, setWorkDirs] = createSignal<Record<string, string>>({})
+    const curDir = () => {
+      const r = context.ui.router.current()
+      return r.type === "session" ? (workDirs()[r.sessionID] ?? dirOf(r.sessionID)) : directory
+    }
+    const [states, setStates] = createSignal<Record<string, Sidebar>>({})
+    const state = () => states()[curDir()]
+    const setState = (dir: string, next: Sidebar) => setStates((all) => ({ ...all, [dir]: next }))
+    const [now, setNow] = createSignal(Date.now())
+    // what is folded: the sidebar section (open by default), the panel's Repos and Bestanden (closed by default)
+    const [view, updateView] = context.storage.store("view", {
+      initial: { folded: false, reposOpen: false, filesOpen: false, threadsOpen: false, jobsOpen: false, btwMore: false, fabricOpen: false },
+    })
+    const toggle = (key: "folded" | "reposOpen" | "filesOpen" | "threadsOpen" | "jobsOpen" | "btwMore" | "fabricOpen") => void updateView((d) => void (d[key] = !d[key])).catch(() => {})
+    let busy = false
+    let again = false
+    const lastLiveOf: Record<string, number> = {}
+    const told = new Set<string>()
+    // each read is a dpek process with a few git calls: on Windows a second or more. Not more often than this, except
+    // right after a dpek command (which may have changed what the sidebar shows)
+    const lastReadOf: Record<string, number> = {}
+    const MIN_GAP_MS = 15_000
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const refresh = async () => {
+      if (busy) return void (again = true)
+      busy = true
+      const dir = curDir()
+      // the first read is live too: --live goes to Azure DevOps only when the branch has a PR
+      const live = Date.now() - (lastLiveOf[dir] ?? 0) > LIVE_MS
+      let next = await readSidebar(dir, live)
+      if (live) lastLiveOf[dir] = Date.now()
+      // a live read that failed (Azure DevOps sign-in, the network): the local facts still show
+      if (!next && live) next = await readSidebar(dir, false)
+      if (!next && lastFailure && !told.has(dir)) {
+        told.add(dir)
+        context.ui.toast.show({ variant: "warning", title: "dpek-sidebar", message: lastFailure, duration: 10_000 })
+      }
+      // a read without --live keeps the checks and comments of the last live one
+      const was = states()[dir]
+      if (next) setState(dir, live ? next : { ...next, checks: was?.checks, threads: was?.threads, fabric: was?.fabric ?? next.fabric })
+      lastReadOf[dir] = Date.now()
+      busy = false
+      if (again) {
+        again = false
+        void refresh()
+      }
+    }
+    /** After a burst of events: one read, a few seconds after the last one; a turn's end at most every 15 s. */
+    const soon = (force = false) => {
+      if (!force && Date.now() - (lastReadOf[curDir()] ?? 0) < MIN_GAP_MS) return
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => void refresh(), QUIET_MS)
+    }
+
+    void refresh()
+    // another tab, maybe another folder: read that one
+    createEffect(() => {
+      const dir = curDir()
+      if (!states()[dir]) void refresh()
+    })
+    // "zet deze sessie door in een nieuwe": the agent ran `dpek handoff --new-chat`; this TUI opens that new chat at once, in a
+    // tab of its own, with the handover as its first message (the old chat stays as it was)
+    const configHome = () => process.env.DPEK_CONFIG_HOME || join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "dpek")
+    const handled = new Set<string>()
+    const followHandoff = async (sessionID: string) => {
+      const file = join(configHome(), "sessions", `handed-off-${sessionID.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`)
+      if (!existsSync(file)) return
+      let note: { at?: string; handoff?: string } = {}
+      try {
+        note = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""))
+      } catch {
+        return
+      }
+      const key = `${sessionID}@${note.at}`
+      // only a fresh handover (a minute old at most), and only once
+      if (handled.has(key) || !note.at || Date.now() - Date.parse(note.at) > 60_000) return
+      handled.add(key)
+      let text = ""
+      try {
+        text = note.handoff ? readFileSync(note.handoff, "utf8") : ""
+      } catch {
+        /* no handover text: the new chat still starts with the line below */
+      }
+      const old = data.session.get(sessionID)
+      const created = (await context.client.session
+        .create({ location: { directory: curDir() }, title: `Vervolg: ${cut(old?.title ?? state()?.branch ?? "dpek", 40)}`, ...(old?.agent ? { agent: old.agent } : {}) })
+        .catch(fail("het nieuwe gesprek starten"))) as { id?: string } | undefined
+      if (!created?.id) return
+      context.ui.router.navigate({ type: "session", sessionID: created.id })
+      context.ui.toast.show({ message: "dpek: verder in een nieuw gesprek, het vorige staat nog in zijn tabblad", duration: 6000 })
+      await context.client.session
+        .prompt({ sessionID: created.id, text: `Overdracht van het vorige gesprek. Lees dpek status, zeg in één regel waar je verdergaat en ga door.\n\n${text.trim()}`.trim() })
+        .catch(fail("de overdracht sturen"))
+    }
+    const stopHandoff = data.on("session.tool.success", (event: { data?: { sessionID?: string } }) => {
+      const sid = event?.data?.sessionID
+      if (sid) void followHandoff(sid)
+    })
+    const stopTurn = data.on("session.execution.succeeded", () => soon())
+    const stopTool = data.on("session.tool.called", (event: { data?: { sessionID?: string; input?: Record<string, unknown> } }) => {
+      const input = event?.data?.input
+      if (!/\bdpek\b/.test(String(input?.command ?? ""))) return
+      const sid = event?.data?.sessionID
+      const dir = sid ? workDirOf(input, dirOf(sid), join) : undefined
+      if (sid && dir && workDirs()[sid] !== dir) setWorkDirs((all) => ({ ...all, [sid]: dir }))
+      soon(true)
+    })
+    const live = setInterval(() => state()?.pr && void refresh(), LIVE_MS)
+    const tick = setInterval(() => setNow(Date.now()), 15_000)
+    // the terminal's width, read again on a resize: the line under the prompt has a short form below 80 columns
+    const termWidth = () => {
+      const r = context.renderer as unknown as { width?: number; terminalWidth?: number } | undefined
+      return r?.terminalWidth ?? r?.width ?? process.stdout.columns ?? 120
+    }
+    const [cols, setCols] = createSignal(termWidth())
+    const onResize = () => setCols(termWidth())
+    ;(context.renderer as unknown as { on?: (e: string, f: () => void) => void })?.on?.("resize", onResize)
+    process.stdout.on?.("resize", onResize)
+
+    // opencode keeps the open questions and permissions, not since when: this remembers when it first saw each
+    const seen = new Map<string, number>()
+    const synced = new Set<string>()
+    const subagentsOf = (sessionID: string) =>
+      subagentsAtWork(data.session.list(), sessionID, (x) => data.session.status(x), data.job.list(data.session.root(sessionID)) as never[])
+    const agentOf = (sessionID: string) => {
+      if (!synced.has(sessionID)) {
+        synced.add(sessionID)
+        void data.session.permission.sync(sessionID).catch(() => {})
+        void data.session.form.sync(sessionID).catch(() => {})
+      }
+      const forms = data.session.form.list(sessionID) ?? []
+      const perms = data.session.permission.list(sessionID) ?? []
+      const open = [...forms.map((x) => x.id), ...perms.map((x) => x.id)]
+      for (const k of open) if (!seen.has(k)) seen.set(k, Date.now())
+      const info = data.session.get(sessionID)
+      return agentLine({
+        status: data.session.status(sessionID),
+        questions: forms.length,
+        permissions: perms.length,
+        waitingSince: open.length ? Math.min(...open.map((k) => seen.get(k)!)) : undefined,
+        busySince: info?.time.busy,
+        idleSince: info?.time.idle,
+        subagents: subagentsOf(sessionID).length,
+        now: now(),
+      })
+    }
+
+    const color = (t: Tone) =>
+      t === "error" ? theme.text.feedback.error.base : t === "warning" ? theme.text.feedback.warning.base : t === "success" ? theme.text.feedback.success.base : t === "muted" ? theme.text.muted : theme.text.base
+    const fail = (what: string) => (e: unknown) => context.ui.toast.show({ variant: "error", message: `dpek: ${what} lukte niet (${String(e)})` })
+    /** A side question: the answer in a window, the conversation untouched (as opencode's /btw). */
+    const aside = async (sessionID: string, a: Action) => {
+      if (a.command === "btw") return void context.keymap.dispatch("session.aside")
+      if (a.command === "check") return void runCheck(sessionID)
+      if (a.command === "how" || a.command === "left" || a.command === "now" || a.command === "red") {
+        let extra = ""
+        if (a.command === "now") extra = subagentsOf(sessionID).map((x) => `${x.agent}: ${x.task}`).join("\n")
+        if (a.command === "red") {
+          context.ui.toast.show({ message: "dpek: foutregels van de pipeline ophalen…", duration: 4000 })
+          extra = (await dpek(curDir(), ["pipeline", "logs", "--failed"])) ?? ""
+          if (!extra.trim()) return fail("de foutregels ophalen")("dpek pipeline logs --failed gaf niets")
+        }
+        const q = askFor(a.command, state(), extra)
+        const r = (await context.client.session.generate({ sessionID, prompt: q.prompt }).catch(fail(q.title.toLowerCase()))) as { text: string } | undefined
+        if (r) void context.ui.dialog.alert({ title: q.title, message: r.text.trim() })
+        return
+      }
+      if (a.command === "explain-colleague") {
+        context.ui.toast.show({ message: "dpek: uitleg voor een collega schrijven…", duration: 4000 })
+        const r = (await context.client.session.generate({ sessionID, prompt: COLLEAGUE_ASK }).catch(fail("de uitleg"))) as { text: string } | undefined
+        if (!r) return
+        const text = r.text.trim()
+        // to the clipboard through the terminal (OSC 52), so it can be pasted at once
+        process.stdout.write(`\x1b]52;c;${Buffer.from(text, "utf8").toString("base64")}\x07`)
+        return void context.ui.dialog.alert({ title: "Uitleg voor een collega (op je klembord)", message: text })
+      }
+      const story = Number(a.text)
+      context.ui.toast.show({ message: `dpek: story #${story} ophalen en uitleggen…`, duration: 4000 })
+      const text = await dpek(curDir(), ["workitem", "get", "--id", String(story), "--full"])
+      if (!text) return fail(`story #${story} ophalen`)("dpek workitem get gaf niets")
+      const answer = await context.client.session.generate({ sessionID, prompt: storyAside(story, text, state()) }).catch(fail("uitleggen"))
+      if (answer) void context.ui.dialog.alert({ title: `Story #${story}`, message: answer.text.trim() })
+    }
+    /**
+     * The check before approve, beside the conversation: predict (only the title and the files), look (a picture with a
+     * gap), explain back (3 or 4 questions), graded against the facts; kept with `dpek learn check save`. Skipping is fine.
+     */
+    const runCheck = async (sessionID: string) => {
+      const generate = async (prompt: string) => ((await context.client.session.generate({ sessionID, prompt }).catch(fail("de check"))) as { text: string } | undefined)?.text ?? ""
+      const got = await dpekJson(["learn", "check"])
+      const facts = got.json as CheckFactsLite | undefined
+      if (!facts) return fail("de check voorbereiden")(got.error ?? "dpek learn check gaf niets")
+      const files = facts.files.map((f) => f.path).join(", ")
+      if (facts.depth === "skip") {
+        const yes = await context.ui.dialog.confirm({ title: "Check", message: `${facts.title}: klein of alleen docs, de check mag je overslaan.`, label: { confirm: "Toch doen", cancel: "Overslaan" } })
+        if (!yes) return void save({ kind: "check", title: facts.title, skipped: true })
+      }
+      // 1 predict: only the title and the file names, nothing of the content
+      const prediction = (await context.ui.dialog.prompt({ title: "Check · voorspel", description: `${facts.title}\nBestanden: ${cut(files, 300)}\n\nWat verandert er volgens jou, en welke tabel of welk notebook wordt geraakt?`, placeholder: "één zin, in je eigen woorden" })) ?? ""
+      context.ui.toast.show({ message: "dpek: de check maken…", duration: 4000 })
+      const change = (await dpek(curDir(), ["learn", "change", "--json", "--full"])) ?? ""
+      const plan = firstJson<{ picture?: string; gapQuestion?: string; gapAnswer?: string; questions?: { question: string; kind: "open" | "compute"; expected: string; concept?: string }[] }>(await generate(checkQuestionsAsk(facts, change, prediction)))
+      if (!plan?.questions?.length) return fail("de vragen maken")("geen bruikbaar antwoord van het model")
+      // 2 look: the flow with the new step as ??; the user names it first
+      const gap = plan.picture ? ((await context.ui.dialog.prompt({ title: "Check · kijk", description: `${plan.picture}\n\n${plan.gapQuestion ?? "Wat staat er op ???"}${facts.risky.length ? `\n\nRisico: ${facts.risky.map((r) => `${r.path}${r.line ? `:${r.line}` : ""} ${r.why}`).join("; ")}` : ""}`, placeholder: "wat staat er op ??" })) ?? "") : ""
+      // 3 explain back: one question at a time
+      const qa: { question: string; kind: "open" | "compute" | "gap"; expected: string; given: string; concept?: string }[] = []
+      if (plan.picture && plan.gapAnswer) qa.push({ question: plan.gapQuestion ?? "Wat staat er op ??", kind: "gap", expected: plan.gapAnswer, given: gap })
+      for (const [i, q] of plan.questions.entries()) {
+        const given = await context.ui.dialog.prompt({ title: `Check · vraag ${i + 1} van ${plan.questions.length}`, description: q.question, placeholder: "jouw antwoord (leeg = weet ik niet)" })
+        if (given === undefined) break
+        qa.push({ ...q, given })
+      }
+      // 4 grade against the facts
+      context.ui.toast.show({ message: "dpek: nakijken…", duration: 3000 })
+      const graded = firstJson<{ predictionHit?: boolean; grades?: { correct: boolean; verified: boolean; note?: string }[] }>(await generate(checkGradeAsk(prediction, facts.title, qa)))
+      const questions = qa.map((q, i) => {
+        const g = graded?.grades?.[i]
+        const verified = !!g?.verified
+        return { question: q.question, kind: q.kind, expected: q.expected, given: q.given, correct: verified && !!g?.correct, verified, ...(q.concept ? { concept: q.concept } : {}), note: g?.note }
+      })
+      const counted = questions.filter((q) => q.verified)
+      const lines = [
+        `Voorspelling: ${graded?.predictionHit ? "✓ raak" : "✗ niet raak"}`,
+        ...questions.map((q) => `${q.verified ? (q.correct ? "✓" : "✗") : "?"} ${cut(q.question, 70)}\n   ${q.verified ? (q.correct ? "" : `verwacht: ${cut(q.expected, 120)}`) : "niet geverifieerd"}${q.note ? `\n   ${cut(q.note, 120)}` : ""}`),
+        "",
+        `${counted.filter((q) => q.correct).length} van ${counted.length} raak. Wat je mist komt terug in je herhaalrij (over 2 dagen).`,
+      ]
+      void context.ui.dialog.alert({ title: `Check · ${cut(facts.title, 50)}`, message: lines.join("\n") })
+      void save({ kind: "check", title: facts.title, prediction: prediction || "(geen)", predictionHit: !!graded?.predictionHit, questions: questions.map(({ note: _n, ...q }) => q) })
+    }
+    /** Keep a check: a file in the temp folder, then `dpek learn check save`. */
+    const save = async (check: unknown) => {
+      const dir = mkdtempSync(join(tmpdir(), "dpek-check-"))
+      const file = join(dir, "check.json")
+      writeFileSync(file, JSON.stringify(check), "utf8")
+      const said = await dpek(curDir(), ["learn", "check", "save", "--file", file])
+      if (!said) context.ui.toast.show({ variant: "error", message: "dpek: de check bewaren lukte niet" })
+    }
+
+    /** A new, empty conversation in this folder that starts with the handover of this one. */
+    const handover = async (sessionID: string) => {
+      context.ui.toast.show({ message: "dpek: overdracht maken en een nieuw gesprek starten…", duration: 4000 })
+      const [summary, note] = await Promise.all([
+        context.client.session.generate({ sessionID, prompt: HANDOVER_ASK }).then((r: { text: string }) => r.text, () => undefined),
+        dpek(curDir(), ["handoff"]),
+      ])
+      const old = data.session.get(sessionID)
+      const created = (await context.client.session
+        .create({ location: { directory: curDir() }, title: `Vervolg: ${cut(old?.title ?? state()?.branch ?? "dpek", 40)}`, ...(old?.agent ? { agent: old.agent } : {}) })
+        .catch(fail("een nieuw gesprek starten"))) as { id?: string } | undefined
+      if (!created?.id) return
+      context.ui.panel.close()
+      context.ui.router.navigate({ type: "session", sessionID: created.id })
+      await context.client.session.prompt({ sessionID: created.id, text: handoverPrompt(summary, note, state()) }).catch(fail("de overdracht sturen"))
+    }
+    /** A file's diff in a large window, drawn as opencode's diff viewer draws it; ‹ › (or ← →) go through the list. */
+    const showDiff = (list: FileChange[], start: number) => {
+      const d = (theme as unknown as { diff?: { background?: Record<string, string>; highlight?: Record<string, string> } }).diff
+      const [at, setAt] = createSignal(start)
+      const [patch, setPatch] = createSignal("")
+      // side by side only where there is room for two columns; narrow: one under the other
+      const [split, setSplit] = createSignal(cols() >= 110)
+      const file = () => list[at()]
+      const isNew = () => /^new file mode|^--- \/dev\/null/m.test(patch())
+      const go = (step: number) => setAt((i) => (i + step + list.length) % list.length)
+      context.ui.dialog.show(() => {
+        // inside the window, so it ends with it: read the diff of the file shown
+        createEffect(() => {
+          const f = file()
+          setPatch("")
+          void gitOut(curDir(), fileDiffArgs(f, state()?.base)).then((p) => file() === f && setPatch(p || " "))
+        })
+        context.keymap.layer(() => ({
+          mode: "global",
+          priority: 100,
+          commands: [
+            { id: "dpek.diff.next", title: "dpek: volgend bestand", bind: "right", run: () => go(1) },
+            { id: "dpek.diff.previous", title: "dpek: vorig bestand", bind: "left", run: () => go(-1) },
+            { id: "dpek.diff.split", title: "dpek: naast of onder elkaar", bind: "s", run: () => setSplit((x) => !x) },
+          ],
+        }))
+        return (
+          <box flexDirection="column" paddingLeft={1} paddingRight={1}>
+            <box flexDirection="row" flexWrap="wrap" gap={1}>
+              <Show when={list.length > 1}>
+                <box onMouseUp={() => go(-1)}>
+                  <text fg={theme.text.base}>[‹]</text>
+                </box>
+                <text fg={theme.text.muted}>
+                  {at() + 1}/{list.length}
+                </text>
+                <box onMouseUp={() => go(1)}>
+                  <text fg={theme.text.base}>[›]</text>
+                </box>
+              </Show>
+              <text fg={theme.text.base}>
+                <b>{cutLeft(file().path, 40)}</b>
+                <span style={{ fg: theme.text.muted }}>
+                  {" "}
+                  {[file().add ? `+${file().add}` : "", file().del ? `−${file().del}` : "", file().uncommitted ? "niet gecommit" : ""].filter(Boolean).join(" ")}
+                </span>
+              </text>
+              <Show when={!isNew()}>
+                <box onMouseUp={() => setSplit((x) => !x)}>
+                  <text fg={theme.text.base}>[s {split() ? "onder elkaar" : "naast elkaar"}]</text>
+                </box>
+              </Show>
+              <text fg={theme.text.muted}>esc sluit</text>
+            </box>
+            <Show when={patch().trim()} fallback={<text fg={theme.text.muted}>{patch() === "" ? "laden…" : "geen verschil"}</text>}>
+              <scrollbox height={30} focused>
+                <diff
+                  diff={patch()}
+                  view={split() && !isNew() ? "split" : "unified"}
+                  filetype={filetypeOf(file().path)}
+                  showLineNumbers={true}
+                  width="100%"
+                  wrapMode="char"
+                  fg={theme.text.base}
+                  addedBg={d?.background?.added}
+                  removedBg={d?.background?.removed}
+                  contextBg={d?.background?.context}
+                  addedSignColor={d?.highlight?.added}
+                  removedSignColor={d?.highlight?.removed}
+                />
+              </scrollbox>
+            </Show>
+          </box>
+        )
+      })
+      context.ui.dialog.set({ size: "large" })
+    }
+    /** VS Code on this folder (or the story's set), its terminal on this conversation: `dpek chat open`. */
+    const vscode = async (sessionID: string) => {
+      const said = await dpek(curDir(), ["chat", "open", "--session", sessionID, ...(state()?.set?.folder ? ["--folder", state()!.set!.folder] : [])])
+      context.ui.toast.show({ variant: said ? "info" : "error", message: said ? cut(said.trim(), 120) : "dpek: VS Code openen lukte niet (staat code op het PATH?)" })
+    }
+    /** An Azure DevOps page in the default browser; nothing goes to the conversation. */
+    const openUrl = (url: string | undefined, label = "de pagina") => {
+      if (!url || !isAdoUrl(url)) return
+      const o = openerFor(process.platform, url)
+      execFile(o.cmd, o.args, { windowsHide: true }, (e) => e && fail("de browser openen")(e.message)) // NOSONAR
+      context.ui.toast.show({ message: `dpek: ${label.toLowerCase()} in je browser`, duration: 3000 })
+    }
+    /** A criterion: what proves it (or why it is red), and its links to open: the PR, the run, the story. */
+    const showCriterion = (c: Criterion) => {
+      const links = evidenceLinks(`${c.evidence ?? ""} ${c.reason ?? ""}`, state()?.pr?.url)
+      const mark = MARK[c.result] ?? "○"
+      context.ui.dialog.show(() => {
+        context.keymap.layer(() => ({ mode: "global", priority: 100, commands: links.map((l, i) => ({ id: `dpek.criterion.link${i + 1}`, title: `dpek: open ${l.label}`, bind: String(i + 1), run: () => openUrl(l.url, l.label) })) }))
+        return (
+          <box flexDirection="column" paddingLeft={1} paddingRight={1}>
+            <text fg={theme.text.base}>
+              <span style={{ fg: color(c.result === "pass" ? "success" : c.result === "fail" ? "error" : "muted") }}>{mark}</span> <b>Criterium {c.n}</b>
+              <span style={{ fg: theme.text.muted }}> · esc sluit</span>
+            </text>
+            <text fg={theme.text.base}>{c.text}</text>
+            <box paddingTop={1}>
+              <text fg={theme.text.muted}>
+                {c.result === "pass" ? `Bewijs: ${c.evidence ?? "niet vastgelegd"}` : c.result === "fail" ? `Rood: ${c.reason ?? "geen reden vastgelegd"}` : "Nog open: niets bewezen. De agent legt het bewijs vast met dpek criteria record of dpek goal criterion."}
+              </text>
+            </box>
+            <Show when={links.length}>
+              <box flexDirection="row" flexWrap="wrap" gap={1} paddingTop={1}>
+                <For each={links}>
+                  {(l, i) => (
+                    <box onMouseUp={() => openUrl(l.url, l.label)}>
+                      <text fg={theme.text.base}>
+                        <b>[{i() + 1} {l.label}]</b>
+                      </text>
+                    </box>
+                  )}
+                </For>
+              </box>
+            </Show>
+          </box>
+        )
+      })
+    }
+    const send = (sessionID: string, a: Action) => {
+      if (a.command === "vscode") return void vscode(sessionID)
+      if (a.command === "open-url") return openUrl(a.text, a.label)
+      if (a.aside) return void aside(sessionID, a)
+      if (a.command === "handover") return void handover(sessionID)
+      if (a.command === "wrap-up") return void context.client.session.prompt({ sessionID, text: a.text ?? "" }).catch(fail("afronden"))
+      void context.client.session.command({ sessionID, name: a.command, text: a.text ?? "" }).catch(fail(`/${a.command}`))
+    }
+    const togglePanel = () => (context.ui.panel.current()?.name === PANEL ? context.ui.panel.close() : context.ui.panel.open(PANEL))
+
+    context.keymap.layer(() => ({
+      mode: "global",
+      commands: [
+        { id: "dpek.panel", title: "dpek: paneel open/dicht", group: "dpek", palette: true, slash: { name: "dpek" }, run: () => void togglePanel() },
+        { id: "dpek.sidebar.refresh", title: "dpek: verversen", group: "dpek", palette: true, slash: { name: "dpek-refresh" }, run: () => void ((lastLiveOf[curDir()] = 0), refresh()) },
+      ],
+    }))
+
+    /** One line: the mark in its colour, the text plain (muted once done). Colour only on the mark keeps it calm. */
+    const Line = (props: { mark: string; tone: Tone; text: string; muted?: boolean; indent?: number; bold?: boolean }) => (
+      <text fg={props.muted ? theme.text.muted : theme.text.base}>
+        {" ".repeat(props.indent ?? 0)}
+        <span style={{ fg: color(props.tone) }}>{props.mark}</span> {props.bold ? <b>{props.text}</b> : props.text}
+      </text>
+    )
+    const Label = (props: { text: string; rest?: string }) => (
+      <text fg={theme.text.muted}>
+        {props.text}
+        {props.rest ? <span style={{ fg: theme.text.muted }}> {props.rest}</span> : ""}
+      </text>
+    )
+
+    /** The subagents at work, one line each, under the agent's line. */
+    const Subagents = (props: { sessionID: string; width: number }) => (
+      <For each={subagentsOf(props.sessionID)}>
+        {(a) => (
+          <text fg={theme.text.base}>
+            {"  "}● {cut(a.agent, 14)}
+            <span style={{ fg: theme.text.muted }}>
+              {" "}
+              {cut([a.since ? ago(now() - a.since) : "", a.task].filter(Boolean).join(" "), props.width - 20)}
+            </span>
+          </text>
+        )}
+      </For>
+    )
+
+    /** The criteria: all in the wide panel (passed ones muted), only the open and red ones in the sidebar and narrow panel. */
+    const Criteria = (props: { width: number; all: boolean }) => (
+      <For each={(state()?.goal?.criteria ?? []).filter((c) => props.all || c.result !== "pass")}>
+        {(c) => (
+          <box onMouseUp={() => showCriterion(c)}>
+            <Line
+              indent={1}
+              mark={MARK[c.result] ?? "○"}
+              tone={c.result === "pass" ? "success" : c.result === "fail" ? "error" : "muted"}
+              muted={c.result === "pass"}
+              text={cut(`${c.n} ${c.text}`, props.width - 3)}
+            />
+          </box>
+        )}
+      </For>
+    )
+
+    const JobLine = (props: { job: NonNullable<Sidebar["jobs"]>[number]; width: number }) => (
+      <text fg={theme.text.base}>
+        {" "}
+        <span style={{ fg: color(JOB_TONE[props.job.state] ?? "muted") }}>{JOB[props.job.state] ?? "○"}</span> {cut(props.job.id, 14)}
+        <span style={{ fg: theme.text.muted }}> {cut(props.job.task, props.width - Math.min(props.job.id.length, 14) - 5)}</span>
+      </text>
+    )
+
+    /** The PR head: its number in bold, the builds and comments in marks; the repo's name only where asked. */
+    const PrHead = (props: { repo?: boolean }) => (
+      <box onMouseUp={() => openUrl(state()?.pr?.url, "de PR")}>
+      <text fg={theme.text.base}>
+        <b>PR !{state()?.pr?.id}</b>
+        <span style={{ fg: theme.text.muted }}>
+          {" "}
+          {[props.repo ? (state()?.set?.repos.find((r) => r.here)?.name ?? "") : "", checksLine(state()?.checks) ?? ""].filter(Boolean).join(" · ")}
+        </span>
+      </text>
+      </box>
+    )
+    /** A folding head: ▶ or ▼, a muted label, then whatever follows. */
+    const Fold = (props: { open: boolean; onToggle: () => void; children: JSX.Element; active?: boolean }) => (
+      <box onMouseUp={props.onToggle}>
+        <text fg={props.active ? theme.text.base : theme.text.muted}>
+          <span style={{ fg: props.active ? color("warning") : theme.text.muted }}>{props.open ? "▼" : "▶"}</span> {props.active ? <b>{props.children}</b> : props.children}
+        </text>
+      </box>
+    )
+
+    /** One dpek command's JSON answer; undefined with the error line when it fails. */
+    const dpekJson = async (args: string[]): Promise<{ json?: unknown; error?: string }> => {
+      const out = await dpek(curDir(), [...args, "--json"])
+      if (out === undefined) return { error: "dpek gaf geen antwoord" }
+      const at = out.search(/[[{]/)
+      try {
+        return at < 0 ? { error: out.trim().split("\n")[0] } : { json: JSON.parse(out.slice(at)) }
+      } catch {
+        return { error: out.trim().split("\n")[0] }
+      }
+    }
+
+    /** A build of the PR: its run as stages and steps, the failed step's error lines; 1 Fixen, 2 Opnieuw (after a yes). */
+    const showRun = async (sessionID: string, p: Policy) => {
+      const pr = state()?.pr?.id
+      if (!p.buildId) return void context.ui.toast.show({ message: `dpek: van ${p.name} is nog geen run bekend` })
+      context.ui.toast.show({ message: `dpek: run ${p.buildId} ophalen…`, duration: 3000 })
+      const got = await dpekJson(["pipeline", "timeline", "--run", String(p.buildId), "--failed"])
+      const rows = runRows(got.json as Timeline | undefined, Math.max(40, cols() - 20))
+      const fix = () => (context.ui.dialog.clear(), send(sessionID, { label: "Fixen", command: "fix", text: `run ${p.buildId}`, group: "werk" }))
+      const again = async () => {
+        const yes = await context.ui.dialog.confirm({ title: "Build opnieuw starten?", message: `${p.name} op PR !${pr} opnieuw starten. Dat kost buildminuten.` })
+        if (!yes || !pr) return
+        const said = await dpek(curDir(), ["pr", "requeue", "--pr", String(pr), "--policy", "build"])
+        context.ui.toast.show({ variant: said ? "success" : "error", message: said ? cut(said.trim().split("\n")[0], 100) : "dpek: opnieuw starten lukte niet" })
+        lastLiveOf[curDir()] = 0
+        void refresh()
+      }
+      context.ui.dialog.show(() => {
+        context.keymap.layer(() => ({
+          mode: "global",
+          priority: 100,
+          commands: [
+            { id: "dpek.run.fix", title: "dpek: fixen", bind: "1", run: fix },
+            { id: "dpek.run.again", title: "dpek: opnieuw", bind: "2", run: () => void again() },
+            { id: "dpek.run.browser", title: "dpek: run in de browser", bind: "3", run: () => openUrl(runUrl(state()?.pr?.url, p.buildId!), "de pipeline-run") },
+          ],
+        }))
+        return (
+          <box flexDirection="column" paddingLeft={1} paddingRight={1}>
+            <text fg={theme.text.base}>
+              <span style={{ fg: color(policyMark(p).tone) }}>{policyMark(p).mark}</span> <b>{p.name}</b>
+              <span style={{ fg: theme.text.muted }}> · run {p.buildId} · esc sluit</span>
+            </text>
+            <Show when={rows.length} fallback={<text fg={theme.text.muted}>{got.error ? cut(got.error, 80) : "geen stappen gevonden"}</text>}>
+              <scrollbox height={Math.min(24, rows.length * 2 + 2)}>
+                <box flexDirection="column">
+                  <For each={rows}>
+                    {(r) => (
+                      <box flexDirection="column">
+                        <Line indent={r.indent * 2} mark={r.mark} tone={r.tone} text={r.text} muted={r.tone === "success"} />
+                        <For each={r.errors}>{(e) => <text fg={theme.text.muted}>{" ".repeat(r.indent * 2 + 4)}{e}</text>}</For>
+                      </box>
+                    )}
+                  </For>
+                </box>
+              </scrollbox>
+            </Show>
+            <box flexDirection="row" gap={1} paddingTop={1}>
+              <box onMouseUp={fix}>
+                <text fg={theme.text.base}>
+                  <b>[1 Fixen]</b>
+                </text>
+              </box>
+              <box onMouseUp={() => void again()}>
+                <text fg={theme.text.base}>[2 Opnieuw]</text>
+              </box>
+              <box onMouseUp={() => openUrl(runUrl(state()?.pr?.url, p.buildId!), "de pipeline-run")}>
+                <text fg={theme.text.base}>[3 In browser]</text>
+              </box>
+            </box>
+          </box>
+        )
+      })
+      context.ui.dialog.set({ size: "large" })
+    }
+
+    // the branch's Fabric workspace: read only when its block is open (the Fabric API is slow), per folder
+    const [fabricOf, setFabricOf] = createSignal<Record<string, FabricSummary | "loading">>({})
+    const loadFabric = async () => {
+      const dir = curDir()
+      setFabricOf((all) => ({ ...all, [dir]: "loading" }))
+      const got = await dpekJson(["fabric", "failures"])
+      setFabricOf((all) => ({ ...all, [dir]: fabricSummary(got.json, got.error) }))
+    }
+
+    // 1 the sidebar: calm, each fact once; a click on the head folds it to one line
+    context.ui.slot({
+      append: "sidebar.content",
+      render: (props) => (
+        <Show
+          when={state()?.repo}
+          fallback={
+            <Show when={state()}>
+              <box flexDirection="column" paddingTop={1}>
+                <text fg={theme.text.base}>
+                  ▼ <b>dpek</b>
+                </text>
+                <Line mark={agentOf(props.sessionID).mark} tone={agentOf(props.sessionID).tone} text={cut(agentOf(props.sessionID).text, 32)} />
+                <Subagents sessionID={props.sessionID} width={34} />
+                <text fg={theme.text.muted}>geen repo hier: volgt de repo zodra de agent daar dpek draait</text>
+              </box>
+            </Show>
+          }
+        >
+          <box flexDirection="column" paddingTop={1}>
+            <box onMouseUp={() => toggle("folded")}>
+              <text fg={theme.text.base}>
+                {view.folded ? "▶" : "▼"} <b>dpek</b>
+                <span style={{ fg: theme.text.muted }}>
+                  {" "}
+                  {view.folded
+                    ? cut([`${agentOf(props.sessionID).mark} ${agentOf(props.sessionID).text}`, goalCount(state()) ? `doel ${goalCount(state())}` : ""].filter(Boolean).join(" · "), 28)
+                    : cut(state()?.branch, 28)}
+                </span>
+              </text>
+            </box>
+            <Show when={!view.folded}>
+              <Line mark={agentOf(props.sessionID).mark} tone={agentOf(props.sessionID).tone} text={cut(agentOf(props.sessionID).text, 32)} />
+              <Subagents sessionID={props.sessionID} width={34} />
+              <Show when={goalCount(state())}>
+                <Label text={`Doel ${goalCount(state())}`} />
+                <Criteria width={34} all={false} />
+              </Show>
+              <Show when={state()?.pr}>
+                <PrHead />
+              </Show>
+              <Show when={liveJobs(state()).length}>
+                <Label text="Jobs" />
+                <For each={liveJobs(state())}>{(j) => <JobLine job={j} width={34} />}</For>
+              </Show>
+              <Show
+                when={reposHead(state()?.set)}
+                fallback={
+                  <Show when={state()?.unpushed}>
+                    <Line mark="↑" tone="warning" text={`${state()?.unpushed} niet gepusht`} />
+                  </Show>
+                }
+              >
+                {(h) =>
+                  h().open ? (
+                    <Line mark="↑" tone="warning" text={`${h().open} van ${state()!.set!.repos.length} repos niet gepusht`} />
+                  ) : (
+                    <Line mark="✓" tone="muted" muted text={`${state()!.set!.repos.length} repos gepusht`} />
+                  )
+                }
+              </Show>
+              {/* the way to the buttons: the panel */}
+              <box onMouseUp={() => void togglePanel()} paddingTop={1}>
+                <text fg={theme.text.muted}>[opties · /dpek]</text>
+              </box>
+            </Show>
+          </box>
+        </Show>
+      ),
+    })
+
+    // 2 under the prompt: one muted line that never wraps, only what is not ok; a click opens or closes the panel
+    context.ui.slot({
+      append: "prompt.footer.status",
+      render: (props) => (
+        <Show when={props.sessionID && state()?.repo}>
+          <box onMouseUp={() => void togglePanel()}>
+            <text fg={theme.text.muted} wrapMode="none">
+              {chipLine(state(), agentOf(props.sessionID!), subagentsOf(props.sessionID!).length, cols())}
+            </text>
+          </box>
+        </Show>
+      ),
+    })
+
+    // 3 above the prompt: only when something needs you; a click runs its button
+    context.ui.slot({
+      append: "session.composer.top",
+      render: (props) => {
+        const b = createMemo(() => blocker(state()))
+        return (
+          <Show when={b()}>
+            <box flexDirection="row" gap={2} onMouseUp={() => b()?.action && send(props.sessionID, b()!.action!)}>
+              <Line mark={b()!.mark} tone={b()!.tone} text={b()!.text} />
+              <Show when={b()?.action}>
+                <text fg={theme.text.base}>
+                  <b>[{b()!.action!.label}]</b>
+                </text>
+              </Show>
+            </box>
+          </Show>
+        )
+      },
+    })
+
+    // 4 the panel: the blocks scroll, the buttons stay at the bottom; below 80 columns a compact form
+    const busyOf = (sessionID: string) => data.session.status(sessionID) === "running" || subagentsOf(sessionID).length > 0
+    context.ui.slot({
+      append: "session.panel",
+      render: (props) => {
+        createEffect(() => props.name === PANEL && void refresh())
+        const width = () => Math.max(30, props.width - 4)
+        const compact = () => props.width < 80
+        // the numbers stay next to the names, also on a wide screen
+        const pathWidth = () => Math.min(36, Math.max(16, width() - 18))
+        const [allFiles, setAllFiles] = createSignal(false)
+        // the comments chosen to process (a click on a comment), by thread id
+        const [chosen, setChosen] = createSignal<number[]>([])
+        const pick = (id?: number) => id && setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]))
+        const chosenAction = () => reviewOnly((state()?.threads ?? []).filter((t) => t.id && chosen().includes(t.id)))
+        const press = (a: Action) => {
+          send(props.sessionID, a)
+          if (!a.aside && !a.local) context.keymap.dispatch("pane.focus.left")
+        }
+        const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "n", "o", "c", "w", "d", "x", "s", "h", "u", "v"]
+        // the keyboard: ↑ ↓ (or k j) walk the rows, Enter opens or folds, space ticks a comment
+        type Stop = { id: string; enter: () => void; space?: () => void }
+        const stops = createMemo<Stop[]>(() => {
+          const st = state()
+          const out: Stop[] = []
+          if (reposHead(st?.set)) out.push({ id: "repos", enter: () => toggle("reposOpen") })
+          const fb = filesBlock(st?.files, allFiles())
+          if (fb) {
+            out.push({ id: "files", enter: () => toggle("filesOpen") })
+            if (view.filesOpen) {
+              const all = filesBlock(st?.files, true)!.rows
+              for (const x of fb.rows) out.push({ id: `file:${x.path}`, enter: () => showDiff(all, all.indexOf(x)) })
+            }
+          }
+          if (st?.pr) for (const p of buildsToList(st.checks)) out.push({ id: `build:${p.name}`, enter: () => void showRun(props.sessionID, p) })
+          if ((st?.threads ?? []).length) {
+            out.push({ id: "threads", enter: () => toggle("threadsOpen") })
+            if (view.threadsOpen) for (const t of st!.threads!) out.push({ id: `thread:${t.id ?? t.text}`, enter: () => pick(t.id), space: () => pick(t.id) })
+          }
+          if (compact() && (st?.jobs ?? []).length) out.push({ id: "jobs", enter: () => toggle("jobsOpen") })
+          if (st?.fabric) out.push({ id: "fabric", enter: () => openFabric() })
+          return out
+        })
+        const [at, setAt] = createSignal(-1)
+        const isCur = (id: string) => stops()[at()]?.id === id
+        const move = (step: number) => setAt((i) => Math.max(0, Math.min(stops().length - 1, (i < 0 ? -1 : i) + step)))
+        const openFabric = () => {
+          const opening = !view.fabricOpen
+          toggle("fabricOpen")
+          if (opening && !fabricOf()[curDir()]) void loadFabric()
+        }
+        const acts = () => actions(state(), busyOf(props.sessionID))
+        const agent = () => agentOf(props.sessionID)
+        // keys while the panel has the input: a button by its key, ? more questions, esc closes, r reads again, f full screen;
+        // above the host's own list keys, so ↑ ↓ walk the panel's rows
+        context.keymap.layer(() => ({
+          priority: 10,
+          commands: [
+            { id: "dpek.panel.close", title: "dpek: paneel sluiten", bind: "escape", run: () => props.close() },
+            { id: "dpek.panel.refresh", title: "dpek: verversen", bind: "r", run: () => void ((lastLiveOf[curDir()] = 0), refresh()) },
+            { id: "dpek.panel.fullscreen", title: "dpek: volledig scherm", bind: "f", run: () => props.toggleFullscreen() },
+            { id: "dpek.panel.more", title: "dpek: meer vragen", bind: "?", run: () => toggle("btwMore") },
+            ...keys.map((k) => ({
+              id: `dpek.panel.key.${k}`,
+              title: `dpek: knop ${k}`,
+              bind: k,
+              run: () => {
+                const a = acts().find((x) => x.key === k)
+                if (a) press(a)
+              },
+            })),
+            { id: "dpek.panel.diff", title: "dpek: diff", bind: "g", run: () => context.keymap.dispatch("diff.open") },
+            { id: "dpek.panel.down", title: "dpek: volgende regel", bind: "down,j", run: () => move(1) },
+            { id: "dpek.panel.up", title: "dpek: vorige regel", bind: "up,k", run: () => move(-1) },
+            { id: "dpek.panel.open", title: "dpek: openen", bind: "return", run: () => stops()[at()]?.enter() },
+            { id: "dpek.panel.tick", title: "dpek: aanvinken", bind: "space", run: () => (stops()[at()]?.space ?? stops()[at()]?.enter)?.() },
+          ],
+        }))
+        const Button = (b: { a: Action; bold: boolean }) => (
+          <box onMouseUp={() => press(b.a)} paddingRight={1}>
+            <text fg={theme.text.base}>{b.bold ? <b>[{b.a.key} {b.a.label}]</b> : `[${b.a.key} ${b.a.label}]`}</text>
+          </box>
+        )
+        const Row = (r: { label: string; group: Group; bold?: boolean; more?: boolean }) => (
+          <Show when={acts().some((a) => a.group === r.group) || r.more}>
+            <box flexDirection="row" flexWrap="wrap">
+              <text fg={theme.text.muted}>{r.label.padEnd(9)}</text>
+              <For each={acts().filter((a) => a.group === r.group)}>{(a) => <Button a={a} bold={!!r.bold} />}</For>
+              <Show when={r.more}>
+                <box onMouseUp={() => toggle("btwMore")}>
+                  <text fg={theme.text.muted}>[? {view.btwMore ? "minder" : "meer"}]</text>
+                </box>
+              </Show>
+            </box>
+          </Show>
+        )
+        return (
+          <Show when={props.name === PANEL}>
+            <box flexDirection="column" paddingLeft={1} paddingRight={1} height="100%">
+              <scrollbox flexGrow={1}>
+                <box flexDirection="column" gap={compact() ? 0 : 1}>
+                  {/* the title with the agent's state: one line less than a line of its own */}
+                  <box flexDirection="column">
+                    <text fg={theme.text.base}>
+                      <b>dpek</b> <span style={{ fg: color(agent().tone) }}>{agent().mark}</span> {cut(agent().text, 24)}
+                      <span style={{ fg: theme.text.muted }}>
+                        {" · "}
+                        {cut(state()?.branch, Math.max(10, width() - 40))}
+                        {state()?.story ? ` · #${state()?.story}` : ""}
+                      </span>
+                    </text>
+                    <Subagents sessionID={props.sessionID} width={width()} />
+                  </box>
+                  <Show when={goalCount(state())}>
+                    <box flexDirection="column">
+                      <Label text={`Doel ${goalCount(state())}`} rest={state()?.goal?.text ? `· ${cut(state()?.goal?.text, width() - 12)}` : ""} />
+                      <Criteria width={width()} all={!compact()} />
+                    </box>
+                  </Show>
+                  {/* the details: Repos and Bestanden, folded, right under each other */}
+                  <Show when={reposHead(state()?.set) || filesBlock(state()?.files)}>
+                    <box flexDirection="column">
+                      <Show when={reposHead(state()?.set)}>
+                        {(h) => (
+                          <box flexDirection="column">
+                            <Fold open={view.reposOpen} onToggle={() => toggle("reposOpen")} active={isCur("repos")}>
+                              Repos {state()!.set!.repos.length} · <span style={{ fg: h().open ? color("warning") : theme.text.muted }}>{h().text}</span>
+                            </Fold>
+                            <For each={view.reposOpen ? state()!.set!.repos : []}>
+                              {(r) => (
+                                <text fg={theme.text.base}>
+                                  {r.here ? " › " : "   "}
+                                  {r.here ? <b>{cut(r.name, 14).padEnd(14)}</b> : cut(r.name, 14).padEnd(14)}{" "}
+                                  <span style={{ fg: repoState(r).marks === "✓" ? theme.text.muted : color("warning") }}>{repoState(r).marks.padEnd(6)}</span>
+                                  <span style={{ fg: theme.text.muted }}>
+                                    {repoState(r).pr}
+                                    {r.branch !== state()?.branch ? ` (${cut(r.branch, 16)})` : ""}
+                                  </span>
+                                </text>
+                              )}
+                            </For>
+                          </box>
+                        )}
+                      </Show>
+                      <Show when={filesBlock(state()?.files, allFiles())}>
+                        {(f) => (
+                          <box flexDirection="column">
+                            <box flexDirection="row" gap={2}>
+                              <Fold open={view.filesOpen} onToggle={() => toggle("filesOpen")} active={isCur("files")}>
+                                Bestanden {f().head}
+                                {f().uncommitted ? <span style={{ fg: color("warning") }}> · {f().uncommitted} niet gecommit</span> : ""}
+                              </Fold>
+                              <box onMouseUp={() => context.keymap.dispatch("diff.open")}>
+                                <text fg={theme.text.base}>[g Diff]</text>
+                              </box>
+                            </box>
+                            <For each={view.filesOpen ? f().rows : []}>
+                              {(x) => (
+                                <box onMouseUp={() => showDiff(filesBlock(state()?.files, true)!.rows, filesBlock(state()?.files, true)!.rows.indexOf(x))}>
+                                  <text fg={theme.text.base}>
+                                    {isCur(`file:${x.path}`) ? " ›" : "  "}
+                                    <span style={{ fg: color("warning") }}>{x.uncommitted ? "±" : " "}</span>{" "}
+                                    {isCur(`file:${x.path}`) ? <b>{cutLeft(x.path, pathWidth()).padEnd(pathWidth())}</b> : cutLeft(x.path, pathWidth()).padEnd(pathWidth())}
+                                    <span style={{ fg: theme.text.muted }}>
+                                      {(x.add ? `+${x.add}` : "").padStart(5)} {x.del ? `−${x.del}` : ""}
+                                    </span>
+                                  </text>
+                                </box>
+                              )}
+                            </For>
+                            <Show when={view.filesOpen && (f().more || allFiles())}>
+                              <box onMouseUp={() => setAllFiles((x) => !x)}>
+                                <text fg={theme.text.muted}>{f().more ? `    +${f().more} meer` : "    minder"}</text>
+                              </box>
+                            </Show>
+                          </box>
+                        )}
+                      </Show>
+                    </box>
+                  </Show>
+                  {/* the PR: only what is not green, the comments folded */}
+                  <Show when={state()?.pr}>
+                    <box flexDirection="column">
+                      <PrHead repo={!compact()} />
+                      <For each={buildsToList(state()?.checks)}>
+                        {(p) => (
+                          <box onMouseUp={() => void showRun(props.sessionID, p)}>
+                            <Line indent={1} mark={policyMark(p).mark} tone={policyMark(p).tone} text={cut(p.name, width() - 12)} bold={isCur(`build:${p.name}`)} />
+                          </box>
+                        )}
+                      </For>
+                      <Show when={(state()?.threads ?? []).length}>
+                        <Fold open={view.threadsOpen} onToggle={() => toggle("threadsOpen")} active={isCur("threads")}>
+                          {(state()?.threads ?? []).length === 1 ? "1 reactie" : `${(state()?.threads ?? []).length} reacties`}
+                        </Fold>
+                        <For each={view.threadsOpen ? (state()?.threads ?? []) : []}>
+                          {(t) => (
+                            <box onMouseUp={() => pick(t.id)}>
+                            <text fg={theme.text.base}>
+                              {isCur(`thread:${t.id ?? t.text}`) ? " ›" : "  "}
+                              <span style={{ fg: t.id && chosen().includes(t.id) ? color("warning") : theme.text.muted }}>{t.id && chosen().includes(t.id) ? "●" : "○"}</span>{" "}
+                              {cut(t.author.split(" ")[0], 8).padEnd(5)}
+                              <span style={{ fg: theme.text.muted }}>
+                                {" "}
+                                {cut([t.file ? `${t.file.split("/").pop()}${t.line ? `:${t.line}` : ""}` : "", t.text].filter(Boolean).join(" "), width() - 16)}
+                              </span>
+                            </text>
+                            </box>
+                          )}
+                        </For>
+                        <Show when={view.threadsOpen}>
+                          <Show when={chosenAction()} fallback={<text fg={theme.text.muted}>{"    "}klik (of spatie) om alleen die te verwerken</text>}>
+                            {(a) => (
+                              <box flexDirection="row" gap={2}>
+                                <box onMouseUp={() => (press(a()), setChosen([]))}>
+                                  <text fg={theme.text.base}>
+                                    {"    "}
+                                    <b>[{a().label}]</b>
+                                  </text>
+                                </box>
+                                <box onMouseUp={() => setChosen([])}>
+                                  <text fg={theme.text.muted}>[wissen]</text>
+                                </box>
+                              </box>
+                            )}
+                          </Show>
+                        </Show>
+                      </Show>
+                    </box>
+                  </Show>
+                  {/* Fabric: the branch's workspace, read when unfolded */}
+                  <Show when={state()?.fabric}>
+                    <box flexDirection="column">
+                      <Fold open={view.fabricOpen} onToggle={openFabric} active={isCur("fabric")}>
+                        Fabric
+                        {(() => {
+                          const f = fabricOf()[curDir()]
+                          if (!f) return ""
+                          if (f === "loading") return " · laden…"
+                          if (f.note) return ` · ${f.note}`
+                          return ` ${f.workspace ?? ""} · ${f.failed ? `✗ ${f.failed.item}${f.more ? ` +${f.more}` : ""}` : "✓ geen mislukte runs"}${f.active ? ` · ${f.active} actief` : ""}`
+                        })()}
+                      </Fold>
+                      <Show when={view.fabricOpen && typeof fabricOf()[curDir()] === "object" && (fabricOf()[curDir()] as FabricSummary).failed}>
+                        {(() => {
+                          const f = fabricOf()[curDir()] as FabricSummary
+                          return (
+                            <box flexDirection="column">
+                              <Show when={f.error}>
+                                <text fg={theme.text.muted}>{"    "}{cut(f.error, width() - 6)}</text>
+                              </Show>
+                              <box flexDirection="row" gap={1}>
+                                <text>{"   "}</text>
+                                <box onMouseUp={() => press({ label: "Fixen", command: "fix", text: `Fabric ${f.failed!.item}, job ${f.failed!.job}, workspace ${f.workspace}`, group: "werk" })}>
+                                  <text fg={theme.text.base}>
+                                    <b>[Fixen]</b>
+                                  </text>
+                                </box>
+                                <box
+                                  onMouseUp={async () => {
+                                    const yes = await context.ui.dialog.confirm({ title: "Opnieuw draaien in Fabric?", message: `${f.failed!.item} opnieuw draaien in workspace ${f.workspace}. Dat schrijft data in die workspace.` })
+                                    if (yes) void context.client.session.prompt({ sessionID: props.sessionID, text: `Draai ${f.failed!.item} opnieuw in Fabric-workspace ${f.workspace} (dpek fabric run) en wacht op de uitkomst.` })
+                                  }}
+                                >
+                                  <text fg={theme.text.base}>[Opnieuw]</text>
+                                </box>
+                                <box onMouseUp={() => void loadFabric()}>
+                                  <text fg={theme.text.muted}>[ververs]</text>
+                                </box>
+                              </box>
+                            </box>
+                          )
+                        })()}
+                      </Show>
+                    </box>
+                  </Show>
+                  {/* jobs: a list where there is room, a folded count when narrow */}
+                  <Show when={(state()?.jobs ?? []).length}>
+                    <box flexDirection="column">
+                      <Show when={compact()} fallback={<Label text="Jobs" />}>
+                        <Fold open={view.jobsOpen} onToggle={() => toggle("jobsOpen")} active={isCur("jobs")}>
+                          Jobs {jobsHead(state())}
+                        </Fold>
+                      </Show>
+                      <For each={!compact() || view.jobsOpen ? (state()?.jobs ?? []) : []}>{(j) => <JobLine job={j} width={width()} />}</For>
+                    </box>
+                  </Show>
+                </box>
+              </scrollbox>
+              {/* pinned at the bottom: the buttons and the keys, never pushed out of sight by an unfolded block */}
+              <box flexDirection="column" paddingTop={1} flexShrink={0}>
+                <Row label="Werk" group="werk" bold />
+                <Row label="Gesprek" group="gesprek" />
+                <Row label="btw" group="btw" more />
+                <Show when={view.btwMore}>
+                  <Row label="" group="btw2" />
+                </Show>
+                <text fg={theme.text.muted}>↑↓ kiezen · ⏎ open · esc sluit · f volledig · r ververs</text>
+              </box>
+            </box>
+          </Show>
+        )
+      },
+    })
+
+    return () => {
+      stopTurn()
+      stopTool()
+      stopHandoff()
+      clearInterval(live)
+      clearInterval(tick)
+      ;(context.renderer as unknown as { off?: (e: string, f: () => void) => void })?.off?.("resize", onResize)
+      process.stdout.off?.("resize", onResize)
+      if (timer) clearTimeout(timer)
+    }
+  },
+})

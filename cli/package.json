@@ -1,0 +1,43 @@
+{
+  "name": "data-platform-engineering-kit",
+  "version": "1.0.0",
+  "description": "Data Platform Engineering Kit: skills, one CLI and guardrails that let the AI agent you already use (opencode, Claude Code, Codex, GitHub Copilot) develop your data platform the way your team does: Azure DevOps, Microsoft Fabric, dbt and Terraform; extendable to Databricks and Snowflake.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "dpek": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "pack"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && node scripts/bundle.mjs && node scripts/copy-pack.mjs",
+    "prepack": "npm run build",
+    "test": "vitest run --reporter=default --reporter=json --outputFile.json=node_modules/.dpek/test-report.json",
+    "posttest": "node scripts/check-all-ran.mjs",
+    "lint:skills": "node dist/tools/lintSkills.js ../skills"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.6",
+    "esbuild": "^0.21.5",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "tedious": "^19.2.2",
+    "yaml": "^2.6.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MyDataIntelligence/data-platform-engineering-kit",
+    "directory": "cli"
+  },
+  "homepage": "https://github.com/MyDataIntelligence/data-platform-engineering-kit#readme",
+  "bugs": {
+    "url": "https://github.com/MyDataIntelligence/data-platform-engineering-kit/issues"
+  }
+}

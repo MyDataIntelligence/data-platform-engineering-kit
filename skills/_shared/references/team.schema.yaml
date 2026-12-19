@@ -1,0 +1,293 @@
+# Schema of the team file. Teams keep their copy in the team repository at
+# .agents/skills/_shared/references/team.yaml (created by `dpek init`).
+# Every key below is documented as "key: <type>  # meaning (required|optional)".
+# The values shown are the generic defaults, not team knowledge.
+
+version: 1                         # integer, schema version (required)
+language: en                       # content language of stories, PRs, comments, e.g. en or nl (required)
+teamName: <team>                   # name of the team, shown on the Team settings page (optional)
+
+azureDevOps:                       # where the CLI talks to (required)
+  organization: <organization>     # Azure DevOps organization name (required)
+  project: <project>               # project name (required)
+  permissionsContacts:             # list: people the team asks first for a missing Azure DevOps permission (pipeline identity, resource, or your own); dpek only shows a message to copy, it never sends one (optional)
+    - name: <name>                 # display name used in the message (optional)
+      email: <email>               # e-mail address (optional)
+
+repositories:                      # list (required, at least one)
+  - name: <repository>             # exact repository name in Azure DevOps (required)
+    aliases: []                    # list of short names users may say, e.g. ["tp"] (optional)
+    defaultTarget: main            # branch a new PR targets (required)
+    releaseBranches: []            # release branch patterns or names, e.g. ["release/*"] (optional)
+    path: ../<repository>          # local clone, absolute or relative to this repository; default: sibling directory or temporary clone (optional)
+
+pullRequest:                       # pull request settings (required)
+  language: en                     # the language of the pull request text dpek writes (release metadata, its own lines); default en, whatever the team language (optional)
+  template: .azuredevops/pull_request_template.md   # path in the repo to the PR template (required)
+  title: "{storyId}: {storyTitle}" # title pattern; placeholders {storyId} {storyTitle} {branch} (optional)
+  emptySection: "-"                # text the CLI writes into a template section left empty (optional)
+  criteriaInDescription: true      # false: the story's acceptance-criteria table and its "N/M proven" line stay out of the PR description (optional; default true; one PR: dpek pr update --no-criteria)
+  tldr: true                       # false: no TL;DR block on top of the PR description (one sentence with the result and "Ready to merge" or not, and what is proven: integration test, pipeline, criteria) (optional; default true)
+  draftUntilCriteriaProven: false  # true: pr create stops (exit 5: test first, --draft or --anyway) while criteria of the story are not proven; default false: never held back, the answer names the open criteria (optional)
+  optionalSections: []             # headings of template sections that are left out when nothing is written there (optional)
+  actionSections: ["Required user actions"]   # headings of sections that list what readers must do after the merge; vague text there is refused (optional; common headings count without it)
+  userImpact:                      # optional: audience (who the actions section is for), contractPaths (globs; a change there touches users), userFiles ([{repository, paths}] where users keep their files); read by `dpek pr impact`
+    contractPaths: ["schema/*.yaml"]
+  titleReleaseLevel:               # optional: the release level in the title of a release PR, e.g. "[Release minor] Daily export"; `dpek pr create/update/fill` add it when missing (feature -> minor, fix or technical -> patch, major only for a breaking change), never overwrite one
+    enabled: true                  # the rule is on by default, for a release PR only (from defaultTarget, e.g. staging -> main, or from a releaseBranches branch); false switches it off (optional; default true)
+    format: "[Release {level}] {title}"   # how the title looks: {level} is one of the levels, {title} the rest of the title (optional; default this)
+    levels: [major, minor, patch]  # the allowed levels (optional; default these three; a PR-validation script's list wins)
+    targetBranches: []             # list, target branches (globs) the rule is for (optional; empty: only a release PR; a feature PR to staging never gets a level)
+    levelPerChangeType:            # optional: the level per change type of the release metadata, over the default
+      <changeType>: <level>        # e.g. config: minor (optional)
+
+workItems:                         # work item settings (required)
+  storyType: User Story            # work item type used for stories (required)
+  project: <project>               # Azure DevOps project where this team's stories live, when it is not the repository's project (optional; default: the repository's project)
+  storyTemplate: .agents/skills/_shared/assets/story-template.md   # story template path; "nu-straks" (or the path of story-nu-straks.md) selects the nu-straks build-up for the whole team (required)
+  templates:                       # optional: template path per work item type for `dpek workitem create`
+    Bug: .agents/skills/_shared/assets/bug-template.md
+    Task: .agents/skills/_shared/assets/task-template.md
+  emptySection: "-"                # text written into an empty work item section (optional)
+  sectionFields:                   # optional: template heading -> Azure DevOps field reference name
+    <heading>: <field>             # e.g. "Acceptance criteria": Microsoft.VSTS.Common.AcceptanceCriteria (optional)
+  storyLimits:                     # optional: the most characters per part of a nu-straks story, over dpek's defaults (docs/story-nu-straks.md)
+    sentence: 200                  # integer, the "Als <rol> wil ik ..., zodat ..." sentence (optional)
+    cellLines: 3                   # integer, lines per Nu or Straks cell (optional)
+    cellChars: 70                  # integer, characters per line of a Nu or Straks cell (optional)
+    size: 160                      # integer, the Omvang line (or Tijd and Uitkomst together) (optional)
+    above: 700                     # integer, everything above the rule (optional)
+    aboveLines: 12                 # integer, lines above the rule (optional)
+    below: 180                     # integer, each line below the rule: Details, Waar, Zie ook, Samen met (optional)
+    criterion: 140                 # integer, each acceptance criterion (optional)
+    criteriaMin: 2                 # integer, the fewest acceptance criteria (optional)
+    criteriaMax: 4                 # integer, the most acceptance criteria (optional)
+    approach: 1500                 # integer, the Aanpak comment; the rest goes into an attachment (optional)
+  areaPath: <area>                 # area path of new work items (optional)
+  iterationPath: <iteration>       # iteration path of new work items (optional)
+  tags: []                         # tags put on new work items (optional)
+  states:                          # optional: states set by story start / finish
+    active: Active                 # set when a story is started (default Active)
+    finished: Done                 # set when a story is finished (default Done)
+
+branches:                          # branch rules (required)
+  feature: "feature/{storyId}-{slug}"   # pattern for feature branches (required)
+  allowedPrefixes: ["feature/", "hotfix/", "release/"]   # the only prefixes of branches dpek makes: story, fix, port, cherry-pick and team PR branches (optional; default these three)
+  targets:                              # where a branch goes by its name, before repositories[].defaultTarget: the target of its pull request and the base of a new branch; the first pattern that fits wins (optional)
+    <pattern>: <branch>                 # branch-name pattern (* is any text) and the branch it goes to, e.g. "feature/*": staging and "hotfix/*": main (optional)
+  protected:                            # branches the CLI never commits on, pushes to or force-updates; left out: main, master and a default branch named main, master or staging; [] protects none (optional)
+    - main
+    - release/*
+
+worktrees:                         # worktree sets (optional)
+  storyPattern: <regex>            # regex whose first group is the story id in a branch name (optional)
+  root: <folder>                   # folder where new worktree sets are made (optional)
+
+clones:                            # new clones dpek makes: repos clone, a set, a story (optional)
+  fetchOldFileVersionsOnlyWhenNeeded: true   # boolean, default true: a new clone downloads only the files of the checked-out version, older versions come from the server when a command needs them (git clone --filter=blob:none, much smaller and faster); false makes full clones; existing clones are never changed (optional)
+
+cherryPick:                        # cherry-pick settings (optional)
+  groups:                          # named sets of target branches, usable as --to <group> (optional)
+    supported: ["release/1.2", "release/1.3"]   # example group name and its target branches (optional)
+
+pipelines:                         # pipelines to follow per repository (optional)
+  - repository: <repository>      # repository name this pipeline belongs to
+    name: <pipeline>               # pipeline name or id
+    required: true                 # true when a red run blocks the PR
+    purpose: validates main        # what this pipeline is for, one line (optional)
+    yaml: ci/ci.yml               # the YAML file in the repository (optional)
+    validates: ["main", "release/*"]   # branches this pipeline validates (optional)
+    requiredTemplates: ["templates/test.yml"]   # templates the YAML must use; `dpek pipeline validate` reports a missing one (optional)
+
+fabric:                            # Fabric workspaces for `dpek fabric` (optional)
+  workspaces:                      # list of workspaces the CLI may know about
+    - name: <workspace>            # workspace display name, e.g. DEV-test-project (optional)
+      id: <guid>                   # workspace id (optional; looked up by name when absent)
+      environment: dev             # dev | feature | test | acc | prd (optional); acc and prd are never run by the CLI
+      branches: []                 # branch patterns tested in this workspace, e.g. ["feature/*"]; several matches run in each (optional)
+      servicePrincipal: <name>     # name of a service principal registered on this PC; the secret is never here (optional)
+  neverTouchWorkspaces: []         # workspace names or ids where dpek and agents never do anything: no run, write, delete or read; no flag or override reaches them, e.g. [orchestration-prd] (optional)
+  branchWhenNoWorkspaceLinked: feature/integration_test  # no workspace linked to the story's branch: run and test in the workspace of this branch instead; never a reason to skip Fabric (optional)
+  branchWorkspacePrefixes: []      # prefixes of per-branch workspaces "<prefix> <branch label>" for dpek fabric failures (optional)
+  livyKeepWarmSeconds: 120         # a Livy session stays open this long after a statement for the next dpek call on that lakehouse, then it is closed; 0: close at once (optional)
+  maxParallelSpark: 6              # Spark items (notebooks) dpek fabric run starts at the same time; pipelines always all at once (optional)
+  refreshSqlEndpointAfterCopy: true  # after a Copy job or a pipeline with a Copy activity, dpek refreshes the SQL endpoint of the lakehouses it wrote to (optional)
+  sqlRoute: auto                   # how dpek fabric sql reads lakehouse data: auto (SQL endpoint, Livy when unreachable), livy (never the endpoint), endpoint (optional)
+  environments:                    # which git branch and deployment pipeline stage an environment is, for `dpek release plan --from DEV --to ACC` (optional)
+    <ENV>:                         # environment name you say (DEV, TST, ACC, ...)
+      branch: develop              # git branch that holds it (optional; needed for release plan --from/--to and fabric deployed)
+      stage: Development           # deployment pipeline stage name or order, default the environment name (optional)
+      workspace: <workspace>       # Fabric workspace display name of this environment, {repo} = repository name, e.g. "Fabric {repo} test" (optional; for fabric deployed and failures --since-green)
+      deployedBy:                  # the Azure DevOps CD pipeline that fills this workspace (optional; for fabric deployed and failures --since-green)
+        pipeline: <pipeline>       # CD pipeline definition name or id (optional)
+        stage: <stage>             # name of the CD stage that deploys this environment, e.g. DeployTestEnvironment (optional)
+  deploymentPipeline: <pipeline>   # Fabric deployment pipeline whose stage items are compared for new/deleted items (optional; without it the plan is git only)
+  workspaceGroups:                 # named sets of workspaces for `dpek fabric run --workspaces <name>` (optional)
+    <group>: []                    # group name and the workspace names in it, e.g. [DEV-anna, DEV-shared] (optional)
+
+robot:                             # Robot integration tests for `dpek robot` (optional)
+  pipeline: <pipeline>             # Azure DevOps pipeline that runs the Robot suites (optional; needed for robot run)
+  runner: <path>                   # local runner script, e.g. tests/robot/rf-run.py; runs from its own folder (optional; else the first rf-run.py, else python -m robot)
+  environments:                    # test environments for a local run (Run Robot Test); the first is the default (optional)
+    <environment>:                 # e.g. tst; only these can be chosen
+      <VARIABLE>: <value>          # environment variables for that run, e.g. INTEGRATION_DEPENDENCY_ENVIRONMENT: tst
+  defaultTarget: <target>          # name in targets used when robot run has no --on (optional)
+  targets:                         # named places to run Robot, e.g. feature and staging (optional)
+    <target>:                      # the name you say: "draai Robot op <target>"
+      branch: <branch>             # branch the pipeline runs on (optional)
+      mergeMyBranchFirst: true     # true: merge my current branch into this branch and push it first; false: run it as is (optional)
+      mustAlreadyContain: []       # branches that must already be merged into this branch, e.g. ["staging"] (optional)
+  integrationBranch: <branch>      # older form: one branch that gets my branch merged, used without targets (optional)
+  integrationBranches: []          # older form per repository: [{ repository, branch, requires }] (optional)
+  integrationRequires: []          # older form: branches the integration branch must already contain (optional)
+  suites:                          # list; a suite belongs to a flow (optional; needed for robot needed)
+    - name: <suite>                # suite name passed to the pipeline as parameter `suite` (optional)
+      paths: []                    # path patterns of the flow, e.g. ["src/flows/orders/**"] (optional)
+      tests: []                    # path patterns of the suite's Robot files, e.g. ["tests/robot/orders/**"] (optional)
+
+pullRequest:                       # optional extras of `dpek pr create`
+  afterCreate:                     # done right after a NEW pull request exists; a failure is reported, the PR stays
+    storyState: Review             # set the linked story to this state (must exist in the process; the error lists the states)
+    autoComplete: true             # ask for auto-complete, only when the target branch has a blocking policy (policies stay required, never bypassed)
+
+dataChecks:                        # optional: used by `dpek pr data-diff` (read-only numbers before/after in the PR)
+  item: <lakehouse-or-warehouse>   # Warehouse or Lakehouse (name) that exists in the baseline and the feature workspace; needed as soon as dataChecks is used
+  itemType: Lakehouse              # Lakehouse (default) or Warehouse; a lakehouse name is ambiguous with its SQL endpoint, so the type is always passed (optional)
+  baseline: <workspace>            # workspace with the baseline data; default: the fabric.workspaces entry of the PR's target branch, else the dev workspace (optional)
+  feature: <workspace>             # workspace of the branch; default: the fabric.workspaces entry whose branches match the PR's source branch (optional)
+  maxParallelQueries: 15           # queries at the same time, both workspaces together; throttling (429/430) is retried (optional)
+  section: "Data before/after"     # PR section heading, default "Data before/after" (nl: "Data vóór/na") (optional)
+  tables:                          # what to measure per table
+    - name: gold.orders            # schema.table
+      count: true                  # row count (default true)
+      nulls: [customer_id]         # NULL count per column
+      sums: [amount]               # SUM per column
+      distinct: [customer_id]      # COUNT(DISTINCT) per column
+      sql: ""                      # optional custom SELECT returning one row; every column becomes a metric
+
+crossRepo:                         # cross-repo settings for `dpek port` and `dpek crossrepo` (optional)
+  pathMaps:                        # named path mappings, usable as `dpek port --map <name>` (optional)
+    <name>:                        # the name you say: "port naar developers" (optional)
+      - from: src/app              # directory prefix in the source repository (optional)
+        to: lib/app                # directory prefix in the target repository (optional)
+  testTarget:                      # where test resources go by default (optional)
+    repo: <repository>             # repository that receives the test resources (optional)
+    branch: <branch>               # its active test branch; never a protected branch (optional)
+  testResources:                   # which files are copied (optional)
+    fromRepo: <repository>         # repository the resources come from (optional)
+    paths: ["tests/data/**"]       # globs, relative to the source repository root (optional)
+    toPath: ""                     # directory prefix in the target repository, default none (optional)
+
+guidelines:                       # optional. A list of repo files the agent reads before writing code or text, or this map:
+  files:                           #   the same list (dpek guidelines show adds their rules to AGENTS.md, CLAUDE.md, copilot instructions)
+    - docs/guidelines.md
+    - { path: docs/sql-style.md, applyTo: "**/*.sql" }   # a file only for the files its applyTo globs fit (comma separated, as in .instructions.md) (optional)
+  linters:                         #   run by `dpek guidelines check` on the changed files only; findings on changed lines fail it
+    - ruff                         #   a known one: ruff (*.py) or sqlfluff (*.sql)
+    - name: yamllint               #   or your own: a name, a command ({files} = the changed files) and the files it lints
+      command: yamllint -f parsable {files}
+      files: ["**/*.yml", "**/*.yaml"]
+  logging:                         #   how code logs; `dpek guidelines show` passes it to every agent, `check` notes deviations (optional)
+    sharedLoggerModule: common/logger.py   # repo path of the team's shared logger module; empty: dpek looks for a *log*.py module itself (optional)
+    sharedLoggerImport: "from common.logger import get_logger"   # the import line code uses for that logger (optional)
+    getLoggerCall: "LOGGER = get_logger(__name__)"   # the line that gives each module its logger; empty: the most common one in the repository (optional)
+    configureInEntrypoint: "configure_logging(level_from_env())"   # the call that configures logging, only in the script's if __name__ == "__main__" part (optional)
+    debugFlagEnvVar: APP_DEBUG     # environment variable that turns debug logging on (=true); empty: read from the logger module (optional)
+    payloadsOnlyAtDebug: true      # boolean, large payloads (JSON, definitions) only at debug level (optional)
+    keepPrintStyleInPrintFiles: true   # boolean, a file that already prints everywhere (without the team logger) keeps its print style; new files and files with the team logger: no print (optional)
+    levels:                        #   what each log level is for; a level left out keeps the default (optional)
+      debug: "details to find a fault (payloads, ids)"   # (optional)
+      info: "one line per step the user sees (start, done, counts)"   # (optional)
+      warning: "unusual, the run goes on; say what to check"   # (optional)
+      error: "failed; what went wrong and what to change"   # (optional)
+    printAllowedIn: ["tests/**", "scripts/cli/**"]   # list, globs where print() is fine; default: test files (optional)
+  errors:                          #   how error messages and error logs read (optional)
+    messageStyle: "what went wrong (with the value) and what to change (file, key or parameter, a valid example)"   # the rule shown to the agent (optional)
+    messageLanguage: followFile   # followFile: the language the file already uses (a new file: the code around it), or a language such as nl or en (optional)
+  reuse:                           #   reuse before new files (optional)
+    preferExistingFiles: true      # boolean, extend an existing file or function first; a new file only when nothing fits; check notes a new file next to a similar one (optional)
+  builtin:                         #   the guidelines that ship with dpek (generic, no file names): on in a new team.yaml and without team.yaml (optional)
+    enabled: true                  # boolean, true: guidelines show/check and every subagent contract use them; a repository guideline of the same topic wins; an existing team.yaml without this key keeps them off (optional)
+    topics: [python, logging]      # list, python, structure, logging, testing, azure-pipelines-yaml, yaml-configs, config-schemas, integration-tests, pull-requests; empty: all (optional)
+    names:                         #   what this team's repositories call things; a rule says it generically and a check that needs it is left out without a value (optional)
+      sharedCodeFolders: "`src/shared/`"   # where shared helpers live, searched before writing a new one (optional)
+      sharedCodeFiles: ["src/shared/**/*.py"]   # list, the files of sharedCodeFolders: generic functions (no environment variable, print or exit), a new file with a docstring example (optional)
+      scriptFiles: ["scripts/*.py"]   # list, the entrypoint scripts: one task each, new functions go to sharedCodeFolders (dpek commit notes a new def or class in one) (optional)
+      jsonHelper: "`read_json` (src/shared/json_tools.py)"   # the function that parses JSON text, as the rule shows it (optional)
+      jsonHelperModule: src/shared/json_tools.py   # its file: the only place json.loads is fine (optional)
+      userErrorClass: "`UserError` (src/shared/errors.py)"   # the error class for failures the user can fix (optional)
+      valueErrorAllowedIn: ["src/models/**"]   # list, globs where ValueError is the rule (for example pydantic validators) (optional)
+      httpClient: "`ApiClient` (src/shared/http.py)"   # the HTTP client every call goes through; with linters [ruff] requests/urlopen are banned outside it (optional)
+      pipelineCommandHelper: "`log_issue` (src/shared/devops.py)"   # the helper that writes Azure DevOps logging commands (##vso) (optional)
+      pipelineCommandHelperModule: src/shared/devops.py   # its file: the only place ##vso lines are fine (optional)
+      configYamlFiles: ["jobs/**/*.yaml"]   # list, the configuration YAML people write; the yaml-configs topic applies only with it (optional)
+      configModelFiles: ["src/models/**/*.py"]   # list, the models that validate those files (optional)
+      integrationTestFiles: ["tests/integration/**"]   # list, integration tests beside *.robot and robot/ folders (optional)
+
+tests:                             # optional: used by `dpek test changed` (the tests that belong to the changed files)
+  command: "pytest {tests}"        # command template; {tests} becomes the test files to run (default: pytest for .py, npx vitest run for JS/TS)
+  setup: "pip install -q -r requirements.txt"   # optional: run once in the temporary copy of `dpek browse change verify` before the tests
+  map:                             # optional rules for code the name/import heuristics do not match
+    - source: "etl/**"             # changed files matching these globs (a string or a list) ...
+      tests: "tests/etl/**"        # ... run the repository files matching these globs
+  wholeSuite:                      # optional: the whole suite, only where the team wants it (otherwise only the tests of the changed files run)
+    command: "python -m pytest"    # the command that runs every test
+    beforePrTo: ["main"]           # `dpek test changed --run` runs it once per commit, only when the work targets one of these branches
+
+preflight:                         # optional: used by `dpek preflight` (runs steps of the team's deploy job on this PC, from the pipeline YAML; see docs/preflight.md)
+  source:                          # the repository that holds the pipeline YAML and its scripts (optional)
+    repository: <repository>       # repository name; default: the current repository (optional)
+    ref: main                      # branch of that repository the pipeline uses; preflight runs origin/<ref> (optional)
+  job: cicd/deploy.yaml            # path in the source repository of the YAML file whose steps preflight runs; needed as soon as preflight is used
+  watch: ["jobs/**", "ddl/**"]     # globs of the files preflight is about, used in messages (optional)
+  python: python                   # interpreter for PythonScript@0 steps; default python on Windows, python3 elsewhere (optional)
+  shell: bash                      # shell for script steps: bash, cmd or pwsh; default bash when found, else the platform shell (optional)
+  setup: []                        # commands run in the source checkout, once per commit of it and of its dependency files, e.g. ["python -m pip install ."] (optional)
+  parameters:                      # values for ${{ parameters.x }} of the job template; placeholders {repo} {branch} {branchName} {head} {lastPushed} {workspace} {workspaceId} {sources} {work} {source} (optional)
+    <name>: <value>                # e.g. workspaceName: "DEV-test-project {branchName}" (optional)
+  variables:                       # values for $(X) and variables['X'] that preflight cannot work out; same placeholders (optional)
+    <NAME>: <value>                # e.g. ENVIRONMENT: dev (optional)
+  tokens:                          # variable name -> identity: fabric, onelake, sql, powerbi or kusto; only read and apply steps get them (optional)
+    <NAME>: fabric                 # e.g. ACCESS_TOKEN: fabric (optional)
+  steps:                           # step displayNames per level; a step in no list never runs
+    local: []                      # steps that need no network and no token (run by default)
+    read: []                       # steps that only read the branch's feature workspace (with --plan and --apply)
+    apply: []                      # steps that write to the branch's feature workspace (with --apply only)
+    skip: []                       # known steps that are never run on a PC, e.g. one-time workspace setup (no drift warning)
+  apply:                           # extra guards of --apply (optional)
+    refuseWorkspaces: []           # globs of workspace names --apply refuses, e.g. ["*-shared"] (optional)
+    destructive:                   # list: when a read step's output matches, --apply needs --yes (optional)
+      - step: <read step>          # displayName of a read step (optional)
+        pattern: "DROP|remove"     # regular expression matched against each output line of that step (optional)
+  cd:                              # optional: --apply waits while the team's CD runs on this branch
+    pipeline: <pipeline>           # CD pipeline name; a queued or running run on the branch refuses --apply (--force overrides) (optional)
+
+knownErrors:                       # optional: errors of the team's WORK (failed pipelines, Fabric jobs and notebooks, tests) with cause and fix; used by `dpek errors`. No team repository is needed (the default): the fixes stay on each PC and the wiki pages are written from that PC's errors with a cause and a fix; the two ...InTeamRepository keys count only when a team repository is set (dpek team init --team-repo)
+  folderInTeamRepository: known-errors   # folder in the team repository with one file per approved error and an INDEX.md per area (optional; default known-errors; unused without a team repository)
+  faqFileInTeamRepository: FAQ.md  # path in the team repository of the FAQ that `dpek errors approve` generates from the approved errors (optional; default FAQ.md; unused without a team repository)
+  wikiProject: <project>           # project of the wiki that gets the FAQ (optional; default: the team repository's project)
+  wikiName: <wiki>                 # name of that wiki (optional; default: the only project wiki of that project)
+  wikiPage: /Bekende fouten        # the wiki page of the known errors: an overview table here and a page per category below it (Fabric, CICD, dbt, Tests, Bugs; a table of contents and one section per error: symptom, when, fix), updated after every merged PR with fixed errors and made when missing; a PC's own page (dpek errors wiki set <link>) wins; without both: /Bekende fouten in the project wiki (optional)
+
+sonar:                             # optional: SonarCloud/SonarQube comments in pull requests become to-do points (dpek status, pr update, wait --pr; dpek sonar)
+  bots: [SonarCloud]               # list, display names of the bot in PR threads; a comment in Sonar's own form is recognised anyway (optional; default SonarCloud, SonarQube, SonarQube Cloud, SonarCloud Service)
+  host: https://sonarcloud.io      # SonarCloud or your SonarQube server, for `dpek sonar issues` with DPEK_SONAR_TOKEN or the SonarQube CLI (optional; default https://sonarcloud.io)
+  projectKey: <project key>        # Sonar project key of this repository (optional; default: read from the link in the bot's comments)
+  wontFix:                         #   rules the team never fixes, with the reason; a finding of one gets wontFix with that reason, and it is no guideline (optional)
+    <rule id>: "SQL fragments stay literal"   # a rule id such as python:S1192, and the reason (optional)
+  rules: ["python:S3776"]          # list, Sonar rules always in `dpek guidelines show`, beside the ones learned from earlier PRs (optional)
+  secretsOnCommit: true            # bool, `dpek commit` refuses a secret in the staged files when the SonarQube CLI (sonar) is on the PC (optional; default true; no effect without the CLI)
+
+commits:                           # optional: used by `dpek commit`
+  format: "{type}({scope}): {subject} (AB#{storyId})"   # placeholders {type} {scope} {subject} {storyId}; (scope) and the AB# part vanish when unknown
+  types: [feat, fix, docs, test, chore, refactor]       # allowed --type values
+  scope: ""                        # fixed scope; default: the most common top-level folder of the changed files
+
+wiki:                              # optional
+  pageTemplate: <file>             # the template of a new page (dpek wiki update start)
+  links:                           # wiki pages and what they are about: "werk de wiki bij" finds the page, a change or story that touches it names it (dpek wiki links; dpek wiki links share adds this PC's links here)
+    - page: <browser link or /Path>   # a link keeps its project and wiki
+      title: <title>               # optional; default: the last part of the path
+      paths: ["tests/robot/**"]    # files or folders (globs) the page is about (optional)
+      words: [integratietest]      # words the page is about, for a story's text (optional)
+      repo: <repository>           # the repository the paths are in (optional; default: any)

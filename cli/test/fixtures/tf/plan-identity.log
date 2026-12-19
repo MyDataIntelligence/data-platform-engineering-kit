@@ -1,0 +1,107 @@
+Terraform will perform the following actions:
+
+  # azuread_application.etl will be updated in-place
+  ~ resource "azuread_application" "etl" {
+      ~ display_name = "app-etl" -> "app-etl-dev"
+        id           = "/applications/55555555-5555-5555-5555-555555555555"
+        # (20 unchanged attributes hidden)
+    }
+
+  # azuread_application_password.deploy will be created
+  + resource "azuread_application_password" "deploy" {
+      + application_id = "/applications/55555555-5555-5555-5555-555555555555"
+      + display_name   = "deploy"
+      + id             = (known after apply)
+      + key_id         = (known after apply)
+      + value          = (sensitive value)
+    }
+
+  # azuread_group.engineers must be replaced
+-/+ resource "azuread_group" "engineers" {
+      ~ display_name     = "grp-engineers" -> "grp-data-engineers" # forces replacement
+      ~ id               = "66666666-6666-6666-6666-666666666666" -> (known after apply)
+      ~ object_id        = "66666666-6666-6666-6666-666666666666" -> (known after apply)
+        # (5 unchanged attributes hidden)
+    }
+
+  # azuread_group_member.eng["alice"] must be replaced
+-/+ resource "azuread_group_member" "eng" {
+      ~ group_object_id  = "66666666-6666-6666-6666-666666666666" -> (known after apply) # forces replacement
+      ~ id               = "66666666-6666-6666-6666-666666666666/member/77777777-7777-7777-7777-777777777777" -> (known after apply)
+        member_object_id = "77777777-7777-7777-7777-777777777777"
+    }
+
+  # azuread_group_member.eng["bob"] will be created
+  + resource "azuread_group_member" "eng" {
+      + group_object_id  = (known after apply)
+      + id               = (known after apply)
+      + member_object_id = "88888888-8888-8888-8888-888888888888"
+    }
+
+  # azuread_service_principal.old_etl will be destroyed
+  - resource "azuread_service_principal" "old_etl" {
+      - client_id = "99999999-9999-9999-9999-999999999999" -> null
+      - object_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> null
+    }
+
+  # azurerm_key_vault.main will be updated in-place
+  ~ resource "azurerm_key_vault" "main" {
+        id   = "/subscriptions/00000000-0000-0000-0000-00000000aaaa/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/kv-data-dev"
+        name = "kv-data-dev"
+      ~ network_acls {
+          ~ default_action = "Deny" -> "Allow"
+        }
+    }
+
+  # azurerm_key_vault_access_policy.etl will be created
+  + resource "azurerm_key_vault_access_policy" "etl" {
+      + id                 = (known after apply)
+      + key_vault_id       = "/subscriptions/00000000-0000-0000-0000-00000000aaaa/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/kv-data-dev"
+      + object_id          = (known after apply)
+      + secret_permissions = [
+          + "Get",
+          + "List",
+        ]
+      + tenant_id          = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    }
+
+  # azurerm_role_assignment.reader will be created
+  + resource "azurerm_role_assignment" "reader" {
+      + id                   = (known after apply)
+      + principal_id         = "88888888-8888-8888-8888-888888888888"
+      + role_definition_name = "Storage Blob Data Reader"
+      + scope                = "/subscriptions/00000000-0000-0000-0000-00000000aaaa/resourceGroups/rg-data-dev"
+    }
+
+  # azurerm_role_assignment.writer must be replaced
++/- resource "azurerm_role_assignment" "writer" {
+      ~ id                   = "/subscriptions/x/roleAssignments/cccc" -> (known after apply)
+      ~ role_definition_name = "Storage Blob Data Contributor" -> "Storage Blob Data Owner" # forces replacement
+        scope                = "/subscriptions/00000000-0000-0000-0000-00000000aaaa"
+    }
+
+  # azurerm_storage_account.lake will be updated in-place
+  ~ resource "azurerm_storage_account" "lake" {
+        id   = "/subscriptions/00000000-0000-0000-0000-00000000aaaa/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/stlake"
+        name = "stlake"
+      ~ tags = {
+          + "costcenter" = "42"
+        }
+    }
+
+  # fabric_workspace_role_assignment.viewer will be destroyed
+  - resource "fabric_workspace_role_assignment" "viewer" {
+      - id           = "dddddddd-dddd-dddd-dddd-dddddddddddd" -> null
+      - principal_id = "77777777-7777-7777-7777-777777777777" -> null
+      - role         = "Viewer" -> null
+      - workspace_id = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee" -> null
+    }
+
+  # module.monitoring.data.azurerm_client_config.current will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "azurerm_client_config" "current" {
+      + client_id = (known after apply)
+      + id        = (known after apply)
+    }
+
+Plan: 7 to add, 3 to change, 5 to destroy.

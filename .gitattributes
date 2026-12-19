@@ -1,0 +1,9 @@
+# One set of bytes in every checkout, whatever core.autocrlf says: LF, as CI sees them (tests hash, count and compare file
+# text; sh reads install.sh). The Windows scripts keep CRLF, as cmd.exe and Windows PowerShell expect them.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary

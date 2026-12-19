@@ -1,0 +1,80 @@
+name: tarball
+# The package as a user gets it: packed on Linux (as the release does), installed with npm on Linux and on Windows and started
+# there, on the lowest Node that package.json promises (--engine-strict: a package that refuses that Node fails the install).
+# ci runs it for every pull request; release before it publishes, and with `version` on what it has just published.
+on:
+  workflow_call:
+    inputs:
+      version: { type: string, default: "", description: "a version on npm, installed in place of a tarball packed here" }
+jobs:
+  pack:
+    if: inputs.version == ''
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: cli } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - run: npm pack
+      - uses: actions/upload-artifact@v4
+        with: { name: dpek-tarball, path: cli/data-platform-engineering-kit-*.tgz, if-no-files-found: error, retention-days: 1 }
+  install:
+    needs: pack
+    # also when pack is skipped for a published version
+    if: ${{ !failure() && !cancelled() }}
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    env: { DPEK_ADO_PAT: synthetic } # with --offline it is never offered to Azure DevOps
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        if: inputs.version == ''
+        with: { name: dpek-tarball }
+      - name: npm install -g of the tarball or of the published version, and a repository to run in
+        shell: bash
+        env: { PUBLISHED: "${{ inputs.version }}" }
+        run: |
+          if [ -n "$PUBLISHED" ]; then
+            # the registry can take a few minutes to serve a version it has just accepted
+            for try in $(seq 20); do [ "$(npm view "data-platform-engineering-kit@$PUBLISHED" version 2>/dev/null)" = "$PUBLISHED" ] && break; sleep 15; done
+            # the file npm serves for exactly that version, installed below as the one packed here is
+            npm pack "data-platform-engineering-kit@$PUBLISHED"
+          fi
+          # no install scripts: the CLI and the packages it installs have none
+          tgz=$(ls data-platform-engineering-kit-*.tgz)
+          npm install -g --engine-strict --ignore-scripts "./$tgz"
+          version=${tgz#data-platform-engineering-kit-}
+          echo "DPEK_PACKED=${version%.tgz}" >> "$GITHUB_ENV"
+          git init -q -b main repo
+          git -C repo remote add origin https://dev.azure.com/ferron-test/test-project/_git/test-repo
+      - name: dpek --version and dpek doctor --json --offline
+        shell: bash
+        working-directory: repo
+        run: |
+          said=$(dpek --version)
+          if [ "$said" != "$DPEK_PACKED" ]; then echo "dpek --version says '$said', the package is $DPEK_PACKED"; exit 1; fi
+          dpek doctor --json --offline > ../doctor.json
+          node -e '
+            const { checks } = JSON.parse(require("fs").readFileSync("../doctor.json", "utf8"));
+            const need = ["node", "git", "remote", "auth", ...(process.platform === "win32" ? ["shims"] : [])];
+            const bad = need.filter((n) => checks.find((c) => c.name === n)?.status !== "OK");
+            if (bad.length) { console.error(`dpek doctor: not OK: ${bad.join(", ")}\n${JSON.stringify(checks, null, 1)}`); process.exit(1); }
+            console.log(`dpek ${process.argv[1]}: doctor says OK for ${need.join(", ")} (${checks.length} checks)`);
+          ' "$said"
+      - name: The same through the dpek.ps1 and dpek.cmd npm makes (Windows PowerShell 5.1 and cmd)
+        if: runner.os == 'Windows'
+        shell: powershell
+        working-directory: repo
+        run: |
+          $ps = dpek --version
+          if ($LASTEXITCODE -ne 0) { throw "dpek --version failed in PowerShell (exit $LASTEXITCODE)" }
+          $cmd = cmd /c "dpek --version"
+          if ($LASTEXITCODE -ne 0) { throw "dpek --version failed in cmd (exit $LASTEXITCODE)" }
+          if ($ps -ne $env:DPEK_PACKED -or $cmd -ne $env:DPEK_PACKED) { throw "dpek --version says '$ps' in PowerShell and '$cmd' in cmd, the package is $env:DPEK_PACKED" }
+          $doctor = dpek doctor --json --offline | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "dpek doctor --json --offline failed in PowerShell (exit $LASTEXITCODE)" }
+          $bad = @($doctor.checks | Where-Object { 'node', 'git', 'remote', 'auth', 'shims' -contains $_.name -and $_.status -ne 'OK' })
+          if (-not $doctor.checks -or $bad.Count) { throw "dpek doctor in PowerShell: not OK: $(($bad | ForEach-Object { $_.name }) -join ', ') ($(@($doctor.checks).Count) checks)" }
+          "dpek $ps starts from PowerShell and cmd; doctor's JSON is read ($(@($doctor.checks).Count) checks)"

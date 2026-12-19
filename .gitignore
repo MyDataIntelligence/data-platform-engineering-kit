@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+cli/pack/
+build/
+vscode/resources/codicon.*
+vscode/resources/mermaid.min.js
+
+# also a link to another checkout's node_modules
+node_modules
+
+# test fixtures are real files, also pipeline logs
+!cli/test/fixtures/**/*.log
