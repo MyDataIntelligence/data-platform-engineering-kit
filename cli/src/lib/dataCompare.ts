@@ -61,35 +61,37 @@ function columns(s: string): string[] {
   return values;
 }
 
-/** Require a consistent numeric or ISO date/time scale. Reject ambiguous local times. */
+/**
+ * Require a consistent numeric or ISO date/time scale. A timestamp without a zone ("2026-01-01 10:00:00", as Fabric and
+ * SQL exports write it) is read as UTC: both snapshots are read the same way, so the order of the values is what counts.
+ */
 function clock() {
   let scale: string | undefined;
   return (value: Scalar): number => {
     if (scale && scale !== typeof value) invalid("mixed temporal formats");
     scale = typeof value;
     if (typeof value === "number") return value;
-    if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d))?$/.test(value))
-      return invalid("expected numeric or ISO dates/timestamps with a timezone");
-    const day = Date.parse(value.slice(0, 10));
-    const time = Date.parse(value);
-    if (!Number.isFinite(time) || !Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== value.slice(0, 10))
-      invalid("invalid date or time");
-    return time;
+    const m = typeof value === "string" ? /^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(Z|[+-]\d\d:\d\d)?)?$/.exec(value) : null;
+    if (!m) return invalid("expected numeric or ISO dates/timestamps");
+    const [, date, time, fraction = "", zone = "Z"] = m;
+    const day = Date.parse(date);
+    const whole = time ? Date.parse(`${date}T${time}${zone}`) : day;
+    if (!Number.isFinite(whole) || !Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== date) invalid("invalid date or time");
+    // microseconds stay apart: two versions within one millisecond are still two starts
+    return whole + Number("0." + (fraction || "0")) * 1000;
   };
 }
 
 function schema(input: Row[], ignored: Set<string>) {
   const types = new Map<string, Set<string>>();
-  const nulls = new Map<string, number>();
   for (const row of input) {
     for (const [name, value] of Object.entries(row)) {
       if (ignored.has(name)) continue;
       if (!types.has(name)) types.set(name, new Set());
-      if (value === null) nulls.set(name, (nulls.get(name) ?? 0) + 1);
-      else types.get(name)!.add(typeof value);
+      if (value !== null) types.get(name)!.add(typeof value);
     }
   }
-  return { types, nulls };
+  return { types };
 }
 
 export function compareData(before: unknown, after: unknown, o: DataOptions): DataReport {
@@ -108,14 +110,13 @@ export function compareData(before: unknown, after: unknown, o: DataOptions): Da
   const metrics = {
     beforeRows: a.length, afterRows: b.length, addedColumns: 0, removedColumns: 0, typeChanges: 0,
     incompleteRows: 0, nullKeys: 0, duplicateKeys: 0, addedKeys: 0, removedKeys: 0, changedKeys: 0,
-    nullRegressions: 0, invalidCurrent: 0, invalidIntervals: 0, overlappingIntervals: 0,
-    missingVersions: 0, watermarkRegressions: 0,
+    nullRegressions: 0, invalidCurrent: 0, closedKeys: 0, invalidIntervals: 0, overlappingIntervals: 0,
+    missingVersions: 0, nullStarts: 0, nullWatermarks: 0, watermarkRegressions: 0,
   };
   for (const [col, types] of left.types) {
     const next = right.types.get(col);
     if (!next) metrics.removedColumns++;
     else if (types.size && [...next].some((t) => !types.has(t))) metrics.typeChanges++;
-    if (col !== o.to && (right.nulls.get(col) ?? 0) > (left.nulls.get(col) ?? 0)) metrics.nullRegressions++;
   }
   for (const col of right.types.keys()) if (!left.types.has(col)) metrics.addedColumns++;
   const versionTime = clock(), watermarkTime = clock();
@@ -138,25 +139,47 @@ export function compareData(before: unknown, after: unknown, o: DataOptions): Da
     return groups;
   };
   const old = group(a, left.types, false), next = group(b, right.types, true);
+  const history = !!(o.from || o.current);
+  // a baseline that already repeats a key proves nothing: a candidate that lost one of the two rows would pass
+  for (const rs of old.values()) {
+    const starts = o.from ? rs.filter((r) => r[o.from!] !== null).map((r) => versionTime(r[o.from!])) : [];
+    if (history ? new Set(starts).size !== starts.length : rs.length > 1) invalid("baseline contains duplicate keys");
+  }
   const signature = (rs: Row[]) => JSON.stringify(rs.map((r) =>
     JSON.stringify(Object.keys(r).filter((k) => !ignored.has(k)).sort().map((k) => [k, r[k]]))).sort());
-  const maxWatermark = (rs: Row[]) => rs.reduce((last, row) => Math.max(last, watermarkTime(row[o.watermark!])), -Infinity);
-  for (const [key, history] of next) {
+  // a null watermark has no place on the scale: it is counted (candidate rows), never compared
+  const maxWatermark = (rs: Row[]) => rs.reduce((last, row) => (row[o.watermark!] === null ? last : Math.max(last, watermarkTime(row[o.watermark!]))), -Infinity);
+  const nullShare = (rs: Row[], col: string) => rs.filter((r) => r[col] === null).length / rs.length;
+  // per key, not per snapshot: more rows with the same share of nulls is growth, a key that lost its value is a regression
+  const regressed = new Set<string>();
+  for (const [key, versions] of next) {
     const prev = old.get(key);
     if (!prev) metrics.addedKeys++;
-    else if (signature(prev) !== signature(history)) metrics.changedKeys++;
-    if (o.watermark) {
-      const high = maxWatermark(history);
-      if (prev && high < maxWatermark(prev)) metrics.watermarkRegressions++;
+    else if (signature(prev) !== signature(versions)) metrics.changedKeys++;
+    if (prev) {
+      for (const col of left.types.keys()) {
+        if (col !== o.to && right.types.has(col) && nullShare(versions, col) > nullShare(prev, col)) regressed.add(col);
+      }
     }
-    if (!o.from && !o.current && history.length > 1) metrics.duplicateKeys++;
+    if (o.watermark) {
+      metrics.nullWatermarks += versions.filter((r) => r[o.watermark!] === null).length;
+      if (prev && maxWatermark(versions) < maxWatermark(prev)) metrics.watermarkRegressions++;
+    }
+    if (!history && versions.length > 1) metrics.duplicateKeys++;
     if (o.current) {
-      const flags = history.map((r) => r[o.current!]);
-      if (flags.some((f) => ![true, false, 1, 0].includes(f as boolean | number)) || flags.filter(Boolean).length !== 1)
-        metrics.invalidCurrent++;
+      const flags = versions.map((r) => r[o.current!]);
+      const current = flags.filter(Boolean).length;
+      // no current row at all is a closed key (a soft delete), unless a version is still open-ended
+      const open = !!o.to && versions.some((r) => r[o.to!] === null);
+      if (flags.some((f) => ![true, false, 1, 0].includes(f as boolean | number)) || current > 1 || (current === 0 && open)) metrics.invalidCurrent++;
+      else if (current === 0) metrics.closedKeys++;
+      // without interval columns the number of versions is all there is to see that history was lost
+      if (!o.from && prev && versions.length < prev.length) metrics.missingVersions += prev.length - versions.length;
     }
     if (o.from && o.to) {
-      const periods = history.map((r) => ({
+      const dated = versions.filter((r) => r[o.from!] !== null);
+      metrics.nullStarts += versions.length - dated.length;
+      const periods = dated.map((r) => ({
         start: versionTime(r[o.from!]), end: r[o.to!] === null ? Infinity : versionTime(r[o.to!]),
         current: o.current && !!r[o.current],
       })).sort((x, y) => x.start - y.start);
@@ -168,13 +191,14 @@ export function compareData(before: unknown, after: unknown, o: DataOptions): Da
         if (p.start < end) metrics.overlappingIntervals++;
         end = Math.max(end, p.end);
       }
-      for (const r of prev ?? []) if (!starts.has(versionTime(r[o.from]))) metrics.missingVersions++;
+      for (const r of prev ?? []) if (r[o.from] !== null && !starts.has(versionTime(r[o.from]))) metrics.missingVersions++;
     }
   }
+  metrics.nullRegressions = regressed.size;
   for (const key of old.keys()) if (!next.has(key)) metrics.removedKeys++;
   const identical = !metrics.nullKeys && !metrics.addedKeys && !metrics.removedKeys && !metrics.changedKeys;
   const failures = (["removedColumns", "typeChanges", "incompleteRows", "nullKeys", "duplicateKeys", "removedKeys",
-    "nullRegressions", "invalidCurrent", "invalidIntervals", "overlappingIntervals", "missingVersions", "watermarkRegressions"] as const)
+    "nullRegressions", "invalidCurrent", "invalidIntervals", "overlappingIntervals", "missingVersions", "nullStarts", "watermarkRegressions"] as const)
     .filter((name) => metrics[name] > 0) as string[];
   if (o.idempotent && !identical) failures.push("idempotency");
   return { kind: "data-compare", version: 1, passed: failures.length === 0, failures, metrics, identical };

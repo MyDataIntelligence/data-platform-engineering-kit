@@ -138,8 +138,20 @@ export async function criteriaApply(s: Stories, o: { id: number; rev: number; ta
 
 // ---- test status -----------------------------------------------------------------------------------------------------
 
+/** Why a recorded pass no longer counts: the code moved on (a commit, or changes not committed), the test changed, or the record names no commit. */
+export type Recheck = "commit" | "dirty" | "definition" | "unversioned";
+
+export const RECHECK_REASON: Record<Recheck, string> = {
+  commit: "Run again: new commit since the recorded result",
+  dirty: "Run again: the worktrees have uncommitted changes or one is missing",
+  definition: "Run again: how tested or the proof changed since the recorded result",
+  unversioned: "Run again: the recorded result is not tied to a commit",
+};
+
 export interface CriterionStatus extends Criterion {
   validity?: ReturnType<typeof validity>;
+  /** Set when a recorded pass does not count for the current code; `result` is then "notrun". */
+  recheck?: Recheck;
   result: Result;
   evidence?: string;
   reason?: string;
@@ -160,8 +172,25 @@ export function statusOf(file: string, id: number, criteria: Criterion[], now?: 
     const r = st.records[criterionKey(c.text)];
     const changed = r?.definition !== undefined && r.definition !== JSON.stringify([c.how,c.proof]);
     const freshness = changed ? "stale" : validity(r?.snapshot,now);
-    const stale = r?.result === "pass" && (freshness !== "current" || !r.evidence?.trim() || !r.definition);
-    return { ...c, ...(r?.result === "pass" ? { validity: freshness } : {}), result: stale ? "notrun" as const : r?.result ?? "notrun", ...(stale ? {reason:"Recheck evidence against current code and test definition"} : {}), ...(r?.evidence ? { evidence: r.evidence } : {}), ...(r?.reason ? { reason: r.reason } : {}), ...(r?.at ? { at: r.at } : {}) };
+    const passed = r?.result === "pass";
+    // a pass counts for one version of the code and of the test: the commits and the definition it was recorded with
+    const recheck: Recheck | undefined = !passed ? undefined
+      : changed ? "definition"
+      : !r.snapshot || !Object.keys(r.snapshot).length || !r.definition || !r.evidence?.trim() ? "unversioned"
+      : freshness === "unknown" ? "dirty"
+      : freshness === "stale" ? "commit"
+      : undefined;
+    // the reason of the old pass ("1.204 of 1.204 orders") would read as the reason it was not run: the recheck replaces it
+    const reason = recheck ? RECHECK_REASON[recheck] : r?.reason;
+    return {
+      ...c,
+      ...(passed ? { validity: freshness } : {}),
+      result: recheck ? "notrun" as const : r?.result ?? "notrun",
+      ...(recheck ? { recheck } : {}),
+      ...(r?.evidence ? { evidence: r.evidence } : {}),
+      ...(reason ? { reason } : {}),
+      ...(r?.at ? { at: r.at } : {}),
+    };
   });
   return { id, total: list.length, proven: list.filter((x) => x.result === "pass").length, criteria: list, stateFile: file };
 }
@@ -170,6 +199,11 @@ export async function criteriaStatus(ctx: Ctx, s: Stories, id: number): Promise<
   const cur = await readCriteria(s, id);
   return statusOf(stateFile(ctx, id, "criteria"), id, cur.criteria, snapshot(ctx,id));
 }
+
+const NO_SNAPSHOT = {
+  nl: "commit eerst: een geslaagd criterium telt voor de commit waarop het is getest. Commit de wijzigingen in elke repository van de story (geen niet-gecommitte bestanden, elke worktree van de set aanwezig) en leg het resultaat daarna vast",
+  en: "commit first: a passed criterion counts for the commit it was tested on. Commit the changes in every repository of the story (no uncommitted files, every worktree of the set present), then record the result",
+} as const;
 
 export async function criteriaRecord(ctx: Ctx, s: Stories, o: { id: number; criterion: number; result: Result; evidence?: string; reason?: string }): Promise<CriteriaStatus> {
   if (!["pass", "fail", "notrun"].includes(o.result)) throw new BrowseError("badInput", "--result is pass, fail or notrun");
@@ -180,6 +214,9 @@ export async function criteriaRecord(ctx: Ctx, s: Stories, o: { id: number; crit
   if (!c) throw new BrowseError("badInput", `story ${o.id} has ${cur.criteria.length} criteria; there is no criterion ${o.criterion}`);
   const file = stateFile(ctx, o.id, "criteria");
   const current = snapshot(ctx,o.id);
+  // a pass counts for the commits it was tested on: without them (uncommitted changes, a missing worktree) it would be
+  // stored and never count, without a word
+  if (o.result === "pass" && !current) throw new BrowseError("badInput", NO_SNAPSHOT[langOf(s)]);
   withStateLock(file, () => {
     const st = readState<CriteriaState>(file, { schema: 1, id: o.id, records: {} });
     st.records[criterionKey(c.text)] = { snapshot: current, definition: JSON.stringify([c.how,c.proof]), n: c.n, text: c.text, result: o.result, ...(o.evidence ? { evidence: o.evidence.trim() } : {}), ...(o.reason ? { reason: o.reason.trim() } : {}), at: new Date((ctx.now ?? Date.now)()).toISOString() };

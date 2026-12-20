@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { compareData } from "../src/lib/dataCompare.js";
 import { run } from "../src/commands/data.js";
 import type { Ctx } from "../src/lib/context.js";
+import { TEAM_FILE } from "../src/lib/team.js";
+import { makeRepo, write } from "./helpers.js";
 
 describe("data compare", () => {
   const key = { key: "id" };
@@ -42,6 +44,87 @@ describe("data compare", () => {
     ]));
     expect(compareData(a, [], key).passed).toBe(false);
     expect(compareData([], a, key).passed).toBe(true);
+  });
+
+  it("takes more rows with the same share of nulls for growth, and a key that lost its value for a regression", () => {
+    const a = [{ id: 1, note: null }, { id: 2, note: "x" }];
+    const grown = [...a, { id: 3, note: null }, { id: 4, note: null }, { id: 5, note: "y" }];
+    expect(compareData(a, grown, key)).toMatchObject({ passed: true, metrics: { nullRegressions: 0, addedKeys: 3 } });
+    const lost = compareData(a, [{ id: 1, note: null }, { id: 2, note: null }], key);
+    expect(lost.failures).toEqual(["nullRegressions"]);
+    expect(lost.metrics.nullRegressions).toBe(1);
+    // history: a second version with the same null is the same share; a new version without the value is a regression
+    const versions = { ...key, current: "active" };
+    const v = (active: boolean, note: string | null) => ({ id: 1, active, note });
+    expect(compareData([v(true, null)], [v(false, null), v(true, null)], versions).metrics.nullRegressions).toBe(0);
+    expect(compareData([v(true, "x")], [v(false, "x"), v(true, null)], versions).failures).toEqual(["nullRegressions"]);
+  });
+
+  it("refuses a baseline that repeats a key, and shows lost history rows", () => {
+    const twice = [{ id: 1, value: "a" }, { id: 1, value: "b" }];
+    expect(() => compareData(twice, [twice[0]], key)).toThrow(/^data compare: baseline contains duplicate keys$/);
+    expect(() => compareData([first, first], [first], scd)).toThrow(/baseline contains duplicate keys/);
+    const versions = { ...key, current: "active" };
+    const history = [{ id: 1, active: false, v: 1 }, { id: 1, active: false, v: 2 }, { id: 1, active: true, v: 3 }];
+    expect(compareData(history, history, versions)).toMatchObject({ passed: true, identical: true });
+    expect(compareData(history, [history[2]], versions)).toMatchObject({ failures: ["missingVersions"], metrics: { missingVersions: 2 } });
+  });
+
+  it("accepts a closed key without a current row (a soft delete), not an open-ended one", () => {
+    const deleted = compareData([first], [closed], scd);
+    expect(deleted).toMatchObject({ passed: true, metrics: { invalidCurrent: 0, closedKeys: 1 } });
+    // no current row while a version has no end: the flag was lost, nothing was closed
+    expect(compareData([first], [{ ...first, active: false }], scd).failures).toContain("invalidCurrent");
+    expect(compareData([first], [{ ...closed, active: true }, { ...latest, active: true }], scd).failures).toContain("invalidCurrent");
+    expect(compareData([{ id: 1, active: true }], [{ id: 1, active: false }], { ...key, current: "active" })).toMatchObject({ passed: true, metrics: { closedKeys: 1 } });
+  });
+
+  it("reads timestamps without a time zone as UTC, down to the microsecond", () => {
+    const at = (start: string, end: string | null, active: boolean, stamp: string) => ({ id: 1, active, start, end, stamp });
+    const a = [at("2026-01-01 10:00:00", null, true, "2026-01-01 10:00:00.000000")];
+    const b = [
+      at("2026-01-01 10:00:00", "2026-01-01T10:00:00.000250", false, "2026-01-01 10:00:00.000000"),
+      at("2026-01-01T10:00:00.000250", null, true, "2026-01-02 08:30:00"),
+    ];
+    expect(compareData(a, b, scd)).toMatchObject({ passed: true, metrics: { changedKeys: 1, overlappingIntervals: 0, invalidIntervals: 0 } });
+    expect(compareData(b, a, scd).failures).toEqual(expect.arrayContaining(["missingVersions", "watermarkRegressions"]));
+    // the same instant with and without a zone, and a date next to a timestamp
+    const w = { ...key, watermark: "dt" };
+    expect(compareData([{ id: 1, dt: "2026-01-01T10:00:00Z" }], [{ id: 1, dt: "2026-01-01 10:00:00" }], w).metrics.watermarkRegressions).toBe(0);
+    expect(compareData([{ id: 1, dt: "2026-01-01T12:00:00+02:00" }], [{ id: 1, dt: "2026-01-01 09:59:59" }], w).metrics.watermarkRegressions).toBe(1);
+    expect(() => compareData([{ id: 1, dt: "01-01-2026 10:00" }], [{ id: 1, dt: "2026-01-01" }], w)).toThrow(/^data compare: expected numeric or ISO dates\/timestamps$/);
+    expect(() => compareData([{ id: 1, dt: "2026-01-01 25:00:00" }], [{ id: 1, dt: "2026-01-01" }], w)).toThrow(/invalid date or time/);
+  });
+
+  it("counts nulls in the start and watermark columns instead of stopping", () => {
+    const noStart = compareData([first], [closed, { ...latest, start: null }], scd);
+    expect(noStart.metrics).toMatchObject({ nullStarts: 1, invalidIntervals: 0 });
+    expect(noStart.failures).toContain("nullStarts");
+    const noStamp = compareData([first, { ...first, id: 2 }], [{ ...first, stamp: null }, { ...first, id: 2 }], scd);
+    expect(noStamp.metrics).toMatchObject({ nullWatermarks: 1, watermarkRegressions: 1 });
+    // a baseline without a watermark has nothing to regress from
+    expect(compareData([{ ...first, stamp: null }], [first], scd)).toMatchObject({ passed: true, metrics: { nullWatermarks: 0 } });
+  });
+
+  it("prints counts and fixed names only, in the team's language", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "dpek-data-"));
+    const out: string[] = [];
+    try {
+      writeFileSync(join(cwd, "a.json"), JSON.stringify([{ klantnummer: "K-4711", saldo: 10 }]));
+      writeFileSync(join(cwd, "b.json"), JSON.stringify([{ klantnummer: "K-4711", saldo: null }]));
+      await expect(run(["compare", "--key", "klantnummer", "--before", "a.json", "--after", "b.json"], { cwd, out: (s: string) => out.push(s) } as Ctx)).rejects.toThrow(/^data comparison failed: nullRegressions$/);
+      expect(out.join("\n")).toMatch(/^Data comparison failed \(changed\)\n[\s\S]*nullRegressions: 1/);
+      expect(out.join("\n")).not.toMatch(/klantnummer|K-4711|saldo/);
+      // a Dutch team: the sentences follow, the check names stay the fixed identifiers of the report
+      const { dir } = makeRepo();
+      write(dir, TEAM_FILE, "language: nl\n");
+      const nl: string[] = [];
+      const files = ["--before", join(cwd, "a.json"), "--after", join(cwd, "b.json")];
+      await expect(run(["compare", "--key", "klantnummer", ...files], { cwd: dir, out: (s: string) => nl.push(s) } as Ctx)).rejects.toThrow(/^datavergelijking mislukt: nullRegressions$/);
+      expect(nl.join("\n")).toMatch(/^Datavergelijking mislukt \(gewijzigd\)\n[\s\S]*nullRegressions: 1/);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   it("ignores ordering and named volatile values, preserving composite key boundaries", () => {

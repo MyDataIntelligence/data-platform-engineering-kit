@@ -7,7 +7,7 @@ description: "Builds a story, applies the code guidelines and commits with dpek.
 ## When
 A commit, a story to build, or code about to change.
 
-Wording the user is shaping (error message, doc, wiki, PR text; "nee", "ik bedoel"): show the text in the chat; commit it once after their OK, never each variant.
+Wording the user is shaping (error message, doc, wiki, PR text; "nee", "ik bedoel"): show the text in chat; commit it once after their OK, never each variant.
 
 ## Steps
 ### Commit ("commit", "commit en push", /commit)
@@ -17,17 +17,18 @@ Run this ONE command, nothing before it:
 dpek commit --type <feat|fix|docs|test|chore|refactor> --subject "<what changed, in the team language>" [--push]
 ```
 
-`--push` when asked: after own tests, never wait for a tester. One commit takes every changed and new file. In a worktree set (a `note: set story-N` line) or for "in alle repos": `--all-repos`, one call for every repository with changes. No `git status`, `git log` or commit template read first; no questions. The user says `--no-verify` or "override"/"ga door" on a hook: add `--no-verify` at once, even while tests run.
+`--push` when asked: after own tests, never wait for a tester. One commit takes every changed and new file. In a worktree set (a `note: set story-N` line) or for "in alle repos": `--all-repos`, one call for all changed repositories. No `git status`, `git log` or commit template read first; no questions. The user says `--no-verify` or "override"/"ga door" on a hook: add `--no-verify` at once, even while tests run.
 
 Example: "commit mijn wijzigingen en push ze" -> `dpek commit --type feat --subject "toon het totaal van een order" --push`
 
 ### Build a story ("implement story 123")
-1. `dpek story context --id 123`: story, criteria, links and the most relevant files (read them with your own tools).
+1. `dpek story context --id 123`: story, criteria, links and the most relevant files (read them yourself).
 2. No branch yet: `dpek story start --id 123` (never from another branch).
-3. Once, before the first edit: `dpek guidelines show --paths src/a.py,src/a.sql` gives the rules for those files. Write by them; do not open the rule files. Minimal change: no extra comments, docs or new files; a removed flag stays gone (no backwards compatibility unless asked). No new tests unless the user or the story asks: prove it functionally, never more test than code. Test only what changed: `dpek test changed --run`, never the whole suite. A failing test: fix the code; never skip, deselect, delete or weaken it (must it go: ask). dbt project: skill `dbt`. YAML under `preflight.watch`: `dpek preflight` first.
+3. Once, before the first edit: `dpek guidelines show --paths src/a.py,src/a.sql` gives their rules. Write by them; do not open the rule files. Minimal change: no extra comments, docs or new files; a removed flag stays gone (no backwards compatibility unless asked). No new tests unless the user or the story asks: prove it functionally, never more test than code. Test only what changed: `dpek test changed --run`, never the whole suite. A failing test: fix the code; never skip, deselect, delete or weaken it (must it go: ask). dbt project: skill `dbt`. YAML under `preflight.watch`: `dpek preflight` first.
+   `dpek impact`, `dpek prevent`: [risks](references/impact.md).
 4. No `guidelines check` per step: `dpek commit` checks its own lines and stops on a violation: fix those, run it again. Never reword or hide code to silence a linter. Notes: fix or say why not. A rule overrides the task: say so.
 5. One logical change per commit. With `commits.format` in `team.yaml`: the command above. Without: plain git with the commit template of `team.yaml` (else `<type>: <summary> (#<story id>)`), story id in the message.
-6. Before the push: read your diff; put back each line the task does not need.
+6. Before the push: read your diff; put back lines the task does not need.
 7. Push (`--push`, or git). `dpek commit` prints the hooks and their time: tell the user when slow. Then skill `pr`.
 
 ### Only the guidelines ("volg de richtlijnen")

@@ -410,6 +410,20 @@ export function prIdsOf(relations: { rel: string; url: string }[] | undefined): 
   return ids;
 }
 
+/**
+ * The pull requests in a work item's relations with the project and repository their link names. A story can link a
+ * pull request of another project: that one is read through its own project, not the story's.
+ */
+export function prLinksOf(relations: { rel: string; url: string }[] | undefined): { id: number; projectId?: string; repoId?: string }[] {
+  const links: { id: number; projectId?: string; repoId?: string }[] = [];
+  for (const rel of relations ?? []) {
+    if (rel.rel !== "ArtifactLink") continue;
+    const m = /PullRequestId\/(?:([^/]+)\/([^/]+)\/)?(\d+)$/i.exec(decodeURIComponent(rel.url));
+    if (m) links.push({ id: Number(m[3]), ...(m[1] ? { projectId: m[1], repoId: m[2] } : {}) });
+  }
+  return links;
+}
+
 /** PR ids linked to a work item (prIdsOf); none when the work item cannot be read. */
 export async function getWorkItemPrIds(c: AdoClient, id: number): Promise<number[]> {
   try {

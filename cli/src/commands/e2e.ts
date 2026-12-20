@@ -141,7 +141,7 @@ export async function runCriteria(argv: string[], ctx: Ctx): Promise<void> {
   });
 }
 
-/** dpek story progress --id N [--step k --total n --label t] [--steps a|b|c] [--done] | dpek story yolo --on|--off [--folder F] */
+/** dpek story progress --id N [--step k --total n --label t] [--steps a|b|c] [--done] [--stop] | dpek story yolo --on|--off [--folder F] */
 export async function runStoryE2e(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   const v = parse(rest, { ...COMMON, step: { type: "string" }, total: { type: "string" }, label: { type: "string" }, steps: { type: "string" }, done: { type: "boolean" }, stop: { type: "boolean" }, options: { type: "string" }, action: { type: "string" }, waiting: { type: "string" }, "plan-file": { type: "string" }, resume: { type: "boolean" }, on: { type: "boolean" }, off: { type: "boolean" }, folder: { type: "string" }, question: { type: "string" }, choices: { type: "string" }, kind: { type: "string" }, session: { type: "string" }, choice: { type: "string" }, "text-file": { type: "string" } }).values as V;

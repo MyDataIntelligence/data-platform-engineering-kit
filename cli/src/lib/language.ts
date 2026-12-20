@@ -55,3 +55,15 @@ function approachFor(cwd: string): string | undefined {
   if (!lang.startsWith("nl")) return undefined;
   return "first line (team language nl), with the real reason, then go on: e.g. `Aanpak: alleen - 1 repo, 2 bestanden` or `Aanpak: 3 subagents (orders, service, fabric) - elk 8+ bestanden`; changed: `Aanpak gewijzigd: alleen -> 1 subagent (PR-tekst) - de Fabric-run duurt 6 min`";
 }
+
+/**
+ * The language of the lines a command prints for the user in this folder: the team's (team.yaml `language`), English
+ * when it says nothing or the folder is no repository (a worktree set folder, a folder without git).
+ */
+export function outputLanguage(cwd: string): "nl" | "en" {
+  try {
+    return String(teamLanguage(loadTeamAt(cwd)) ?? "en").toLowerCase().startsWith("nl") ? "nl" : "en";
+  } catch {
+    return "en";
+  }
+}
