@@ -6,6 +6,8 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 Data Platform Engineering Kit: skills, one CLI and guardrails that let the AI agent you already use (opencode, Claude Code, Codex, GitHub Copilot) develop your data platform the way your team does. The first release under this name: it is aihub 2.0.69 with a new name, a new npm package (`data-platform-engineering-kit`), a new command (`dpek`) and its own folders. The history up to aihub 2.0.69 lives in the repository MyDataIntelligence/aihub.
 
+- Story Autopilot plans and resumes agent work. Proof checks linked builds against repository commits. Evidence with unknown freshness no longer counts as passed.
+- Change impact combines repository diffs, Fabric items and dbt manifests. Local data comparisons and suggestions from saved fixes help plan regression tests.
 - Stories: create, refine, start, finish and run a story end to end. Refine with questions (`/refine 123 vragen`), the nu-straks build-up for stories told from a shared screen, checks on the build-up, related stories and their order.
 - Pull requests: created from the team's template with a TL;DR on top that only says what is proven (integration test, pipeline, criteria), updates per section, review threads read and answered, pre-review of someone else's pull request, cherry-picks and releases across branches and repositories.
 - Nothing dpek writes says that an AI wrote it: closing lines such as "Generated with ..." and `Co-Authored-By` trailers of a model are taken off stories, comments, pull requests and commit messages.

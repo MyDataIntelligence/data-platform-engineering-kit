@@ -59,6 +59,7 @@ export const commands: Record<string, CommandFn> = {
   work: lazy(() => import("./commands/work.js")),
   story: async (argv, ctx) => {
     const sub = argv[0];
+    if (["plan", "proof", "run", "resume"].includes(sub)) return (await import("./commands/autopilot.js")).run(argv, ctx);
     const storyContext = await import("./commands/story-context.js");
     if (storyContext.STORY_CONTEXT_SUBS.includes(sub)) return storyContext.run(argv, ctx);
     const storyMemory = await import("./commands/story-memory.js");
@@ -118,6 +119,9 @@ export const commands: Record<string, CommandFn> = {
   team: lazy(() => import("./commands/team.js")),
   probe: lazy(() => import("./commands/probe.js")),
   research: lazy(() => import("./commands/research.js")),
+  impact: lazy(() => import("./commands/impact.js")),
+  prevent: lazy(() => import("./commands/prevent.js")),
+  data: lazy(() => import("./commands/data.js")),
   learn: lazy(() => import("./commands/learn.js")),
   standup: lazy(() => import("./commands/standup.js")),
   handoff: lazy(() => import("./commands/handoff.js")),
