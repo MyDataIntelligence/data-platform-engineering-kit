@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { changeImpact } from "../src/lib/changeImpact.js";
+import { changeImpact, formatChangeImpact } from "../src/lib/changeImpact.js";
 import { run } from "../src/commands/impact.js";
 import type { Ctx } from "../src/lib/context.js";
 import { TEAM_FILE } from "../src/lib/team.js";
@@ -91,6 +91,52 @@ it("reports cycles without inventing a validation order", () => {
   expect(r.order).toEqual([]);
   expect(r.risk).toBe("unknown");
   expect(r.unknown.join(" ")).toContain("cyclic");
+});
+it("keeps advice apart from what makes the analysis unreliable", () => {
+  const cwd = folder();
+  const a = join(cwd, "producer");
+  repo(a, {[TEAM_FILE]: JSON.stringify({repositories:[{name:"consumer"}]})});
+  put(cwd, ".dpek-set.json", JSON.stringify({story:42, branch:"feature/42-demo", repos:[{name:"producer", source:a, path:a}]}));
+  put(a, "azure-pipelines.yml", "trigger: none");
+  put(a, "load.py", "print(1)");
+  const advised = changeImpact(ctx(cwd), {story:42, base:"main"});
+  expect(advised.unknown.join("\n")).toMatch(/no path map for consumer[\s\S]*no targeted test identified: azure-pipelines.yml, load.py/);
+  expect(advised.blocking).toEqual([]);
+  expect(formatChangeImpact(advised)).toContain("Unknown: producer: no targeted test identified");
+  // a worktree of the set that is gone, and a base that cannot be resolved
+  put(cwd, ".dpek-set.json", JSON.stringify({story:42, branch:"feature/42-demo", repos:["producer","gone"].map(name => ({name, source:join(cwd,name), path:join(cwd,name)}))}));
+  const missing = changeImpact(ctx(cwd), {story:42, base:"main"});
+  expect(missing.blocking).toEqual(["1 missing worktree(s)"]);
+  expect(formatChangeImpact(missing, "nl")).toContain("Blokkerend: 1 missing worktree(s)");
+  const noBase = changeImpact(ctx(a), {base:"gone"});
+  expect(noBase.blocking).toEqual(expect.arrayContaining(["no repository could be analysed", expect.stringContaining("producer: cannot resolve merge base")]));
+  expect(noBase.blocking.every(b => noBase.unknown.includes(b))).toBe(true);
+});
+it("does not take a dbt docs block, a prompt, a skill or a constraints file for documentation", () => {
+  const cwd = folder();
+  const {git, commit} = repo(cwd, {
+    "dbt_project.yml": "name: demo", "models/docs.md": "{% docs orders %}Every order.{% enddocs %}", "models/notes.md": "to do",
+    "prompts/review.md": "Review it.", "skills/code/SKILL.md": "Use it.", "constraints.txt": "pandas<3", "README.md": "hello", "LICENSE.txt": "MIT",
+  });
+  const risk = () => changeImpact(ctx(cwd), {base:"main"});
+  for (const file of ["README.md", "LICENSE.txt", "models/notes.md"]) put(cwd, file, "changed");
+  expect(risk()).toMatchObject({risk:"low", reasons:[]});
+  expect(risk().repos[0].documentation).toEqual(["LICENSE.txt", "README.md", "models/notes.md"]);
+  commit();
+  for (const file of ["prompts/review.md", "skills/code/SKILL.md", "constraints.txt"]) {
+    put(cwd, file, "changed");
+    expect(risk().risk, file).not.toBe("low");
+    expect(risk().repos[0].documentation, file).not.toContain(file);
+    git("checkout", "--", file);
+  }
+  // the block taken out of a file that stays
+  put(cwd, "models/docs.md", "nothing left");
+  expect(risk().repos[0].documentation).not.toContain("models/docs.md");
+  rmSync(join(cwd, "models/docs.md"));
+  expect(risk()).toMatchObject({risk:"high", reasons:["test-x: removed path: models/docs.md".replace("test-x", risk().repos[0].name)]});
+  rmSync(join(cwd, "prompts/review.md"));
+  rmSync(join(cwd, "constraints.txt"));
+  expect(risk().reasons.join("\n")).toMatch(/removed path: constraints.txt[\s\S]*removed path: prompts\/review.md/);
 });
 it("distinguishes documentation from an unresolved dbt project", () => {
   const cwd = folder();

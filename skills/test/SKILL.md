@@ -36,10 +36,12 @@ dpek watch --robot <build id> --notify
 ### Local (pytest, dbt) and parameters
 `dpek test changed --run`: the tests of what changed, for you; never in the PR (its test table holds only functional tests: pipeline, Robot, Fabric, a check by hand). Parameters: `--params-file params.json` (Fabric), `--include <tag>` (Robot). A failed run: fix the cause, run again; never skip, deselect, delete or weaken a test (must it go: ask). Fabric or Robot result into the PR: `dpek pr tests add --from-fabric-job ws/item/job --checked "<what>" --actual "<real>"` (skill `pr`). Not run: "nog niet uitgevoerd".
 
+Two exports: `dpek data compare` ([how](references/data-compare.md)).
+
 ## What the CLI fills
 Changed items, the workspace by branch rule, item and job ids, the pipeline and branch; the steps and scripts of the pipeline YAML, the snapshot of your working tree, variables between steps, your sign-in tokens. Never ask for ids, tokens or anything in Fabric (a column, the last error): skill `fabric` looks it up; report only a look-up that fails, with its error line.
 
 ## If it fails
-Merge conflict: nothing pushed; merge the target into your branch. `dpek robot targets` lists targets; `--no-merge` skips the merge. Not signed in: `az login`. Details: [Fabric and Robot reference](references/fabric-robot.md), [preflight](references/preflight.md).
+Merge conflict: nothing pushed; merge the target into your branch. `dpek robot targets` lists targets; `--no-merge` skips the merge. Not signed in: `az login`. Details: [Fabric and Robot](references/fabric-robot.md), [preflight](references/preflight.md).
 
 Rules: direct task, 0 questions. Never ACC or PRD (refused); `--apply` only on the user's request and only on the branch's feature workspace. A new Robot test is only needed for a new or changed flow.

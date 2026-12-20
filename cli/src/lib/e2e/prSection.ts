@@ -32,6 +32,12 @@ const W = {
   en: { heading: "Acceptance criteria", crit: "Criterion", how: "How tested", out: "Outcome", link: "Link", pass: "Passed", fail: "Failed", notrun: "Not run yet", proven: "proven" },
 } as const;
 
+/** Why a criterion with a recorded pass reads "not run": said in the table, so the reviewer does not take it for never tested. */
+const RECHECK = {
+  nl: { commit: "opnieuw uitvoeren, nieuwe commit", dirty: "opnieuw uitvoeren, niet-gecommitte wijzigingen", definition: "opnieuw uitvoeren, test of bewijs gewijzigd", unversioned: "opnieuw uitvoeren, resultaat hoort niet bij een commit" },
+  en: { commit: "run again, new commit", dirty: "run again, uncommitted changes", definition: "run again, test or proof changed", unversioned: "run again, result is not tied to a commit" },
+} as const;
+
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ").trim();
 /** A short label for the proof: "run 812" for a build, "PR !5" for a pull request, else the last part of the address. */
 function linkOf(e: string | undefined): string {
@@ -45,7 +51,8 @@ function linkOf(e: string | undefined): string {
 export function criteriaTable(st: CriteriaStatus, lang: Lang): string {
   const L = W[lang];
   const rows = st.criteria.map((c) => {
-    const out = c.result === "pass" ? `${L.pass}${c.reason ? `: ${c.reason}` : ""}` : c.result === "fail" ? `${L.fail}: ${c.reason ?? ""}` : `${L.notrun}${c.reason ? `: ${c.reason}` : ""}`;
+    const why = c.recheck ? RECHECK[lang][c.recheck] : c.reason;
+    const out = c.result === "pass" ? `${L.pass}${why ? `: ${why}` : ""}` : c.result === "fail" ? `${L.fail}: ${why ?? ""}` : `${L.notrun}${why ? `: ${why}` : ""}`;
     return `| ${cell(c.text)} | ${cell(howKind(c.how) || "—")} | ${cell(out)} | ${c.result === "pass" ? linkOf(c.evidence) : "—"} |`;
   });
   return [`| ${L.crit} | ${L.how} | ${L.out} | ${L.link} |`, "|---|---|---|---|", ...rows].join("\n");

@@ -17,13 +17,13 @@ Create, refine, start, finish or run a story; notes into stories.
 `dpek story show --id 123` (headings; "Current text (not in template form)" = facts to keep; nothing else). Write `dpek story draft-file --name refined.md`: one `## ` section per heading, only facts from the story, the repo and the user; guesses as open points. "direct", "zet het er meteen in": apply at once; "vragen", "met vragen", "interactief": [vragen](references/vragen.md); else show it per section, one yes. `dpek story refine --id 123 --body-file <file>`; one line: link, changed sections; stop. Template "nu-straks build-up": [nu-straks](references/nu-straks.md).
 
 ### Start ("start story 123", /start)
-Only branch, link and state, never implement: `dpek story start --id 123` (`--repos a,b` for several repositories; `--base <b>` only when named). One line: branch, base, state; then "Bouwen: zeg 'pak story 123 op'." STOP: no reading, coding, commit, push or PR in this turn. A branch made already: `dpek story link --id 123`.
+Only branch, link and state, never implement: `dpek story start --id 123` (`--repos a,b` for several repositories; `--base <b>` only when named). One line: branch, base, state; then "Bouwen: zeg 'pak story 123 op'." STOP: no reading, coding, commit, push or PR in this turn. Branch exists: `dpek story link --id 123`.
 
 ### Finish ("rond 123 af", /finish)
 Not merged: `dpek pr checks --pr 42`; merge on request: `dpek pr complete --pr 42 --auto --squash` (`--keep-branch` if asked). Then `dpek story finish --id 123 --dry-run`, then without it (`--repos a,b`). Report per repository what was removed or kept, and the state. A kept branch keeps its reason: never force, delete by hand or discard local changes.
 
 ### Run end to end ("pak story 123 op")
-First the [intake](references/run.md). Resuming: `dpek status` once; only the id: `dpek story recall --id N`. Then `dpek prompt render story-run --id 123`: its steps are the story's to-do list; work it down. Ask only a genuinely ambiguous choice; no destructive git, merges or pipeline changes; never complete the PR.
+First the [intake](references/run.md). Resuming: `dpek status` once; only the id: `dpek story recall --id N`. `dpek story plan|run|resume|proof`: there too. Then `dpek prompt render story-run --id 123`: its steps are the story's to-do list; work it down. Ask only an ambiguous choice; no destructive git, merges or pipeline changes; never complete the PR.
 
 ### Transcripts, notes
 [voice-notes](references/voice-notes.md)
@@ -34,4 +34,4 @@ Type, area, iteration, parent and tags (`workItems`), templates per type, branch
 ## If it fails
 Run `dpek doctor`, report the error text in one line, see [details](references/details.md). Never invent ids or links.
 
-Done is done: end with the result and at most one statement about the next step, never with a question.
+Done is done: end with the result and at most one line on the next step, never with a question.

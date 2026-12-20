@@ -105,12 +105,36 @@ describe("criteria on the work item and their test status", () => {
     mkdirSync(dir, { recursive: true });
     sh(dir, ["init", "-q"]);
     sh(dir, ["commit", "--allow-empty", "-m", "baseline"]);
+    // a pass on uncommitted changes belongs to no commit: it would be stored and never count, so it is refused
     writeFileSync(join(dir,"dirty.txt"),"uncommitted");
-    const unknown = await criteriaRecord(t.ctx,s,{id:101,criterion:1,result:"pass",evidence:"not tied to a commit"});
-    expect(unknown.proven).toBe(0);
+    await expect(criteriaRecord(t.ctx,s,{id:101,criterion:1,result:"pass",evidence:"not tied to a commit"})).rejects.toThrow(/^commit (eerst|first): /);
+    expect(existsSync(join(t.set, ".dpek-criteria-101.json"))).toBe(false);
+    // a fail or "not run" is about no version of the code: it is recorded as before
+    expect((await criteriaRecord(t.ctx,s,{id:101,criterion:2,result:"fail",reason:"3 orders missing"})).criteria[1].result).toBe("fail");
+    await criteriaRecord(t.ctx,s,{id:101,criterion:2,result:"notrun"});
     sh(dir, ["add", "."]);
     sh(dir, ["commit", "-m", "new version"]);
-    expect((await criteriaStatus(t.ctx,s,101)).proven).toBe(0);
+    const first = await criteriaRecord(t.ctx,s,{id:101,criterion:1,result:"pass",evidence:"run 6",reason:"1.204 van 1.204 orders"});
+    expect(first.proven).toBe(1);
+    // after a new commit the pass no longer counts, and the status says why (not the reason of the old pass)
+    sh(dir, ["commit", "--allow-empty", "-m", "one more"]);
+    const after = await criteriaStatus(t.ctx,s,101);
+    expect(after.proven).toBe(0);
+    expect(after.criteria[0]).toMatchObject({ result: "notrun", recheck: "commit", reason: "Run again: new commit since the recorded result" });
+    expect(criteriaTable(after, "nl")).toContain("| Nog niet uitgevoerd: opnieuw uitvoeren, nieuwe commit | — |");
+    expect(criteriaTable(after, "en")).toContain("| Not run yet: run again, new commit | — |");
+    // uncommitted changes: the same pass cannot be placed
+    writeFileSync(join(dir,"dirty.txt"),"changed again");
+    expect((await criteriaStatus(t.ctx,s,101)).criteria[0]).toMatchObject({ result: "notrun", recheck: "dirty" });
+    sh(dir, ["checkout", "--", "dirty.txt"]);
+    // a record of before 1.0.0 (aihub) names no commit and no test definition
+    const file = join(t.set, ".dpek-criteria-101.json");
+    const old = JSON.parse(readFileSync(file, "utf8"));
+    for (const r of Object.values(old.records) as Record<string, unknown>[]) { delete r.snapshot; delete r.definition; }
+    writeFileSync(file, JSON.stringify(old));
+    const legacy = await criteriaStatus(t.ctx,s,101);
+    expect(legacy.criteria[0]).toMatchObject({ result: "notrun", recheck: "unversioned" });
+    expect(criteriaTable(legacy, "en")).toContain("Not run yet: run again, result is not tied to a commit");
     const st = await criteriaRecord(t.ctx, s, { id: 101, criterion: 1, result: "pass", evidence: "https://dev.azure.com/ferron-test/test-project/_build/results?buildId=7", reason: "1.204 van 1.204 orders" });
     expect(st.stateFile).toBe(join(t.set, ".dpek-criteria-101.json"));
     await criteriaRecord(t.ctx, s, { id: 101, criterion: 3, result: "fail", reason: "2 testorders" });
