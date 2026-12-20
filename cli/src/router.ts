@@ -59,6 +59,7 @@ export const commands: Record<string, CommandFn> = {
   work: lazy(() => import("./commands/work.js")),
   story: async (argv, ctx) => {
     const sub = argv[0];
+    // named here, not read from the module: the other story commands must not load the impact analysis
     if (["plan", "proof", "run", "resume"].includes(sub)) return (await import("./commands/autopilot.js")).run(argv, ctx);
     const storyContext = await import("./commands/story-context.js");
     if (storyContext.STORY_CONTEXT_SUBS.includes(sub)) return storyContext.run(argv, ctx);
