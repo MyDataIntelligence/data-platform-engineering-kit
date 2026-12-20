@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { mdToHtml } from "../src/lib/story.js";
 import { setup } from "./storiesWorld.js";
+import { makeRepo, sh } from "./helpers.js";
 
 const CRIT = "1. Het bestand bevat alle orders van die dag.\n   Hoe getest: unit test\n   Bewijs: testnaam\n\n2. Testorders staan er niet in.\n   Hoe getest: unit test\n   Bewijs: testnaam";
 
@@ -14,7 +15,9 @@ function world(prStatus: string) {
   t.routes.unshift({ match: /\/_apis\/git\/pullrequests\/77\?/, respond: () => ({ body: { pullRequestId: 77, status: prStatus } }) });
   const set = join(t.empty, "101-export");
   mkdirSync(set, { recursive: true });
-  writeFileSync(join(set, ".dpek-set.json"), JSON.stringify({ story: 101, branch: "feature/101-export", repos: [] }));
+  const { dir } = makeRepo();
+  sh(dir, ["checkout", "-b", "feature/101-export"]);
+  writeFileSync(join(set, ".dpek-set.json"), JSON.stringify({ story: 101, branch: "feature/101-export", repos: [{ name: "test-repo", source: dir, path: dir }] }));
   t.ctx.cwd = set;
   return t;
 }

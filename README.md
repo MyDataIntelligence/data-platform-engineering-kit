@@ -1,12 +1,16 @@
 # Data Platform Engineering Kit
 
+**Give DPEK a story. Get back a tested, verified and review-ready change across your entire data platform.**
+
+Start with [Story Autopilot and proof](docs/autopilot.md). Inspect [change impact](docs/change-impact.md), [compare data](docs/data-compare.md) and [review preventive checks](docs/prevent.md).
+
 **Data Platform Engineering Kit**: skills, one CLI and guardrails that let the AI agent you already use (opencode, Claude Code, Codex, GitHub Copilot) develop your data platform the way your team does: Azure DevOps, Microsoft Fabric, dbt and Terraform; extendable to Databricks and Snowflake. Data Platform Engineering Kit is not an AI of its own: it teaches the coding agent you already have how your team works, and keeps it within the lines, with the guardrails in code, not only in the prompt. The command is `dpek`.
 
 *Nederlands:* de Data Platform Engineering Kit (het commando is `dpek`) is de laag die AI-agents jullie dataplatform laat ontwikkelen zoals jullie team werkt: stories, PR's, pipelines, Fabric, dbt en Terraform, met de vangrails erop. Het is geen eigen AI; het leert de AI die je al hebt hoe het team werkt, en houdt hem binnen de lijnen.
 
 How it fits: the model thinks, the harness (opencode, Claude Code) runs the loop, Data Platform Engineering Kit brings the team's way of working (skills), the precise tools (one CLI) and the guardrails (hooks, plugins, permission rules and refusals in the CLI itself).
 
-Data Platform Engineering Kit 1.0.0 is aihub 2.0.69 under its new name; nothing else changed. Coming from aihub: see [Coming from aihub](#coming-from-aihub).
+Data Platform Engineering Kit 1.0.0 builds on aihub 2.0.69. Coming from aihub: see [Coming from aihub](#coming-from-aihub).
 
 - **Skills** (`skills/`) tell the agent *when* and *how*. They follow the Agent Skills layout (`<skill>/SKILL.md` with optional `scripts/`, `references/`, `assets/`).
 - **The CLI** (`cli/`, npm `data-platform-engineering-kit`) does the precise work in one call: templates, the right target branch and merge base, story links, Azure DevOps REST calls. No daemon, no MCP.

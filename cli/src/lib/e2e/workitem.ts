@@ -160,7 +160,7 @@ export function statusOf(file: string, id: number, criteria: Criterion[], now?: 
     const r = st.records[criterionKey(c.text)];
     const changed = r?.definition !== undefined && r.definition !== JSON.stringify([c.how,c.proof]);
     const freshness = changed ? "stale" : validity(r?.snapshot,now);
-    const stale = r?.result === "pass" && (freshness === "stale" || (!!r.snapshot && !now));
+    const stale = r?.result === "pass" && (freshness !== "current" || !r.evidence?.trim() || !r.definition);
     return { ...c, ...(r?.result === "pass" ? { validity: freshness } : {}), result: stale ? "notrun" as const : r?.result ?? "notrun", ...(stale ? {reason:"Recheck evidence against current code and test definition"} : {}), ...(r?.evidence ? { evidence: r.evidence } : {}), ...(r?.reason ? { reason: r.reason } : {}), ...(r?.at ? { at: r.at } : {}) };
   });
   return { id, total: list.length, proven: list.filter((x) => x.result === "pass").length, criteria: list, stateFile: file };

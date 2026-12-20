@@ -19,6 +19,6 @@ export function snapshot(ctx: Ctx, id: number): Snapshot | undefined {
   } catch { /* a missing worktree must not masquerade as an unchanged one */ }
 }
 export function validity(before?: Snapshot, now?: Snapshot) {
-  if (!before || !now) return "unknown";
+  if (!before || !now || !Object.keys(before).length || !Object.keys(now).length) return "unknown";
   return Object.keys(before).length === Object.keys(now).length && Object.keys(before).every(k=>before[k]===now[k]) ? "current" : "stale";
 }

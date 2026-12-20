@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { criterionKey } from "../src/lib/e2e/criteria.js";
+import { snapshot } from "../src/lib/e2e/freshness.js";
+import { criterionKey, parseCriteria } from "../src/lib/e2e/criteria.js";
 import { criteriaCount } from "../src/lib/e2e/prSection.js";
 import { stateFile } from "../src/lib/e2e/state.js";
 import { checkActionSections } from "../src/lib/prActions.js";
@@ -342,9 +343,16 @@ function world(o: { team?: string; template?: string | null; branch?: string; la
   };
   /** the criteria of story 1234 recorded as proven on this PC, as `dpek criteria record` keeps them */
   const prove = (texts: string[]) => {
-    const file = stateFile(ctxFor(dir, fn).ctx, 1234, "criteria");
+    const { ctx } = ctxFor(dir, fn);
+    const file = stateFile(ctx, 1234, "criteria");
+    const current = snapshot(ctx, 1234);
+    expect(current).toBeDefined();
+    const criteria = parseCriteria(texts.map((t, i) => (i + 1) + ". " + t).join("\n"));
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ schema: 1, id: 1234, records: Object.fromEntries(texts.map((t, i) => [criterionKey(t), { n: i + 1, text: t, result: "pass", evidence: RUN, at: "2026-12-18T10:00:00.000Z" }])) }));
+    writeFileSync(file, JSON.stringify({ schema: 1, id: 1234, records: Object.fromEntries(criteria.map(c => [
+      criterionKey(c.text),
+      { n: c.n, text: c.text, snapshot: current, definition: JSON.stringify([c.how, c.proof]), result: "pass", evidence: RUN, at: "2026-12-18T10:00:00.000Z" },
+    ])) }));
   };
   const pr = () => w.prs.get([...w.prs.keys()][0]);
   const id = () => [...w.prs.keys()][0];

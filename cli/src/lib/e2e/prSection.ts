@@ -1,3 +1,4 @@
+import { snapshot } from "./freshness.js";
 import type { AdoClient } from "../ado.js";
 import type { Ctx } from "../context.js";
 import { DpekError } from "../errors.js";
@@ -166,7 +167,7 @@ export async function prCriteria(ctx: Ctx, client: AdoClient, story: number, lan
   const criteria = parseCriteria(plainCriteria(w.fields, empty), empty);
   if (!criteria.length) return undefined;
   const lang: Lang = String(language ?? "en").toLowerCase().startsWith("nl") ? "nl" : "en";
-  return { status: statusOf(stateFile(ctx, story, "criteria"), story, criteria), lang };
+  return { status: statusOf(stateFile(ctx, story, "criteria"), story, criteria, snapshot(ctx, story)), lang };
 }
 
 export function notProvenError(st: CriteriaStatus, story: number, lang: Lang): CriteriaNotProven {
