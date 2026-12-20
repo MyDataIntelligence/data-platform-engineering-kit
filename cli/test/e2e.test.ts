@@ -10,7 +10,7 @@ import { criteriaTable, notProvenError, prCriteria, provenLine, withCriteria, wi
 import { LIMIT_DENY, progress, stepsView, yolo } from "../src/lib/e2e/run.js";
 import { setFolderOf, stateFile } from "../src/lib/e2e/state.js";
 import { criteriaApply, criteriaProposal, criteriaRecord, criteriaStatus, proposalFileFor, readCriteria, statusOf } from "../src/lib/e2e/workitem.js";
-import { tmp } from "./helpers.js";
+import { tmp, sh } from "./helpers.js";
 import { setup } from "./storiesWorld.js";
 
 const CRIT = `1. Als ik een datum kies, bevat het bestand alle orders van die kalenderdag (Europe/Amsterdam).
@@ -101,6 +101,16 @@ describe("criteria on the work item and their test status", () => {
     expect(setFolderOf(join(t.set, "repo-a", "src"))).toBe(t.set);
     await expect(criteriaRecord(t.ctx, s, { id: 101, criterion: 1, result: "pass" })).rejects.toThrow(/needs --evidence/);
     await expect(criteriaRecord(t.ctx, s, { id: 101, criterion: 4, result: "pass", evidence: "x" })).rejects.toThrow(/has 3 criteria/);
+    const dir = join(t.set, "repo-a");
+    mkdirSync(dir, { recursive: true });
+    sh(dir, ["init", "-q"]);
+    sh(dir, ["commit", "--allow-empty", "-m", "baseline"]);
+    writeFileSync(join(dir,"dirty.txt"),"uncommitted");
+    const unknown = await criteriaRecord(t.ctx,s,{id:101,criterion:1,result:"pass",evidence:"not tied to a commit"});
+    expect(unknown.proven).toBe(0);
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "new version"]);
+    expect((await criteriaStatus(t.ctx,s,101)).proven).toBe(0);
     const st = await criteriaRecord(t.ctx, s, { id: 101, criterion: 1, result: "pass", evidence: "https://dev.azure.com/ferron-test/test-project/_build/results?buildId=7", reason: "1.204 van 1.204 orders" });
     expect(st.stateFile).toBe(join(t.set, ".dpek-criteria-101.json"));
     await criteriaRecord(t.ctx, s, { id: 101, criterion: 3, result: "fail", reason: "2 testorders" });

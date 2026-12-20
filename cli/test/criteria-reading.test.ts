@@ -1,3 +1,4 @@
+import { makeRepo } from "./helpers.js";
 import { describe, expect, it } from "vitest";
 import { mdToHtml, htmlToMd } from "../src/lib/story.js";
 import { parseCriteria } from "../src/lib/e2e/criteria.js";
@@ -101,6 +102,7 @@ describe("criteria typed as separate lines, without a list", () => {
     const t = setup();
     t.items[101].fields[AC] = "<div>The file has a header</div><div>Test orders are not in it</div><div>The file is named orders.csv</div>";
     const s = t.s();
+    t.ctx.cwd = makeRepo().dir;
     const st = await criteriaRecord(t.ctx, s, { id: 101, criterion: 1, result: "pass", evidence: "test_header, green" });
     expect([st.proven, st.total]).toEqual([1, 3]);
     expect((await prCriteria(t.ctx, s.c, 101, "en"))?.status.total).toBe(3);

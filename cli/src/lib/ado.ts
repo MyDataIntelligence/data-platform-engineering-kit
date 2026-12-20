@@ -374,6 +374,7 @@ export async function repoDefaultBranch(c: AdoClient): Promise<string | undefine
  */
 const fullItems = new WeakMap<AdoClient, Map<number, Promise<WorkItemFull>>>();
 export interface WorkItemFull {
+  rev?: number;
   fields?: Record<string, unknown>;
   relations?: { rel: string; url: string }[];
 }
