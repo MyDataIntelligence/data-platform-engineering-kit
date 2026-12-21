@@ -29,7 +29,9 @@ A workshop shows how this team uses the tool, not the tool in general: that is i
 1. Read first how it goes here: the repository (project file, folders, YAML files, macros), the pipeline YAML, `dpek
    guidelines show`, the wiki. Name the file and line each fact comes from; what you cannot find, ask the user. Never fill
    it in from general knowledge.
-2. The overview page has "Werkwijze": per row what you do (which file, which key) and what the pipeline then does.
+2. The overview page has "Werkwijze": a Mermaid row from what you change to what the pipeline makes of it, 3 to 5 boxes
+   (`A[Bestand aanpassen<br/>.sql of .yml] --> B[Pull request]`), under a title that says what it shows ("Van bestand naar
+   tabel"), and a table with the detail. The row is a slide.
 3. The lessons follow the work of a colleague: make the first model, fill in the YAML, change a file and open the pull
    request, set the schedule. One lesson is one such task, in the team's own folders and names, with synthetic data.
 4. Theory only as far as the task needs it.
@@ -174,9 +176,8 @@ a lesson, a renamed variable is not. Nothing to learn in it: say so and make no 
    full stop, no "je"/"wij", no slogan ("CSV → tabel", "schema.yml invullen", "PR openen"). The sentences of the wiki go to
    the notes by themselves; `answer` and `say` are notes too. No number that is not on the page.
 3. The wiki is the workshop; the slides only present it and point the way, so nothing is on a slide that is not on the
-   wiki. The same command again makes the PowerPoint (how the team works, the programme, how to find the way on the wiki, then five slides a lesson: what you build, the theory, how it fits with the real
-   screenshots, the assignment with the extra one for who is early, the discussion with the download for who is late), the
-   run sheet and the invitation. In the team's own style when team.yaml `workshop.slides` or `--template <file>` names their
+   wiki. The same command again makes the PowerPoint (title, programme, structure of the workshop, way of working, then
+   three slides a lesson: key concepts, assignment, discussion), the run sheet and the invitation. In the team's own style when team.yaml `workshop.slides` or `--template <file>` names their
    PowerPoint; the user has one and it is not set: ask for the file, never imitate a house style.
 4. Look at every slide, fix each `!` line, and give the user the three files. The answers are in the notes and the run
    sheet: never put those on the wiki, and never send the invitation yourself.

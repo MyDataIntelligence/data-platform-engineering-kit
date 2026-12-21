@@ -62,13 +62,11 @@ published pages that need a look. All of it is in the work folder of the author 
 first run makes `session.json` in `<work folder>/session/`, where the agent writes a question, its answer and what the
 facilitator says per lesson; the next run checks it and makes:
 
-- **The PowerPoint** (ordinary text boxes, so you can change it): an opening slide, "Werkwijze" (from
-  the overview page), the programme with times, the structure
-  of the workshop (start page, lesson, assignment, extra assignment, answer and solution, each a link), five slides a lesson and a
-  closing slide. What you build, with the picture from the wiki; the theory in short, with the key concepts; how it fits
-  together (the page's Mermaid row, else the route) with up to two screenshots of the steps; the assignment, "read the wiki and do the steps", with the link, the time, when you are done, and the extra
-  assignment for who is early; the discussion, with the download of the solution for who is late. The steps stay on the wiki.
-  The answers and where it gets stuck are in the notes.
+- **The PowerPoint** (ordinary text boxes, so you can change it). The wiki is the workshop; the slides present it. The title;
+  the programme with times; the structure of the workshop (start page, lesson, assignment, extra assignment, answer and
+  solution, each at its place on the page, with links); the way of working as one row of boxes; then three slides a lesson:
+  key concepts, the assignment (steps in order, a real screenshot, end result, extra assignment, link) and the discussion
+  (question, solution, next lesson); and the questions. The answers and where it gets stuck are in the notes.
 - **The run sheet**: the times, from the time of each lesson, with explanation, discussion, a break after 75 minutes and slack.
 - **The invitation**: what to check beforehand, from Vooraf nodig. dpek sends nothing.
 
@@ -87,8 +85,10 @@ with a sign-in (`profiles.yml`, `.env`, a key) is refused. The slide links to th
 
 ## About the team's way
 
-A series is about how the team uses a tool, not about the tool. Its overview page has "Werkwijze": a table with what
-you do and what the pipeline then does, taken from the repository and the pipeline YAML. `check` says when it is missing.
+A series is about how the team uses a tool, not about the tool. Its overview page has "Werkwijze": a Mermaid row under a title
+of its own (`A[Bestand aanpassen<br/>.sql of .yml] --> B[Pull request] --> ...`), from what you change to what the pipeline
+makes of it, taken from the repository and the pipeline YAML. It is a slide as it is. A table below it (Onderdeel, Zelf,
+Pipeline) has the detail. `check` says when the row is missing.
 
 ## Crop, frame and cover
 

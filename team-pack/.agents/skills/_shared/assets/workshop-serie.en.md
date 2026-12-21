@@ -9,6 +9,14 @@ graph LR
 :::
 
 ## Way of working
+### <Descriptive title, e.g. From file to table>
+
+::: mermaid
+graph LR
+  A[<Change a file><br/><which file>] --> B[<Pull request><br/><review>]
+  B --> C[<Pipeline><br/><builds and tests>] --> D[<Table in Fabric>]
+:::
+
 <one or two sentences: what we use it for, and what the pipeline takes over>
 
 | Part | Yourself | Pipeline |

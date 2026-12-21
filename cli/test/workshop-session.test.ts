@@ -100,7 +100,7 @@ describe("the facts of a session come from the wiki pages", () => {
 
   it("minutes and diagrams: a range counts as its longest, an hour as 60; only one row of boxes becomes a diagram", () => {
     expect([S.minutesOf("30 min"), S.minutesOf("30-45 min"), S.minutesOf("1,5 uur"), S.minutesOf("kort")]).toEqual([30, 45, 90, undefined]);
-    const g = (body: string) => S.diagramOf(`::: mermaid\n${body}\n:::`)?.nodes;
+    const g = (body: string) => S.diagramOf(`::: mermaid\n${body}\n:::`);
     expect(g("graph LR\n  A[Bron] --> B[orders]\n  B --> C[(klant_omzet)]")).toEqual(["Bron", "orders", "klant_omzet"]);
     expect(g("graph LR\n  A[Seed] --> B[Orders] --> C[Omzet]")).toEqual(["Seed", "Orders", "Omzet"]);
     expect(g("graph LR\n  A --> B\n  A --> C")).toBeUndefined();
@@ -119,21 +119,24 @@ describe("the facts of a session come from the wiki pages", () => {
   it("session.json: filled in, short, no made-up number, no dpek for the participants", () => {
     const lessons = [read(lessonPage("02", "Model"))];
     const good: S.SessionText = {
-      lessons: [{ nr: "02", result: ["Tabel per klant", "312 rijen"], concepts: [{ name: "Seed", what: "CSV → tabel" }, { name: "Macro", what: "herbruikbare SQL" }], steps: ["Model aanmaken", "dbt run"], done: ["312 rijen"], extra: "Filter op aantal orders", question: "Groene run: waarom toch tellen?", answer: "Groen zegt niets over 312 rijen.", say: ["Laat eerst het resultaat zien."] }],
+      lessons: [{ nr: "02", concepts: [{ name: "Seed", what: "CSV → tabel" }, { name: "Macro", what: "herbruikbare SQL" }], steps: ["Model aanmaken", "dbt run"], done: ["312 rijen"], extra: "Filter op aantal orders", question: "Groene run: waarom toch tellen?", answer: "Groen zegt niets over 312 rijen.", say: ["Laat eerst het resultaat zien."] }],
       closing: [{ question: "Wat test jij eerst?", answer: "De sleutel." }],
     };
     expect(S.checkText(good, lessons)).toEqual([]);
-    expect(S.checkText(S.skeleton(lessons, "nl"), lessons).join("\n")).toContain("lesson 02 result 1: '<steekwoorden>' is not filled in");
+    expect(S.checkText(S.skeleton(lessons, "nl"), lessons).join("\n")).toContain("lesson 02 steps 1: '<steekwoorden>' is not filled in");
     const bad = structuredClone(good);
     bad.lessons[0].answer = "Er zijn 999 rijen.";
     bad.lessons[0].question = "Wat doet dpek workshop?";
     bad.lessons[0].say = [];
-    bad.lessons[0].result = ["Je maakt een tabel met één rij per klant."];
+    bad.lessons[0].done = ["Je maakt een tabel met één rij per klant."];
     bad.lessons[0].steps = ["dbt run"];
     bad.lessons[0].concepts.pop();
     const text = S.checkText(bad, lessons).join("\n");
-    for (const x of ["the number 999 is not on the wiki page", "the participants have no dpek", "say: 1 to 4 points, not 0", "result: 9 words, at most 6: keywords, no sentence", "result: no full stop", "steps: 2 line(s), not 1", "the concept 'Macro' of the page is not in session.json"]) expect(text).toContain(x);
-    expect(S.longCells({ idea: "", head: ["a"], rows: [["Jij vult altijd eerst het bestand in", "job.yaml"]] })).toEqual(["Jij vult altijd eerst het bestand in"]);
+    for (const x of ["the number 999 is not on the wiki page", "the participants have no dpek", "say: 1 to 4 points, not 0", "done: 9 words, at most 6: keywords, no sentence", "done: no full stop", "steps: 2 line(s), not 1", "the concept 'Macro' of the page is not in session.json"]) expect(text).toContain(x);
+    const flow = S.flowOf("## Werkwijze\n### Van bestand naar tabel\n\n::: mermaid\ngraph LR\n  A[Bestand aanpassen<br/>.sql of .yml] --> B[Tabel]\n:::\n\nDe pipeline bouwt.\n\n| Onderdeel | Zelf |\n| --- | --- |\n| Model | `.sql` |\n", "nl");
+    expect(flow).toEqual({ title: "Van bestand naar tabel", steps: [{ name: "Bestand aanpassen", detail: ".sql of .yml" }, { name: "Tabel", detail: "" }], notes: ["De pipeline bouwt.", "Model · .sql"] });
+    expect(S.wordyFlow({ ...flow!, steps: [{ name: "Jij vult altijd eerst het bestand in", detail: "job.yaml" }] })).toEqual(["Jij vult altijd eerst het bestand in"]);
+    expect(S.flowOf("## Werkwijze\nTekst.\n", "nl")).toBeUndefined();
     expect(S.checkText({ lessons: [], closing: [] }, lessons)).toEqual(["lesson 02: not in session.json", "closing: 1 to 3 questions, not 0"]);
   });
 });
@@ -182,26 +185,26 @@ describe("dpek workshop session", () => {
     // the picture of lesson 01 is on the wiki only: it is fetched from there
     for (const [s, nr] of [[b, "02"]] as const) writeFileSync(join(s.folder, "images", `${nr}-01.png`), writePng({ width: 40, height: 20, data: Buffer.alloc(40 * 20 * 4, 200) }));
     expect((await w.go("session", "--series", "dbt")).err).toContain("not on the wiki yet");
-    w.pages["/Workshops/dbt"] = "# dbt\n> Duur: 2 × 30 min\n\nNa deze serie bouw je zelf een model.\n\n## Werkwijze\nWij gebruiken het voor silver.\n\n| Onderdeel | Zelf | Pipeline |\n| --- | --- | --- |\n| Nieuw model | Vul `job.yaml` in | Bouwt de tabel |\n\n## De route\n\n| Les | Duur | Je eindigt met |\n| --- | --- | --- |\n";
+    w.pages["/Workshops/dbt"] = "# dbt\n> Duur: 2 × 30 min\n\nNa deze serie bouw je zelf een model.\n\n## Werkwijze\n### Van bestand naar tabel\n\n::: mermaid\ngraph LR\n  A[Bestand aanpassen<br/>job.yaml] --> B[Pipeline] --> C[Tabel]\n:::\n\n## De route\n\n| Les | Duur | Je eindigt met |\n| --- | --- | --- |\n";
     w.pages["/Workshops/dbt/01 Klaarzetten"] = lessonPage("01", "Klaarzetten").replace("images/01-01.png", `/.attachments/ws-${a.slug}-01-01.png`);
-    w.pages["/Workshops/dbt/02 Eerste model"] = lessonPage("02", "Eerste model", { mermaid: "graph LR\n  A[Bron] --> B[Omzet]" });
+    w.pages["/Workshops/dbt/02 Eerste model"] = lessonPage("02", "Eerste model");
     const first = await w.go("session", "--series", "dbt");
     expect(first.code, first.err).toBe(0);
     const file = join(series.folder, "session", "session.json");
     expect(first.out).toContain(file);
     expect((await w.go("session", "--series", "dbt")).err).toContain("is not filled in");
-    const row = (nr: string) => ({ nr, result: ["Tabel per klant"], concepts: [{ name: "Seed", what: "CSV → tabel" }, { name: "Macro", what: "herbruikbare SQL" }], steps: ["Model aanmaken", "dbt run"], done: ["312 rijen"], extra: "Filter toevoegen", question: `Vraag ${nr}?`, answer: "HET-ANTWOORD", say: ["Vertel dit."] });
+    const row = (nr: string) => ({ nr, concepts: [{ name: "Seed", what: "CSV → tabel" }, { name: "Macro", what: "herbruikbare SQL" }], steps: ["Model aanmaken", "dbt run"], done: ["312 rijen"], extra: "Filter toevoegen", question: `Vraag ${nr}?`, answer: "HET-ANTWOORD", say: ["Vertel dit."] });
     writeFileSync(file, JSON.stringify({ lessons: [row("01"), row("02")], closing: [{ question: "Wat neem je mee?", answer: "SLOT-ANTWOORD" }] }));
     const r = JSON.parse((await w.go("session", "--series", "dbt", "--start", "13:00", "--json")).out);
     expect(r).toMatchObject({ ready: true, from: "13:00", to: "15:15", notes: [] });
 
     const zip = await JSZip.loadAsync(readFileSync(r.files.slides));
     const names = Object.keys(zip.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n));
-    expect(names).toHaveLength(15);
+    expect(names).toHaveLength(11);
     const all = async (re: RegExp) => (await Promise.all(Object.keys(zip.files).filter((n) => re.test(n)).map((n) => zip.file(n)!.async("string")))).join("\n");
     const slides = await all(/^ppt\/slides\/slide\d+\.xml$/);
     const notes = await all(/^ppt\/notesSlides\/notesSlide\d+\.xml$/);
-    for (const x of ["Stappen op de wiki", "Extra opdracht", "Filter toevoegen", "Uitwerking", "Bespreking", "Opdracht: Eerste model", "Werkwijze", "Vul job.yaml in", "Programma", "Workshop: dbt", "Opbouw van de workshop", "Antwoord: openklikken", "Uitwerking: bestanden downloaden", "Download op de wiki", "Begrippen", "herbruikbare SQL", "Wat doet ref()?"]) expect(slides).toContain(x);
+    for (const x of ["Stappen op de wiki", "Extra opdracht", "Filter toevoegen", "Uitwerking", "Bespreking", "Opdracht: Eerste model", "Van bestand naar tabel", "job.yaml", "Programma", "Workshop: dbt", "Opbouw van de workshop", "Antwoord: openklikken", "Uitwerking: bestanden downloaden", "Download op de wiki", "Begrippen", "herbruikbare SQL", "Wat doet ref()?"]) expect(slides).toContain(x);
     // the sentences of the wiki are for the facilitator
     for (const x of ["Een model klant_omzet dat optelt per klant.", "Waar zet je de voorwaarde neer?", "Een stukje SQL met een naam.", "De query geeft 312 rijen."]) {
       expect(slides).not.toContain(x);
@@ -227,13 +230,13 @@ describe("dpek workshop session", () => {
     writeFileSync(template, await own.generateAsync({ type: "nodebuffer" }));
     const styled = await w.go("session", "--series", "dbt", "--start", "13:00", "--template", "huisstijl.potx");
     expect(styled.code, styled.err).toBe(0);
-    expect(styled.out).toContain("15 slides in huisstijl.potx");
+    expect(styled.out).toContain("11 slides in huisstijl.potx");
     const house = await JSZip.loadAsync(readFileSync(r.files.slides));
     const types = await house.file("[Content_Types].xml")!.async("string");
     expect(types).toContain("presentationml.presentation.main+xml");
     expect(await house.file("ppt/media/logo.png")!.async("string")).toBe("LOGO");
     expect(house.file("ppt/media/voorbeeld.png")).toBeNull();
-    expect(Object.keys(house.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))).toHaveLength(15);
+    expect(Object.keys(house.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))).toHaveLength(11);
     for (const m of types.matchAll(/PartName="\/([^"]+)"/g)) expect(house.file(m[1]), m[1]).not.toBeNull();
     for (const n of Object.keys(house.files).filter((x) => x.endsWith(".rels"))) {
       const base = n.replace(/_rels\/[^/]+$/, "");

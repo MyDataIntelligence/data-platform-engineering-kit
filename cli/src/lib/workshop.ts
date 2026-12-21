@@ -437,7 +437,7 @@ const T = {
     hexColor: (line: number) => `regel ${line}: een kleur van alleen cijfers (#000000) wordt op de wiki een link naar een work item: schrijf \\#000000, een kleurnaam of rgb()`,
     origImage: (line: number) => `regel ${line}: <id>.orig.png is de opname zonder afdekking: verwijs naar images/<id>.png`,
     dpekForReader: (line: number) => `regel ${line}: een dpek-commando, maar de lezer heeft geen dpek: schrijf wat de lezer zelf doet (de portal, git, dbt, SQL)`,
-    noOurs: 'geen "## Werkwijze" met een tabel (Onderdeel, Zelf, Pipeline): de serie gaat over hoe jullie het gebruiken, niet over het gereedschap',
+    noOurs: 'geen "## Werkwijze" met een Mermaid-rij (van wat je aanpast tot wat de pipeline ervan maakt): de serie gaat over hoe jullie het gebruiken',
     concepts: (n: number) => `${n} kernbegrippen uitgelegd`,
     conceptsOut: (n: number, a: number, b: number) => `"Begrippen" heeft ${n} begrip(pen) in de tabel "| Begrip | Wat het is | In deze les |", het zijn er ${a} tot ${b}`,
     theoryLong: (n: number, max: number) => `"Begrippen" telt ${n} woorden, hooguit ${max}: de rest hoort in de handleiding`,
@@ -502,7 +502,7 @@ const T = {
     hexColor: (line: number) => `line ${line}: a colour of digits only (#000000) becomes a link to a work item on the wiki: write \\#000000, a colour name or rgb()`,
     origImage: (line: number) => `line ${line}: <id>.orig.png is the capture without covering: point at images/<id>.png`,
     dpekForReader: (line: number) => `line ${line}: a dpek command, but the reader has no dpek: write what the reader does (the portal, git, dbt, SQL)`,
-    noOurs: 'no "## Way of working" with a table (Part, Yourself, Pipeline): the series is about how the team uses it, not about the tool',
+    noOurs: 'no "## Way of working" with a Mermaid row (from what you change to what the pipeline makes of it): the series is about how the team uses it',
     concepts: (n: number) => `${n} key concepts explained`,
     conceptsOut: (n: number, a: number, b: number) => `"Key concepts" has ${n} concept(s) in the table "| Concept | What it is | In this lesson |", it takes ${a} to ${b}`,
     theoryLong: (n: number, max: number) => `"Key concepts" has ${n} words, at most ${max}: the rest belongs in the guide`,
@@ -552,7 +552,7 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
   if (kind === "single" || kind === "lesson") ok(INTRO[lang].test(md), t.introOk, t.intro);
   if (kind === "guide" && !/\[\[_TOC_\]\]/.test(md)) warn(t.noToc);
   if (kind === "overview" && !mermaidBlocks(md).length) warn(t.noRouteDiagram);
-  if (kind === "overview" && !tableRows(sectionText(md, S.ours)).length) warn(t.noOurs);
+  if (kind === "overview" && !mermaidBlocks(sectionText(md, S.ours)).length) warn(t.noOurs);
 
   if (full) {
     // the sections, in order; the steps between Vooraf nodig and Resultaat; an extra exercise after Resultaat

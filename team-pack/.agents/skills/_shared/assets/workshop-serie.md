@@ -9,6 +9,14 @@ graph LR
 :::
 
 ## Werkwijze
+### <Beschrijvende titel, bv. Van bestand naar tabel>
+
+::: mermaid
+graph LR
+  A[<Bestand aanpassen><br/><welk bestand>] --> B[<Pull request><br/><review>]
+  B --> C[<Pipeline><br/><bouwt en test>] --> D[<Tabel in Fabric>]
+:::
+
 <één of twee zinnen: waar wij het voor gebruiken, en wat de pipeline overneemt>
 
 | Onderdeel | Zelf | Pipeline |
