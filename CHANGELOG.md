@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.0.6
+
+- `dpek wish` and `/wens`: what should be different in dpek itself, kept in your own words while you work. The same wish again counts and stands higher. `dpek wish export` (`--since day`, `--since week`, `--new`) makes one markdown file with the open wishes and how to work through them, to hand over; `dpek wish done` closes them.
+- `dpek wish add --rule`: every agent on your PC does it from now on, until dpek does it by itself; the rule goes when the wish is done.
+- `dpek wish mode on --kit <folder>`: developer mode, off by default. Your agents note such remarks by themselves while you work. dpek itself changes only when you say "voer dit door in de kit", up to a draft pull request.
+- The file also lists what dpek saw by itself: corrections you gave in several chats and errors that come back, as proposals.
+
 ## 1.0.5
 
 - Workshops: a picture of an editor or terminal window is allowed where the reader must recognise it, with the same text in a code block below it. Real output shown again in a clean window (to keep user paths and connection details out of view) is registered as such: `dpek workshop shot --replayed --evidence "<the run>"`, and the report counts it. Preparation belongs under Vooraf nodig of lesson 01, not in a lesson of its own.

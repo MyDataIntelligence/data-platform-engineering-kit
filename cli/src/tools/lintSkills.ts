@@ -92,6 +92,12 @@ export const COMMANDS: CommandSpec[] = [
     description: "What my conversations of this week cost and what to change",
     hint: "optional number of days, or share",
   },
+  {
+    name: "wens",
+    run: "The input is what the user wants different in dpek itself. Run `dpek wish add \"<their words>\" --about <command or skill> --now \"<what dpek did, from this chat>\" --want \"<what they want to see>\"`, one per wish, and add `--rule` only when it must hold from now on; report the numbers in one line and change nothing else. Empty input, or they ask for their remarks back: `dpek wish export` (`--since day` or `--since week` when they name it), and give the file with its path. `aan` or `uit`: `dpek wish mode on` or `off`. 0 questions.",
+    description: "Keep what should be different in dpek, or get all wishes as one file",
+    hint: "what should be different; empty: the file with all wishes",
+  },
   { name: "refine", skill: "story", description: "Refine a story", hint: "story id", extra: "\"vragen\", \"met vragen\", \"stel vragen\" or \"interactief\" in the input: refine with questions (references/vragen.md), round 0 first: `dpek story refine-facts --id <story id> --json`. \"direct\": no questions. Otherwise the full proposal and one yes." },
   { name: "review", skill: "review", description: "Process review comments", hint: "optional PR id" },
   { name: "watch", skill: "pr", description: "Follow a PR and its pipeline", hint: "optional PR id or link" },

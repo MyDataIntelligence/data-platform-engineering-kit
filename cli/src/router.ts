@@ -135,6 +135,7 @@ export const commands: Record<string, CommandFn> = {
   todo: lazy(() => import("./commands/todo.js")),
   insights: lazy(() => import("./commands/insights.js")),
   prefs: lazy(() => import("./commands/prefs.js")),
+  wish: lazy(() => import("./commands/wish.js")),
   sonar: lazy(() => import("./commands/sonar.js")),
   refine: lazy(() => import("./commands/refine.js")),
   tf: lazy(() => import("./commands/tf.js")),

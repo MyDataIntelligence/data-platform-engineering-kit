@@ -86,6 +86,7 @@ export const SUBS: Record<string, string[]> = {
   insights: ["show", "weekly", "inbox", "remember", "recall", "prevent", "improve", "effect"],
   report: [],
   prefs: ["list", "accept", "reject", "add", "edit", "remove", "share"],
+  wish: ["add", "list", "export", "done", "drop", "mode"],
   sonar: ["check", "issues", "learn", "setup"],
   refine: ["ask", "write", "show", "list", "context", "comment", "verdict", "answer", "request", "send", "take-back", "approve", "reopen", "session"],
   tf: ["where", "whoami", "plan", "explain"],
@@ -233,6 +234,7 @@ export const USAGES: Record<string, Load> = {
   insights: async () => join((await import("../commands/insights.js")).INSIGHTS_USAGE, "dpek insights --weekly   (the weekly report, started by dpek itself when insights weekly is on)"),
   report: async () => (await import("../commands/report.js")).REPORT_USAGE,
   prefs: async () => (await import("../commands/prefs.js")).PREFS_USAGE,
+  wish: async () => (await import("../commands/wish.js")).WISH_USAGE,
   sonar: async () => (await import("../commands/sonar.js")).SONAR_USAGE,
   tf: async () => (await import("../commands/tf.js")).TF_USAGE,
 };
@@ -315,6 +317,7 @@ export const EXAMPLES: Record<string, string> = {
   insights: "dpek insights --days 7 --share",
   report: "dpek report --days 3",
   prefs: "dpek prefs accept 3",
+  wish: 'dpek wish add "bigger letters on the slides" --about demo',
   sonar: "dpek sonar check",
   resume: "dpek resume --id 4711",
   budget: "dpek budget set 5%",
