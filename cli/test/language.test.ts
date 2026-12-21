@@ -26,7 +26,9 @@ describe("the first line in the team's language: status and story context name i
     expect(approachHint(dir)).toBeUndefined();
     write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
     // examples with a real reason, never a placeholder the model copies ("<waarom>" leaked into the chat)
-    expect(approachHint(dir)).toContain("`Aanpak: alleen - 1 repo, 2 bestanden`");
+    expect(approachHint(dir)).toContain("`Aanpak: 3 subagents (orders, service, fabric) - elk 8+ bestanden`");
+    // doing it yourself is the exception, and it says why
+    expect(approachHint(dir)).toContain("`Aanpak: zelf - 1 bestand, uitleggen duurt langer`");
     expect(approachHint(dir)).toContain("then go on");
     expect(approachHint(dir)).not.toMatch(/<waarom>|<why>/);
   });

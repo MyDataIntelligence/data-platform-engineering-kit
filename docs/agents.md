@@ -4,7 +4,7 @@
 
 | Agent | Kind | For |
 |---|---|---|
-| `dpek` | primary | Stories, pull requests, pipelines, reviews, Fabric through the skills. With two or more parts that can go on at the same time it is the orchestrator (skill `orchestrate`): it puts the parts on the jobs board (`dpek jobs`), starts the subagents below in the background and shows the board in the chat after every event |
+| `dpek` | primary | Stories, pull requests, pipelines, reviews, Fabric through the skills. It directs and subagents do (skill `orchestrate`): research, a change with its tests, a red pipeline and review threads go to a subagent on the cheap model, and it does something itself only when that is a few tool calls or briefing takes longer than doing, saying which in one line. It puts the parts on the jobs board (`dpek jobs`), starts the subagents below in the background and shows the board in the chat after every event |
 | `dpek-repo` | subagent (cheap model) | One repository of a story: the change, its tests, commit, push |
 | `dpek-tests` | subagent (cheap) | The tests of the acceptance criteria, recorded with `dpek criteria record` |
 | `dpek-pipeline` | subagent (strong) | One red pipeline: log, fix, push |
