@@ -3,13 +3,14 @@
 // user's own signed-in browser, keeps the register of screenshots, checks the form and publishes. A bigger one is a series:
 // an overview page with the route, lessons below it and a guide. Everything that reaches Fabric or the wiki goes through
 // dpek's own fabric and wiki commands, with their guards (the workspace rules, the page the user confirmed).
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { outputLanguage } from "../lib/language.js";
+import type { SessionText } from "../lib/workshopSession.js";
 import * as P from "../lib/png.js";
 import * as W from "../lib/workshop.js";
 
@@ -28,6 +29,7 @@ export const WORKSHOP_USAGE = [
   "dpek workshop check --id <slug> [--json]                                      the form of the page: sections in order, steps with an expected result, filled in, images present and in the register, Mermaid and answers the wiki shows, nothing personal",
   "dpek workshop pull --id <slug> [--parent /Workshops] [--wiki W] [--json]      the live page into page.md (the old one kept as page.md.bak): work from what is on the wiki now",
   "dpek workshop publish --id <slug> [--parent /Workshops] [--wiki W] [--publish] [--overwrite] [--allow-removed] [--confirmed] [--json]   uploads the images, points the page at them, shows the diff; --publish writes it, with its row in the index or in the route of its series. A live page changed since the last publish or pull stops it (--overwrite); so does a heading, anchor or link of the live page the new text drops (--allow-removed)",
+  "dpek workshop session --series <slug> [--start 09:30] [--pause 15] [--slack 15] [--draft] [--wiki W] [--json]   a classroom session from the lessons on the wiki: a PowerPoint with the facilitator's notes under the slides, a run sheet with times, and the invitation. The first run makes session.json (a question per lesson and what to say); filled in, the same command makes the files. --draft reads the work folders instead of the wiki",
   "dpek workshop cleanup --id <slug> [--yes] [--json]                           the Fabric items of the workshop (of a series: of the whole series); --yes deletes them (dpek fabric item delete, its guards apply)",
   "    The work folders are in <config home>/workshops; nothing goes into the repository.",
 ].join(NL);
@@ -50,6 +52,8 @@ const dpek = (ctx: Ctx, argv: string[]) => runner.dpek(ctx, argv);
 /** The wiki page of a work folder; a lesson or guide below where its series is now (taken over or published). */
 const pageOf = (ctx: Ctx, s: W.WorkshopState, root: string) =>
   s.series && !s.page ? W.pagePath({ ...s, seriesPage: W.readState(ctx.env, s.series).page ?? s.seriesPage }, root) : W.pagePath(s, root);
+
+const clockOf = (slots: { from: string }[]) => slots[0].from;
 
 const jsonOf = <T>(s: Sub, what: string): T => {
   const at = s.out.search(/[[{]/);
@@ -105,6 +109,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       box: { type: "string", multiple: true },
       mask: { type: "string", multiple: true },
       page: { type: "string" },
+      start: { type: "string" },
+      pause: { type: "string" },
+      slack: { type: "string" },
+      draft: { type: "boolean" },
       "allow-removed": { type: "boolean" },
       confirmed: { type: "boolean" },
       yes: { type: "boolean" },
@@ -298,7 +306,24 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         const j = jsonOf<{ path?: string; name?: string }>(r, `uploading ${ref}`);
         uploaded.set(ref, j.path ?? `/.attachments/${j.name ?? name}`);
       }
-      const content = W.withAttachments(md, uploaded);
+      let content = W.withAttachments(md, uploaded);
+      // the solution of the lesson: its files as one zip, under a name that changes with them
+      const solution = W.solutionFiles(s.folder);
+      if (solution.length && W.SOLUTION_LINK.test(md)) {
+        const name = W.solutionName(s.slug, s.folder, solution);
+        let to = `/.attachments/${name}`;
+        if (v.publish && !md.includes(to)) {
+          const { default: JSZip } = await import("jszip");
+          const zip = new JSZip();
+          for (const f of solution) zip.file(f, readFileSync(join(s.folder, "solution", f)));
+          const file = join(tmp, name);
+          writeFileSync(file, await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
+          const r = await dpek(ctx, ["wiki", "attach", "--file", file, "--name", name, "--page", root, ...wikiFlags, "--json"]);
+          if (r.code !== 0) throw failed(r, "uploading the solution");
+          to = jsonOf<{ path?: string }>(r, "uploading the solution").path ?? to;
+        }
+        content = content.replace(W.SOLUTION_LINK, `](${to})`);
+      }
       const body = join(tmp, "page.md");
       writeFileSync(body, content, "utf8");
 
@@ -367,6 +392,106 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         ]
           .filter(Boolean)
           .join(NL),
+      );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  if (sub === "session") {
+    if (typeof v.series !== "string") throw new DpekError("which series? --series <slug> (dpek workshop list)");
+    const series = W.readState(ctx.env, v.series.trim());
+    if (W.kindOf(series) !== "overview") throw new DpekError(`${series.slug} is not a series: a session is made of the lessons of one`);
+    const S = await import("../lib/workshopSession.js");
+    const mins = (x: unknown, flag: string, or: number) => {
+      if (x === undefined) return or;
+      const n = Number(x);
+      if (!Number.isInteger(n) || n < 0 || n > 120) throw new DpekError(`${flag} is minutes, 0 to 120`);
+      return n;
+    };
+    const o = { start: S.startOf(typeof v.start === "string" ? v.start : "09:30"), pause: mins(v.pause, "--pause", 15), slack: mins(v.slack, "--slack", 15), lang: series.lang };
+    const states = W.listStates(ctx.env).filter((x) => x.series === series.slug);
+    const lessonStates = states.filter((x) => W.kindOf(x) === "lesson");
+    if (!lessonStates.length) throw new DpekError(`series ${series.slug} has no lessons on this PC: dpek workshop start --series ${series.slug} --title "<lesson>"`);
+    const root = parent();
+    const tmp = mkdtempSync(join(tmpdir(), "dpek-workshop-"));
+    try {
+      // the text on the wiki is what the participants read; a draft is for looking at the slides before publishing
+      const absent: string[] = [];
+      const read = async (x: W.WorkshopState): Promise<{ md: string; url?: string }> => {
+        const page = pageOf(ctx, x, root);
+        if (v.draft) return { md: readFileSync(join(W.folderOf(ctx.env, x.slug), "page.md"), "utf8") };
+        const file = join(tmp, `${x.slug}.md`);
+        const r = await dpek(ctx, ["wiki", "read", "--page", page, "--out", file, ...wikiFlags, "--json"]);
+        if (notFound(r)) {
+          absent.push(`${page} (dpek workshop publish --id ${x.slug})`);
+          return { md: "" };
+        }
+        if (r.code !== 0) throw failed(r, `reading ${page}`);
+        return { md: readFileSync(file, "utf8"), url: jsonOf<{ url?: string }>(r, `reading ${page}`).url };
+      };
+      const overview = await read(series);
+      const pages: (Awaited<ReturnType<typeof read>> & { s: W.WorkshopState })[] = [];
+      for (const x of lessonStates) pages.push({ ...(await read(x)), s: x });
+      const guide = states.find((x) => W.kindOf(x) === "guide" && x.page);
+      const guideUrl = guide && !v.draft ? (await read(guide)).url : undefined;
+      if (absent.length) throw new DpekError([`not on the wiki yet, so there is nothing for the participants to follow:`, ...absent.map((a) => `  ${a}`), "or --draft to see the slides from the work folders"].join(NL));
+      const lessons = pages.map((x) =>
+        S.readLesson(
+          {
+            nr: x.s.nr ?? "",
+            title: x.s.title,
+            md: x.md,
+            url: x.url,
+            imageFile: (ref) => {
+              const f = join(W.folderOf(ctx.env, x.s.slug), "images", `${W.shotIdOf(decodeURIComponent(ref), x.s.slug)}.png`);
+              return existsSync(f) ? f : undefined;
+            },
+          },
+          series.lang,
+        ),
+      );
+      const dir = join(series.folder, "session");
+      const file = join(dir, "session.json");
+      mkdirSync(dir, { recursive: true });
+      if (!existsSync(file)) {
+        writeFileSync(file, JSON.stringify(S.skeleton(lessons, series.lang), null, 2) + NL, "utf8");
+        return out({ id: series.slug, file, ready: false }, [`${file} is ready to fill in: per lesson one question, its answer and what the facilitator says (1 to 4 points); 1 to 3 closing questions`, "everything else (times, pictures, assignments, links, what goes wrong) comes from the wiki", `then again: dpek workshop session --series ${series.slug}`].join(NL));
+      }
+      let raw: unknown;
+      try {
+        raw = JSON.parse(readFileSync(file, "utf8"));
+      } catch (e) {
+        throw new DpekError(`${file} is not JSON: ${(e as Error).message}`);
+      }
+      const errors = S.checkText(raw, lessons);
+      if (errors.length) throw new DpekError([`fix ${file}:`, ...errors.map((e) => `  ✗ ${e}`)].join(NL));
+      const slots = S.schedule(lessons, o);
+      const goal = S.plain((overview.md.replace(/\r\n/g, "\n").split(/\n\s*\n/).find((b) => b.trim() && !/^\s*(#|>|\||:::|!\[|\[\[|<)/.test(b)) ?? "").trim());
+      const session = { title: series.title, goal, lang: series.lang, url: overview.url, guideUrl, lessons, text: raw as SessionText, slots };
+      const nl = series.lang === "nl";
+      const files = { slides: join(dir, nl ? "dias.pptx" : "slides.pptx"), runSheet: join(dir, nl ? "draaiboek.md" : "run-sheet.md"), invitation: join(dir, nl ? "uitnodiging.md" : "invitation.md") };
+      const bytes = await (await import("../lib/sessionDeck.js")).deck(session);
+      try {
+        writeFileSync(files.slides, bytes);
+      } catch (e) {
+        if (["EBUSY", "EPERM", "EACCES"].includes((e as NodeJS.ErrnoException).code ?? "")) throw new DpekError(`${files.slides} cannot be written: close it in PowerPoint first`);
+        throw e;
+      }
+      writeFileSync(files.runSheet, S.runSheet(session), "utf8");
+      writeFileSync(files.invitation, S.invitation(session), "utf8");
+      const total = S.totalOf(slots);
+      const end = S.clock(o.start + total);
+      const notes = [
+        ...lessons.flatMap((l) => l.missing.map((m) => `lesson ${l.nr}: ${m} is not on this PC, so its slide has no picture`)),
+        ...lessons.filter((l, i) => !l.solution && i < lessons.length - 1).map((l) => `lesson ${l.nr} has no solution to download: who is not done in time cannot go on`),
+        ...lessons.filter((l) => !l.extra).map((l) => `lesson ${l.nr} has no extra exercise for who is done early`),
+        ...(total > 240 ? [`${Math.round(total / 6) / 10} hours is long for one session: two sessions, or fewer lessons`] : []),
+        ...(v.draft ? ["a draft: no links to the wiki yet; run it again without --draft after publishing"] : []),
+      ];
+      return out(
+        { id: series.slug, ready: true, from: clockOf(slots), to: end, minutes: total, files, slots, notes },
+        [`session ${series.title}: ${clockOf(slots)} - ${end}, ${lessons.length} lesson(s), ${lessons.length * 4 + 2} slides`, `  slides      ${files.slides}`, `  run sheet   ${files.runSheet}  (for the facilitator: the answers are in it)`, `  invitation  ${files.invitation}`, ...notes.map((n) => `  ! ${n}`)].join(NL),
       );
     } finally {
       rmSync(tmp, { recursive: true, force: true });

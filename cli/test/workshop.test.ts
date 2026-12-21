@@ -452,6 +452,16 @@ describe("dpek workshop", () => {
     expect(pages["/Workshops/dbt in Fabric/01 Maak je eerste tabel"]).toContain("# 01 · Maak je eerste tabel");
     const row = "| [01 · Maak je eerste tabel](/Workshops/dbt%20in%20Fabric/01%20Maak%20je%20eerste%20tabel) | 30 min | Een pipeline die een CSV in bronze laadt. |";
     expect(pages["/Workshops/dbt in Fabric"]).toContain(row);
+    // the solution goes along as one zip; publishing again without a change in it gives the same name
+    mkdirSync(join(lesson.folder, "solution"), { recursive: true });
+    writeFileSync(join(lesson.folder, "solution", "orders.sql"), "select 1");
+    writeFileSync(lesson.pageFile, readFileSync(lesson.pageFile, "utf8").replace("## Opruimen", "Niet af? [Download de uitwerking](solution.zip) en draai `dbt run`.\n\n## Opruimen"), "utf8");
+    expect((await w.go(["publish", "--id", lesson.slug, "--publish"])).code).toBe(0);
+    const link = /\/\.attachments\/ws-dbt-in-fabric--01-maak-je-eerste-tabel-solution-[0-9a-f]{8}\.zip/.exec(pages["/Workshops/dbt in Fabric/01 Maak je eerste tabel"])?.[0];
+    expect(link).toBeDefined();
+    expect(w.calls.some((c) => c[1] === "attach" && link!.endsWith(c[c.indexOf("--name") + 1]))).toBe(true);
+    expect((await w.go(["publish", "--id", lesson.slug, "--publish"])).code).toBe(0);
+    expect(pages["/Workshops/dbt in Fabric/01 Maak je eerste tabel"]).toContain(link);
     // the series' own work folder has the row too, and its next publish is not stopped by the change the lesson made
     expect(readFileSync(series.pageFile, "utf8")).toContain(row);
     expect((await w.go(["publish", "--id", "dbt-in-fabric", "--publish"])).code).toBe(0);
