@@ -11,7 +11,7 @@ The user wants to understand what a branch, a PR or the repository does and why,
 ### A change or the repository ("leg deze wijziging uit", /leer)
 1. One call for the facts: `dpek learn change --json` (add `--pr 42` or `--range a..b`; the base branch is found), or `dpek learn repo --json`. No `git diff`, `git log` or `team.yaml` first.
 2. Answer in the chat from those facts, in the team language: what changed, why (story, commits), who is affected (callers, tests), one Mermaid before/after picture if it helps. Read a file only if the facts leave it unclear. Never invent a file, function or number: `niet geverifieerd`. Then stop: one call in total.
-3. Only when the user wants to KEEP the lesson ("bewaar", "sla op", "maak er een les van"): [save a lesson](references/learn-save.md), [schema](references/schema.md). More pictures on request: `dpek learn diagram|flow|glossary|week|onboarding|item` ([more](references/more.md)).
+3. Only when the user wants to KEEP the lesson ("bewaar", "sla op", "maak er een les van"): [save a lesson](references/learn-save.md), [schema](references/schema.md). Pictures: `dpek learn diagram|flow|glossary|week|onboarding|item` ([more](references/more.md)), [tour](references/tour.md).
 
 ### Check (/check), gokje (/gokje)
 [check](references/check.md): the user answers first; also Terraform. [gokje](references/gokje.md).
