@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.0.1
+
+- A lesson to look at (`dpek learn lesson`): a change as a guided tour for iDiagram Learn. The command builds the blocks from the facts (folders, files and changed names on levels, each with its status and its before and after lines, new and removed names told apart) and a plain tour; `--file story.json` puts the written story on top (the sentences of the tour, a sentence per block, walk-throughs of a rule) and refuses one that does not fit. The file is read in the browser and not uploaded.
+- `dpek learn lesson results --file results.json` keeps the predictions of a lesson as a check; what you missed comes back with `dpek learn due`.
+- The `explain` skill writes the story of a lesson (`references/tour.md`); `/leer rondleiding` asks for one.
+- opencode panel: a row Visualiseer with l Wijziging, which sends `/leer rondleiding` to the chat.
+
 ## 1.0.0
 
 Data Platform Engineering Kit: skills, one CLI and guardrails that let the AI agent you already use (opencode, Claude Code, Codex, GitHub Copilot) develop your data platform the way your team does. The first release under this name: it is aihub 2.0.69 with a new name, a new npm package (`data-platform-engineering-kit`), a new command (`dpek`) and its own folders. The history up to aihub 2.0.69 lives in the repository MyDataIntelligence/aihub.

@@ -77,6 +77,22 @@ counted, never blocked. Nothing goes to the team or a manager.
 A lesson (`explanation.json`) may carry `gaps` (a Mermaid picture with `??`, a question, the answer) and `compute`
 (columns, 1 to 12 rows, a question, the answer); the VS Code lesson page shows them first, the answers hidden.
 
+## Slice 6: the lesson you look at (iDiagram Learn)
+
+A lesson file shows a change as a guided tour: one step on the screen, one sentence that says what you look at, before
+and now side by side. dpek makes the file and keeps what you learned; iDiagram only shows it.
+
+| Command | Does |
+|---|---|
+| `dpek learn lesson [--pr N\|--branch B\|--range a..b] [--out lesson.json] [--json]` | the blocks of the change on levels (folders, files, changed names), each with its status and its before and after lines, who names a changed name as context, and a tour built from the facts alone |
+| `dpek learn lesson --file story.json` | the same with the written story on top: the sentences of the tour, a sentence per block, walk-throughs of a rule with cases. Every block id and every walk is checked; a story that does not fit writes nothing |
+| `dpek learn lesson results --file results.json` | keeps the predictions of a lesson (Copy results in iDiagram) as a check; what you missed goes into the review queue (`dpek learn due`) |
+
+Without `--out` the file goes into the dpek folder of the repository's git directory, outside the working tree. Open it in
+iDiagram (`DPEK_IDIAGRAM_URL`, else the default app) with `#learn`, Open…, Open JSON: the browser reads the file, nothing is
+uploaded. It holds source lines, so it is personal. Who uses a name is a text search, as in `learn change`. A walk-through
+is written by the `explain` skill, which computes each run with the real code; dpek checks its shape, not its truth.
+
 ## Later slices
 
 the learner profile . The store is per user only; there is no team-shared store.

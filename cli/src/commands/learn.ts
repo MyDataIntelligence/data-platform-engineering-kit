@@ -26,6 +26,8 @@ export const LEARN_USAGE = [
   "dpek learn item <file|pipeline.yml|dbt model.sql|Fabric item folder> [--json]    facts of one thing: definitions, imports, stages, lineage, who uses it",
   "dpek learn check [--pr N|url] [--branch B] [--range a..b] [--json]          the check before you approve: the title and files to predict on, the risky pieces and how deep to go (skip, quick, full)",
   "dpek learn check save --file check.json [--json] | check stats [--json]     keep a graded check (what you missed goes into the review queue) | per week: predictions that hit, first answers right",
+  "dpek learn lesson [--pr N|url] [--branch B] [--range a..b] [--file story.json] [--out lesson.json] [--json]   a lesson file for iDiagram Learn: the change as blocks on levels, before and now side by side and a guided tour; --file adds the written story (the sentences of the tour, walk-throughs), checked against the blocks",
+  "dpek learn lesson results --file results.json [--json]                       keep the predictions of a lesson (iDiagram Learn, Copy results) as a check; what you missed goes into the review queue",
   "dpek learn due [--json] | answer --id Q --right|--wrong                      the review questions due today (after 2 days, 1 week, 3 weeks) | your answer: right moves it on, wrong starts it over",
   "dpek learn gokje next [--asked] [--json]                                   the gokje: may there be one now, or one from earlier to paste (references/gokje.md of the explain skill)",
   "dpek learn gokje add [--file gokje.json] [--json]                          checks the quoted line, shuffles the options, keeps the key, prints the block to paste",
@@ -49,6 +51,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     branch: { type: "string" },
     range: { type: "string" },
     file: { type: "string" },
+    out: { type: "string" },
     facts: { type: "string" },
     id: { type: "string" },
     all: { type: "boolean" },
@@ -220,6 +223,37 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (!pos[0]) throw new DpekError("dpek learn item needs a path: a file, a pipeline yaml, a dbt model or a Fabric item folder");
     const it = itemFacts(ctx, pos[0]);
     return out(it, `${it.type} ${it.path} (${it.language}, ${it.lines} lines)${NL}${JSON.stringify(it.details)}${it.usedBy.length ? `${NL}used by: ${it.usedBy.slice(0, 5).map((u) => `${u.file}:${u.line}`).join(", ")}` : ""}${it.mermaid ? `${NL}\`\`\`mermaid${NL}${it.mermaid}${NL}\`\`\`` : ""}`);
+  }
+  if (sub === "lesson") {
+    const ll = await import("../lib/learnLesson.js");
+    if (pos[0] === "results") {
+      if (!v.file) throw new DpekError("dpek learn lesson results needs --file <results.json> (iDiagram Learn, Copy results, saved as a file)");
+      const r = ll.saveLessonResults(ctx.env, readJsonFile(v.file), (ctx.now ?? Date.now)());
+      return out(r, `${r.predictions} voorspelling(en) bewaard als check ${r.id}: ${r.score}${r.added ? `; ${r.added} in je herhaalrij (over 2 dagen: dpek learn due)` : ""}`);
+    }
+    const { outputLanguage } = await import("../lib/language.js");
+    const { appOf } = await import("../lib/idiagram.js");
+    const { writeFileSync } = await import("node:fs");
+    const facts = await changeFacts(ctx, { pr: v.pr, branch: v.branch, range: v.range });
+    if (!facts.files.length) throw new DpekError("nothing changed in this range: there is no lesson to make");
+    let lesson = ll.lessonFrom(facts, outputLanguage(ctx.cwd));
+    if (v.file) {
+      const r = ll.applyStory(lesson, readJsonFile(v.file));
+      if (r.errors.length) throw new DpekError(`the story does not fit the lesson; nothing was written:${NL}${r.errors.map((x) => `  ${x}`).join(NL)}${NL}the block ids: dpek learn lesson --json`);
+      lesson = r.lesson;
+    }
+    const text = JSON.stringify(lesson, null, 1);
+    let file = v.out ?? "";
+    if (file) writeFileSync(file, text, "utf8");
+    else file = saveOutput(ctx.cwd, `lesson-${lesson.id}.json`, text);
+    if (!file) throw new DpekError("the lesson could not be written; give a place with --out <lesson.json>");
+    const summary = { file, id: lesson.id, title: lesson.title, narration: lesson.narration, levels: lesson.levels, blocks: lesson.nodes.map((n) => ({ id: n.id, parent: n.parent, status: n.status, code: !!(n.before || n.after) })), steps: lesson.tour.length, walks: lesson.walks.length, open: `${appOf(ctx.env)}/#learn` };
+    return out(summary, [
+      `lesson ${lesson.id}: ${lesson.nodes.length} block(s) on ${lesson.levels.length} level(s), a tour of ${lesson.tour.length} step(s), ${lesson.walks.length} walk-through(s)`,
+      `  ${file}`,
+      `open it: ${summary.open}, then Open… and Open JSON. The file is read in your browser; it is not uploaded. It holds source lines: keep it to yourself.`,
+      lesson.narration === "facts" ? "the tour says only what the facts say; write the story (references/tour.md of the explain skill) and run again with --file story.json" : "",
+    ].filter(Boolean).join(NL));
   }
   if (sub === "change") {
     const facts = await changeFacts(ctx, { pr: v.pr, branch: v.branch, range: v.range });
