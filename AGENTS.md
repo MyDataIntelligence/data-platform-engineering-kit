@@ -54,12 +54,13 @@ docs of opencode, GitHub Copilot and Codex):
 
 ## Branches and releases
 
-- `staging` is the default branch and the integration branch. Every change goes in through a pull request to `staging`; CI (`test`) must be green; squash-merge.
-- `main` is the released state. Only release pull requests `staging` → `main` go there (merge commit, no squash), after the release checks pass.
-- Every merge to `staging` may be published as a test version on the npm dist-tag `next` (`npm i -g data-platform-engineering-kit@next`). A version tag `vX.Y.Z` on `main` publishes to `latest` with release notes.
-- Before the version tag, a release runs `node cli/scripts/live-smoke.mjs <organisation> <project> --report-status` on the release branch against the test organisation; without its passed `live-smoke` status the tag publishes nothing (`docs/live-smoke.md`).
+- `main` is the default branch, the integration branch and the released state. There is no `staging` branch. Every change goes in through a pull request to `main`; squash-merge.
+- CI (`test`) must be green. When GitHub Actions cannot run, run `npm test` and `npm run lint:skills` in `cli/` (and the `vscode/` checks for a change there) on the head of the pull request yourself, and say in the pull request that you did.
+- A release is made from a PC: `node cli/scripts/release-local.mjs` on a clean checkout of `main` (docs/release-local.md). It runs what the release workflow runs (install, build, tests, the skill lint, the packed package installed and started), publishes to `latest`, and puts the tag `vX.Y.Z` and the GitHub release on that commit. The version in `cli/package.json`, the changelog and `docs/releases/<version>.md` are raised in a pull request first.
+- The release workflow is the second way: a version tag pushed without a release from a PC publishes from GitHub, and it publishes nothing for a version npm already has. A push to `main` may be published as a test version on the dist-tag `next` (`npm i -g data-platform-engineering-kit@next`).
+- Before a release, `node cli/scripts/live-smoke.mjs <organisation> <project> --report-status` runs on `main` against the test organisation; the release from a PC and the workflow both read its `live-smoke` status (`docs/live-smoke.md`). A release without it says so (`--skip-smoke`).
 - Feature branches: `<topic>` or `feat/<topic>`, `fix/<topic>`; one topic per pull request; delete after merge.
-- Never push directly to `staging` or `main`; no force pushes.
+- No force pushes.
 
 ## Speed (the extension must never make the editor slow)
 

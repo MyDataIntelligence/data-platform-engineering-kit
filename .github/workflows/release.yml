@@ -1,11 +1,13 @@
 name: release
+# The second way to release: the first is from a PC (cli/scripts/release-local.mjs, docs/release-local.md). A version tag
+# pushed after such a release finds the version on npm and publishes nothing; a tag pushed without one publishes from here.
 # npm trusted publishing (OIDC): no npm token in this repository. No --provenance: npm makes a provenance statement only for
 # a public source repository and refuses the publish of a private one (E422); from a public repository it adds one by itself. Only vX.Y.Z tags publish to npm; vscode-v* tags (the VS Code extension) do not.
 # The first release of a new package needs steps by hand, in a fixed order (the name on npm, the trusted publisher, the tag on
 # a merge commit): docs/first-release.md.
 on:
   push:
-    branches: [staging]
+    branches: [main]
     tags: ['v[0-9]*']
 # read only by default; the publish job alone writes (the GitHub release) and signs in to npm (OIDC)
 permissions:
@@ -45,8 +47,8 @@ jobs:
       - run: npm run build
       - run: npm test -- --reporter=github-actions
       - run: npm run lint:skills
-      - name: Publish next (staging)
-        if: github.ref == 'refs/heads/staging'
+      - name: Publish next (main)
+        if: github.ref == 'refs/heads/main'
         run: |
           base=$(node -p "require('./package.json').version")
           npm version --no-git-tag-version "${base}-next.${GITHUB_RUN_NUMBER}"
@@ -54,7 +56,13 @@ jobs:
       - name: Publish latest (version tag)
         if: startsWith(github.ref, 'refs/tags/v') && !startsWith(github.ref, 'refs/tags/vscode-')
         run: |
-          npm version --no-git-tag-version "${GITHUB_REF_NAME#v}" --allow-same-version
+          v="${GITHUB_REF_NAME#v}"
+          # released from a PC already: the tag only marks the commit, a version is published once
+          if [ "$(npm view "data-platform-engineering-kit@$v" version 2>/dev/null)" = "$v" ]; then
+            echo "data-platform-engineering-kit@$v is on npm already: nothing to publish"
+            exit 0
+          fi
+          npm version --no-git-tag-version "$v" --allow-same-version
           npm publish --access public
       - name: The version published
         id: published
