@@ -80,7 +80,7 @@ A second Ctrl+C, or one during the cleanup, stops at once: the run then says the
 anything. It passes when the tagged commit has the status `live-smoke` `success`, or when the release branch head the tagged
 merge commit merged (its second parent) has it and both commits hold the same files. Otherwise the job fails with one line:
 run the live smoke with `--report-status` on the release branch head (or on the tagged commit itself, for example when main
-had commits the release branch did not, or the branch is gone), then run the failed job again. `next` (a push to main) is not gated. The release from a PC
+had commits the release branch did not, or the branch is gone), then run the failed job again. `next` (from a PC with `--tag next`) is not gated. The release from a PC
 (`cli/scripts/release-local.mjs`, [release-local.md](release-local.md)) reads the same status for the commit it releases.
 The gate script always runs (also when started through a link), so it cannot pass without reading the status; which status
 counts is in `cli/scripts/live-smoke-status.mjs`. A commit status can be posted by anyone with write access to the

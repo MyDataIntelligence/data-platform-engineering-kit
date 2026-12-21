@@ -5,9 +5,9 @@ name: release
 # a public source repository and refuses the publish of a private one (E422); from a public repository it adds one by itself. Only vX.Y.Z tags publish to npm; vscode-v* tags (the VS Code extension) do not.
 # The first release of a new package needs steps by hand, in a fixed order (the name on npm, the trusted publisher, the tag on
 # a merge commit): docs/first-release.md.
+# Only a version tag starts it: a push to main publishes nothing (no `next` test version), so the minutes go to releases alone.
 on:
   push:
-    branches: [main]
     tags: ['v[0-9]*']
 # read only by default; the publish job alone writes (the GitHub release) and signs in to npm (OIDC)
 permissions:
@@ -47,12 +47,6 @@ jobs:
       - run: npm run build
       - run: npm test -- --reporter=github-actions
       - run: npm run lint:skills
-      - name: Publish next (main)
-        if: github.ref == 'refs/heads/main'
-        run: |
-          base=$(node -p "require('./package.json').version")
-          npm version --no-git-tag-version "${base}-next.${GITHUB_RUN_NUMBER}"
-          npm publish --access public --tag next
       - name: Publish latest (version tag)
         if: startsWith(github.ref, 'refs/tags/v') && !startsWith(github.ref, 'refs/tags/vscode-')
         run: |
