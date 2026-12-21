@@ -89,9 +89,13 @@ function goodPage(folder: string, o: { steps?: number; title?: string; register?
     steps,
     "",
     "## Resultaat",
-    "![De tabel orders met 1.204 rijen](images/02-01.png =480x)",
-    "",
     `De tabel orders heeft 1.204 rijen. ${words(80)}`,
+    "",
+    "| Meting | Waarde |",
+    "| --- | --- |",
+    "| rijen in orders | 1.204 |",
+    "",
+    "![De tabel orders met 1.204 rijen](images/02-01.png =800x)",
     "",
     "::: mermaid",
     "graph LR",
@@ -184,6 +188,22 @@ describe("the form of a page (dpek workshop check)", () => {
     expect(text).toContain("! screenshot 02-09 is gemaakt maar staat niet in de pagina");
   });
 
+  it("the story line and the proof: what you do on top, measured values as a table, the next lesson, answers and sizes the wiki shows", () => {
+    const folder = tmp();
+    const good = goodPage(folder, { title: "# 02 · Maak je eerste tabel" });
+    expect(W.checkWorkshop(good, "nl", folder, "lesson").lines.join("\n")).toContain("✓ de pagina zegt bovenaan wat je gaat doen");
+    const text = (md: string, kind: W.Kind = "lesson") => W.checkWorkshop(md, "nl", folder, kind).lines.join("\n");
+    expect(text(good.replace("Op deze pagina ga je een CSV in bronze laden.", "Hier laden we een CSV."))).toContain('✗ geen zin "Op deze pagina ga je ..."');
+    expect(text(good.replace(/\| Meting \| Waarde \|\n\| --- \| --- \|\n\| rijen in orders \| 1\.204 \|\n/, ""))).toContain('✗ onder "Resultaat" staan de gemeten waarden niet als tabel');
+    expect(text(good.replace("</details>\n", "</details>\nNog meer tekst.\n"))).toMatch(/✗ regel \d+: na <\/details> hoort een lege regel/);
+    expect(text(good.replace("(images/02-02.png =480x)", "(images/02-02.png)"))).toContain("! images/02-02.png: geen breedte");
+    expect(text(good.replace("> **Verwacht resultaat:** de run is geslaagd.", "> **Verwacht resultaat:** de run is geslaagd.\n\nEn nog een handeling.\n\n> x"))).toContain('na "> **Verwacht resultaat:**" staat nog iets');
+    const last = good.replace(/In de volgende les[^\n]*/, "- [De handleiding](/Workshops/x/Handleiding)");
+    expect(text(last)).toContain('! een les die niet de laatste is, begint "Verder" met "In de volgende les');
+    expect(text(last, "single")).not.toContain("In de volgende les gaan");
+    expect(text("# Handleiding\n\n## Begrippen\nTekst.\n", "guide")).toContain("! de handleiding begint met [[_TOC_]]");
+  });
+
   it("a lesson has its number in the title; an overview needs its route table; a guide only what every page has", () => {
     const folder = tmp();
     expect(W.checkWorkshop(goodPage(folder, { title: "# 02 · Maak je eerste tabel" }), "nl", folder, "lesson").errors).toBe(0);
@@ -217,6 +237,28 @@ describe("the parts without side effects", () => {
     expect(two.split("\n").filter((l) => l.startsWith("| ["))).toEqual(["| [01 · Start](/Workshops/dbt/01%20Start) | 15 min | Een werkruimte. |", "| [02 · Tabel](/Workshops/dbt/02%20Tabel) | 15 min | Een tabel. |"]);
     expect(two).toContain("## Extra's");
     expect(W.endsWith("## Wat je bouwt\nEen tabel met één order. En meer.\n", "nl")).toBe("Een tabel met één order.");
+  });
+
+  it("what a new text drops of the live page: headings, anchors and links, never an image or a code block", () => {
+    const live = '# 02 · Tabel\n## Oefening 3: joins\n<a id="oef-3"></a>\nZie [les 1](/Workshops/dbt/01%20Start).\n![x](/.attachments/a.png)\n```\n## not a heading\n```\n';
+    expect(W.lostOf(live, live)).toEqual([]);
+    expect(W.lostOf(live, "# 02 · Tabel\n## Oefening 3: joins\n")).toEqual(['<a id="oef-3">', "(/Workshops/dbt/01%20Start)"]);
+    expect(W.lostOf(live, live.replace("Oefening 3: joins", "Oefening 3: de joins"))).toEqual(["# Oefening 3: joins"]);
+  });
+
+  it("the report of the register counts each step a screenshot went through, and names what is open", () => {
+    const folder = tmp();
+    mkdirSync(join(folder, "images"), { recursive: true });
+    W.writeRegister(folder, [
+      { shot: "01-01", step: "a", status: "gecontroleerd" },
+      { shot: "01-02", step: "b", status: "geplaatst" },
+      { shot: "01-03", step: "c", status: "gepland" },
+      { shot: "01-04", step: "d", status: "tekst", reason: "code" },
+      { shot: "01-05", step: "e", status: "geblokkeerd", reason: "geen rechten; de configuratie als tekst" },
+    ]);
+    const r = W.reportOf(folder);
+    expect(r).toEqual({ made: 2, placed: 2, checked: 1, text: 1, blocked: 1, open: ["01-02 (geplaatst)", "01-03 (gepland)"] });
+    expect(W.reportLine(r, "nl")).toBe("screenshots: 2 gemaakt, 2 live geplaatst, 1 live gecontroleerd, 1 bewust als tekst, 1 geblokkeerd; open: 01-02 (geplaatst), 01-03 (gepland)");
   });
 
   it("the hash ignores line ends; the portal links mark what is not verified", () => {
@@ -357,6 +399,33 @@ describe("dpek workshop", () => {
     expect(readFileSync(series.pageFile, "utf8")).toContain(row);
     expect((await w.go(["publish", "--id", "dbt-in-fabric", "--publish"])).code).toBe(0);
     expect(pages["/Workshops"].match(/dbt in Fabric\]/g)).toHaveLength(1);
+  });
+
+  it("an existing series is taken over: its pages keep their paths, pull first, and publish keeps headings and links", async () => {
+    const pages: Record<string, string> = {
+      "/Workshops/dbt-workshop": "# dbt\n> Duur: 3 × 30 min · Niveau: start · Laatst getest: 01-12-2026\n\nOud.\n\n| Les | Duur | Je eindigt met |\n| --- | --- | --- |\n",
+      "/Workshops/dbt-workshop/Les 2 - Tabel": '# Les 2\n## Oefening 3: joins\n<a id="oef-3"></a>\nTekst.\n',
+    };
+    const w = world(wiki(pages));
+    const series = JSON.parse((await w.go(["series", "--title", "dbt", "--page", "/Workshops/dbt-workshop", "--lang", "nl", "--json"])).out);
+    expect(W.pagePath(series)).toBe("/Workshops/dbt-workshop");
+    expect((await w.go(["pull", "--id", "dbt"])).code).toBe(0);
+    const lesson = JSON.parse((await w.go(["start", "--series", "dbt", "--nr", "02", "--title", "Maak je eerste tabel", "--page", "/Workshops/dbt-workshop/Les 2 - Tabel", "--json"])).out);
+    const fresh = JSON.parse((await w.go(["start", "--series", "dbt", "--title", "Tests", "--json"])).out);
+    expect(W.pagePath(fresh)).toBe("/Workshops/dbt-workshop/03 Tests");
+    expect((await w.go(["pull", "--id", lesson.slug])).code).toBe(0);
+    writeFileSync(lesson.pageFile, goodPage(lesson.folder, { title: "# 02 · Maak je eerste tabel" }), "utf8");
+    const stop = await w.go(["publish", "--id", lesson.slug, "--publish"]);
+    expect(stop.err + stop.out).toContain("drops 3 heading(s), anchor(s) or link(s)");
+    expect(stop.err).toContain('<a id="oef-3">');
+    expect(pages["/Workshops/dbt-workshop/Les 2 - Tabel"]).toContain("# Les 2");
+    const diff = await w.go(["publish", "--id", lesson.slug]);
+    expect(diff.out).toContain("! dropped from the live page: # Oefening 3: joins");
+    writeFileSync(lesson.pageFile, `${goodPage(lesson.folder, { title: "# 02 · Maak je eerste tabel", register: false })}\n\n## Oefening 3: joins\n<a id="oef-3"></a>\n`.replace("# 02 · Maak je eerste tabel", "# 02 · Maak je eerste tabel\n\n# Les 2"), "utf8");
+    const r = await w.go(["publish", "--id", lesson.slug, "--publish"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toMatch(/screenshots: 4 gemaakt, 4 live geplaatst, 0 live gecontroleerd, 0 bewust als tekst, 0 geblokkeerd; open: 02-01 \(geplaatst\)/);
+    expect(pages["/Workshops/dbt-workshop"]).toContain("| [02 · Maak je eerste tabel](/Workshops/dbt-workshop/Les%202%20-%20Tabel) |");
   });
 
   it("publish --publish stops at the first refused write, and says which", async () => {

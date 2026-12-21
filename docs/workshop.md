@@ -37,6 +37,13 @@ A topic that does not fit in 6 steps becomes a series: `dpek workshop series --t
 the series page is live. `dpek workshop start --series <slug> --guide` adds the reference page `Handleiding` (terms, how
 the parts connect, management, problems). All items of a series share one prefix, so `cleanup` removes them together.
 
+## Taking over pages that are already on the wiki
+
+`--page <wiki path>` on `series` and `start` takes over an existing page: its path stays, so links from elsewhere keep
+working. Then `dpek workshop pull --id <slug>` and rewrite from the live text. Publish stops when the new text drops a
+heading (the wiki's anchor), an `<a id>` anchor or a link of the live page; `--allow-removed` passes after your yes.
+`dpek workshop register` ends with the report: made, placed live, checked live, text on purpose, blocked, and what is open.
+
 ## The form
 
 | Section | Holds |
@@ -47,8 +54,8 @@ the parts connect, management, problems). All items of a series share one prefix
 | Wat je leert | 3-5 things, each a verb you can check |
 | Vooraf nodig | rights, tools, a branch with its own workspace; each checked with one command |
 | Stap 1..6 | at most 7 actions each, one per line, the UI label in bold; `> **Let op:**` for a trap; each step ends with `> **Verwacht resultaat:**` |
-| Resultaat | a screenshot and the measured facts (rows, run status): a green pipeline alone proves nothing |
-| Extra oefening | one task, the answer in `<details>` |
+| Resultaat | the measured values as a table (a table sample, an SQL query), then a screenshot of them: a green pipeline alone proves nothing |
+| Extra oefening | one task, the answer in `<details>` with a blank line after `</summary>` and after `</details>` |
 | Als het misgaat | a table message, cause, fix: at most 5 rows |
 | Opruimen | the exact commands |
 | Verder | in a series first "In de volgende les gaan we aan de slag met ..." with the link; at most 3 links |

@@ -61,8 +61,10 @@ export interface WorkshopState {
   seriesTitle?: string;
   /** a lesson: its two-digit number */
   nr?: string;
-  /** the wiki page once it is published */
+  /** the wiki page: an existing page taken over (--page), or where it was published */
   page?: string;
+  /** a lesson or guide: the wiki page of its series, when the series has one of its own (taken over or published) */
+  seriesPage?: string;
   /** the text dpek last published or pulled (normalized, sha256): a live page that differs was changed by someone else */
   publishedHash?: string;
 }
@@ -95,10 +97,12 @@ export function listStates(env: NodeJS.ProcessEnv): WorkshopState[] {
 
 /** The wiki path of a page: one workshop or a series under /Workshops, a lesson and the guide below their series. */
 export function pagePath(s: WorkshopState, parent = "/Workshops"): string {
+  if (s.page) return s.page;
   const root = parent.replace(/\/+$/, "");
   const k = kindOf(s);
-  if (k === "lesson") return `${root}/${s.seriesTitle}/${s.nr} ${s.title}`;
-  if (k === "guide") return `${root}/${s.seriesTitle}/${s.title}`;
+  const series = s.seriesPage ?? `${root}/${s.seriesTitle}`;
+  if (k === "lesson") return `${series}/${s.nr} ${s.title}`;
+  if (k === "guide") return `${series}/${s.title}`;
   return `${root}/${s.title}`;
 }
 
@@ -121,7 +125,7 @@ const checkTitle = (title: string) => {
 };
 
 /** A new work folder: page.md from the template, images/, an empty register, and its state. Refused when one is there. */
-export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang, now: number, o: { kind?: Kind; series?: WorkshopState; nr?: string } = {}): WorkshopState & { folder: string; pageFile: string } {
+export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang, now: number, o: { kind?: Kind; series?: WorkshopState; nr?: string; page?: string } = {}): WorkshopState & { folder: string; pageFile: string } {
   const kind = o.kind ?? "single";
   const clean = kind === "guide" ? SECTIONS[lang].guide : checkTitle(title);
   let slug = slugOf(clean);
@@ -136,6 +140,8 @@ export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang,
       slug = `${o.series.slug}--${nr}-${slug}`;
     } else slug = `${o.series.slug}--${slugOf(clean)}`;
   }
+  const page = o.page?.trim().replace(/\/+$/, "");
+  if (page !== undefined && !/^\/[^#\\]+$/.test(page)) throw new DpekError(`--page '${o.page}' is a wiki path: /Workshops/<series>/<page>`);
   const folder = folderOf(env, slug);
   if (existsSync(join(folder, "workshop.json"))) throw new DpekError(`a workshop '${slug}' is on this PC already: ${folder} (go on with it, or another title)`);
   mkdirSync(join(folder, "images"), { recursive: true });
@@ -152,6 +158,8 @@ export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang,
     kind,
     ...(o.series ? { series: o.series.slug, seriesTitle: o.series.title } : {}),
     ...(nr ? { nr } : {}),
+    ...(o.series?.page ? { seriesPage: o.series.page } : {}),
+    ...(page ? { page } : {}),
   };
   writeState(env, s);
   return { ...s, folder, pageFile };
@@ -214,6 +222,46 @@ export function registerView(folder: string): { shots: (Shot & { now: Status })[
   const shots = readRegister(folder).map((s) => ({ ...s, now: statusOf(folder, s) }));
   const counts = Object.fromEntries(STATUSES.map((st) => [st, shots.filter((s) => s.now === st).length])) as Record<Status, number>;
   return { shots, counts };
+}
+
+/**
+ * The register as the user reads it at the end: how many screenshots are made, placed live, checked live, text on
+ * purpose and blocked, and which are still open (planned, or not yet checked live). The steps are cumulative: a
+ * screenshot checked live was also made and placed.
+ */
+export function reportOf(folder: string): { made: number; placed: number; checked: number; text: number; blocked: number; open: string[] } {
+  const { shots } = registerView(folder);
+  const n = (...st: Status[]) => shots.filter((s) => st.includes(s.now)).length;
+  return {
+    made: n("gemaakt", "geplaatst", "gecontroleerd"),
+    placed: n("geplaatst", "gecontroleerd"),
+    checked: n("gecontroleerd"),
+    text: n("tekst"),
+    blocked: n("geblokkeerd"),
+    open: shots.filter((s) => ["gepland", "gemaakt", "geplaatst"].includes(s.now)).map((s) => `${s.shot} (${s.now})`),
+  };
+}
+
+export const reportLine = (r: ReturnType<typeof reportOf>, lang: Lang): string =>
+  lang === "nl"
+    ? `screenshots: ${r.made} gemaakt, ${r.placed} live geplaatst, ${r.checked} live gecontroleerd, ${r.text} bewust als tekst, ${r.blocked} geblokkeerd; open: ${r.open.length ? r.open.join(", ") : "niets"}`
+    : `screenshots: ${r.made} made, ${r.placed} placed live, ${r.checked} checked live, ${r.text} text on purpose, ${r.blocked} blocked; open: ${r.open.length ? r.open.join(", ") : "nothing"}`;
+
+/**
+ * What the live page has that the new text lost: headings (the wiki's anchors), explicit anchors and links. A page that
+ * is taken over keeps them, so links from elsewhere and the exercise numbers people know still work.
+ */
+export function lostOf(live: string, next: string): string[] {
+  const strip = (md: string) => md.replace(/```[\s\S]*?```/g, "");
+  const marks = (md: string) => {
+    const t = strip(md);
+    const heads = [...t.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)].map((m) => `# ${m[1].trim()}`);
+    const anchors = [...t.matchAll(/<a\s+(?:id|name)="([^"]+)"/gi)].map((m) => `<a id="${m[1]}">`);
+    const links = [...t.matchAll(/(?<!!)\[[^\]]*\]\(([^)\s]+)[^)]*\)/g)].map((m) => `(${m[1]})`);
+    return new Set([...heads, ...anchors, ...links]);
+  };
+  const now = marks(next);
+  return [...marks(live)].filter((x) => !now.has(x));
 }
 
 /** After a publish: each uploaded screenshot is placed (one checked live already stays checked). */
@@ -348,6 +396,15 @@ const T = {
     unused: (id: string) => `screenshot ${id} is gemaakt maar staat niet in de pagina`,
     register: (c: string) => `register: ${c}`,
     route: "de routetabel met de lessen staat er",
+    intro: 'geen zin "Op deze pagina ga je ..." onder de regel met duur en niveau',
+    introOk: "de pagina zegt bovenaan wat je gaat doen",
+    resultTable: 'onder "Resultaat" staan de gemeten waarden niet als tabel (een groene pipeline bewijst ze niet: meet ze)',
+    detailsEnd: (line: number) => `regel ${line}: na </details> hoort een lege regel`,
+    expectedLast: (s: string, l: string) => `${s}: na "> **${l}:**" staat nog iets; de stap eindigt met het verwachte resultaat`,
+    noSize: (r: string) => `${r}: geen breedte; schrijf =480x (een uitsnede) of =800x (een heel scherm)`,
+    noNext: 'een les die niet de laatste is, begint "Verder" met "In de volgende les gaan we aan de slag met ...: [NN · titel](pad)."',
+    noToc: "de handleiding begint met [[_TOC_]]",
+    noRouteDiagram: "de overzichtspagina heeft geen Mermaid-route (::: mermaid, graph LR)",
     noRoute: 'geen routetabel "| Les | Duur | Je eindigt met |": publish vult hem per les',
   },
   en: {
@@ -392,9 +449,22 @@ const T = {
     unused: (id: string) => `screenshot ${id} is made but not in the page`,
     register: (c: string) => `register: ${c}`,
     route: "the route table of the lessons is there",
+    intro: 'no sentence "On this page you ..." below the line with time and level',
+    introOk: "the page says at the top what you are going to do",
+    resultTable: 'the measured values under "Result" are not a table (a green pipeline does not prove them: measure them)',
+    detailsEnd: (line: number) => `line ${line}: an empty line belongs after </details>`,
+    expectedLast: (s: string, l: string) => `${s}: something follows "> **${l}:**"; the step ends with the expected result`,
+    noSize: (r: string) => `${r}: no width; write =480x (a detail) or =800x (a whole screen)`,
+    noNext: 'a lesson that is not the last starts "Next" with "In the next lesson we get to work on ...: [NN · title](path)."',
+    noToc: "the guide starts with [[_TOC_]]",
+    noRouteDiagram: "the overview page has no Mermaid route (::: mermaid, graph LR)",
     noRoute: 'no route table "| Lesson | Time | You end with |": publish fills it per lesson',
   },
 };
+
+/** The story line: what you do on this page, at the top; where the next lesson goes, under Verder. */
+const INTRO: Record<Lang, RegExp> = { nl: /^Op deze pagina ga je\s+\S/m, en: /^On this page you\s+\S/m };
+const NEXT_LESSON: Record<Lang, RegExp> = { nl: /In de volgende les gaan we aan de slag met/i, en: /In the next lesson we get to work on/i };
 
 export interface CheckResult {
   lines: string[];
@@ -427,6 +497,9 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
   else if ([...title].length > LIMITS.titleChars) warn(t.title([...title].length, LIMITS.titleChars));
   else ok(true, t.titleOk, "");
   if (kind !== "guide") ok(new RegExp(`^>.*${S.tested}\\s*:\\s*\\S`, "mi").test(md), t.meta, t.noMeta);
+  if (kind === "single" || kind === "lesson") ok(INTRO[lang].test(md), t.introOk, t.intro);
+  if (kind === "guide" && !/\[\[_TOC_\]\]/.test(md)) warn(t.noToc);
+  if (kind === "overview" && !mermaidBlocks(md).length) warn(t.noRouteDiagram);
 
   if (full) {
     // the sections, in order; the steps between Vooraf nodig and Resultaat; an extra exercise after Resultaat
@@ -455,6 +528,11 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
       const legacy = new RegExp(`\\*\\*${S.check}\\s*:\\*\\*`, "i").test(body);
       if (!expected && legacy) old++;
       if (!expected && !legacy) ok(false, "", t.noExpected(s, S.expected));
+      // the expected result closes the step: after its quote only blank lines
+      const rest = body.split("\n");
+      const at = rest.findIndex((l) => new RegExp(`\\*\\*${S.expected}\\s*:\\*\\*`, "i").test(l));
+      if (at >= 0 && rest.slice(at + 1).some((l) => l.trim() && !/^\s*>/.test(l))) warn(t.expectedLast(s, S.expected));
+      for (const im of imagesOf(body)) if (/^images\//.test(im.ref) && !im.size.trim()) warn(t.noSize(im.ref));
     }
     if (old) out.push(`  i ${t.oldCheck(old, S.expected, S.check)}`);
   }
@@ -484,6 +562,9 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
     if (!/<\/summary>\s*$/i.test(l)) return;
     answers++;
     if ((lines[i + 1] ?? "").trim() !== "") ok(false, "", t.details(i + 1));
+  });
+  lines.forEach((l, i) => {
+    if (/<\/details>\s*$/i.test(l) && i + 1 < lines.length && lines[i + 1].trim() !== "") ok(false, "", t.detailsEnd(i + 1));
   });
   if (answers && !out.some((l) => l.includes("</summary>"))) out.push(`  ✓ ${t.detailsOk(answers)}`);
 
@@ -533,6 +614,7 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
     if (imgs.length < LIMITS.imagesMin || imgs.length > LIMITS.imagesMax) out.push(`  i ${t.imagesOut(imgs.length, LIMITS.imagesMin, LIMITS.imagesMax)}`);
     else if (imagesOk) out.push(`  ✓ ${t.images(imgs.length)}`);
     if (headings(md).includes(S.result) && !imagesOf(sectionText(md, S.result)).length) ok(false, "", t.resultImage);
+    if (headings(md).includes(S.result) && !/^\s*\|.*\|\s*$/m.test(sectionText(md, S.result))) ok(false, "", t.resultTable);
   }
 
   // the register: a screenshot left out says why; one that is made belongs in the page
@@ -555,6 +637,7 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
     if (rows.length - 1 > LIMITS.wrongRows) warn(t.wrongRows(rows.length - 1));
     const links = (sectionText(md, S.next).match(/\]\(/g) ?? []).length;
     if (links > LIMITS.nextLinks) warn(t.nextLinks(links));
+    if (kind === "lesson" && !NEXT_LESSON[lang].test(sectionText(md, S.next))) warn(t.noNext);
   }
 
   // nothing personal: an e-mail address or a GUID (a workspace or tenant id) in the text

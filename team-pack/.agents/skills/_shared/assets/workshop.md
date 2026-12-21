@@ -25,9 +25,13 @@ Op deze pagina ga je <wat je in deze les doet, in één zin>.
 > **Verwacht resultaat:** <wat je nu ziet: de waarde of status als tekst>
 
 ## Resultaat
-![<alt-tekst>](images/<resultaat>.png)
+<de gemeten waarden als tekst, uit de gecontroleerde run: een tabelvoorbeeld en een SQL-query met hun uitkomst; een groene pipeline alleen bewijst die niet>
 
-<de gemeten feiten als tekst, uit de gecontroleerde run: tabel, aantal rijen, waarden; een groene pipeline alleen bewijst die niet>
+| <Meting> | <Waarde> |
+| --- | --- |
+| <aantal rijen in tabel x> | <getal> |
+
+![<alt-tekst: de gemeten waarden zoals je ze ziet>](images/<resultaat>.png =800x)
 
 ## Extra oefening
 <een vraag die het volgende principe laat zien; weglaten als er geen is>

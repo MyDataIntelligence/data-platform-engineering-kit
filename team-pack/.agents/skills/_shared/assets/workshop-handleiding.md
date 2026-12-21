@@ -8,6 +8,8 @@
 | <begrip> | <één zin> | <les of bestand> |
 
 ## Hoe het samenhangt
+Uitlegdiagram (geen lineage-opname): zo hangen de delen samen.
+
 ::: mermaid
 graph TD
   A[<bron>] --> B[<stap>] --> C[<resultaat>]

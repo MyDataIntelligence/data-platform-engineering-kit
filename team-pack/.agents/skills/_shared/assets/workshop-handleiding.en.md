@@ -8,6 +8,8 @@
 | <term> | <one sentence> | <lesson or file> |
 
 ## How it fits together
+Explanatory diagram (not a lineage capture): how the parts fit together.
+
 ::: mermaid
 graph TD
   A[<source>] --> B[<step>] --> C[<result>]
