@@ -233,7 +233,7 @@ export function jobsHead(s: Sidebar | undefined): string {
   return [String(jobs.length), waiting ? `${waiting} wacht` : "", failed ? `${failed} mislukt` : ""].filter(Boolean).join(" · ")
 }
 
-export type Group = "werk" | "gesprek" | "btw" | "btw2"
+export type Group = "werk" | "gesprek" | "btw" | "btw2" | "toon"
 /** A button of the panel: dpek's slash command to the conversation, or a side question (/btw). */
 export interface Action {
   label: string
@@ -265,7 +265,7 @@ export function blocker(s: Sidebar | undefined): { mark: string; text: string; t
 export const WRAP_UP =
   "Rond af zoals het is, bouw niets nieuws: commit en push, PR als draft maken of bijwerken met de open criteria als 'nog te doen', en sluit af met een overdracht van 3-5 regels."
 
-/** The buttons of the panel: werk only what applies here (1, 2, 3…), gesprek and btw with fixed letters. */
+/** The buttons of the panel: werk only what applies here (1, 2, 3…), gesprek, btw and visualiseer with fixed letters. */
 export function actions(s: Sidebar | undefined, busy = false): Action[] {
   if (!s?.repo) return []
   const werk: Action[] = []
@@ -300,6 +300,8 @@ export function actions(s: Sidebar | undefined, busy = false): Action[] {
     { label: "Hoe werkt het", command: "how", group: "btw2", key: "h", aside: true },
     { label: "Collega", command: "explain-colleague", group: "btw2", key: "u", aside: true },
     { label: "Vraag", command: "btw", group: "btw2", key: "v", aside: true },
+    // visualiseer: the agent makes something to look at; it goes to the conversation, as the werk buttons do (not aside)
+    { label: "Wijziging", command: "leer", text: "rondleiding", group: "toon", key: "l" },
   ]
 }
 /** The side question that explains the story: its text as data, the goal of this branch, a plain answer without tools. */

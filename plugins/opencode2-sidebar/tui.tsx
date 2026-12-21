@@ -761,7 +761,7 @@ export default Plugin.define({
           send(props.sessionID, a)
           if (!a.aside && !a.local) context.keymap.dispatch("pane.focus.left")
         }
-        const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "n", "o", "c", "w", "d", "x", "s", "h", "u", "v"]
+        const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "n", "o", "c", "w", "d", "x", "s", "h", "u", "v", "l"]
         // the keyboard: ↑ ↓ (or k j) walk the rows, Enter opens or folds, space ticks a comment
         type Stop = { id: string; enter: () => void; space?: () => void }
         const stops = createMemo<Stop[]>(() => {
@@ -828,7 +828,7 @@ export default Plugin.define({
         const Row = (r: { label: string; group: Group; bold?: boolean; more?: boolean }) => (
           <Show when={acts().some((a) => a.group === r.group) || r.more}>
             <box flexDirection="row" flexWrap="wrap">
-              <text fg={theme.text.muted}>{r.label.padEnd(9)}</text>
+              <text fg={theme.text.muted}>{r.label.length < 9 ? r.label.padEnd(9) : `${r.label} `}</text>
               <For each={acts().filter((a) => a.group === r.group)}>{(a) => <Button a={a} bold={!!r.bold} />}</For>
               <Show when={r.more}>
                 <box onMouseUp={() => toggle("btwMore")}>
@@ -1039,6 +1039,7 @@ export default Plugin.define({
                 <Show when={view.btwMore}>
                   <Row label="" group="btw2" />
                 </Show>
+                <Row label="Visualiseer" group="toon" />
                 <text fg={theme.text.muted}>↑↓ kiezen · ⏎ open · esc sluit · f volledig · r ververs</text>
               </box>
             </box>
