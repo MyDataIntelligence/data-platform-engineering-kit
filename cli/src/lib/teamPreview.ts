@@ -102,7 +102,7 @@ export async function teamPreview(ctx: Ctx, o: { kind: PreviewKind; repo?: strin
     sources.push({ what: "{branch}", value: branch, from: `git, ${name}`, how: "filled" });
     // the TL;DR on top of the description (lib/prTldr.ts): what it says for this branch, and the switch that keeps it out
     const tldr = readTldr(j.description).block;
-    if (tldr) sources.push({ what: "TL;DR", value: tldr.sentence, from: "pullRequest.tldr (on by default): the first sentence of the summary, else the title; below it the checks there is a fact for", how: "filled" });
+    if (tldr) sources.push({ what: "TL;DR", value: tldr.sentence, from: "pullRequest.tldr (on by default): the first sentence of the summary, else the title; below it whether it was tested (integration test, criteria), as far as there is a fact", how: "filled" });
     const commitsText = j.commits ? `${j.commits} commit${j.commits === 1 ? "" : "s"}` : "no commits";
     const codeSource = (heading: string): ValueSource => {
       const kind = codeKindOf(heading);

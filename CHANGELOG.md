@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.0.2
+
+- The TL;DR on top of a pull request is for its reader: one sentence with the result, and below it whether it was tested (the recorded integration test, the criteria). "Ready to merge" and the state of the pipeline are no longer written into it; the answer of `dpek pr create` and `dpek pr tldr` says them to the author, and the pull request shows its own checks. A block of an older version loses both with the next write. A pipeline that changes state no longer rewrites the description.
+
 ## 1.0.1
 
 - A lesson to look at (`dpek learn lesson`): a change as a guided tour for iDiagram Learn. The command builds the blocks from the facts (folders, files and changed names on levels, each with its status and its before and after lines, new and removed names told apart) and a plain tour; `--file story.json` puts the written story on top (the sentences of the tour, a sentence per block, walk-throughs of a rule) and refuses one that does not fit. The file is read in the browser and not uploaded.

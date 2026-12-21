@@ -487,9 +487,10 @@ async function tellUnread(ctx: Ctx, spec: WatchSpec, root: string, notifier: Not
 }
 
 /**
- * One of my pull requests whose TL;DR (lib/prTldr.ts) says something else of the pipeline than its build policies say now:
- * the block is made fresh. No read of its own while the start of the description shows the right state, and nothing at all
- * for a pull request without the block or without a build policy. Never throws: the watch goes on.
+ * One of my pull requests whose TL;DR (lib/prTldr.ts) still names the pipeline: a block of an older dpek. It is made
+ * fresh once, which takes the pipeline and the verdict out (the block is for the reader; the pull request's own checks
+ * show the pipeline). No read at all for a block that does not name it, so a pipeline that changes state writes nothing.
+ * Never throws: the watch goes on.
  */
 async function tldrOfMine(ctx: Ctx, client: AdoClient, root: string, team: ReturnType<typeof loadTeam>, pr: RawPr, raw: RawEvaluation[]): Promise<void> {
   try {
@@ -498,9 +499,7 @@ async function tldrOfMine(ctx: Ctx, client: AdoClient, root: string, team: Retur
     if (!shown || !pr.repository?.name) return;
     const { viewOf } = await import("./policy.js");
     const policies = raw.map((e) => viewOf(e as Parameters<typeof viewOf>[0])).filter((v): v is NonNullable<ReturnType<typeof viewOf>> => !!v);
-    const now = tl.pipelineCheck(tl.pipelineFromPolicies(policies, { draft: pr.isDraft }), prLanguage(team));
-    const said = shown.checks.find((c) => c.kind === "pipeline");
-    if (!now || (said?.state === now.state && said.text === now.text)) return;
+    if (!shown.checks.some((c) => c.kind === "pipeline")) return;
     await tl.refreshTldr(ctx, clientForRepo(ctx, client.remote, pr.repository.name), pr.pullRequestId, { root, team, policies });
   } catch {
     /* the block is a convenience */
@@ -599,7 +598,7 @@ export async function runMine(ctx: Ctx, spec: WatchSpec, deps: MineDeps = {}): P
     }
     try {
       me ??= await whoAmI(client);
-      // the TL;DR of my own pull requests follows their pipeline also when no dpek command looks at them
+      // a TL;DR of an older dpek on one of my own pull requests loses its pipeline state and verdict, once
       const { events, prs } = await pollMine(client, me, state, { repos, protect: (b) => isNeverStoryBranch(team, b), onPolicies: (pr, raw) => tldrOfMine(ctx, client, root, team, pr, raw) });
       const fresh = newEvents(state, events, now(), first && !read && !(deps.includeExisting ?? spec.includeExisting));
       read = true;

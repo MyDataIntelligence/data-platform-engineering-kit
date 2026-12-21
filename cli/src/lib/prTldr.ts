@@ -16,10 +16,14 @@ import { codeKindOf, emptyFor, isEmptyText, LAST_MARK, parseSections, resultKind
 
 /**
  * The TL;DR on top of every pull request description dpek writes (the user: "nobody really reads my PRs"): one sentence
- * with the result and the verdict, and below it only the checks dpek has a fact for at that moment:
+ * with the result, and below it whether it was tested, as far as dpek has a fact for that at that moment:
  *
- *   > **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Ready to merge.
- *   > ✅ integration test (run 8841) · ✅ pipeline green · ✅ 3 of 3 criteria proven
+ *   > **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same.
+ *   > ✅ integration test (run 8841) · ✅ 3 of 3 criteria proven
+ *
+ * It is written for the reader of the pull request (the user: "die moeten weten wat het functioneel inhoudt, of het getest
+ * is; niet die CI-pipeline, dat is meer van mezelf"): no "Ready to merge" and no pipeline state in the block. Both are
+ * still worked out, for the answer of the commands (tldrLine).
  *
  * Where each fact comes from: the integration test from the rows `dpek pr tests add` wrote into the test table
  * (prTestRows.ts), the criteria from the table dpek wrote from the story (e2e/prSection.ts), the pipeline from the build
@@ -187,10 +191,13 @@ export const hasTldr = (description: string | undefined): boolean => !!readTldr(
 
 /** The two lines as they stand in the description, with their marker. */
 export function renderTldr(sentence: string, checks: TldrCheck[], lang: string | undefined, o: { own?: boolean; verdict?: Verdict } = {}): string {
-  const L = wordsOf(lang);
-  const said = o.verdict === "ready" ? L.ready : o.verdict === "notReady" ? L.notReady : "";
-  const lines = [`> ${[LABEL, sentence, said].filter(Boolean).join(" ")}`];
-  if (checks.length) lines.push(`> ${checks.map((c) => `${SIGN[c.state]} ${c.text}`).join(" · ")}`);
+  void lang;
+  // for the people who read the pull request: what it does and whether it was tested. Whether it may merge and what the
+  // pipeline says are the author's own concern and already stand in the pull request's checks, so neither is written here
+  // (the verdict and the pipeline check stay in the answer of the commands: tldrLine)
+  const shown = checks.filter((c) => c.kind !== "pipeline");
+  const lines = [`> ${[LABEL, sentence].filter(Boolean).join(" ")}`];
+  if (shown.length) lines.push(`> ${shown.map((c) => `${SIGN[c.state]} ${c.text}`).join(" · ")}`);
   return [o.own ? TLDR_OWN_MARK : TLDR_MARK, ...lines].join("\n");
 }
 
@@ -487,8 +494,9 @@ export interface Tldr {
 
 /**
  * The block for this description: the sentence (the author's own, else the first sentence of the summary, else the
- * title) and the checks. "Ready to merge" only when every check shown is green and nothing was unreadable; no check at
- * all: no verdict. Undefined: there is nothing to say (no summary and no title).
+ * title) and the checks. `checks` and `verdict` hold the pipeline too, for the answer of the commands; `text`, what is
+ * written, leaves both out (renderTldr). The verdict is "ready" only when every check is green and nothing was
+ * unreadable; no check at all: no verdict. Undefined: there is nothing to say (no summary and no title).
  */
 export function tldrOf(description: string, f: TldrFacts): Tldr | undefined {
   const read = readTldr(description);
@@ -533,14 +541,23 @@ export const thenTldr =
   };
 
 /**
- * One part for the answer of pr create: the verdict the block gives, and while it is not ready what is open and how the
- * block follows it. "" when the block has no verdict (no check to follow).
+ * The verdict for the author, in the answer of a command and never in the block (the block is for the reader): "ready to
+ * merge", or "not ready to merge yet" with what is open (the pipeline included). "" without a check to go by.
+ */
+export function ownVerdict(t: Tldr | undefined): string {
+  if (t?.verdict === "ready") return "ready to merge";
+  if (t?.verdict !== "notReady") return "";
+  return `not ready to merge yet (${t.checks.filter((c) => c.state !== "green").map((c) => c.text).join(", ")})`;
+}
+
+/**
+ * One part for the answer of pr create: the verdict for the author (ownVerdict), and while it is not ready that the block
+ * on top does not carry it. "" when there is no verdict (no check to go by).
  */
 export function tldrLine(t: Tldr | undefined): string {
-  if (t?.verdict === "ready") return "tldr: ready to merge";
-  if (t?.verdict !== "notReady") return "";
-  const open = t.checks.filter((c) => c.state !== "green").map((c) => c.text);
-  return `tldr: not ready to merge yet (${open.join(", ")}); dpek wait, dpek pr checks and every dpek pr update make it fresh, by hand: dpek pr tldr`;
+  const said = ownVerdict(t);
+  if (!said) return "";
+  return t?.verdict === "ready" ? `tldr: ${said}` : `tldr: ${said}; for you, not in the block on top: that names the tests and criteria only (fresh with every dpek pr update, by hand: dpek pr tldr)`;
 }
 
 // ---- the facts of a pull request -------------------------------------------------------------------------------------------
@@ -623,8 +640,10 @@ export async function changeWithTldr(env: NodeJS.ProcessEnv, client: AdoClient, 
  * The block of a pull request made fresh where dpek learns the outcome later (dpek wait, watch, pr checks, pr requeue,
  * pipeline follow): the pull request is read, and written only when the block changed. A block that is not there is not
  * added here (`add` does: the explicit `dpek pr tldr`): a command that only looks never writes into a pull request made by
- * hand. `takeBackGreen`: only a block that does not say the pipeline waits or failed is looked at (before a wait: what
- * matters then is a green that a new run has overtaken; the outcome is written when the wait ends). Never throws and never
+ * hand. The block says nothing of the pipeline (it is for the reader), so a pipeline that changes state alone writes
+ * nothing; what can change it here is the commit the integration test ran on, and a block of an older dpek, which still
+ * holds a verdict and the pipeline and loses both with this write. `takeBackGreen`: only such an older block that calls
+ * the pipeline green is looked at (before a wait, after a requeue): no read at all for any other. Never throws and never
  * stops the command it runs in: undefined when nothing was written.
  */
 export async function refreshTldr(ctx: Ctx, client: AdoClient, prId: number, o: FactsOpts & { root?: string; pr?: PullRequest; team?: TeamConfig; takeBackGreen?: boolean } = {}): Promise<Tldr | undefined> {
@@ -636,7 +655,8 @@ export async function refreshTldr(ctx: Ctx, client: AdoClient, prId: number, o: 
     const pr = o.pr ?? (await getPr(client, prId));
     const shown = readTldr(pr.description ?? "").block;
     if (pr.status !== "active" || !shown) return undefined;
-    if (o.takeBackGreen && shown.checks.some((c) => c.kind === "pipeline" && c.state !== "green")) return undefined;
+    // the block names the pipeline no more: only one of an older dpek that still calls it green has something to take back
+    if (o.takeBackGreen && !shown.checks.some((c) => c.kind === "pipeline" && c.state === "green")) return undefined;
     const facts = await tldrFacts(ctx.env, client, team, pr, { ...o, root });
     let after: Tldr | undefined;
     const { written } = await changeDescription(
@@ -655,8 +675,8 @@ export async function refreshTldr(ctx: Ctx, client: AdoClient, prId: number, o: 
   }
 }
 
-/** One line under the answer of a command that made the block fresh; "" when it was fresh already. */
-export const refreshedLine = (prId: number, t: Tldr | undefined): string => (t ? `PR !${prId}: TL;DR on top updated: ${t.verdict === "ready" ? "ready to merge" : t.verdict === "notReady" ? `not ready to merge yet (${t.checks.filter((c) => c.state !== "green").map((c) => c.text).join(", ")})` : "no verdict"}` : "");
+/** One line under the answer of a command that made the block fresh, with the verdict for the author; "" when it was fresh already. */
+export const refreshedLine = (prId: number, t: Tldr | undefined): string => (t ? `PR !${prId}: TL;DR on top updated${ownVerdict(t) ? `; for you, not in the block: ${ownVerdict(t)}` : ""}` : "");
 
 // ---- dpek pr tldr ----------------------------------------------------------------------------------------------------------
 
@@ -709,5 +729,11 @@ export async function prTldr(ctx: Ctx, o: TldrOpts): Promise<string> {
   if (!after) throw new DpekError(`PR !${pr.pullRequestId} has no summary and no title to make the sentence from: pass --text "<one sentence>"`);
   if (o.json) return JSON.stringify({ pr: pr.pullRequestId, url, changed: r.written, sentence: after.sentence, own: after.own, verdict: after.verdict ?? null, checks: after.checks });
   const shown = after.text.split("\n").slice(1).map((l) => `  ${l.replace(/^>\s?/, "")}`);
-  return [`PR !${pr.pullRequestId}: TL;DR ${r.written ? "updated" : "is up to date"}: ${url}`, ...shown, ...(facts.pipeline === "unknown" ? ["  the pipeline of the pull request could not be read now: the block does not call it green and says no 'ready'; run dpek pr tldr again"] : [])].join("\n");
+  const own = ownVerdict(after);
+  return [
+    `PR !${pr.pullRequestId}: TL;DR ${r.written ? "updated" : "is up to date"}: ${url}`,
+    ...shown,
+    ...(own ? [`  for you, not in the block: ${own}`] : []),
+    ...(facts.pipeline === "unknown" ? ["  the pipeline of the pull request could not be read now: nothing is called ready; run dpek pr tldr again"] : []),
+  ].join("\n");
 }

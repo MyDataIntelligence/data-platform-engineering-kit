@@ -342,7 +342,7 @@ describe("dpek pr create: the criteria in the PR text", () => {
     expect(await main(["pr", "create", "--target", "staging"], t.ctx, commands)).toBe(0);
     const d: string = patched[0].description;
     // on top the TL;DR (lib/prTldr.ts) with the same count as a check, then the count line of the criteria
-    expect(d.split("\n\n").slice(0, 2)).toEqual([`${TLDR_MARK}\n> **TL;DR** The export writes one file per day. Not ready to merge yet.\n> \u23f3 0 of 2 criteria proven`, "**0/2 acceptance criteria proven**"]);
+    expect(d.split("\n\n").slice(0, 2)).toEqual([`${TLDR_MARK}\n> **TL;DR** The export writes one file per day.\n> \u23f3 0 of 2 criteria proven`, "**0/2 acceptance criteria proven**"]);
     expect(d).toContain("## Acceptance criteria\n\n| Criterion | How tested | Outcome | Link |\n|---|---|---|---|\n| First criterion |");
     expect(d).toContain("\n| Second criterion |");
     // nothing in the PR text warns or says it stays a draft, and dpek does not make it one
