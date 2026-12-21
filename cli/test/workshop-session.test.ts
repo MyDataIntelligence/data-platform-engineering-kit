@@ -119,7 +119,6 @@ describe("the facts of a session come from the wiki pages", () => {
   it("session.json: filled in, short, no made-up number, no dpek for the participants", () => {
     const lessons = [read(lessonPage("02", "Model"))];
     const good: S.SessionText = {
-      goal: ["Model maken", "Aantallen controleren"],
       lessons: [{ nr: "02", result: ["Tabel per klant", "312 rijen"], concepts: [{ name: "Seed", what: "CSV → tabel" }, { name: "Macro", what: "herbruikbare SQL" }], steps: ["Model aanmaken", "dbt run"], done: ["312 rijen"], extra: "Filter op aantal orders", question: "Groene run: waarom toch tellen?", answer: "Groen zegt niets over 312 rijen.", say: ["Laat eerst het resultaat zien."] }],
       closing: [{ question: "Wat test jij eerst?", answer: "De sleutel." }],
     };
@@ -135,7 +134,7 @@ describe("the facts of a session come from the wiki pages", () => {
     const text = S.checkText(bad, lessons).join("\n");
     for (const x of ["the number 999 is not on the wiki page", "the participants have no dpek", "say: 1 to 4 points, not 0", "result: 9 words, at most 6: keywords, no sentence", "result: no full stop", "steps: 2 line(s), not 1", "the concept 'Macro' of the page is not in session.json"]) expect(text).toContain(x);
     expect(S.longCells({ idea: "", head: ["a"], rows: [["Jij vult altijd eerst het bestand in", "job.yaml"]] })).toEqual(["Jij vult altijd eerst het bestand in"]);
-    expect(S.checkText({ lessons: [], closing: [] }, lessons)).toEqual(["goal: 1 to 4 line(s), not 0", "lesson 02: not in session.json", "closing: 1 to 3 questions, not 0"]);
+    expect(S.checkText({ lessons: [], closing: [] }, lessons)).toEqual(["lesson 02: not in session.json", "closing: 1 to 3 questions, not 0"]);
   });
 });
 
@@ -192,17 +191,17 @@ describe("dpek workshop session", () => {
     expect(first.out).toContain(file);
     expect((await w.go("session", "--series", "dbt")).err).toContain("is not filled in");
     const row = (nr: string) => ({ nr, result: ["Tabel per klant"], concepts: [{ name: "Seed", what: "CSV → tabel" }, { name: "Macro", what: "herbruikbare SQL" }], steps: ["Model aanmaken", "dbt run"], done: ["312 rijen"], extra: "Filter toevoegen", question: `Vraag ${nr}?`, answer: "HET-ANTWOORD", say: ["Vertel dit."] });
-    writeFileSync(file, JSON.stringify({ goal: ["Model maken"], lessons: [row("01"), row("02")], closing: [{ question: "Wat neem je mee?", answer: "SLOT-ANTWOORD" }] }));
+    writeFileSync(file, JSON.stringify({ lessons: [row("01"), row("02")], closing: [{ question: "Wat neem je mee?", answer: "SLOT-ANTWOORD" }] }));
     const r = JSON.parse((await w.go("session", "--series", "dbt", "--start", "13:00", "--json")).out);
     expect(r).toMatchObject({ ready: true, from: "13:00", to: "15:15", notes: [] });
 
     const zip = await JSZip.loadAsync(readFileSync(r.files.slides));
     const names = Object.keys(zip.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n));
-    expect(names).toHaveLength(14);
+    expect(names).toHaveLength(15);
     const all = async (re: RegExp) => (await Promise.all(Object.keys(zip.files).filter((n) => re.test(n)).map((n) => zip.file(n)!.async("string")))).join("\n");
     const slides = await all(/^ppt\/slides\/slide\d+\.xml$/);
     const notes = await all(/^ppt\/notesSlides\/notesSlide\d+\.xml$/);
-    for (const x of ["Stappen op de wiki", "Extra opdracht", "Filter toevoegen", "Uitwerking", "Bespreking", "Opdracht: Eerste model", "Werkwijze", "Vul job.yaml in", "Programma", "Download op de wiki", "Begrippen", "herbruikbare SQL", "Wat doet ref()?"]) expect(slides).toContain(x);
+    for (const x of ["Stappen op de wiki", "Extra opdracht", "Filter toevoegen", "Uitwerking", "Bespreking", "Opdracht: Eerste model", "Werkwijze", "Vul job.yaml in", "Programma", "Workshop: dbt", "Opbouw van de workshop", "Antwoord: openklikken", "Uitwerking: bestanden downloaden", "Download op de wiki", "Begrippen", "herbruikbare SQL", "Wat doet ref()?"]) expect(slides).toContain(x);
     // the sentences of the wiki are for the facilitator
     for (const x of ["Een model klant_omzet dat optelt per klant.", "Waar zet je de voorwaarde neer?", "Een stukje SQL met een naam.", "De query geeft 312 rijen."]) {
       expect(slides).not.toContain(x);
@@ -228,13 +227,13 @@ describe("dpek workshop session", () => {
     writeFileSync(template, await own.generateAsync({ type: "nodebuffer" }));
     const styled = await w.go("session", "--series", "dbt", "--start", "13:00", "--template", "huisstijl.potx");
     expect(styled.code, styled.err).toBe(0);
-    expect(styled.out).toContain("14 slides in huisstijl.potx");
+    expect(styled.out).toContain("15 slides in huisstijl.potx");
     const house = await JSZip.loadAsync(readFileSync(r.files.slides));
     const types = await house.file("[Content_Types].xml")!.async("string");
     expect(types).toContain("presentationml.presentation.main+xml");
     expect(await house.file("ppt/media/logo.png")!.async("string")).toBe("LOGO");
     expect(house.file("ppt/media/voorbeeld.png")).toBeNull();
-    expect(Object.keys(house.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))).toHaveLength(14);
+    expect(Object.keys(house.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))).toHaveLength(15);
     for (const m of types.matchAll(/PartName="\/([^"]+)"/g)) expect(house.file(m[1]), m[1]).not.toBeNull();
     for (const n of Object.keys(house.files).filter((x) => x.endsWith(".rels"))) {
       const base = n.replace(/_rels\/[^/]+$/, "");

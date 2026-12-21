@@ -55,7 +55,6 @@ export interface Diagram {
 
 /** What the agent writes, in session.json. Everything but `answer` and `say` is on a slide: keywords, no sentences. */
 export interface SessionText {
-  goal: string[];
   lessons: {
     nr: string;
     /** what they end up with */
@@ -254,7 +253,6 @@ export function skeleton(lessons: Pick<Lesson, "nr" | "theory" | "steps" | "extr
   const nl = lang === "nl";
   const key = nl ? "<steekwoorden>" : "<keywords>";
   return {
-    goal: [key, key],
     lessons: lessons.map((l) => ({
       nr: l.nr,
       result: [key, key],
@@ -302,8 +300,6 @@ export function checkText(raw: unknown, lessons: Lesson[]): string[] {
       if (/[.;]$/.test(str(v))) errors.push(`${at}: no full stop: keywords, no sentence`);
     });
   };
-  const everything = lessons.map((l) => l.text).join("\n");
-  lines("goal", x.goal, 1, 4, everything);
   for (const l of lessons) {
     const r = rows.find((y) => y && str(y.nr) === l.nr);
     const where = `lesson ${l.nr}`;
