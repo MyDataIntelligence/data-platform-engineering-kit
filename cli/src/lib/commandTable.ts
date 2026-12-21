@@ -86,7 +86,7 @@ export const SUBS: Record<string, string[]> = {
   insights: ["show", "weekly", "inbox", "remember", "recall", "prevent", "improve", "effect"],
   report: [],
   prefs: ["list", "accept", "reject", "add", "edit", "remove", "share"],
-  wish: ["add", "list", "export", "done", "drop", "mode"],
+  wish: ["add", "build", "list", "share", "team", "export", "done", "drop", "mode"],
   sonar: ["check", "issues", "learn", "setup"],
   refine: ["ask", "write", "show", "list", "context", "comment", "verdict", "answer", "request", "send", "take-back", "approve", "reopen", "session"],
   tf: ["where", "whoami", "plan", "explain"],

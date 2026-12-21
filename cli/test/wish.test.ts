@@ -25,9 +25,9 @@ function world() {
 describe("dpek wish", () => {
   it("keeps the user's words; the same wish again counts and stands first in the file", async () => {
     const w = world();
-    await w.go("add", "Titel korter maken", "--about", "pr");
-    expect((await w.go("add", "voortaan grotere letters op de dia's", "--about", "demo", "--now", "24 punts", "--want", "28 punts")).out).toBe("wish 2 (demo) kept");
-    expect((await w.go("add", "grotere letters op de dia's graag", "--about", "Demo")).out).toBe("wish 2 (demo) said 2 times now");
+    await w.go("add", "Titel korter maken", "--about", "pr", "--for", "kit");
+    expect((await w.go("add", "voortaan grotere letters op de dia's", "--about", "demo", "--now", "24 punts", "--want", "28 punts", "--for", "kit")).out).toBe("wish 2 (demo, for the kit) kept; to have it work at once: dpek wish build 2 --skill <name> --text \"...\"");
+    expect((await w.go("add", "grotere letters op de dia's graag", "--about", "Demo")).out).toEqual(expect.stringContaining("wish 2 (demo, for the kit) said 2 times now"));
     const r = await w.go("export", "--lang", "nl");
     expect(r.out).toMatch(/^2 wishes: .*dpek-wensen-2026-12-21\.md$/);
     const md = readFileSync(r.out.replace(/^2 wishes: /, ""), "utf8");
@@ -36,19 +36,20 @@ describe("dpek wish", () => {
     expect(md).toContain("**Nu:** 24 punts");
     expect(md).toContain("**Gewenst:** 28 punts");
     expect(md).toContain("**Gezegd:** 2 keer, 2026-12-21");
+    expect(w.claude()).toBe("# Mine\n");
     expect(md).toContain('dpek wish done 1,2 --result "<versie>"');
   });
 
   it("per day, per week, or only what was not handed over; said again it goes along again", async () => {
     const w = world();
     w.at("2026-12-10T10:00:00Z");
-    await w.go("add", "oude wens over tabellen", "--about", "fabric");
+    await w.go("add", "oude wens over tabellen", "--about", "fabric", "--for", "kit");
     w.at("2026-12-21T10:00:00Z");
-    await w.go("add", "nieuwe wens over plaatjes", "--about", "demo");
+    await w.go("add", "nieuwe wens over plaatjes", "--about", "demo", "--for", "kit");
     expect(JSON.parse((await w.go("export", "--since", "week", "--json")).out).ids).toEqual([2]);
     expect(JSON.parse((await w.go("export", "--new", "--json")).out).ids).toEqual([1]);
     expect((await w.go("export", "--new", "--lang", "nl")).out).toBe("Er zijn geen open wensen.");
-    await w.go("add", "nieuwe wens over plaatjes", "--about", "demo");
+    await w.go("add", "nieuwe wens over plaatjes", "--about", "demo", "--for", "kit");
     expect(JSON.parse((await w.go("export", "--new", "--json")).out).ids).toEqual([2]);
     const monday = new Date(sinceOf("week", new Date(2026, 11, 27, 12).getTime())); // a Sunday belongs to the week of its Monday
     expect([monday.getDate(), monday.getDay()]).toEqual([21, 1]);
@@ -57,7 +58,7 @@ describe("dpek wish", () => {
 
   it("the file to hand over holds no secret, e-mail address or home folder", async () => {
     const w = world();
-    await w.go("add", "mail naar jan@bedrijf.example en token=abc123geheim uit /home/jan/map", "--about", "pr");
+    await w.go("add", "mail naar jan@bedrijf.example en token=abc123geheim uit /home/jan/map", "--about", "pr", "--for", "kit");
     const md = readFileSync(JSON.parse((await w.go("export", "--json")).out).file, "utf8");
     expect(md).not.toMatch(/jan@|abc123geheim|\/home\/jan/);
   });
@@ -85,25 +86,11 @@ describe("dpek wish", () => {
     expect(existsSync(join(w.home, ".codex", "AGENTS.md"))).toBe(false);
   });
 
-  it("the kit changes only on the user's word: with its repository set, up to a draft pull request", async () => {
-    const w = world();
-    await w.go("mode", "on");
-    expect(w.claude()).toContain("Never change the kit without that");
-    expect(w.claude()).toContain("the repository of the kit is not set");
-    expect((await w.go("mode", "on", "--kit", w.home)).err).toContain("is not the repository of dpek");
-    const kit = join(__dirname, "..", "..");
-    await w.go("mode", "on", "--kit", kit);
-    await w.go("mode", "on");
-    expect(w.claude()).toContain(`work through that file in ${kit}`);
-    expect(w.claude()).toContain("never merge, release or publish");
-    expect(w.claude().match(/dpek developer mode/g)).toHaveLength(1);
-  });
-
   it("what dpek saw by itself comes below the wishes, as a proposal; not in a file about one part", async () => {
     const w = world();
     const p = { schema: 1, nextId: 2, rules: [{ id: 1, text: "geen Engelse kopjes", key: "geen engelse kopje", status: "proposed", said: [{ at: "2026-12-20T10:00:00Z", session: "a" }, { at: "2026-12-21T09:00:00Z", session: "b" }] }] };
     writeFileSync(join(w.ctx.env.DPEK_CONFIG_HOME!, "prefs.json"), JSON.stringify(p));
-    await w.go("add", "grotere letters", "--about", "demo");
+    await w.go("add", "grotere letters", "--about", "demo", "--for", "kit");
     const r = JSON.parse((await w.go("export", "--lang", "nl", "--json")).out);
     expect(r).toMatchObject({ wishes: 1, seen: 1 });
     const md = readFileSync(r.file, "utf8");

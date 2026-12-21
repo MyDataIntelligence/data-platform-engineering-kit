@@ -68,7 +68,7 @@ const jsonOf = <T>(s: Sub, what: string): T => {
     throw new DpekError(`${what}: ${(s.err || s.out).trim().split(NL).pop() || "no answer"}`);
   }
 };
-const failed = (s: Sub, what: string) => new DpekError(`${what}: ${(s.err || s.out).trim().split(NL).slice(-3).join(" ") || `exit ${s.code}`}`);
+export const failed = (s: Sub, what: string) => new DpekError(`${what}: ${(s.err || s.out).trim().split(NL).slice(-3).join(" ") || `exit ${s.code}`}`);
 const notFound = (s: Sub) => s.code !== 0 && /404|not found/i.test(s.err + s.out);
 
 type Item = { id: string; displayName: string; type: string };

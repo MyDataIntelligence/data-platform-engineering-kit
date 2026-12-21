@@ -10,6 +10,7 @@ import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, opencodeHasC
 import { cliPackageName, cliVersion, listFiles, packRoot, readPackFile, sha256, stamp } from "./pack.js";
 import { DpekError } from "./errors.js";
 import { RETIRED_SKILLS, sweepRetired } from "./retiredSkills.js";
+import { withOwnCommands, withOwnSkills } from "./own.js";
 
 // --dry-run: the same code path runs, but nothing is written and every planned write is printed.
 const wf = (p: string, c: string) => (trace.dryRun ? trace.plan(`would write ${p}`) : writeFileSync(p, c, "utf8"));
@@ -368,13 +369,13 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
   const out: ClientReport[] = [];
   for (const c of clients) {
     const d = clientDirs(c, env, opts);
-    const skills = installEntries(d.skills, skillEntries(version), version);
+    const skills = installEntries(d.skills, opts.global ? withOwnSkills(skillEntries(version), env) : skillEntries(version), version);
     // old dpek skills the manifest no longer knows (an install without its record): dpek's when stamped and named so
     const swept = sweepRetired(d.skills, Object.keys(readManifest(d.skills).files));
     for (const n of swept.removed) skills.push({ action: "removed", path: join(d.skills, n), reason: "old dpek skill" });
     for (const k of swept.kept) skills.push({ action: "skipped", path: join(d.skills, k.name), reason: `old dpek skill kept: ${k.reason}` });
     out.push({ client: c, dir: d.skills, results: skills });
-    if (d.commands) out.push({ client: c, dir: d.commands.dir, results: installEntries(d.commands.dir, commandEntries(d.commands.source, version), version) });
+    if (d.commands) out.push({ client: c, dir: d.commands.dir, results: installEntries(d.commands.dir, opts.global ? withOwnCommands(commandEntries(d.commands.source, version), d.commands.source, env) : commandEntries(d.commands.source, version), version) });
     const wantAgents = opts.agents === "installed" ? clientHasAgents(env, c) : opts.agents !== false;
     if (d.agents && wantAgents) {
       out.push({ client: c, dir: d.agents.dir, results: installEntries(d.agents.dir, agentEntries(d.agents.source, version, env, neverTouch), version) });

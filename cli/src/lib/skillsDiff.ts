@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { clientDirs, type Client } from "./clients.js";
 import { cliVersion } from "./pack.js";
 import { readManifest, readNorm, skillEntries } from "./install.js";
+import { withOwnSkills } from "./own.js";
 import { sha256 } from "./pack.js";
 
 type Op = { t: " " | "-" | "+"; s: string };
@@ -61,7 +62,7 @@ export function diffClient(env: NodeJS.ProcessEnv, client: Client, opts: { globa
   const dir = clientDirs(client, env, opts).skills;
   const man = readManifest(dir);
   const out: FileDiff[] = [];
-  for (const e of skillEntries(cliVersion())) {
+  for (const e of opts.global ? withOwnSkills(skillEntries(cliVersion()), env) : skillEntries(cliVersion())) {
     const recorded = man.files[e.rel];
     if (!recorded) continue;
     const abs = join(dir, e.rel);

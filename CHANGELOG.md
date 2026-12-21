@@ -4,10 +4,10 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 ## 1.0.6
 
-- `dpek wish` and `/wens`: what should be different in dpek itself, kept in your own words while you work. The same wish again counts and stands higher. `dpek wish export` (`--since day`, `--since week`, `--new`) makes one markdown file with the open wishes and how to work through them, to hand over; `dpek wish done` closes them.
-- `dpek wish add --rule`: every agent on your PC does it from now on, until dpek does it by itself; the rule goes when the wish is done.
-- `dpek wish mode on --kit <folder>`: developer mode, off by default. Your agents note such remarks by themselves while you work. dpek itself changes only when you say "voer dit door in de kit", up to a draft pull request.
-- The file also lists what dpek saw by itself: corrections you gave in several chats and errors that come back, as proposals.
+- `/wens` and `dpek wish`: say how dpek should be different and it works that way at once on your PC. `dpek wish build` adds an instruction to a skill or makes a slash command of your own, in every client; an update of dpek keeps it.
+- `dpek wish share` and `dpek wish team`: one list of wishes on the team's wiki (team.yaml `wishes.wikiPage`), with how many people ask for each.
+- `dpek wish export`: one markdown file with your wishes, or the ones chosen from the team's list, to have them put into dpek for good; it also lists what dpek saw by itself, as proposals. `dpek wish done` then takes the local version away.
+- `dpek wish mode on`: developer mode, off by default. A remark about dpek gets the question "only now, from now on for me, or in the kit for everyone".
 
 ## 1.0.5
 

@@ -64,6 +64,8 @@ export interface TeamConfig {
   wiki?: { pageTemplate?: string; links?: { page: string; title?: string; paths?: string[]; words?: string[]; repo?: string }[] };
   /** classroom sessions (dpek workshop session): the team's PowerPoint (.pptx or .potx) the slides are made in */
   workshop?: { slides?: string };
+  /** the wiki page with the team's wishes for dpek (dpek wish share), default /Wensen voor dpek */
+  wishes?: { wikiPage?: string };
   pipelines?: { repository?: string; name?: string; required?: boolean; purpose?: string; yaml?: string; validates?: string[]; requiredTemplates?: string[] }[];
   [k: string]: unknown;
 }
