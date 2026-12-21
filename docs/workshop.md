@@ -12,7 +12,8 @@ parts that must be the same every time.
    Fabric item of this workshop gets.
 2. The agent builds it in the workspace of your feature branch, only there, and measures the result with dpek.
 3. `dpek workshop shots --id <slug>`: the workshop's items in that workspace, each with its portal link and a file name.
-   The agent opens them in the browser **you** are signed in with (it never signs in itself), takes the screenshots and
+   The agent opens them in the browser **you** are signed in with (it never signs in itself): Playwright through its
+   Chrome extension, which drives your own Chrome with your sign-in, or the browser of the client. It takes the screenshots and
    covers the workspace name, the tenant and personal names. Without a browser it writes the workshop without screenshots
    and says so.
 4. `dpek workshop check --id <slug>`: the form. A ✗ line stops the publish.
@@ -51,5 +52,7 @@ The form follows Diátaxis for tutorials (https://diataxis.fr/tutorials/), Googl
   and are marked as not verified, with the workspace list as the link that always works.
 - Whether an upload with a name that is already in `.attachments` replaces it is not verified: publish a changed
   screenshot under a new file name to be sure.
-- The screenshots depend on the browser of your client: Claude Code (the Chrome extension or its own browser) and
-  VS Code (its browser tools, with the signed-in tab shared with the agent). opencode and Codex have none.
+- The screenshots need a browser the agent can drive with your sign-in: Playwright through its Chrome extension (every
+  client that has the Playwright MCP server, opencode and Codex too), Claude Code's Chrome extension or its own browser,
+  or VS Code's browser tools with the signed-in tab shared with the agent. Never a browser profile with a saved session
+  file: that file signs in as you for whoever reads it.

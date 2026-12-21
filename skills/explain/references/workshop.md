@@ -12,8 +12,9 @@ and it must work every time. You build what it describes yourself first, so the 
 3. Measure the result with dpek (`fabric jobs`, `lakehouse tables`, `sql --query "SELECT COUNT(*) ..."`). Those numbers
    go under the checks and under Result, as they came out.
 4. `dpek workshop shots --id <slug>` lists the items with their portal links. Open each in the browser the user is
-   signed in with (never sign in yourself), wait until it has loaded, take the screenshot cropped to what the step shows,
-   and save it as the file it names. Cover the workspace name, the tenant and personal names with a solid box. 4 to 8
+   signed in with (never sign in yourself): Playwright through its Chrome extension (the user's own Chrome, its sign-in),
+   the Chrome extension of the client, or VS Code's browser tools. Wait until it has loaded, take the screenshot cropped
+   to what the step shows (Playwright: the element, not the whole page), and save it as the file it names. Cover the workspace name, the tenant and personal names with a solid box. 4 to 8
    images: the end result always, and a step whose button or menu is hard to find; a command or its output is text in a
    code block, never a picture. No browser: write it without screenshots and say so.
 5. Write `page.md` in the team language, in the template's order: What you build (with the result screenshot), What you
