@@ -286,7 +286,13 @@ export function shotIdOf(ref: string, slug?: string): string {
 
 // ---- the check --------------------------------------------------------------------------------------------------------
 
-const HTML_TAG = /^<\/?(?:br|span|img|a|p|div|b|i|u|strong|em|code|sub|sup|table|thead|tbody|tr|td|th|mark|details|summary|kbd|hr|font|small|center|video)\b[^>]*>$/i;
+/**
+ * The HTML the Azure DevOps wiki shows (its Markdown guidance: font, span style, u, del, ins, tt, center, sup, sub, small,
+ * big, p, details/summary, video, br in table cells), and the plain tags it keeps (tables, lists, links, emphasis, kbd, mark).
+ */
+const HTML_TAG = /^<\/?(?:br|span|img|a|p|div|b|i|u|s|del|ins|tt|big|strong|em|code|pre|sub|sup|table|thead|tbody|tr|td|th|ul|ol|li|mark|details|summary|kbd|hr|font|small|center|video|source)\b[^>]*>$/i;
+/** What the wiki does not run or show: scripts, styles, forms and embeds; an iframe only inside a `::: video` block. */
+const BLOCKED_TAG = /^<\/?(script|style|iframe|object|embed|form|input|button|textarea|select|link|meta|svg|canvas|frame|frameset|base)\b/i;
 
 export interface Image {
   alt: string;
@@ -410,6 +416,9 @@ const T = {
     noNext: 'een les die niet de laatste is, begint "Verder" met "In de volgende les gaan we aan de slag met ...: [NN · titel](pad)."',
     noToc: "de handleiding begint met [[_TOC_]]",
     noRouteDiagram: "de overzichtspagina heeft geen Mermaid-route (::: mermaid, graph LR)",
+    blockedTag: (x: string, line: number) => `regel ${line}: <${x}> toont of draait de wiki niet (een iframe alleen in een ::: video-blok)`,
+    hexColor: (line: number) => `regel ${line}: een kleur van alleen cijfers (#000000) wordt op de wiki een link naar een work item: schrijf \\#000000, een kleurnaam of rgb()`,
+    origImage: (line: number) => `regel ${line}: <id>.orig.png is de opname zonder afdekking: verwijs naar images/<id>.png`,
     noRoute: 'geen routetabel "| Les | Duur | Je eindigt met |": publish vult hem per les',
   },
   en: {
@@ -463,6 +472,9 @@ const T = {
     noNext: 'a lesson that is not the last starts "Next" with "In the next lesson we get to work on ...: [NN · title](path)."',
     noToc: "the guide starts with [[_TOC_]]",
     noRouteDiagram: "the overview page has no Mermaid route (::: mermaid, graph LR)",
+    blockedTag: (x: string, line: number) => `line ${line}: the wiki does not show or run <${x}> (an iframe only inside a ::: video block)`,
+    hexColor: (line: number) => `line ${line}: a colour of digits only (#000000) becomes a link to a work item on the wiki: write \\#000000, a colour name or rgb()`,
+    origImage: (line: number) => `line ${line}: <id>.orig.png is the capture without covering: point at images/<id>.png`,
     noRoute: 'no route table "| Lesson | Time | You end with |": publish fills it per lesson',
   },
 };
@@ -545,12 +557,21 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
 
   // what is still the template's
   let fence = false;
+  let video = false;
   md.split("\n").forEach((l, i) => {
     if (/^\s*(```|~~~)/.test(l)) fence = !fence;
     if (fence) return;
+    if (/^\s*:::\s*video\s*$/i.test(l)) video = true;
+    else if (video && /^\s*:::\s*$/.test(l)) video = false;
+    const tags = [...l.replace(/`[^`]*`/g, "").matchAll(/<[^<>\n]{2,}>/g)].map((m) => m[0]);
+    const blocked = tags.find((x) => BLOCKED_TAG.test(x) && !(video && /^<\/?iframe\b/i.test(x)));
+    if (blocked) ok(false, "", t.blockedTag(blocked.replace(/^<\/?([A-Za-z]+).*$/s, "$1").toLowerCase(), i + 1));
     // a placeholder of the template ("<wat je ziet>"); an html tag (<br>, <span style=...>) is not one
-    const p = [...l.replace(/`[^`]*`/g, "").matchAll(/<[^<>\n]{2,}>/g)].map((m) => m[0]).find((x) => !HTML_TAG.test(x));
+    const p = tags.find((x) => !HTML_TAG.test(x) && !BLOCKED_TAG.test(x));
     if (p) ok(false, "", t.placeholder(p, i + 1));
+    // a colour of digits only (#000000) becomes a link to a work item on the wiki
+    if (/(?:color\s*[:=]\s*["']?)#\d{3,6}\b/i.test(l)) warn(t.hexColor(i + 1));
+    if (/\.orig\.png\b/.test(l)) ok(false, "", t.origImage(i + 1));
   });
 
   // the wiki's own forms: Mermaid it renders, answers that open

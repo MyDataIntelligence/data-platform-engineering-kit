@@ -6,7 +6,9 @@
 - Steps
 - The page: story line and form
 - Images: which, how, and the register
+- Crop, frame, cover
 - Diagrams and illustrations
+- The wiki's HTML
 - An existing workshop: take it over
 - Publish, check live, clean up
 
@@ -62,15 +64,28 @@ not a lesson of its own: it goes under Vooraf nodig of lesson 01.
   them all, with the report line you give the user at the end (made, placed live, checked live, text, blocked, open).
 - How: `dpek workshop shots --id <slug>` lists the items with portal links. Open each in the browser the user is signed in
   with (never sign in yourself): Playwright through its Chrome extension (the user's own Chrome), the Chrome extension of the
-  client, or VS Code's browser tools. Wait until loaded, screenshot the element (not the whole page), and cover the
-  workspace name, tenant, e-mail and personal names with a solid box, never blur. No browser: write it without screenshots
-  (`--status tekst`) and say so.
+  client, or VS Code's browser tools. No browser: write it without screenshots (`--status tekst`) and say so.
 - Editor or terminal: capture that one window, never the whole desktop (the client's screenshot tool; on Windows
   PowerShell with PrintWindow), with no user paths, user names or connection strings in view. Real output shown again
   in a clean window to keep those out is registered with `--replayed --evidence "<the run it came from>"`, never as a
   live capture.
 - Size: `![alt](images/02-03.png =480x)` for a detail, `=800x` for a full screen. Image and text side by side (an HTML
   table) only when you checked it at 1280 px and at 360-390 px wide; otherwise one below the other.
+
+## Crop, frame, cover
+
+- Browser: a window 1280 px wide, the page loaded and still (no spinner, no hover menu open), then a screenshot of the
+  element the step is about (Playwright MCP `browser_take_screenshot` with `element` and `target`; `scale: "css"`), never
+  the whole page. Before it you may outline the target in the page with CSS (`outline:3px solid #e8590c;
+  outline-offset:2px`) and black out names (`background:#000;color:transparent`), and undo it after. In a Playwright
+  script: `locator.screenshot({ mask: [names], maskColor: "#000", animations: "disabled" })`.
+- Afterwards, any capture (browser, editor, terminal): `dpek workshop mark --id <slug> --shot <id> --mask x,y,w,h ...
+  --box x,y,w,h --crop x,y,w,h` (pixels of the capture). `--mask` is a solid black box, gone from the pixels; `--box` is
+  the one orange frame round what the reader clicks; `--crop` keeps only what the step shows. It starts from
+  `<id>.orig.png` each time, so you can redo it; that original stays on this PC and is never referenced or uploaded.
+- Cover: the workspace name, the tenant, e-mail addresses, personal names and anything of another team. Then look at the
+  image yourself: anything still readable that should not be: mark again, or `--status geblokkeerd`.
+- At most one frame per image, no arrows or text drawn on it: the step's text says what to do.
 
 ## Diagrams and illustrations
 
@@ -79,6 +94,16 @@ not a lesson of its own: it goes under Vooraf nodig of lesson 01.
 - A handmade diagram (draw.io, Excalidraw): keep the editable source next to the PNG in `images/`, export PNG.
 - A generated illustration: only on the overview page of a series, as a picture of the idea, never as proof of a step;
   no text, numbers, logos or screens in it, and the alt text says it is an illustration.
+
+## The wiki's HTML
+
+Markdown first. HTML the wiki shows: `<details>`/`<summary>` (blank line after `</summary>` and after `</details>`),
+`<br/>` inside a table cell, `<kbd>` for keys, `<span style="color:...">` or `<font color="...">` for a colour (a name or
+`rgb()`, or escape `\#` in a hex code), `<u>`, `<del>`, `<ins>`, `<sup>`, `<sub>`, `<small>`, `<center>`, a `<table>` for
+image beside text, `<video src="..." controls>`, and an `<iframe>` only inside `::: video` ... `:::`. Not shown or run:
+`<script>`, `<style>`, forms, other iframes, SVG: `check` refuses them. Wiki-only: `[[_TOC_]]` (first one only, upper
+case), `[[_TOSP_]]` (the child pages), `$...$` maths, `- [ ]` task lists. A heading's anchor is its text in lower case,
+spaces and punctuation as `-`: `## Stap 2: Draai het` is `#stap-2-draai-het`.
 
 ## An existing workshop: take it over
 

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runner } from "../src/commands/workshop.js";
+import * as P from "../src/lib/png.js";
 import * as W from "../src/lib/workshop.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, tmp } from "./helpers.js";
@@ -261,6 +262,26 @@ describe("the parts without side effects", () => {
     expect(W.reportLine(r, "nl")).toBe("screenshots: 2 gemaakt, 2 live geplaatst, 1 live gecontroleerd, 1 bewust als tekst, 1 geblokkeerd; open: 01-02 (geplaatst), 01-03 (gepland)");
   });
 
+  it("a PNG is read and written back pixel for pixel, in each colour type a screenshot tool saves", () => {
+    const img: P.Image = { width: 5, height: 3, data: Buffer.alloc(5 * 3 * 4) };
+    for (let i = 0; i < img.data.length; i++) img.data[i] = (i * 37) % 256;
+    expect(P.readPng(P.writePng(img))).toEqual(img);
+    expect(() => P.readPng(Buffer.from("not a png"))).toThrow("is not a PNG file");
+  });
+
+  it("the wiki's HTML: what it shows passes, a script, a style or a bare iframe is refused, an iframe in ::: video is fine", () => {
+    const folder = tmp();
+    const page = goodPage(folder);
+    const text = (md: string) => W.checkWorkshop(md, "nl", folder).lines.join("\n");
+    const ok = page.replace("Een pipeline die", 'Een <span style="color:green">pipeline</span> <kbd>Ctrl</kbd> <del>oud</del> die');
+    expect(W.checkWorkshop(ok, "nl", folder).errors, text(ok)).toBe(0);
+    expect(text(page + "\n<script>alert(1)</script>\n")).toContain("<script> toont of draait de wiki niet");
+    expect(text(page + '\n<iframe src="x"></iframe>\n')).toContain("<iframe> toont of draait de wiki niet");
+    expect(W.checkWorkshop(page + '\n::: video\n<iframe src="https://example.test/v" allowfullscreen></iframe>\n:::\n', "nl", folder).errors).toBe(0);
+    expect(text(page.replace("Een pipeline die", '<font color="#000000">Een</font> pipeline die'))).toContain("wordt op de wiki een link naar een work item");
+    expect(text(page.replace("images/02-01.png)", "images/02-01.orig.png)"))).toContain("is de opname zonder afdekking");
+  });
+
   it("the hash ignores line ends; the portal links mark what is not verified", () => {
     expect(W.hashOf("a\r\nb\n\n")).toBe(W.hashOf("a\nb"));
     expect(W.portalUrl("ws1", { id: "n1", type: "Notebook" }).verified).toBe(true);
@@ -310,6 +331,28 @@ describe("dpek workshop", () => {
     const reg = await w.go(["register", "--id", "csv"]);
     expect(reg.out).toContain("| 02-08 | dbt run | nagespeeld: dbt run 21-12, DEV | gepland | - |");
     expect(reg.out).toContain("(1 replayed)");
+  });
+
+  it("mark: names covered with a solid box, one frame, the crop; the original kept so a mark can be redone", async () => {
+    const w = world();
+    const s = JSON.parse((await w.go(["start", "--title", "CSV", "--lang", "nl", "--json"])).out);
+    const shot = join(s.folder, "images", "02-03.png");
+    expect((await w.go(["mark", "--id", "csv", "--shot", "02-03", "--mask", "0,0,2,2"])).err).toContain("is not there yet");
+    writeFileSync(shot, P.writePng({ width: 40, height: 20, data: Buffer.alloc(40 * 20 * 4, 255) }));
+    const r = JSON.parse((await w.go(["mark", "--id", "csv", "--shot", "02-03", "--mask", "2,2,6,4", "--box", "20,8,8,4", "--crop", "0,0,30,20", "--json"])).out);
+    expect(r).toMatchObject({ width: 30, height: 20, masks: 1, box: true });
+    const img = P.readPng(readFileSync(shot));
+    const px = (x: number, y: number) => [...img.data.subarray((y * img.width + x) * 4, (y * img.width + x) * 4 + 4)];
+    expect(px(4, 4)).toEqual([0, 0, 0, 255]); // covered
+    expect(px(18, 6)).toEqual([0xe8, 0x59, 0x0c, 255]); // the frame, outside the area
+    expect(px(23, 10)).toEqual([255, 255, 255, 255]); // what the frame points at stays visible
+    // again from the original: the earlier cover is not kept
+    await w.go(["mark", "--id", "csv", "--shot", "02-03", "--crop", "0,0,40,20"]);
+    expect(P.readPng(readFileSync(shot)).data.subarray((4 * 40 + 4) * 4, (4 * 40 + 4) * 4 + 3)).toEqual(Buffer.from([255, 255, 255]));
+    expect(existsSync(join(s.folder, "images", "02-03.orig.png"))).toBe(true);
+    expect((await w.go(["mark", "--id", "csv", "--shot", "02-03", "--box", "1,1,2,2", "--box", "5,5,2,2"])).err).toContain("one frame per screenshot");
+    expect((await w.go(["mark", "--id", "csv", "--shot", "02-03", "--mask", "35,0,10,10"])).err).toContain("does not lie inside the image (40×20)");
+    expect(w.calls).toEqual([]);
   });
 
   it("shots and cleanup: the branch's workspace, only the workshop's items; never another workspace", async () => {
