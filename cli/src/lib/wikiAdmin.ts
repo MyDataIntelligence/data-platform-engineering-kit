@@ -72,7 +72,7 @@ export async function wikiRead(c: AdoClient, ctx: Ctx, v: Flags, page: string): 
     } catch (e) {
       throw new DpekError(`cannot write ${file}: ${(e as Error).message}`);
     }
-    return emit(ctx, v, { wiki: w.name, path, id: r.data.id, file, lines }, `written: ${file} (${lines} lines, UTF-8) from ${w.name}${path}`);
+    return emit(ctx, v, { wiki: w.name, path, id: r.data.id, url: wikiPageUrl(c, w.id, path), file, lines }, `written: ${file} (${lines} lines, UTF-8) from ${w.name}${path}`);
   }
   // shown to the agent: the hidden parts of the page out (--out above keeps the page as it is, for an update)
   const shown = cleanUntrusted(content);

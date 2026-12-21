@@ -48,6 +48,8 @@ Op deze pagina ga je <wat je in deze les doet, in één zin>.
 | --- | --- | --- |
 | <wat je ziet> | <waarom> | <wat je doet> |
 
+Niet af? [Download de uitwerking](solution.zip), zet <de bestanden> in <map> en draai <het commando>. Dan kun je verder met de volgende les.
+
 ## Opruimen
 <wat de lezer weghaalt en hoe: in de portal (het label in vet) of met git, dbt of SQL; wat blijft staan voor de volgende les>
 

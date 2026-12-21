@@ -11,6 +11,7 @@
 - The wiki's HTML
 - An existing workshop: take it over
 - Publish, check live, clean up
+- A classroom session (slides, run sheet, invitation)
 
 A workshop teaches a colleague one thing of the team's platform by doing it: a dbt model, a file ingest, a pipeline.
 The reader has no dpek: every step, check and clean-up on the page uses what the reader has (the Fabric portal, git,
@@ -51,6 +52,9 @@ not a lesson of its own: it goes under Vooraf nodig of lesson 01.
 - Result: the measured values as a table (a table sample and an SQL query with their outcome), then a screenshot of
   those values. Extra oefening: one task, the answer in `<details><summary>Toon het antwoord</summary>`, a blank line
   after `</summary>` and after `</details>`, and nothing in the visible part that gives the answer away.
+- Solution (every lesson of a series): put the files as they are after the lesson in `solution/` of the work folder, no
+  `profiles.yml` or `.env`, and link to `solution.zip` ("Download de uitwerking") under Als het misgaat, with where they go and
+  the command to run. Publish uploads them as one zip; who is not done in time goes on with it.
 - Verder starts with "In de volgende les gaan we aan de slag met ...:" and a link to the next lesson in a series; the last lesson
   points to the guide. 600 to 1200 words per page. Alt text says what you see.
 
@@ -125,5 +129,17 @@ and exercise numbers: publish stops when the new text drops one; a renamed headi
 3. Open the live page at 1280 px and at 360-390 px: images load, steps in order, Mermaid draws, answers open and close
    with Enter and Space, code copies, old and new links work, nothing runs off the side. Then `dpek workshop shot --id <slug> --shot <id> --status gecontroleerd` for each image you saw.
 4. Ask the user whether the Fabric items may go: `dpek workshop cleanup --id <slug>` lists them, `--yes` after their yes.
+
+## A classroom session
+
+"Maak dia's van de workshop", "ik geef deze workshop als training": `dpek workshop session --series <slug> --start 09:30`.
+
+1. The lessons are live first: the slides take their text, pictures and links from the wiki (`--draft`: from the work folders).
+2. The first run makes `session.json`. Write per lesson one question about why, its answer, and 1 to 4 short points the
+   facilitator says; then 1 to 3 closing questions. No step from the wiki, no number that is not on the page.
+3. The same command again makes the PowerPoint (four slides a lesson: what you build, how it fits, the assignment with the
+   extra one for who is early, the discussion with the download for who is late), the run sheet and the invitation.
+4. Look at every slide, fix each `!` line, and give the user the three files. The answers are in the notes and the run
+   sheet: never put those on the wiki, and never send the invitation yourself.
 
 Never invent a step, a number or a screenshot: what you did not run is left out.

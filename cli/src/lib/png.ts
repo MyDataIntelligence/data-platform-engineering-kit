@@ -1,5 +1,6 @@
 // A small PNG reader and writer for screenshots: 8-bit RGB, RGBA, grey and palette images, not interlaced. Enough to crop
 // a screenshot, cover a name with a solid box and draw one frame, with no image library (dpek has no native dependencies).
+import { closeSync, openSync, readSync } from "node:fs";
 import { deflateSync, inflateSync } from "node:zlib";
 import { DpekError } from "./errors.js";
 
@@ -35,6 +36,19 @@ const paeth = (a: number, b: number, c: number) => {
   const pc = Math.abs(p - c);
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 };
+
+/** Width and height of a PNG file, from its first bytes. */
+export function imageSize(file: string): { width: number; height: number } {
+  const head = Buffer.alloc(24);
+  const fd = openSync(file, "r");
+  try {
+    readSync(fd, head, 0, 24, 0);
+  } finally {
+    closeSync(fd);
+  }
+  if (!head.subarray(0, 8).equals(SIGNATURE)) throw new DpekError(`${file} is not a PNG file`);
+  return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
+}
 
 /** The pixels of a PNG file as RGBA. A 16-bit or interlaced PNG is refused with what to do instead. */
 export function readPng(file: Buffer, name = "the image"): Image {

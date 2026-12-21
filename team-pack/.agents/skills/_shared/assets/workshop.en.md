@@ -48,6 +48,8 @@ On this page you <what you do in this lesson, in one sentence>.
 | --- | --- | --- |
 | <what you see> | <why> | <what you do> |
 
+Not done? [Download the solution](solution.zip), put <the files> in <folder> and run <the command>. Then you can go on with the next lesson.
+
 ## Clean up
 <what the reader removes and how: in the portal (the label in bold) or with git, dbt or SQL; what stays for the next lesson>
 

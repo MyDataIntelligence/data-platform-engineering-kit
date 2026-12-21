@@ -43,6 +43,26 @@ A topic that does not fit in 6 steps becomes a series: `dpek workshop series --t
 the series page is live. `dpek workshop start --series <slug> --guide` adds the reference page `Handleiding` (terms, how
 the parts connect, management, problems). All items of a series share one prefix, so `cleanup` removes them together.
 
+## A classroom session
+
+`dpek workshop session --series <slug> [--start 09:30] [--pause 15] [--slack 15] [--draft]` turns a series into a session. The
+first run makes `session.json` in `<work folder>/session/`, where the agent writes a question, its answer and what the
+facilitator says per lesson; the next run checks it and makes:
+
+- **The PowerPoint** (ordinary text boxes, so you can change it): an opening slide with the route, four slides a lesson and a
+  closing slide. What you build, with the picture from the wiki; how it fits together (the page's Mermaid row, else the
+  route); the assignment, "read the wiki and do the steps", with the link, the time, when you are done, and the extra
+  assignment for who is early; the discussion, with the download of the solution for who is late. The steps stay on the wiki.
+  The answers and where it gets stuck are in the notes.
+- **The run sheet**: the times, from the time of each lesson, with explanation, discussion, a break after 75 minutes and slack.
+- **The invitation**: what to check beforehand, from Vooraf nodig. dpek sends nothing.
+
+A number that is not on the lesson's page is refused. The pictures come from `images/` in the work folder on this PC.
+
+**The solution of a lesson**: the files as they are after it, in `solution/` of its work folder, and the link
+`[Download de uitwerking](solution.zip)` on the page. `publish` uploads them as one zip whose name follows the files. A file
+with a sign-in (`profiles.yml`, `.env`, a key) is refused. The slide links to the lesson page, where the download is.
+
 ## Crop, frame and cover
 
 `dpek workshop mark --id <slug> --shot <id> [--mask x,y,w,h]... [--box x,y,w,h] [--crop x,y,w,h]` works on any PNG

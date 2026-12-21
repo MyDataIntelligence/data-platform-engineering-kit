@@ -5,6 +5,9 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 ## 1.0.5
 
 - Workshops: a picture of an editor or terminal window is allowed where the reader must recognise it, with the same text in a code block below it. Real output shown again in a clean window (to keep user paths and connection details out of view) is registered as such: `dpek workshop shot --replayed --evidence "<the run>"`, and the report counts it. Preparation belongs under Vooraf nodig of lesson 01, not in a lesson of its own.
+- `dpek workshop session --series <slug>`: a classroom session from the lessons on the wiki. A PowerPoint with the wiki's pictures and links (what you build, how it fits, the assignment with an extra one for who is early, the discussion with the solution for who is late), the facilitator's notes and answers under the slides, a run sheet with times, and the invitation with what to check beforehand.
+- A lesson can carry its solution: the files in `solution/`, the link `[Download de uitwerking](solution.zip)` on the page; `publish` uploads them as one zip, and refuses a file with a sign-in.
+- `dpek wiki read --out <file> --json` gives the page's address too.
 - The reader of a workshop has no dpek: `check` refuses a `dpek` command on the page (in a code block too), and the template asks for steps, checks and clean up in the Fabric portal or with git, dbt or SQL.
 - `dpek workshop mark`: on any screenshot, a solid black box over each name, one orange frame round what the reader clicks, and the crop; it starts from the original each time, which stays on the PC. Works for browser, editor and terminal captures alike (no image library needed).
 - `dpek workshop check` knows the wiki's HTML: it refuses `<script>`, `<style>`, forms, SVG and an iframe outside `::: video`, warns about a colour of digits only (it becomes a work-item link) and about a page that points at an uncovered original.

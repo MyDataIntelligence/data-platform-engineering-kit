@@ -262,7 +262,7 @@ export function lostOf(live: string, next: string): string[] {
     const t = strip(md);
     const heads = [...t.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)].map((m) => `# ${m[1].trim()}`);
     const anchors = [...t.matchAll(/<a\s+(?:id|name)="([^"]+)"/gi)].map((m) => `<a id="${m[1]}">`);
-    const links = [...t.matchAll(/(?<!!)\[[^\]]*\]\(([^)\s]+)[^)]*\)/g)].map((m) => `(${m[1]})`);
+    const links = [...t.matchAll(/(?<!!)\[[^\]]*\]\(([^)\s]+)[^)]*\)/g)].map((m) => (SOLUTION_LINK.test(`](${m[1]})`) ? "(solution.zip)" : `(${m[1]})`));
     return new Set([...heads, ...anchors, ...links]);
   };
   const now = marks(next);
@@ -339,7 +339,7 @@ function headings(md: string): string[] {
 }
 
 /** The text of one `## ` section: from its heading to the next. */
-function sectionText(md: string, heading: string): string {
+export function sectionText(md: string, heading: string): string {
   const lines = md.split("\n");
   const at = lines.findIndex((l) => /^##\s+/.test(l) && l.replace(/^##\s+/, "").trim() === heading);
   if (at < 0) return "";
@@ -420,6 +420,10 @@ const T = {
     hexColor: (line: number) => `regel ${line}: een kleur van alleen cijfers (#000000) wordt op de wiki een link naar een work item: schrijf \\#000000, een kleurnaam of rgb()`,
     origImage: (line: number) => `regel ${line}: <id>.orig.png is de opname zonder afdekking: verwijs naar images/<id>.png`,
     dpekForReader: (line: number) => `regel ${line}: een dpek-commando, maar de lezer heeft geen dpek: schrijf wat de lezer zelf doet (de portal, git, dbt, SQL)`,
+    solution: (n: number) => (n ? `de uitwerking staat klaar als download (${n} bestand(en))` : "de uitwerking staat als download op de wiki"),
+    noSolutionFiles: "de pagina linkt naar solution.zip, maar solution/ in de werkmap is leeg: zet daar de bestanden zoals ze na de les zijn",
+    noSolutionLink: 'solution/ heeft bestanden, maar de pagina linkt er niet naar: "[Download de uitwerking](solution.zip)" onder "Als het misgaat", met waar ze horen en welk commando je draait',
+    noSolution: "geen uitwerking als download: wie niet klaar is, kan niet verder met de volgende les (bestanden in solution/, link naar solution.zip)",
     noRoute: 'geen routetabel "| Les | Duur | Je eindigt met |": publish vult hem per les',
   },
   en: {
@@ -477,6 +481,10 @@ const T = {
     hexColor: (line: number) => `line ${line}: a colour of digits only (#000000) becomes a link to a work item on the wiki: write \\#000000, a colour name or rgb()`,
     origImage: (line: number) => `line ${line}: <id>.orig.png is the capture without covering: point at images/<id>.png`,
     dpekForReader: (line: number) => `line ${line}: a dpek command, but the reader has no dpek: write what the reader does (the portal, git, dbt, SQL)`,
+    solution: (n: number) => (n ? `the solution is ready as a download (${n} file(s))` : "the solution is on the wiki as a download"),
+    noSolutionFiles: "the page links to solution.zip, but solution/ in the work folder is empty: put the files there as they are after the lesson",
+    noSolutionLink: 'solution/ has files, but the page does not link to them: "[Download the solution](solution.zip)" under "If it goes wrong", with where they go and which command to run',
+    noSolution: "no solution to download: who is not done cannot go on with the next lesson (files in solution/, a link to solution.zip)",
     noRoute: 'no route table "| Lesson | Time | You end with |": publish fills it per lesson',
   },
 };
@@ -673,10 +681,47 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
     if (/(^|[\s`$>(])dpek\s+[a-z]/i.test(l)) ok(false, "", t.dpekForReader(i + 1));
   });
 
+  // the solution: the link and the files go together
+  const linked = SOLUTION_LINK.exec(md)?.[1];
+  let files: string[] = [];
+  try {
+    files = solutionFiles(folder);
+  } catch (e) {
+    ok(false, "", (e as Error).message);
+  }
+  if (linked === "solution.zip" && !files.length) ok(false, "", t.noSolutionFiles);
+  else if (files.length && !linked) ok(false, "", t.noSolutionLink);
+  else if (linked) out.push(`  ✓ ${t.solution(files.length)}`);
+  else if (kind === "lesson") warn(t.noSolution);
+  const leak = files.find((f) => /[\w.+-]+@[\w-]+\.[\w.-]+/.test(readFileSync(join(folder, "solution", f), "latin1")));
+  if (leak) warn(t.personal(`solution/${leak}`));
+
   // nothing personal: an e-mail address or a GUID (a workspace or tenant id) in the text
   const personal = /[\w.+-]+@[\w-]+\.[\w.-]+|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.exec(md.replace(/```[\s\S]*?```/g, ""));
   if (personal) warn(t.personal(personal[0]));
   return { lines: out, errors };
+}
+
+// ---- the solution of a lesson ---------------------------------------------------------------------------------------------
+
+/** The download of the solution on a page: `solution.zip` in the work folder, or the attachment it became. */
+export const SOLUTION_LINK = /\]\((solution\.zip|\/\.attachments\/ws-[a-z0-9-]+-solution-[0-9a-f]{8}\.zip)\)/;
+
+/** The files of a lesson's solution (solution/ in its work folder), relative and sorted; a file with a sign-in is refused. */
+export function solutionFiles(folder: string): string[] {
+  const root = join(folder, "solution");
+  if (!existsSync(root)) return [];
+  const files = (readdirSync(root, { recursive: true }) as string[]).map((f) => f.replace(/\\/g, "/")).filter((f) => statSync(join(root, f)).isFile()).sort();
+  const secret = files.find((f) => /(^|\/)(profiles\.ya?ml|\.env[^/]*|[^/]*\.(pem|pfx|key))$/i.test(f));
+  if (secret) throw new DpekError(`solution/${secret} holds a sign-in: leave it out, every reader has their own`);
+  return files;
+}
+
+/** The name of the solution on the wiki: it changes with the files, so nobody downloads an old one. */
+export function solutionName(slug: string, folder: string, files: string[]): string {
+  const h = createHash("sha256");
+  for (const f of files) h.update(f).update("\0").update(readFileSync(join(folder, "solution", f))).update("\0");
+  return `ws-${slug}-solution-${h.digest("hex").slice(0, 8)}.zip`;
 }
 
 // ---- publishing ---------------------------------------------------------------------------------------------------------
