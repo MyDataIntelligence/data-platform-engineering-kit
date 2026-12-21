@@ -146,16 +146,16 @@ describe("the release workflow (.github/workflows/release.yml)", () => {
     expect(before.map((s) => s.uses)).toEqual(["actions/checkout@v4", "actions/setup-node@v4"]);
   });
 
-  it("publishes latest only after the live smoke passed (scripts/check-live-smoke.mjs), before it installs anything; next is not held back", () => {
+  it("publishes latest only after the live smoke passed (scripts/check-live-smoke.mjs), before it installs anything; only a version tag starts it", () => {
     const gate = publish.steps[at("node scripts/check-live-smoke.mjs")];
     expect(gate, "the live smoke gate step").toBeDefined();
     expect(gate.if).toBe(publish.steps.find((s) => s.name === "Publish latest (version tag)")?.if);
     expect((gate as Step & { env?: Record<string, string> }).env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
     expect(at("node scripts/check-release-tag.mjs")).toBeLessThan(at("node scripts/check-live-smoke.mjs"));
     expect(at("node scripts/check-live-smoke.mjs")).toBeLessThan(at("npm ci"));
-    // every change goes to main: a push there is the test version, and no staging branch is named any more
-    expect(publish.steps.find((s) => s.name === "Publish next (main)")?.if).toBe("github.ref == 'refs/heads/main'");
-    expect((workflow("release.yml") as unknown as { on: { push: { branches: string[] } } }).on.push.branches).toEqual(["main"]);
+    // only a version tag starts it: a push to main publishes nothing, so GitHub's minutes go to releases alone
+    expect((workflow("release.yml") as unknown as { on: { push: { branches?: string[]; tags: string[] } } }).on.push).toEqual({ tags: ["v[0-9]*"] });
+    expect(publish.steps.find((s) => s.name === "Publish next (main)")).toBeUndefined();
     // a version released from a PC is on npm when its tag arrives: the workflow publishes nothing for it
     const latest = publish.steps.find((s) => s.name === "Publish latest (version tag)")?.run ?? "";
     expect(latest.indexOf("is on npm already")).toBeGreaterThan(-1);
@@ -175,9 +175,9 @@ describe("the release workflow (.github/workflows/release.yml)", () => {
     expect(release.jobs.published).toMatchObject({ needs: "publish", uses: "./.github/workflows/tarball.yml", with: { version: "${{ needs.publish.outputs.version }}" } });
     expect(publish.outputs).toEqual({ version: "${{ steps.published.outputs.version }}" });
     const step = (name: string) => publish.steps.findIndex((s) => s.name === name);
-    const [latest, next, version] = [step("Publish latest (version tag)"), step("Publish next (main)"), publish.steps.findIndex((s) => s.id === "published")];
-    expect([latest, next].every((i) => i >= 0), "a publish step was not found by its name").toBe(true);
-    expect(version).toBeGreaterThan(Math.max(latest, next));
+    const [latest, version] = [step("Publish latest (version tag)"), publish.steps.findIndex((s) => s.id === "published")];
+    expect(latest, "the publish step was not found by its name").toBeGreaterThanOrEqual(0);
+    expect(version).toBeGreaterThan(latest);
     const tarball = workflow("tarball.yml");
     expect(tarball.jobs.pack.if).toBe("inputs.version == ''");
     // the file npm serves for exactly that version, installed as the packed one is
