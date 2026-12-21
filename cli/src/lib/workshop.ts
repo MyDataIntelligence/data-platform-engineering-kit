@@ -419,6 +419,7 @@ const T = {
     blockedTag: (x: string, line: number) => `regel ${line}: <${x}> toont of draait de wiki niet (een iframe alleen in een ::: video-blok)`,
     hexColor: (line: number) => `regel ${line}: een kleur van alleen cijfers (#000000) wordt op de wiki een link naar een work item: schrijf \\#000000, een kleurnaam of rgb()`,
     origImage: (line: number) => `regel ${line}: <id>.orig.png is de opname zonder afdekking: verwijs naar images/<id>.png`,
+    dpekForReader: (line: number) => `regel ${line}: een dpek-commando, maar de lezer heeft geen dpek: schrijf wat de lezer zelf doet (de portal, git, dbt, SQL)`,
     noRoute: 'geen routetabel "| Les | Duur | Je eindigt met |": publish vult hem per les',
   },
   en: {
@@ -475,6 +476,7 @@ const T = {
     blockedTag: (x: string, line: number) => `line ${line}: the wiki does not show or run <${x}> (an iframe only inside a ::: video block)`,
     hexColor: (line: number) => `line ${line}: a colour of digits only (#000000) becomes a link to a work item on the wiki: write \\#000000, a colour name or rgb()`,
     origImage: (line: number) => `line ${line}: <id>.orig.png is the capture without covering: point at images/<id>.png`,
+    dpekForReader: (line: number) => `line ${line}: a dpek command, but the reader has no dpek: write what the reader does (the portal, git, dbt, SQL)`,
     noRoute: 'no route table "| Lesson | Time | You end with |": publish fills it per lesson',
   },
 };
@@ -665,6 +667,11 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
     if (links > LIMITS.nextLinks) warn(t.nextLinks(links));
     if (kind === "lesson" && !NEXT_LESSON[lang].test(sectionText(md, S.next))) warn(t.noNext);
   }
+
+  // the reader has no dpek: every command on the page is one the reader has (git, dbt, SQL, the portal)
+  md.split("\n").forEach((l, i) => {
+    if (/(^|[\s`$>(])dpek\s+[a-z]/i.test(l)) ok(false, "", t.dpekForReader(i + 1));
+  });
 
   // nothing personal: an e-mail address or a GUID (a workspace or tenant id) in the text
   const personal = /[\w.+-]+@[\w-]+\.[\w.-]+|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.exec(md.replace(/```[\s\S]*?```/g, ""));
