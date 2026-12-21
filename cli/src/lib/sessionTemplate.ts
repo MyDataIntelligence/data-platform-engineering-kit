@@ -64,19 +64,29 @@ async function layoutsOf(t: JSZip): Promise<{ content: Layout; cover?: Layout }>
   return { content, cover: all.find((l) => l.type === "title" && l.title === "ctrTitle" && l.sub) };
 }
 
+/** How well white is read on a colour (WCAG): 3 is the least for large letters. */
+export function contrastWithWhite(hex: string): number {
+  const [red, green, blue] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 1.05 / (0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05);
+}
+
 /** What the slides must fit in: where the title of the template stands, and whether it has a title slide of its own. */
-export async function houseOf(template: Buffer, name: string): Promise<{ title: { top: number; bottom: number }; ownCover: boolean }> {
+export async function houseOf(template: Buffer, name: string): Promise<{ title: { top: number; bottom: number }; ownCover: boolean; light: boolean }> {
   const t = await openTemplate(template, name);
   const { content, cover } = await layoutsOf(t);
   const size = /<p:sldSz\b[^>]*>/.exec(await t.file("ppt/presentation.xml")!.async("string"))?.[0] ?? "";
   const inch = (v: string) => Number(v) / (Number(attr(size, "cy")) || WIDE.cy) * 7.5;
+  const themeOf = rels(await t.file(relsOf(content.master))!.async("string")).find((r) => r.type === "theme");
+  const theme = themeOf ? await t.file(resolvePart(content.master, themeOf.target))!.async("string") : "";
+  const accent = /<a:accent1>\s*<a:srgbClr val="([0-9A-Fa-f]{6})"/.exec(theme)?.[1];
+  const light = !!accent && contrastWithWhite(accent) < 3;
   // the title's place is in the layout, or else in its master
   for (const xml of [content.xml, await t.file(content.master)!.async("string")]) {
     const sp = [...xml.matchAll(/<p:sp>[\s\S]*?<\/p:sp>/g)].map((m) => m[0]).find((x) => /<p:ph\b[^>]*type="title"/.test(x));
     const box = sp && /<a:off x="-?\d+" y="(-?\d+)"\/>\s*<a:ext cx="\d+" cy="(\d+)"\/>/.exec(sp);
-    if (box) return { title: { top: inch(box[1]), bottom: inch(box[1]) + inch(box[2]) }, ownCover: !!cover };
+    if (box) return { title: { top: inch(box[1]), bottom: inch(box[1]) + inch(box[2]) }, ownCover: !!cover, light };
   }
-  return { title: { top: 0.4, bottom: 1.7 }, ownCover: !!cover };
+  return { title: { top: 0.4, bottom: 1.7 }, ownCover: !!cover, light };
 }
 
 export async function openTemplate(bytes: Buffer, name: string): Promise<JSZip> {
