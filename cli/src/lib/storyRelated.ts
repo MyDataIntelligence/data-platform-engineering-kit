@@ -3,7 +3,7 @@
 // Facts, no model: one read of those stories, a comparison of what their texts name. Used by `dpek story related` and,
 // with the nu-straks build-up, by every refine (the "Samen met" line and the "i overlap" lines of the check).
 // A suggestion is only text; the real Predecessor/Successor link is set by `dpek story order`, after the user's yes.
-import { htmlText, LABELS, type Lang } from "./storyBuildUp.js";
+import { LABELS, groupLines, htmlText, withReference, type Lang } from "./storyBuildUp.js";
 
 export type FactKind = "table" | "file" | "repo" | "term" | "tag";
 
@@ -44,7 +44,13 @@ export function factsOf(html: string): Map<string, FactKind> {
     if (NOT_SCHEMA.has(m[1].toLowerCase()) || new RegExp(`^(?:${EXT})$`, "i").test(m[2])) continue;
     out.set(`${m[1]}.${m[2]}`.toLowerCase(), "table");
   }
+  // Verwijzingen > Code: "<repository> · <folder> · <file>, <what it is>" per line; the first part is the repository
+  for (const line of groupLines(text, "code")) {
+    const name = line.split("·")[0].replace(/\s*\(.*$/, "").trim();
+    if (name && !/\s/.test(name) && !out.has(name.toLowerCase())) out.set(name.toLowerCase(), "repo");
+  }
   for (const line of text.split("\n")) {
+    // a story written before the groups: its line "Waar: ..."
     const where = /^\s*(?:waar|where)\s*:\s*(.*)$/i.exec(line)?.[1];
     if (!where) continue;
     for (const part of where.split("·").map((p) => p.trim())) {
@@ -137,10 +143,13 @@ export function relationText(r: Related, lang: Lang): string {
   return `${ref} ${top.kind === "parent" || top.kind === "title" ? p[top.kind]() : p[top.kind](top.value)}`;
 }
 
-/** The "Samen met" line (at most `max` stories), or undefined when nothing was found: an empty line is left out. */
+/**
+ * The related stories as the items of Verwijzingen > Gerelateerd (at most `max`), one per line, or undefined when nothing
+ * was found: an empty group is left out.
+ */
 export function togetherLine(found: Related[], lang: Lang, max = 3): string | undefined {
   if (!found.length) return undefined;
-  return `**${LABELS[lang].together}:** ${found.slice(0, max).map((r) => relationText(r, lang)).join(" · ")}`;
+  return found.slice(0, max).map((r) => `- ${relationText(r, lang)}`).join("\n");
 }
 
 /** The check's information line: "i overlap: #4720 (silver.klant)". */
@@ -149,18 +158,17 @@ export const overlapLine = (r: Related): string => `  i overlap: #${r.id} (${r.o
 /** The text of a related story for `dpek story related`: its state, title and the facts it shares. */
 export const relatedRow = (r: Related): string => `#${r.id} [${r.state}] ${r.title}${r.order ? ` (${r.order === "after" ? "predecessor" : "successor"})` : ""}\n    ${r.shared.map((s) => `${s.kind} ${s.kind === "parent" ? `#${s.value}` : s.value}`).join(", ") || "-"}${r.url ? `\n    ${r.url}` : ""}`;
 
-/** Puts the "Samen met" line in a body file: below the rule of the description, after its last line; unchanged when it has one. */
-export function withTogether(body: string, line: string | undefined): string {
-  if (!line || /^\s*\**\s*(samen met|together with)\s*:?/im.test(body)) return body;
-  const lines = body.split("\n");
-  const rule = lines.findIndex((l) => /^\s*([-*_])(\s*\1){2,}\s*$/.test(l));
-  if (rule < 0) return body;
-  let end = lines.findIndex((l, i) => i > rule && /^#{1,6}\s/.test(l));
-  if (end < 0) end = lines.length;
-  let last = end - 1;
-  while (last > rule && !lines[last].trim()) last--;
-  lines.splice(last + 1, 0, ...(last === rule ? ["", line] : [line]));
-  return lines.join("\n");
+/**
+ * Puts the related stories in a body file, under Verwijzingen > Gerelateerd of its description (the group is made when the
+ * body has none). A story the body names already (#4720) is not added a second time.
+ */
+export function withTogether(body: string, items: string | undefined, lang: Lang = "nl"): string {
+  if (!items) return body;
+  const fresh = items.split("\n").filter((item) => {
+    const id = /#(\d+)/.exec(item)?.[1];
+    return item.trim() && !(id && new RegExp(`#${id}(?!\\d)`).test(body));
+  });
+  return withReference(body, "related", fresh, lang);
 }
 
 // ---- Azure DevOps: one read of the stories before the work --------------------------------------------------------------

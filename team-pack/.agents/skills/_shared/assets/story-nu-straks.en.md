@@ -1,19 +1,39 @@
 ## Description
-As a <role who notices it>, I want <what>, so that <why>. (<incident or number that makes it urgent>)
+**As a** <role who notices it>, **I want** <what>, **so that** <why>.
 
-| Now · <what this example is, e.g. 1 of at least 23 places (a script)> | Later · sketch, may differ |
+==<the one sentence that names the problem; leave it out when "so that" says it already>==
+
+| Now | Later |
 | --- | --- |
-| `<line 1: code, a row with its column names or a small flow>`<br>`<line 2 (at most 3)>` | `<line 1, as it will be>`<br>`<line 2>` |
+| <a plain sentence: how it goes now. A small drawing only for an order or a flow> | <a plain sentence: how it will go> |
 
-**Size:** <how much> · <n> kinds (<kind> <count>, ...) · open: <the one thing we do not know>
+**Size:** <how many places in how many repositories; leave it out when it says nothing>
 
----
+**Open questions**
+1. <what this story still has to find out>
 
-**Details:** [Approach (comment)]({{comment:approach}}) · [<file> (attachment, <what is in it>)]({{attachment:<file>}})
-**Where:** <repo> (<kind> <count>, ...) · <workspace> · search for `<term>`
-**See also:** <story or PR where it was done before, as a link> · ask <who knows more>
+**Dependencies**
+- <what this story waits for or what waits for it, as a link, with why>
+
+**Stakeholders**
+- <who notices it or has to decide with you, and what for>
+
+**References**
+
+Code
+- <repository as a link> · <folder> · <file as a link>, <what it is>
+
+Explanation
+- [Approach (comment)]({{comment:approach}}): <what is in it>
+- [<file> (attachment)]({{attachment:<file>}}): <what is in it>
+
+Related
+- <story or PR as a link>: <why it belongs here>
 
 ## Acceptance criteria
-- [ ] <in plain language, for the product owner>
-- [ ] <what you can check>
-- [ ] Tests green and one nightly run in the test environment
+1. <in plain language, for the product owner>
+2. <what you can check>
+
+## Definition of Done
+1. Integration test passed
+2. Told the stakeholder that it is done

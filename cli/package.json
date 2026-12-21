@@ -1,6 +1,6 @@
 {
   "name": "data-platform-engineering-kit",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Data Platform Engineering Kit: skills, one CLI and guardrails that let the AI agent you already use (opencode, Claude Code, Codex, GitHub Copilot) develop your data platform the way your team does: Azure DevOps, Microsoft Fabric, dbt and Terraform; extendable to Databricks and Snowflake.",
   "license": "MIT",
   "type": "module",

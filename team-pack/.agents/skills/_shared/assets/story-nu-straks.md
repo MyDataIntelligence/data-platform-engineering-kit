@@ -1,19 +1,39 @@
 ## Beschrijving
-Als <rol die het merkt> wil ik <wat>, zodat <waarom>. (<incident of getal dat het dringend maakt>)
+**Als** <rol die het merkt> **wil ik** <wat>, **zodat** <waarom>.
 
-| Nu · <wat dit voorbeeld is, bv. 1 van minstens 23 plekken (een script)> | Straks · schets, mag anders |
+==<de ene zin die het probleem benoemt; weglaten als "zodat" het al zegt>==
+
+| Nu | Straks |
 | --- | --- |
-| `<regel 1: code, een rij met kolomnamen of een kleine flow>`<br>`<regel 2 (hooguit 3)>` | `<regel 1, zoals het straks is>`<br>`<regel 2>` |
+| <gewone zin: hoe het nu gaat. Een kleine tekening alleen bij een volgorde of stroom> | <gewone zin: hoe het straks gaat> |
 
-**Omvang:** <hoeveel> · <n> soorten (<soort> <aantal>, ...) · open: <het ene dat we niet weten>
+**Omvang:** <hoeveel plekken in hoeveel repositories; weglaten als het niets zegt>
 
----
+**Open vragen**
+1. <wat in deze story nog uitgezocht moet worden>
 
-**Details:** [Aanpak (comment)]({{comment:aanpak}}) · [<bestand> (bijlage, <wat erin staat>)]({{attachment:<bestand>}})
-**Waar:** <repo> (<soort> <aantal>, ...) · <workspace> · zoek op `<term>`
-**Zie ook:** <story of PR waar het eerder gedaan is, als link> · vraag <wie meer weet>
+**Afhankelijkheden**
+- <waar deze story op wacht of wat erop wacht, als link, met waarom>
+
+**Belanghebbenden**
+- <wie het merkt of mee moet beslissen, en waarvoor>
+
+**Verwijzingen**
+
+Code
+- <repository als link> · <map> · <bestand als link>, <wat het is>
+
+Toelichting
+- [Aanpak (reactie)]({{comment:aanpak}}): <wat erin staat>
+- [<bestand> (bijlage)]({{attachment:<bestand>}}): <wat erin staat>
+
+Gerelateerd
+- <story of PR als link>: <waarom die erbij hoort>
 
 ## Acceptatiecriteria
-- [ ] <in gewone taal, voor de product owner>
-- [ ] <wat je kunt nakijken>
-- [ ] Tests groen en één nachtrun in de testomgeving
+1. <in gewone taal, voor de product owner>
+2. <wat je kunt nakijken>
+
+## Definition of Done
+1. Integratietest geslaagd
+2. Met de stakeholder gecommuniceerd dat het af is

@@ -1,6 +1,8 @@
-// The "nu-straks" story build-up: one fixed order for a story that is told from a shared screen. Above the rule what the
-// presenter tells (the team's sentence, a Nu | Straks table, one Omvang line), below it what you look up (Details, Waar,
-// Zie ook, Samen met). Switched on per PC (settings.json `storyBuildUp`) or per team (team.yaml workItems.storyTemplate).
+// The "nu-straks" story build-up: one fixed order for a story that is told from a shared screen. First what the presenter
+// tells (the team's sentence with Als / wil ik / zodat in bold, the one marked sentence that names the problem, a Nu | Straks
+// table, an Omvang line when it says something), then what you look up, each block only when it has something: Open vragen,
+// Afhankelijkheden, Belanghebbenden and Verwijzingen (Code, Toelichting, Gerelateerd). No rule lines, no code names without
+// what they are. The acceptance criteria and the Definition of Done are numbered lists in fields of their own. Switched on per PC (settings.json `storyBuildUp`) or per team (team.yaml workItems.storyTemplate).
 // The agent's side: skills/story/references/nu-straks.md; the user's side: docs/story-nu-straks.md.
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -28,11 +30,12 @@ export type Lang = "nl" | "en";
 export const STORY_LIMITS = {
   sentence: 200,
   cellLines: 3,
-  cellChars: 70,
-  size: 160,
-  above: 700,
+  // a cell holds plain sentences now, not one line of code
+  cellChars: 160,
+  size: 120,
+  above: 900,
   aboveLines: 12,
-  below: 180,
+  below: 220,
   criterion: 140,
   criteriaMin: 2,
   criteriaMax: 4,
@@ -133,6 +136,13 @@ export const LABELS = {
     openQuestion: "Open vraag",
     original: "Oorspronkelijke tekst",
     proposal: "Voorstel",
+    dependencies: "Afhankelijkheden",
+    stakeholders: "Belanghebbenden",
+    references: "Verwijzingen",
+    code: "Code",
+    explanation: "Toelichting",
+    related: "Gerelateerd",
+    dod: "Definition of Done",
   },
   en: {
     now: "Now",
@@ -151,8 +161,105 @@ export const LABELS = {
     openQuestion: "Open question",
     original: "Original text",
     proposal: "Proposal",
+    dependencies: "Dependencies",
+    stakeholders: "Stakeholders",
+    references: "References",
+    code: "Code",
+    explanation: "Explanation",
+    related: "Related",
+    dod: "Definition of Done",
   },
 } as const;
+
+/** The Definition of Done every new story gets while the team has not written its own (team.yaml `workItems.definitionOfDone`). */
+export const DEFAULT_DOD: Record<Lang, string[]> = {
+  nl: ["Integratietest geslaagd", "Met de stakeholder gecommuniceerd dat het af is"],
+  en: ["Integration test passed", "Told the stakeholder that it is done"],
+};
+
+/** The team's Definition of Done: its own list in team.yaml, else the default in the team language. */
+export function dodOf(team: TeamConfig, lang: Lang): string[] {
+  const own = (team.workItems as { definitionOfDone?: unknown } | undefined)?.definitionOfDone;
+  const list = Array.isArray(own) ? own.map((x) => String(x ?? "").trim()).filter(Boolean) : [];
+  return list.length ? list : DEFAULT_DOD[lang];
+}
+
+const DOD_HEADING = /^#{1,6}\s*(?:definition of done|dod)\s*$/im;
+
+/**
+ * The story body with the team's Definition of Done as its last section, when the body has none of its own: the same list
+ * on every story, so the team can count on it. What is special for one story belongs to its acceptance criteria.
+ */
+export function withDod(body: string, team: TeamConfig, lang: Lang): string {
+  if (DOD_HEADING.test(body)) return body;
+  return `${body.trimEnd()}\n\n## ${LABELS[lang].dod}\n${dodOf(team, lang).map((l, i) => `${i + 1}. ${l}`).join("\n")}\n`;
+}
+
+type Group = "code" | "explanation" | "related";
+/** Every name a block or a group of the build-up may carry, in both languages: where one ends, the next begins. */
+const BLOCK_NAMES = (): string[] => [...new Set([LABELS.nl, LABELS.en].flatMap((x) => [x.openQuestions, x.dependencies, x.stakeholders, x.references, x.code, x.explanation, x.related, x.details, x.where, x.seeAlso, x.together]))];
+const isName = (line: string, names: string[]): boolean => {
+  const bare = line.replace(/[*_]/g, "").replace(/:\s*$/, "").trim().toLowerCase();
+  return !!bare && names.some((n) => n.toLowerCase() === bare);
+};
+
+/** The lines of one group of Verwijzingen ("Code") in the text a reader sees: from its name to the next name. */
+export function groupLines(text: string, group: Group): string[] {
+  const lines = text.split("\n").map((l) => l.trim());
+  const at = lines.findIndex((l) => isName(l, [LABELS.nl[group], LABELS.en[group]]));
+  if (at < 0) return [];
+  const names = BLOCK_NAMES();
+  const out: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (isName(l, names)) break;
+    if (l) out.push(l.replace(/^[-*]\s+/, ""));
+  }
+  return out;
+}
+
+/**
+ * Items put into a group of Verwijzingen of a story body (markdown): at the end of that group, and the group (and the
+ * block Verwijzingen itself) made when the body has none. Only in the description, the text before the first other heading;
+ * a body without a description is left as it is.
+ */
+export function withReference(body: string, group: "explanation" | "related", items: string[], lang: Lang): string {
+  if (!items.length) return body;
+  const L = LABELS[lang];
+  const lines = body.split("\n");
+  const heads = lines.map((l, i) => (/^#{1,6}\s/.test(l) ? i : -1)).filter((i) => i >= 0);
+  let from = 0;
+  let to = lines.length;
+  if (heads.length) {
+    const firstText = lines.findIndex((l) => l.trim());
+    if (heads[0] === firstText) {
+      if (canonicalHeading(lines[heads[0]].replace(/^#+\s*/, "").trim()) !== "Description") return body;
+      from = heads[0] + 1;
+      to = heads[1] ?? lines.length;
+    } else to = heads[0];
+  }
+  const inside = (i: number) => i >= from && i < to;
+  const names = BLOCK_NAMES();
+  const at = lines.findIndex((l, i) => inside(i) && isName(l, [LABELS.nl[group], LABELS.en[group]]));
+  if (at >= 0) {
+    let end = at + 1;
+    while (end < to && !isName(lines[end], names)) end++;
+    let last = end - 1;
+    while (last > at && !lines[last].trim()) last--;
+    lines.splice(last + 1, 0, ...items);
+    return lines.join("\n");
+  }
+  // the explanation comes before the related stories: Code, Toelichting, Gerelateerd
+  const related = group === "explanation" ? lines.findIndex((l, i) => inside(i) && isName(l, [LABELS.nl.related, LABELS.en.related])) : -1;
+  if (related >= 0) {
+    lines.splice(related, 0, L[group], ...items, "");
+    return lines.join("\n");
+  }
+  const hasBlock = lines.some((l, i) => inside(i) && isName(l, [LABELS.nl.references, LABELS.en.references]));
+  let last = to - 1;
+  while (last >= from && !lines[last].trim()) last--;
+  lines.splice(last + 1, 0, "", ...(hasBlock ? [] : [`**${L.references}**`, ""]), L[group], ...items);
+  return lines.join("\n");
+}
 
 /** The shipped template of the build-up in the team pack (Dutch, and its `.en` variant). */
 export function shippedBuildUp(lang: Lang): string {
@@ -171,7 +278,7 @@ export function buildUpTemplate(root: string | undefined, team: TeamConfig, lang
  * The headings dpek routes by: the description is the text above the first heading and the criteria have a field of
  * their own only under these names, so the Dutch headings of the build-up are read under them (both languages, own field).
  */
-const CANONICAL: Record<string, string> = { beschrijving: "Description", description: "Description", acceptatiecriteria: "Acceptance criteria", acceptancecriteria: "Acceptance criteria" };
+const CANONICAL: Record<string, string> = { beschrijving: "Description", description: "Description", acceptatiecriteria: "Acceptance criteria", acceptancecriteria: "Acceptance criteria", definitionofdone: "Definition of Done", dod: "Definition of Done" };
 export const canonicalHeading = (h: string): string => CANONICAL[normHeading(h)] ?? h;
 export const canonicalTemplate = (text: string): string => text.replace(/^(#{1,6})\s+(.+?)\s*$/gm, (_m, hashes: string, h: string) => `${hashes} ${canonicalHeading(h)}`);
 

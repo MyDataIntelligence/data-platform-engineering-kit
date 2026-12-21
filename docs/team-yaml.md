@@ -86,6 +86,7 @@ workItems:                                                      # work item sett
   storyTemplate: .agents/skills/_shared/assets/story-template.md# story template path
   # storyTemplate: nu-straks                                   # instead: the nu-straks build-up for the whole team (docs/story-nu-straks.md); one PC: dpek story build-up nu-straks
   # storyLimits: { sentence: 200, approach: 1500 }            # optional: the most characters per part of a nu-straks story (docs/story-nu-straks.md)
+  # definitionOfDone: ["Integratietest geslaagd", "..."]     # optional: the team's Definition of Done, written into the DoD field of every new nu-straks story
   templates:                                                    # optional: Bug and Task templates for `dpek workitem create`
     Bug: .agents/skills/_shared/assets/bug-template.md
     Task: .agents/skills/_shared/assets/task-template.md

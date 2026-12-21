@@ -46,6 +46,8 @@ export interface TeamConfig {
     emptySection?: string;
     /** heading -> ADO field reference name, merged over the defaults */
     sectionFields?: Record<string, string>;
+    /** the team's Definition of Done: the same list on every new story (the nu-straks build-up), in the type's DoD field */
+    definitionOfDone?: string[];
     areaPath?: string;
     iterationPath?: string;
     tags?: string[];

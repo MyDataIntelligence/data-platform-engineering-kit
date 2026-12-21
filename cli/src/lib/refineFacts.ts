@@ -3,7 +3,7 @@
 // blocks of the nu-straks build-up as known / guess / open with their source, what a code search found, the related
 // stories, the triggers of the technical questions, the budget of questions and which lookups failed and why. What the CLI
 // cannot read itself (Fabric, dbt, a pipeline) is named as a lookup for the agent, with its command.
-import { chars, htmlText, LABELS, type Lang } from "./storyBuildUp.js";
+import { LABELS, chars, groupLines, htmlText, type Lang } from "./storyBuildUp.js";
 import { factsOf, type Related } from "./storyRelated.js";
 
 /** A refactor or code move without data change; a table or model; orchestration or a schedule; a report; research or vague. */
@@ -116,7 +116,10 @@ export function saidOpenCount(text: string): number {
 /** The open questions of a description (html) and their count: never lower than what the Omvang line says. */
 export function openOf(html: string): { questions: string[]; count: number } {
   const text = cellText(html);
-  const questions = openQuestions(text);
+  // the block "Open vragen" with its list, and the lines "Open vraag: ..." of a story written before
+  const block = new RegExp(`<p\\b[^>]*>\\s*(?:<[^>]+>\\s*)*(?:${LABELS.nl.openQuestions}|${LABELS.en.openQuestions})\\s*:?\\s*(?:<[^>]+>\\s*)*</p>\\s*<(ol|ul)\\b[^>]*>([\\s\\S]*?)</\\1>`, "i").exec(html);
+  const listed = block ? [...block[2].matchAll(/<li\b[^>]*>([\s\S]*?)(?=<li\b|<\/li>|$)/gi)].map((m) => htmlText(m[1]).replace(/\s+/g, " ").trim()).filter((x) => /\p{L}/u.test(x)) : [];
+  const questions = [...new Set([...listed, ...openQuestions(text)])];
   return { questions, count: Math.max(questions.length, saidOpenCount(text)) };
 }
 
@@ -154,7 +157,8 @@ export function blocksOf(s: StoryText, found: Found, related: Related[]): Block[
   if (size && /\d/.test(size) && !NOT_SIZED.test(size)) add("size", "known", "story text", size);
   else if (found.places !== undefined) add("size", "guess", "search code", `${found.places}`);
   else add("size", "open", size ? "story text (no number)" : "nothing found");
-  const where = labelledLine(text, [LABELS.nl.where, LABELS.en.where]);
+  // Verwijzingen > Code, or the line "Waar: ..." of a story written before the groups
+  const where = groupLines(text, "code").join(" · ") || labelledLine(text, [LABELS.nl.where, LABELS.en.where]);
   if (where) add("where", "known", "story text", where);
   else if (found.repos.length) add("where", "guess", "search code", found.repos.map((r) => r.name).join(", "));
   else add("where", "open", "nothing found");

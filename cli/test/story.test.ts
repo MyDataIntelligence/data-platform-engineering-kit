@@ -17,6 +17,9 @@ function setup() {
   return dir;
 }
 
+/** A table as dpek writes one from markdown: visible lines and a header row. */
+const mdTable = (rows: string[][]) => `<table border="1" cellpadding="6" style="border-collapse:collapse">${rows.map((r, k) => `<tr>${r.map((c) => (k === 0 ? `<th align="left" valign="top">${c}</th>` : `<td valign="top">${c}</td>`)).join("")}</tr>`).join("")}</table>`;
+
 describe("story html conversion", () => {
   it("round trips headings and lists", () => {
     const md = "Intro <b>\n\n## Notes\n\n- a & b\n- c";
@@ -298,7 +301,7 @@ describe("story refine writes only the sections of the body file", () => {
 
   it("a table whose text the new text has (dpek read it as a table and wrote it back) is not kept a second time", async () => {
     const { val } = await run("## Description\n| Column | Type |\n| --- | --- |\n| order_id | int |\n");
-    expect(val("System.Description")).toBe(`<table><tr><td>Column</td><td>Type</td></tr><tr><td>order_id</td><td>int</td></tr></table><div>${IMG}</div><h2>Technical notes</h2><p>keep <code>this</code></p><h3>Risks</h3><ol><li>one</li></ol>`);
+    expect(val("System.Description")).toBe(`${mdTable([["Column", "Type"], ["order_id", "int"]])}<div>${IMG}</div><h2>Technical notes</h2><p>keep <code>this</code></p><h3>Risks</h3><ol><li>one</li></ol>`);
   });
 
   it("story show shows a table as a table: a row per line and a cell per column, never glued text", async () => {
@@ -390,7 +393,8 @@ describe("story refine of a description whose headings are typed as text, not as
     const IMG2 = '<img src="https://dev.azure.com/ferron-test/_apis/wit/attachments/2?fileName=b.png">';
     const TABLE = "<table><tr><td>Column</td><td>Type</td></tr><tr><td>order_id</td><td>int</td></tr></table>";
     const d = await refine(`<p>Intro</p>${TABLE}<div>${IMG2}</div><p>## Technical notes<br>old notes</p>`, "## Technical notes\nnew notes\n");
-    expect(d.value).toBe(`<p>Intro</p>${TABLE}<h2>Technical notes</h2><p>new notes</p><div>${IMG2}</div>`);
+    // the field is written anew from its text: the table comes back as dpek writes one
+    expect(d.value).toBe(`<p>Intro</p>${mdTable([["Column", "Type"], ["order_id", "int"]])}<h2>Technical notes</h2><p>new notes</p><div>${IMG2}</div>`);
     expect(d.lines[0]).toContain("its formatting does not; picture b.png kept at its end");
     // the table of the section that is replaced is kept below, and named
     const t = await refine(`<p>Intro</p><p>## Technical notes<br>old notes</p>${TABLE}`, "## Technical notes\nnew notes\n");
@@ -405,11 +409,11 @@ describe("story refine of a description whose headings are typed as text, not as
   it("written anew: a table with a picture in a cell stays once, in its place; only its picture goes to the end", async () => {
     const IMG3 = '<img src="https://dev.azure.com/ferron-test/_apis/wit/attachments/3?fileName=p.png">';
     const d = await refine(`<p>Intro</p><table><tr><td>Screen</td><td>Shot</td></tr><tr><td>login</td><td>${IMG3}</td></tr></table><p>## Technical notes<br>old notes</p>`, "## Technical notes\nnew notes\n");
-    expect(d.value).toBe(`<p>Intro</p><table><tr><td>Screen</td><td>Shot</td></tr><tr><td>login</td><td></td></tr></table><h2>Technical notes</h2><p>new notes</p><div>${IMG3}</div>`);
+    expect(d.value).toBe(`<p>Intro</p>${mdTable([["Screen", "Shot"], ["login", ""]])}<h2>Technical notes</h2><p>new notes</p><div>${IMG3}</div>`);
     expect(d.lines[0]).toContain("its formatting does not; picture p.png kept at its end");
     // a section with a heading of its own, written back with that table: the picture goes below it, the table once
     const h = await refine(`<p>Intro</p><h2>Technical notes</h2><table><tr><td>Screen</td><td>Shot</td></tr><tr><td>login</td><td>${IMG3}</td></tr></table>`, "## Technical notes\n| Screen | Shot |\n| --- | --- |\n| login |  |\n");
-    expect(h.value).toBe(`<p>Intro</p><h2>Technical notes</h2><table><tr><td>Screen</td><td>Shot</td></tr><tr><td>login</td><td></td></tr></table><div>${IMG3}</div>`);
+    expect(h.value).toBe(`<p>Intro</p><h2>Technical notes</h2>${mdTable([["Screen", "Shot"], ["login", ""]])}<div>${IMG3}</div>`);
     expect(h.lines[0]).toContain("the old Technical notes held picture p.png: kept below the new text");
   });
 
