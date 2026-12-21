@@ -66,7 +66,7 @@ facilitator says per lesson; the next run checks it and makes:
   the programme with times; the structure of the workshop (start page, lesson, assignment, extra assignment, answer and
   solution, each at its place on the page, with links); the way of working as one row of boxes; then three slides a lesson:
   key concepts, the assignment (steps in order, a real screenshot, end result, extra assignment, link) and the discussion
-  (question, solution, next lesson); and the questions. The answers and where it gets stuck are in the notes.
+  (question, solution, next lesson); and the end of the workshop. The answers and where it gets stuck are in the notes.
 - **The run sheet**: the times, from the time of each lesson, with explanation, discussion, a break after 75 minutes and slack.
 - **The invitation**: what to check beforehand, from Vooraf nodig. dpek sends nothing.
 
@@ -77,7 +77,8 @@ work folder or else from the wiki; a lesson without one is named.
 
 **The team's own style**: `workshop.slides` in team.yaml (a path in the repository), or `--template <file>`, names a .pptx or
 .potx. Its master, logo, background, fonts and colours are kept, its example slides are left out, and the slides use its
-"Title Only" layout. It must be widescreen (16:9).
+"Title Only" layout, and its title slide for the first and the last. A light main colour (yellow) is used for areas with dark
+letters, never for letters. It must be widescreen (16:9).
 
 **The solution of a lesson**: the files as they are after it, in `solution/` of its work folder, and the link
 `[Download de uitwerking](solution.zip)` on the page. `publish` uploads them as one zip whose name follows the files. A file

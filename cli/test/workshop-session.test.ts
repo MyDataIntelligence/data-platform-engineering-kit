@@ -4,7 +4,7 @@ import JSZip from "jszip";
 import { afterEach, describe, expect, it } from "vitest";
 import { runner } from "../src/commands/workshop.js";
 import { writePng } from "../src/lib/png.js";
-import { intoTemplate } from "../src/lib/sessionTemplate.js";
+import { contrastWithWhite, intoTemplate } from "../src/lib/sessionTemplate.js";
 import * as W from "../src/lib/workshop.js";
 import * as S from "../src/lib/workshopSession.js";
 import { main } from "../src/router.js";
@@ -120,7 +120,6 @@ describe("the facts of a session come from the wiki pages", () => {
     const lessons = [read(lessonPage("02", "Model"))];
     const good: S.SessionText = {
       lessons: [{ nr: "02", concepts: [{ name: "Seed", what: "CSV → tabel" }, { name: "Macro", what: "herbruikbare SQL" }], steps: ["Model aanmaken", "dbt run"], done: ["312 rijen"], extra: "Filter op aantal orders", question: "Groene run: waarom toch tellen?", answer: "Groen zegt niets over 312 rijen.", say: ["Laat eerst het resultaat zien."] }],
-      closing: [{ question: "Wat test jij eerst?", answer: "De sleutel." }],
     };
     expect(S.checkText(good, lessons)).toEqual([]);
     expect(S.checkText(S.skeleton(lessons, "nl"), lessons).join("\n")).toContain("lesson 02 steps 1: '<steekwoorden>' is not filled in");
@@ -137,7 +136,7 @@ describe("the facts of a session come from the wiki pages", () => {
     expect(flow).toEqual({ title: "Van bestand naar tabel", steps: [{ name: "Bestand aanpassen", detail: ".sql of .yml" }, { name: "Tabel", detail: "" }], notes: ["De pipeline bouwt.", "Model · .sql"] });
     expect(S.wordyFlow({ ...flow!, steps: [{ name: "Jij vult altijd eerst het bestand in", detail: "job.yaml" }] })).toEqual(["Jij vult altijd eerst het bestand in"]);
     expect(S.flowOf("## Werkwijze\nTekst.\n", "nl")).toBeUndefined();
-    expect(S.checkText({ lessons: [], closing: [] }, lessons)).toEqual(["lesson 02: not in session.json", "closing: 1 to 3 questions, not 0"]);
+    expect(S.checkText({ lessons: [] }, lessons)).toEqual(["lesson 02: not in session.json"]);
   });
 });
 
@@ -194,7 +193,7 @@ describe("dpek workshop session", () => {
     expect(first.out).toContain(file);
     expect((await w.go("session", "--series", "dbt")).err).toContain("is not filled in");
     const row = (nr: string) => ({ nr, concepts: [{ name: "Seed", what: "CSV → tabel" }, { name: "Macro", what: "herbruikbare SQL" }], steps: ["Model aanmaken", "dbt run"], done: ["312 rijen"], extra: "Filter toevoegen", question: `Vraag ${nr}?`, answer: "HET-ANTWOORD", say: ["Vertel dit."] });
-    writeFileSync(file, JSON.stringify({ lessons: [row("01"), row("02")], closing: [{ question: "Wat neem je mee?", answer: "SLOT-ANTWOORD" }] }));
+    writeFileSync(file, JSON.stringify({ lessons: [row("01"), row("02")] }));
     const r = JSON.parse((await w.go("session", "--series", "dbt", "--start", "13:00", "--json")).out);
     expect(r).toMatchObject({ ready: true, from: "13:00", to: "15:15", notes: [] });
 
@@ -204,13 +203,13 @@ describe("dpek workshop session", () => {
     const all = async (re: RegExp) => (await Promise.all(Object.keys(zip.files).filter((n) => re.test(n)).map((n) => zip.file(n)!.async("string")))).join("\n");
     const slides = await all(/^ppt\/slides\/slide\d+\.xml$/);
     const notes = await all(/^ppt\/notesSlides\/notesSlide\d+\.xml$/);
-    for (const x of ["Stappen op de wiki", "Extra opdracht", "Filter toevoegen", "Uitwerking", "Bespreking", "Opdracht: Eerste model", "Van bestand naar tabel", "job.yaml", "Programma", "Workshop: dbt", "Opbouw van de workshop", "Antwoord: openklikken", "Uitwerking: bestanden downloaden", "Download op de wiki", "Begrippen", "herbruikbare SQL", "Wat doet ref()?"]) expect(slides).toContain(x);
+    for (const x of ["Stappen op de wiki", "Extra opdracht", "Filter toevoegen", "Uitwerking", "Bespreking", "Opdracht: Eerste model", "Van bestand naar tabel", "job.yaml", "Programma", "Einde workshop", "Workshop: dbt", "Opbouw van de workshop", "Antwoord: openklikken", "Uitwerking: bestanden downloaden", "Download op de wiki", "Begrippen", "herbruikbare SQL", "Wat doet ref()?"]) expect(slides).toContain(x);
     // the sentences of the wiki are for the facilitator
     for (const x of ["Een model klant_omzet dat optelt per klant.", "Waar zet je de voorwaarde neer?", "Een stukje SQL met een naam.", "De query geeft 312 rijen."]) {
       expect(slides).not.toContain(x);
       expect(notes).toContain(x);
     }
-    for (const x of ["HET-ANTWOORD", "SLOT-ANTWOORD", "In een having."]) {
+    for (const x of ["HET-ANTWOORD", "In een having."]) {
       expect(slides).not.toContain(x);
       expect(notes).toContain(x);
     }
@@ -248,6 +247,15 @@ describe("dpek workshop session", () => {
       }
     }
     expect((await w.go("session", "--series", "dbt", "--template", "weg.pptx")).err).toContain("is not there (--template)");
+    // a light house colour is an area with dark letters on it, never a letter
+    expect([contrastWithWhite("FFD100") < 3, contrastWithWhite("0B6E7C") < 3]).toEqual([true, false]);
+    own.file("ppt/theme/theme1.xml", (await own.file("ppt/theme/theme1.xml")!.async("string")).replace(/<a:accent1>[\s\S]*?<\/a:accent1>/, '<a:accent1><a:srgbClr val="FFD100"/></a:accent1>'));
+    writeFileSync(template, await own.generateAsync({ type: "nodebuffer" }));
+    expect((await w.go("session", "--series", "dbt", "--start", "13:00", "--template", "huisstijl.potx")).code).toBe(0);
+    const yellow = await JSZip.loadAsync(readFileSync(r.files.slides));
+    const drawn = (await Promise.all(Object.keys(yellow.files).filter((n) => /slides\/slide\d+\.xml$/.test(n)).map((n) => yellow.file(n)!.async("string")))).join("");
+    expect(drawn).toContain('<a:schemeClr val="accent1"/>');
+    expect(drawn).not.toMatch(/<a:rPr[^>]*><a:solidFill><a:schemeClr val="accent1"\/>/);
     await expect(intoTemplate(Buffer.from("old ppt"), Buffer.alloc(0), "oud.ppt")).rejects.toThrow("is not a .pptx or .potx file");
 
     expect(readFileSync(r.files.runSheet, "utf8")).toContain("| 13:20 | [Les 01 · Klaarzetten](https://wiki.test/");

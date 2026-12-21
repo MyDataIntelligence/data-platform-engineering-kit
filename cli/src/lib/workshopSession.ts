@@ -59,7 +59,6 @@ export interface SessionText {
     answer: string;
     say: string[];
   }[];
-  closing: { question: string; answer: string }[];
 }
 
 /** The most words of one line on a slide, and of a question. */
@@ -217,8 +216,8 @@ export function startOf(text: string): number {
 }
 
 const T = {
-  nl: { welcome: "Welkom", welcomeDone: "Iedereen heeft de wiki en Fabric open", explain: "Uitleg les", lesson: "Les", discuss: "Bespreken les", pause: "Pauze", slack: "Uitloop", slackDone: "Iedereen is bij", close: "Afsluiting", closeDone: "De vragen zijn beantwoord en de feedback is gegeven" },
-  en: { welcome: "Welcome", welcomeDone: "Everyone has the wiki and Fabric open", explain: "Explain lesson", lesson: "Lesson", discuss: "Discuss lesson", pause: "Break", slack: "Slack", slackDone: "Everyone has caught up", close: "Closing", closeDone: "The questions are answered and the feedback is given" },
+  nl: { welcome: "Welkom", welcomeDone: "Iedereen heeft de wiki en Fabric open", explain: "Uitleg les", lesson: "Les", discuss: "Bespreken les", pause: "Pauze", slack: "Uitloop", slackDone: "Iedereen is bij", close: "Afsluiting", closeDone: "Feedback is gegeven" },
+  en: { welcome: "Welcome", welcomeDone: "Everyone has the wiki and Fabric open", explain: "Explain lesson", lesson: "Lesson", discuss: "Discuss lesson", pause: "Break", slack: "Slack", slackDone: "Everyone has caught up", close: "Closing", closeDone: "Feedback is given" },
 } as const;
 
 /** The slots of the session. A break comes after a lesson once 75 minutes have passed since the last one, never at the end. */
@@ -264,7 +263,6 @@ export function skeleton(lessons: Pick<Lesson, "nr" | "theory" | "steps" | "extr
       answer: nl ? "<het antwoord, in één of twee zinnen: alleen in de notities>" : "<the answer, in one or two sentences: in the notes only>",
       say: [nl ? "<wat je vertelt voordat ze beginnen: 1 tot 4 punten, alleen in de notities>" : "<what you say before they start: 1 to 4 points, in the notes only>"],
     })),
-    closing: [{ question: nl ? "<korte slotvraag: 1 tot 3>" : "<short closing question: 1 to 3>", answer: nl ? "<het antwoord>" : "<the answer>" }],
   };
 }
 
@@ -323,13 +321,6 @@ export function checkText(raw: unknown, lessons: Lesson[]): string[] {
     say.forEach((s, i) => text(`${where} say ${i + 1}`, s, 200, l.text, false));
   }
   for (const r of rows) if (!lessons.some((l) => l.nr === str(r?.nr))) errors.push(`session.json has lesson '${str(r?.nr)}', which the series does not have`);
-  const closing = Array.isArray(x.closing) ? x.closing : [];
-  if (!closing.length || closing.length > 3) errors.push(`closing: 1 to 3 questions, not ${closing.length}`);
-  const all = lessons.map((l) => l.text).join("\n");
-  closing.forEach((c, i) => {
-    lines(`closing ${i + 1} question`, [c?.question], 1, 1, all, WORDS.question);
-    text(`closing ${i + 1} answer`, c?.answer, 300, all, false);
-  });
   return errors;
 }
 
@@ -376,8 +367,8 @@ export function runSheet(s: Session): string {
   const cell = (x: string) => x.replace(/\|/g, "\\|");
   const list = (xs: string[]) => xs.map((x) => `- ${x}`).join("\n");
   const L = nl
-    ? { h: "Draaiboek", only: "Alleen voor de begeleider: de antwoorden staan erin.", from: "Tijd", what: "Wat", done: "Klaar als", late: "Loopt het uit? Sla eerst de extra oefeningen over, nooit het bespreken.", say: "Vertel", half: "Halverwege", stuck: "Waar het vastloopt", talk: "Bespreek", answer: "Antwoord", extra: "Antwoord op de extra oefening", close: "Afsluiting", series: "De serie op de wiki", guide: "Handleiding" }
-    : { h: "Run sheet", only: "For the facilitator only: the answers are in it.", from: "Time", what: "What", done: "Done when", late: "Running late? Drop the extra exercises first, never the discussion.", say: "Say", half: "Halfway", stuck: "Where it gets stuck", talk: "Discuss", answer: "Answer", extra: "Answer to the extra exercise", close: "Closing", series: "The series on the wiki", guide: "Guide" };
+    ? { h: "Draaiboek", only: "Alleen voor de begeleider: de antwoorden staan erin.", from: "Tijd", what: "Wat", done: "Klaar als", late: "Loopt het uit? Sla eerst de extra oefeningen over, nooit het bespreken.", say: "Vertel", half: "Halverwege", stuck: "Waar het vastloopt", talk: "Bespreek", answer: "Antwoord", extra: "Antwoord op de extra oefening", series: "De serie op de wiki", guide: "Handleiding" }
+    : { h: "Run sheet", only: "For the facilitator only: the answers are in it.", from: "Time", what: "What", done: "Done when", late: "Running late? Drop the extra exercises first, never the discussion.", say: "Say", half: "Halfway", stuck: "Where it gets stuck", talk: "Discuss", answer: "Answer", extra: "Answer to the extra exercise", series: "The series on the wiki", guide: "Guide" };
   const parts = [
     `# ${L.h}: ${s.title}`,
     `> ${s.slots[0].from} - ${end} · ${L.only}`,
@@ -392,7 +383,6 @@ export function runSheet(s: Session): string {
     parts.push(`**${L.talk}**\n\n${n.question}\n\n${L.answer}: ${n.answer}`);
     if (n.extra) parts.push(`**${L.extra}**\n\n${n.extra}`);
   }
-  parts.push(`## ${L.close}`, s.text.closing.map((c, i) => `${i + 1}. ${c.question}\n   ${L.answer}: ${c.answer}`).join("\n"));
   return parts.join("\n\n") + "\n";
 }
 
