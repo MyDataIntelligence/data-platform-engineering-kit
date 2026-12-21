@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { runner } from "../src/commands/workshop.js";
 import { writePng } from "../src/lib/png.js";
 import { short } from "../src/lib/sessionDeck.js";
+import { intoTemplate } from "../src/lib/sessionTemplate.js";
 import * as W from "../src/lib/workshop.js";
 import * as S from "../src/lib/workshopSession.js";
 import { main } from "../src/router.js";
@@ -29,6 +30,21 @@ const lessonPage = (nr: string, title: string, o: { minutes?: number; mermaid?: 
     "",
     "## Vooraf nodig",
     nr === "01" ? "- Je ziet je werkruimte onder **Workspaces**." : "- Les 01 af.",
+    "",
+    "## De theorie in het kort",
+    "dbt bepaalt de volgorde.",
+    "",
+    "| Begrip | Wat het is | In deze les |",
+    "| --- | --- | --- |",
+    "| Seed | Een CSV die dbt inlaadt. | `seeds/orders.csv` |",
+    "| Macro | Een stukje SQL met een naam. | `macros/` |",
+    "",
+    "### Wat doet ref()?",
+    "Het noemt een ander model.",
+    "",
+    "```sql",
+    "from {{ ref('orders') }}",
+    "```",
     "",
     "## Stap 1: Het model staat er",
     "1. Open **models**.",
@@ -73,6 +89,11 @@ describe("the facts of a session come from the wiki pages", () => {
       trouble: [{ message: "Model not found", cause: "Typefout", fix: "Draai dbt ls" }],
       solution: { url: "https://wiki.test/02", how: "Niet af? Download de uitwerking en draai dbt run." },
       steps: 2,
+      theory: {
+        idea: "dbt bepaalt de volgorde.",
+        concepts: [{ name: "Seed", what: "Een CSV die dbt inlaadt.", where: "seeds/orders.csv" }, { name: "Macro", what: "Een stukje SQL met een naam.", where: "macros/" }],
+        hard: { title: "Wat doet ref()?", text: "Het noemt een ander model.", code: "from {{ ref('orders') }}" },
+      },
     });
     expect(l.missing).toEqual(["images/02-01.png"]);
     expect(() => read("# 02 · X\n> Niveau: start · Laatst getest: x\n")).toThrow("no time in the line below its title");
@@ -126,7 +147,12 @@ function world() {
     if (argv[1] === "read") {
       if (!(of("--page") in pages)) return { code: 1, out: "", err: "not found (404)" };
       writeFileSync(of("--out"), pages[of("--page")]);
-      return { code: 0, out: JSON.stringify({ url: `https://wiki.test/w?pagePath=${encodeURIComponent(of("--page"))}` }), err: "" };
+      return { code: 0, out: JSON.stringify({ project: "P", wikiId: "w1", url: `https://wiki.test/w?pagePath=${encodeURIComponent(of("--page"))}` }), err: "" };
+    }
+    if (argv[2] === "attachment") {
+      const f = join(dir, "fetched.png");
+      writeFileSync(f, writePng({ width: 30, height: 30, data: Buffer.alloc(3600, 90) }));
+      return { code: 0, out: JSON.stringify({ file: f }), err: "" };
     }
     if (argv[1] === "attach") {
       files[of("--name")] = readFileSync(of("--file"));
@@ -150,9 +176,10 @@ describe("dpek workshop session", () => {
     const series = JSON.parse((await w.go("series", "--title", "dbt", "--lang", "nl", "--json")).out);
     const a = JSON.parse((await w.go("start", "--series", "dbt", "--title", "Klaarzetten", "--json")).out);
     const b = JSON.parse((await w.go("start", "--series", "dbt", "--title", "Eerste model", "--json")).out);
-    for (const [s, nr] of [[a, "01"], [b, "02"]] as const) writeFileSync(join(s.folder, "images", `${nr}-01.png`), writePng({ width: 40, height: 20, data: Buffer.alloc(40 * 20 * 4, 200) }));
+    // the picture of lesson 01 is on the wiki only: it is fetched from there
+    for (const [s, nr] of [[b, "02"]] as const) writeFileSync(join(s.folder, "images", `${nr}-01.png`), writePng({ width: 40, height: 20, data: Buffer.alloc(40 * 20 * 4, 200) }));
     expect((await w.go("session", "--series", "dbt")).err).toContain("not on the wiki yet");
-    w.pages["/Workshops/dbt"] = "# dbt\n> Duur: 2 × 30 min\n\nNa deze serie bouw je zelf een model.\n\n| Les | Duur | Je eindigt met |\n| --- | --- | --- |\n";
+    w.pages["/Workshops/dbt"] = "# dbt\n> Duur: 2 × 30 min\n\nNa deze serie bouw je zelf een model.\n\n## Zo werkt het bij ons\nWij gebruiken het voor silver.\n\n| Wat | Jij doet | De pipeline doet |\n| --- | --- | --- |\n| Nieuw model | Vul `job.yaml` in | Bouwt de tabel |\n\n## De route\n\n| Les | Duur | Je eindigt met |\n| --- | --- | --- |\n";
     w.pages["/Workshops/dbt/01 Klaarzetten"] = lessonPage("01", "Klaarzetten").replace("images/01-01.png", `/.attachments/ws-${a.slug}-01-01.png`);
     w.pages["/Workshops/dbt/02 Eerste model"] = lessonPage("02", "Eerste model", { mermaid: "graph LR\n  A[Bron] --> B[Omzet]" });
     const first = await w.go("session", "--series", "dbt");
@@ -163,23 +190,56 @@ describe("dpek workshop session", () => {
     const row = (nr: string) => ({ nr, question: `Vraag ${nr}?`, answer: "HET-ANTWOORD", say: ["Vertel dit."] });
     writeFileSync(file, JSON.stringify({ lessons: [row("01"), row("02")], closing: [{ question: "Wat neem je mee?", answer: "SLOT-ANTWOORD" }] }));
     const r = JSON.parse((await w.go("session", "--series", "dbt", "--start", "13:00", "--json")).out);
-    expect(r).toMatchObject({ ready: true, from: "13:00", to: "15:05", notes: [] });
+    expect(r).toMatchObject({ ready: true, from: "13:00", to: "15:15", notes: [] });
 
     const zip = await JSZip.loadAsync(readFileSync(r.files.slides));
     const names = Object.keys(zip.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n));
-    expect(names).toHaveLength(10);
+    expect(names).toHaveLength(14);
     const all = async (re: RegExp) => (await Promise.all(Object.keys(zip.files).filter((n) => re.test(n)).map((n) => zip.file(n)!.async("string")))).join("\n");
     const slides = await all(/^ppt\/slides\/slide\d+\.xml$/);
     const notes = await all(/^ppt\/notesSlides\/notesSlide\d+\.xml$/);
-    for (const x of ["Lees de wiki en voer de stappen uit", "Eerder klaar? Doe de extra opdracht", "Waar zet je de voorwaarde neer?", "Niet op tijd klaar?", "Download de uitwerking op de wiki", "Omzet"]) expect(slides).toContain(x);
+    for (const x of ["Voer de stappen op de wiki uit", "Eerder klaar", "Waar zet je de voorwaarde neer?", "Niet op tijd klaar", "Zo werkt het bij ons", "Vul job.yaml in", "Programma", "Download de uitwerking op de wiki", "Omzet", "De theorie in het kort", "Een stukje SQL met een naam.", "Wat doet ref()?"]) expect(slides).toContain(x);
     for (const x of ["HET-ANTWOORD", "SLOT-ANTWOORD", "In een having."]) {
       expect(slides).not.toContain(x);
       expect(notes).toContain(x);
     }
     expect(await all(/^ppt\/slides\/_rels\/.*\.rels$/)).toContain("https://wiki.test/w?pagePath=%2FWorkshops%2Fdbt%2F02%20Eerste%20model");
-    expect(Object.keys(zip.files).some((n) => /^ppt\/media\/.*\.png$/.test(n))).toBe(true);
+    expect(Object.keys(zip.files).filter((n) => /^ppt\/media\/.*\.png$/.test(n))).toHaveLength(2);
+    expect(Object.values(zip.files).some((f) => f.dir)).toBe(false);
 
-    expect(readFileSync(r.files.runSheet, "utf8")).toContain("| 13:15 | [Les 01 · Klaarzetten](https://wiki.test/");
+    // in the team's own PowerPoint: its master and media stay, its slides go, every part is named and every relation leads somewhere
+    const template = join(w.ctx.cwd, "huisstijl.potx");
+    const own = await JSZip.loadAsync(readFileSync(r.files.slides));
+    // a logo its master uses, and a picture only an example slide used
+    own.file("ppt/media/logo.png", "LOGO");
+    own.file("ppt/media/voorbeeld.png", "WEG");
+    const master = "ppt/slideMasters/_rels/slideMaster1.xml.rels";
+    own.file(master, (await own.file(master)!.async("string")).replace("</Relationships>", '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo.png"/></Relationships>'));
+    own.file("[Content_Types].xml", (await own.file("[Content_Types].xml")!.async("string")).replace("presentationml.presentation.main+xml", "presentationml.template.main+xml"));
+    writeFileSync(template, await own.generateAsync({ type: "nodebuffer" }));
+    const styled = await w.go("session", "--series", "dbt", "--start", "13:00", "--template", "huisstijl.potx");
+    expect(styled.code, styled.err).toBe(0);
+    expect(styled.out).toContain("14 slides in huisstijl.potx");
+    const house = await JSZip.loadAsync(readFileSync(r.files.slides));
+    const types = await house.file("[Content_Types].xml")!.async("string");
+    expect(types).toContain("presentationml.presentation.main+xml");
+    expect(await house.file("ppt/media/logo.png")!.async("string")).toBe("LOGO");
+    expect(house.file("ppt/media/voorbeeld.png")).toBeNull();
+    expect(Object.keys(house.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))).toHaveLength(14);
+    for (const m of types.matchAll(/PartName="\/([^"]+)"/g)) expect(house.file(m[1]), m[1]).not.toBeNull();
+    for (const n of Object.keys(house.files).filter((x) => x.endsWith(".rels"))) {
+      const base = n.replace(/_rels\/[^/]+$/, "");
+      for (const m of (await house.file(n)!.async("string")).matchAll(/<Relationship\b[^>]*>/g)) {
+        const to = /Target="([^"]+)"/.exec(m[0])![1];
+        if (m[0].includes('TargetMode="External"')) continue;
+        const path = to.startsWith("/") ? to.slice(1) : join(base, to).replace(/\\/g, "/");
+        expect(house.file(path), `${n} -> ${to}`).not.toBeNull();
+      }
+    }
+    expect((await w.go("session", "--series", "dbt", "--template", "weg.pptx")).err).toContain("is not there (--template)");
+    await expect(intoTemplate(Buffer.from("old ppt"), Buffer.alloc(0), "oud.ppt")).rejects.toThrow("is not a .pptx or .potx file");
+
+    expect(readFileSync(r.files.runSheet, "utf8")).toContain("| 13:20 | [Les 01 · Klaarzetten](https://wiki.test/");
     const invite = readFileSync(r.files.invitation, "utf8");
     expect(invite).toContain("- [ ] Je ziet je werkruimte onder Workspaces.");
     expect(invite).not.toMatch(/Les 01 af|ANTWOORD|dpek/);

@@ -17,14 +17,14 @@ export type Kind = "single" | "lesson" | "overview" | "guide";
 /** The labels and sections of the form, per language; "step" stands for one or more "Stap N: ..." sections. */
 export const SECTIONS: Record<
   Lang,
-  { build: string; learn: string; before: string; step: string; expected: string; check: string; caution: string; result: string; extra: string; wrong: string; clean: string; next: string; tested: string; lesson: string; guide: string; route: string }
+  { build: string; learn: string; before: string; theory: string; step: string; expected: string; check: string; caution: string; result: string; extra: string; wrong: string; clean: string; next: string; tested: string; lesson: string; guide: string; route: string; ours: string }
 > = {
-  nl: { build: "Wat je bouwt", learn: "Wat je leert", before: "Vooraf nodig", step: "Stap", expected: "Verwacht resultaat", check: "Controle", caution: "Let op", result: "Resultaat", extra: "Extra oefening", wrong: "Als het misgaat", clean: "Opruimen", next: "Verder", tested: "Laatst getest", lesson: "Les", guide: "Handleiding", route: "Je eindigt met" },
-  en: { build: "What you build", learn: "What you learn", before: "Before you start", step: "Step", expected: "Expected result", check: "Check", caution: "Watch out", result: "Result", extra: "Extra exercise", wrong: "If it goes wrong", clean: "Clean up", next: "Next", tested: "Last tested", lesson: "Lesson", guide: "Guide", route: "You end with" },
+  nl: { build: "Wat je bouwt", learn: "Wat je leert", before: "Vooraf nodig", theory: "De theorie in het kort", step: "Stap", expected: "Verwacht resultaat", check: "Controle", caution: "Let op", result: "Resultaat", extra: "Extra oefening", wrong: "Als het misgaat", clean: "Opruimen", next: "Verder", tested: "Laatst getest", lesson: "Les", guide: "Handleiding", route: "Je eindigt met", ours: "Zo werkt het bij ons" },
+  en: { build: "What you build", learn: "What you learn", before: "Before you start", theory: "The theory in short", step: "Step", expected: "Expected result", check: "Check", caution: "Watch out", result: "Result", extra: "Extra exercise", wrong: "If it goes wrong", clean: "Clean up", next: "Next", tested: "Last tested", lesson: "Lesson", guide: "Guide", route: "You end with", ours: "How we work" },
 };
 
 /** The limits of the form: what a reader can follow in one sitting (docs/workshop.md says where they come from). */
-export const LIMITS = { titleChars: 60, steps: 6, actionsPerStep: 7, wordsMin: 600, wordsMax: 1200, imagesMin: 4, imagesMax: 8, imageKb: 250, imageHardMb: 19, alt: 155, wrongRows: 5, nextLinks: 3 };
+export const LIMITS = { titleChars: 60, steps: 6, actionsPerStep: 7, wordsMin: 600, wordsMax: 1200, imagesMin: 4, imagesMax: 8, imageKb: 250, imageHardMb: 19, alt: 155, wrongRows: 5, nextLinks: 3, conceptsMin: 2, conceptsMax: 5, theoryWords: 200 };
 
 /** The statuses of a screenshot in the register, in the order a screenshot goes through them. */
 export const STATUSES = ["gepland", "gemaakt", "geplaatst", "gecontroleerd", "tekst", "geblokkeerd"] as const;
@@ -353,6 +353,18 @@ export function sectionText(md: string, heading: string): string {
   return lines.slice(at + 1, end).join("\n");
 }
 
+/** The rows of the first table in a text, without its head, cells as written. */
+export function tableRows(text: string): string[][] {
+  return text
+    .split("\n")
+    .filter((l) => /^\s*\|/.test(l) && !/^\s*\|\s*:?-/.test(l))
+    .slice(1)
+    .map((l) => l.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|")));
+}
+
+/** The key concepts of a lesson: the rows of the table in "De theorie in het kort". */
+export const conceptsOf = (md: string, lang: Lang): string[][] => tableRows(sectionText(md, SECTIONS[lang].theory)).filter((c) => c.length >= 2 && c[0] && c[1]);
+
 /** The Mermaid blocks of a page: `::: mermaid ... :::` (the wiki's form) and ```mermaid fences. */
 function mermaidBlocks(md: string): { text: string; line: number }[] {
   const out: { text: string; line: number }[] = [];
@@ -378,7 +390,7 @@ const T = {
     noMeta: 'geen regel "> Duur: ... · Niveau: ... · Laatst getest: <datum>" onder de titel',
     order: "de secties staan in de vaste volgorde",
     missing: (x: string) => `sectie "${x}" ontbreekt`,
-    wrongOrder: (x: string) => `sectie "${x}" staat niet op haar plek: volgorde Wat je bouwt, Wat je leert, Vooraf nodig, Stap 1..n, Resultaat, (Extra oefening), Als het misgaat, Opruimen, Verder`,
+    wrongOrder: (x: string) => `sectie "${x}" staat niet op haar plek: volgorde Wat je bouwt, Wat je leert, Vooraf nodig, De theorie in het kort, Stap 1..n, Resultaat, (Extra oefening), Als het misgaat, Opruimen, Verder`,
     steps: (n: number) => `${n} stap(pen)`,
     tooManySteps: (n: number, max: number) => `${n} stappen, hooguit ${max}: voeg stappen samen, of maak er een serie van (dpek workshop series)`,
     noSteps: 'geen stap: "## Stap 1: <wat er na deze stap staat>"',
@@ -425,6 +437,10 @@ const T = {
     hexColor: (line: number) => `regel ${line}: een kleur van alleen cijfers (#000000) wordt op de wiki een link naar een work item: schrijf \\#000000, een kleurnaam of rgb()`,
     origImage: (line: number) => `regel ${line}: <id>.orig.png is de opname zonder afdekking: verwijs naar images/<id>.png`,
     dpekForReader: (line: number) => `regel ${line}: een dpek-commando, maar de lezer heeft geen dpek: schrijf wat de lezer zelf doet (de portal, git, dbt, SQL)`,
+    noOurs: 'geen "## Zo werkt het bij ons" met een tabel (Wat, Jij doet, De pipeline doet): de serie gaat over hoe jullie het gebruiken, niet over het gereedschap',
+    concepts: (n: number) => `${n} kernbegrippen uitgelegd`,
+    conceptsOut: (n: number, a: number, b: number) => `"De theorie in het kort" heeft ${n} begrip(pen) in de tabel "| Begrip | Wat het is | In deze les |", het zijn er ${a} tot ${b}`,
+    theoryLong: (n: number, max: number) => `"De theorie in het kort" telt ${n} woorden, hooguit ${max}: de rest hoort in de handleiding`,
     solution: (n: number) => (n ? `de uitwerking staat klaar als download (${n} bestand(en))` : "de uitwerking staat als download op de wiki"),
     noSolutionFiles: "de pagina linkt naar solution.zip, maar solution/ in de werkmap is leeg: zet daar de bestanden zoals ze na de les zijn",
     noSolutionLink: 'solution/ heeft bestanden, maar de pagina linkt er niet naar: "[Download de uitwerking](solution.zip)" onder "Als het misgaat", met waar ze horen en welk commando je draait',
@@ -439,7 +455,7 @@ const T = {
     noMeta: 'no line "> Time: ... · Level: ... · Last tested: <date>" below the title',
     order: "the sections are in the fixed order",
     missing: (x: string) => `section "${x}" is missing`,
-    wrongOrder: (x: string) => `section "${x}" is out of place: order What you build, What you learn, Before you start, Step 1..n, Result, (Extra exercise), If it goes wrong, Clean up, Next`,
+    wrongOrder: (x: string) => `section "${x}" is out of place: order What you build, What you learn, Before you start, The theory in short, Step 1..n, Result, (Extra exercise), If it goes wrong, Clean up, Next`,
     steps: (n: number) => `${n} step(s)`,
     tooManySteps: (n: number, max: number) => `${n} steps, at most ${max}: join steps, or make it a series (dpek workshop series)`,
     noSteps: 'no step: "## Step 1: <what stands after this step>"',
@@ -486,6 +502,10 @@ const T = {
     hexColor: (line: number) => `line ${line}: a colour of digits only (#000000) becomes a link to a work item on the wiki: write \\#000000, a colour name or rgb()`,
     origImage: (line: number) => `line ${line}: <id>.orig.png is the capture without covering: point at images/<id>.png`,
     dpekForReader: (line: number) => `line ${line}: a dpek command, but the reader has no dpek: write what the reader does (the portal, git, dbt, SQL)`,
+    noOurs: 'no "## How we work" with a table (What, You do, The pipeline does): the series is about how the team uses it, not about the tool',
+    concepts: (n: number) => `${n} key concepts explained`,
+    conceptsOut: (n: number, a: number, b: number) => `"The theory in short" has ${n} concept(s) in the table "| Concept | What it is | In this lesson |", it takes ${a} to ${b}`,
+    theoryLong: (n: number, max: number) => `"The theory in short" has ${n} words, at most ${max}: the rest belongs in the guide`,
     solution: (n: number) => (n ? `the solution is ready as a download (${n} file(s))` : "the solution is on the wiki as a download"),
     noSolutionFiles: "the page links to solution.zip, but solution/ in the work folder is empty: put the files there as they are after the lesson",
     noSolutionLink: 'solution/ has files, but the page does not link to them: "[Download the solution](solution.zip)" under "If it goes wrong", with where they go and which command to run',
@@ -532,18 +552,19 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
   if (kind === "single" || kind === "lesson") ok(INTRO[lang].test(md), t.introOk, t.intro);
   if (kind === "guide" && !/\[\[_TOC_\]\]/.test(md)) warn(t.noToc);
   if (kind === "overview" && !mermaidBlocks(md).length) warn(t.noRouteDiagram);
+  if (kind === "overview" && !tableRows(sectionText(md, S.ours)).length) warn(t.noOurs);
 
   if (full) {
     // the sections, in order; the steps between Vooraf nodig and Resultaat; an extra exercise after Resultaat
     const heads = headings(md);
     const isStep = (h: string) => new RegExp(`^${S.step}\\s+\\d+\\s*:`, "i").test(h);
     const steps = heads.filter(isStep);
-    const fixed = [S.build, S.learn, S.before, S.result, S.wrong, S.clean, S.next];
+    const fixed = [S.build, S.learn, S.before, S.theory, S.result, S.wrong, S.clean, S.next];
     const missing = fixed.filter((x) => !heads.includes(x));
     for (const m of missing) ok(false, "", t.missing(m));
     if (!steps.length) ok(false, "", t.noSteps);
     const order = heads.filter((h) => fixed.includes(h) || isStep(h)).map((h) => (isStep(h) ? S.step : h));
-    const want = [S.build, S.learn, S.before, S.step, S.result, S.wrong, S.clean, S.next];
+    const want = [S.build, S.learn, S.before, S.theory, S.step, S.result, S.wrong, S.clean, S.next];
     const seq = order.filter((h, i) => i === 0 || !(h === S.step && order[i - 1] === S.step));
     const misplaced = seq.find((h, i) => want.indexOf(h) < want.indexOf(seq[i - 1] ?? S.build));
     if (!missing.length && steps.length) ok(!misplaced, t.order, t.wrongOrder(misplaced ?? ""));
@@ -565,6 +586,12 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
       const at = rest.findIndex((l) => new RegExp(`\\*\\*${S.expected}\\s*:\\*\\*`, "i").test(l));
       if (at >= 0 && rest.slice(at + 1).some((l) => l.trim() && !/^\s*>/.test(l))) warn(t.expectedLast(s, S.expected));
       for (const im of imagesOf(body)) if (/^images\//.test(im.ref) && !im.size.trim()) warn(t.noSize(im.ref));
+    }
+    if (heads.includes(S.theory)) {
+      const n = conceptsOf(md, lang).length;
+      const long = words(sectionText(md, S.theory));
+      ok(n >= LIMITS.conceptsMin && n <= LIMITS.conceptsMax, t.concepts(n), t.conceptsOut(n, LIMITS.conceptsMin, LIMITS.conceptsMax));
+      if (long > LIMITS.theoryWords) warn(t.theoryLong(long, LIMITS.theoryWords));
     }
     if (old) out.push(`  i ${t.oldCheck(old, S.expected, S.check)}`);
   }
@@ -788,7 +815,10 @@ function withRow(text: string | undefined, head: string, page: string, cells: st
     lines[at] = row;
     return lines.join("\n");
   }
-  const sep = lines.findIndex((l) => /^\s*\|\s*:?-{3,}/.test(l));
+  // the table with this head: a page may have another one above it (the overview's "Zo werkt het bij ons")
+  const first = /^\s*\|\s*([^|]+?)\s*\|/m.exec(head.split("\n").find((l) => /^\s*\|/.test(l)) ?? "")?.[1] ?? "";
+  const own = lines.findIndex((l, i) => l.trim().toLowerCase().startsWith(`| ${first.toLowerCase()} |`) && /^\s*\|\s*:?-{3,}/.test(lines[i + 1] ?? ""));
+  const sep = own >= 0 ? own + 1 : -1;
   if (sep < 0) {
     const table = head.split("\n").filter((l) => /^\s*\|/.test(l)).join("\n");
     return `${base.replace(/\s+$/, "")}\n\n${table}\n${row}\n`;

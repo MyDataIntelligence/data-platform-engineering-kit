@@ -72,3 +72,6 @@ fabric:
   branchWhenNoWorkspaceLinked: feature/integration_test   # no Fabric workspace linked to the story's branch: run and test in the workspace of this branch (never a reason to skip Fabric)
 
 # Optional sections (see docs/team-yaml.md in the dpek repository): fabric: (workspaces) and robot: (integration tests).
+
+workshop:                          # optional
+  slides: <file>                   # the team's own PowerPoint (.pptx or .potx, widescreen) for the slides of a workshop session, a path in this repository; its master, logo, fonts and colours are kept (optional)
