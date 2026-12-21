@@ -122,6 +122,39 @@ function readConfig(file: string): ConfigFile | null {
 }
 
 /** `section.Sub.Section.key` -> the map key: section and key lower case, the subsection as written. */
+/**
+ * The keys git takes from its environment (GIT_CONFIG_PARAMETERS, what `git -c` passes on, and GIT_CONFIG_COUNT with
+ * GIT_CONFIG_KEY_<n>), normalized as configKey does. undefined when they cannot be read the way git reads them: the caller
+ * then asks git.
+ */
+export function environmentConfigKeys(env: NodeJS.ProcessEnv): string[] | undefined {
+  const out: string[] = [];
+  const params = env.GIT_CONFIG_PARAMETERS?.trim();
+  if (params) {
+    // 'key'='value' (git 2.31 and newer) or 'key=value', each single-quoted with '\'' for a quote, separated by spaces
+    const re = /'((?:[^']|'\\'')*)'(?:=('(?:[^']|'\\'')*'|))?\s*/gy;
+    let at = 0;
+    for (let m = re.exec(params); m; m = re.exec(params)) {
+      const raw = m[1].replace(/'\\''/g, "'");
+      const k = configKey(m[2] === undefined ? raw.split("=")[0] : raw);
+      if (!k) return undefined;
+      out.push(k);
+      at = re.lastIndex;
+    }
+    if (at !== params.length) return undefined;
+  }
+  if (env.GIT_CONFIG_COUNT !== undefined && env.GIT_CONFIG_COUNT !== "") {
+    const n = Number(env.GIT_CONFIG_COUNT);
+    if (!Number.isInteger(n) || n < 0) return undefined;
+    for (let i = 0; i < n; i++) {
+      const k = configKey(env[`GIT_CONFIG_KEY_${i}`] ?? "");
+      if (!k) return undefined;
+      out.push(k);
+    }
+  }
+  return out;
+}
+
 function configKey(key: string): string | undefined {
   const first = key.indexOf(".");
   const last = key.lastIndexOf(".");
@@ -193,9 +226,11 @@ function unusualRepository(f: GitFolders): boolean {
  * when a file cannot be read the way git reads it, or git has configuration on its command line or in the environment.
  */
 export function configValue(f: GitFolders, key: string, env: NodeJS.ProcessEnv = process.env): { value?: string } | undefined {
-  if (env.GIT_CONFIG_PARAMETERS || env.GIT_CONFIG_COUNT) return undefined;
   const k = configKey(key);
   if (!k) return undefined;
+  // configuration in the environment only matters when it sets this key or includes another file
+  const given = environmentConfigKeys(env);
+  if (!given || given.some((g) => g === k || /^include(?:if)?\./.test(g))) return undefined;
   const local = readConfig(join(f.commonDir, "config"));
   if (!local) return undefined;
   const mine = local.get(k);
