@@ -8,13 +8,13 @@ graph LR
   A[<les 1: resultaat>] --> B[<les 2: resultaat>] --> C[<les 3: resultaat>]
 :::
 
-## Zo werkt het bij ons
+## Werkwijze
 <één of twee zinnen: waar wij het voor gebruiken, en wat de pipeline overneemt>
 
-| Wat | Jij doet | De pipeline doet |
+| Onderdeel | Zelf | Pipeline |
 | --- | --- | --- |
-| <bv. Een nieuw model> | <het bestand dat je maakt of invult, met de map> | <wat er daarna vanzelf gebeurt, en waar je dat ziet> |
-| <bv. De planning> | <welk YAML-bestand, welke regel> | <wat er dan verandert> |
+| <bv. Een nieuw model> | <steekwoorden: het bestand en de map> | <steekwoorden: wat er vanzelf gebeurt> |
+| <bv. De planning> | <steekwoorden: welk YAML-bestand> | <steekwoorden> |
 
 ## De route
 

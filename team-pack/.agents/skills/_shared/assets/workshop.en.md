@@ -14,7 +14,7 @@ On this page you <what you do in this lesson, in one sentence>.
 ## Before you start
 - <rights, tools, a branch with a Fabric workspace of its own; each one checked in the portal or with a command the reader has (git, dbt)>
 
-## The theory in short
+## Key concepts
 <one or two sentences: which idea is behind this, and why we do it this way>
 
 | Concept | What it is | In this lesson |
@@ -22,7 +22,7 @@ On this page you <what you do in this lesson, in one sentence>.
 | <key concept, e.g. Model> | <one sentence, without another new concept> | <where you meet it: the file or the step> |
 | <key concept, e.g. Seed> | <one sentence> | <where> |
 
-### <The hard part, e.g. What does ref() do?>
+### <The hard part, e.g. ref()>
 <at most 80 words with a small example of a few lines; leave it out when nothing in this lesson is hard>
 
 ## Step 1: <what stands after this step>

@@ -62,7 +62,7 @@ published pages that need a look. All of it is in the work folder of the author 
 first run makes `session.json` in `<work folder>/session/`, where the agent writes a question, its answer and what the
 facilitator says per lesson; the next run checks it and makes:
 
-- **The PowerPoint** (ordinary text boxes, so you can change it): an opening slide, "Zo werkt het bij ons" (from
+- **The PowerPoint** (ordinary text boxes, so you can change it): an opening slide, "Werkwijze" (from
   the overview page), the programme with times, five slides a lesson and a
   closing slide. What you build, with the picture from the wiki; the theory in short, with the key concepts; how it fits
   together (the page's Mermaid row, else the route) with up to two screenshots of the steps; the assignment, "read the wiki and do the steps", with the link, the time, when you are done, and the extra
@@ -71,7 +71,9 @@ facilitator says per lesson; the next run checks it and makes:
 - **The run sheet**: the times, from the time of each lesson, with explanation, discussion, a break after 75 minutes and slack.
 - **The invitation**: what to check beforehand, from Vooraf nodig. dpek sends nothing.
 
-A number that is not on the lesson's page is refused. The pictures are the lesson's own screenshots, from `images/` in the
+**Keywords only.** A line on a slide has at most 6 words and no full stop, a question at most 9: the command refuses more. The
+sentences of the wiki, the answers and what the facilitator says are in the notes below the slide. A number that is not on
+the lesson's page is refused. The pictures are the lesson's own screenshots, from `images/` in the
 work folder or else from the wiki; a lesson without one is named.
 
 **The team's own style**: `workshop.slides` in team.yaml (a path in the repository), or `--template <file>`, names a .pptx or
@@ -84,7 +86,7 @@ with a sign-in (`profiles.yml`, `.env`, a key) is refused. The slide links to th
 
 ## About the team's way
 
-A series is about how the team uses a tool, not about the tool. Its overview page has "Zo werkt het bij ons": a table with what
+A series is about how the team uses a tool, not about the tool. Its overview page has "Werkwijze": a table with what
 you do and what the pipeline then does, taken from the repository and the pipeline YAML. `check` says when it is missing.
 
 ## Crop, frame and cover
@@ -117,7 +119,7 @@ heading (the wiki's anchor), an `<a id>` anchor or a link of the live page; `--a
 | Wat je bouwt | 2-3 sentences and a screenshot of the end result |
 | Wat je leert | 3-5 things, each a verb you can check |
 | Vooraf nodig | rights, tools, a branch with its own workspace; each checked with one command |
-| De theorie in het kort | the idea, 2 to 5 key concepts in a table (Begrip, Wat het is, In deze les), and one hard part explained when there is one; at most 200 words |
+| Begrippen | the idea, 2 to 5 key concepts in a table (Begrip, Wat het is, In deze les), and one hard part explained when there is one; at most 200 words |
 | Stap 1..6 | at most 7 actions each, one per line, the UI label in bold; `> **Let op:**` for a trap; each step ends with `> **Verwacht resultaat:**` |
 | Resultaat | the measured values as a table (a table sample, an SQL query), then a screenshot of them: a green pipeline alone proves nothing |
 | Extra oefening | one task, the answer in `<details>` with a blank line after `</summary>` and after `</details>` |

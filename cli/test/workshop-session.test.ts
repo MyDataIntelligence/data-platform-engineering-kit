@@ -4,7 +4,6 @@ import JSZip from "jszip";
 import { afterEach, describe, expect, it } from "vitest";
 import { runner } from "../src/commands/workshop.js";
 import { writePng } from "../src/lib/png.js";
-import { short } from "../src/lib/sessionDeck.js";
 import { intoTemplate } from "../src/lib/sessionTemplate.js";
 import * as W from "../src/lib/workshop.js";
 import * as S from "../src/lib/workshopSession.js";
@@ -31,7 +30,7 @@ const lessonPage = (nr: string, title: string, o: { minutes?: number; mermaid?: 
     "## Vooraf nodig",
     nr === "01" ? "- Je ziet je werkruimte onder **Workspaces**." : "- Les 01 af.",
     "",
-    "## De theorie in het kort",
+    "## Begrippen",
     "dbt bepaalt de volgorde.",
     "",
     "| Begrip | Wat het is | In deze les |",
@@ -119,19 +118,24 @@ describe("the facts of a session come from the wiki pages", () => {
 
   it("session.json: filled in, short, no made-up number, no dpek for the participants", () => {
     const lessons = [read(lessonPage("02", "Model"))];
-    const good: S.SessionText = { lessons: [{ nr: "02", question: "Waarom tel je de rijen?", answer: "Groen zegt niets over 312 rijen.", say: ["Laat eerst het resultaat zien."] }], closing: [{ question: "Wat test jij eerst?", answer: "De sleutel." }] };
+    const good: S.SessionText = {
+      goal: ["Model maken", "Aantallen controleren"],
+      lessons: [{ nr: "02", result: ["Tabel per klant", "312 rijen"], concepts: [{ name: "Seed", what: "CSV → tabel" }, { name: "Macro", what: "herbruikbare SQL" }], steps: ["Model aanmaken", "dbt run"], done: ["312 rijen"], extra: "Filter op aantal orders", question: "Groene run: waarom toch tellen?", answer: "Groen zegt niets over 312 rijen.", say: ["Laat eerst het resultaat zien."] }],
+      closing: [{ question: "Wat test jij eerst?", answer: "De sleutel." }],
+    };
     expect(S.checkText(good, lessons)).toEqual([]);
-    expect(S.checkText(S.skeleton(lessons, "nl"), lessons).join("\n")).toContain("lesson 02 question: '<één vraag");
+    expect(S.checkText(S.skeleton(lessons, "nl"), lessons).join("\n")).toContain("lesson 02 result 1: '<steekwoorden>' is not filled in");
     const bad = structuredClone(good);
     bad.lessons[0].answer = "Er zijn 999 rijen.";
     bad.lessons[0].question = "Wat doet dpek workshop?";
     bad.lessons[0].say = [];
+    bad.lessons[0].result = ["Je maakt een tabel met één rij per klant."];
+    bad.lessons[0].steps = ["dbt run"];
+    bad.lessons[0].concepts.pop();
     const text = S.checkText(bad, lessons).join("\n");
-    expect(text).toContain("the number 999 is not on the wiki page");
-    expect(text).toContain("the participants have no dpek");
-    expect(text).toContain("say: 1 to 4 points, not 0");
-    expect(S.checkText({ lessons: [], closing: [] }, lessons)).toEqual(["lesson 02: not in session.json", "closing: 1 to 3 questions, not 0"]);
-    expect(short("Eén zin die past. Nog een zin die er niet meer bij kan.", 30)).toBe("Eén zin die past.");
+    for (const x of ["the number 999 is not on the wiki page", "the participants have no dpek", "say: 1 to 4 points, not 0", "result: 9 words, at most 6: keywords, no sentence", "result: no full stop", "steps: 2 line(s), not 1", "the concept 'Macro' of the page is not in session.json"]) expect(text).toContain(x);
+    expect(S.longCells({ idea: "", head: ["a"], rows: [["Jij vult altijd eerst het bestand in", "job.yaml"]] })).toEqual(["Jij vult altijd eerst het bestand in"]);
+    expect(S.checkText({ lessons: [], closing: [] }, lessons)).toEqual(["goal: 1 to 4 line(s), not 0", "lesson 02: not in session.json", "closing: 1 to 3 questions, not 0"]);
   });
 });
 
@@ -179,7 +183,7 @@ describe("dpek workshop session", () => {
     // the picture of lesson 01 is on the wiki only: it is fetched from there
     for (const [s, nr] of [[b, "02"]] as const) writeFileSync(join(s.folder, "images", `${nr}-01.png`), writePng({ width: 40, height: 20, data: Buffer.alloc(40 * 20 * 4, 200) }));
     expect((await w.go("session", "--series", "dbt")).err).toContain("not on the wiki yet");
-    w.pages["/Workshops/dbt"] = "# dbt\n> Duur: 2 × 30 min\n\nNa deze serie bouw je zelf een model.\n\n## Zo werkt het bij ons\nWij gebruiken het voor silver.\n\n| Wat | Jij doet | De pipeline doet |\n| --- | --- | --- |\n| Nieuw model | Vul `job.yaml` in | Bouwt de tabel |\n\n## De route\n\n| Les | Duur | Je eindigt met |\n| --- | --- | --- |\n";
+    w.pages["/Workshops/dbt"] = "# dbt\n> Duur: 2 × 30 min\n\nNa deze serie bouw je zelf een model.\n\n## Werkwijze\nWij gebruiken het voor silver.\n\n| Onderdeel | Zelf | Pipeline |\n| --- | --- | --- |\n| Nieuw model | Vul `job.yaml` in | Bouwt de tabel |\n\n## De route\n\n| Les | Duur | Je eindigt met |\n| --- | --- | --- |\n";
     w.pages["/Workshops/dbt/01 Klaarzetten"] = lessonPage("01", "Klaarzetten").replace("images/01-01.png", `/.attachments/ws-${a.slug}-01-01.png`);
     w.pages["/Workshops/dbt/02 Eerste model"] = lessonPage("02", "Eerste model", { mermaid: "graph LR\n  A[Bron] --> B[Omzet]" });
     const first = await w.go("session", "--series", "dbt");
@@ -187,8 +191,8 @@ describe("dpek workshop session", () => {
     const file = join(series.folder, "session", "session.json");
     expect(first.out).toContain(file);
     expect((await w.go("session", "--series", "dbt")).err).toContain("is not filled in");
-    const row = (nr: string) => ({ nr, question: `Vraag ${nr}?`, answer: "HET-ANTWOORD", say: ["Vertel dit."] });
-    writeFileSync(file, JSON.stringify({ lessons: [row("01"), row("02")], closing: [{ question: "Wat neem je mee?", answer: "SLOT-ANTWOORD" }] }));
+    const row = (nr: string) => ({ nr, result: ["Tabel per klant"], concepts: [{ name: "Seed", what: "CSV → tabel" }, { name: "Macro", what: "herbruikbare SQL" }], steps: ["Model aanmaken", "dbt run"], done: ["312 rijen"], extra: "Filter toevoegen", question: `Vraag ${nr}?`, answer: "HET-ANTWOORD", say: ["Vertel dit."] });
+    writeFileSync(file, JSON.stringify({ goal: ["Model maken"], lessons: [row("01"), row("02")], closing: [{ question: "Wat neem je mee?", answer: "SLOT-ANTWOORD" }] }));
     const r = JSON.parse((await w.go("session", "--series", "dbt", "--start", "13:00", "--json")).out);
     expect(r).toMatchObject({ ready: true, from: "13:00", to: "15:15", notes: [] });
 
@@ -198,7 +202,12 @@ describe("dpek workshop session", () => {
     const all = async (re: RegExp) => (await Promise.all(Object.keys(zip.files).filter((n) => re.test(n)).map((n) => zip.file(n)!.async("string")))).join("\n");
     const slides = await all(/^ppt\/slides\/slide\d+\.xml$/);
     const notes = await all(/^ppt\/notesSlides\/notesSlide\d+\.xml$/);
-    for (const x of ["Voer de stappen op de wiki uit", "Eerder klaar", "Waar zet je de voorwaarde neer?", "Niet op tijd klaar", "Zo werkt het bij ons", "Vul job.yaml in", "Programma", "Download de uitwerking op de wiki", "Omzet", "De theorie in het kort", "Een stukje SQL met een naam.", "Wat doet ref()?"]) expect(slides).toContain(x);
+    for (const x of ["Stappen op de wiki", "Extra opdracht", "Filter toevoegen", "Uitwerking", "Bespreking", "Opdracht: Eerste model", "Werkwijze", "Vul job.yaml in", "Programma", "Download op de wiki", "Begrippen", "herbruikbare SQL", "Wat doet ref()?"]) expect(slides).toContain(x);
+    // the sentences of the wiki are for the facilitator
+    for (const x of ["Een model klant_omzet dat optelt per klant.", "Waar zet je de voorwaarde neer?", "Een stukje SQL met een naam.", "De query geeft 312 rijen."]) {
+      expect(slides).not.toContain(x);
+      expect(notes).toContain(x);
+    }
     for (const x of ["HET-ANTWOORD", "SLOT-ANTWOORD", "In een having."]) {
       expect(slides).not.toContain(x);
       expect(notes).toContain(x);
