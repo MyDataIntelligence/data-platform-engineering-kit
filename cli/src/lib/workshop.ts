@@ -67,6 +67,10 @@ export interface WorkshopState {
   seriesPage?: string;
   /** the text dpek last published or pulled (normalized, sha256): a live page that differs was changed by someone else */
   publishedHash?: string;
+  /** what the last retest ran with */
+  testedWith?: { dbt?: string };
+  /** a lesson made from a change: the pull request */
+  pr?: string;
 }
 
 export const kindOf = (s: Pick<WorkshopState, "kind">): Kind => s.kind ?? "single";
@@ -125,7 +129,7 @@ const checkTitle = (title: string) => {
 };
 
 /** A new work folder: page.md from the template, images/, an empty register, and its state. Refused when one is there. */
-export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang, now: number, o: { kind?: Kind; series?: WorkshopState; nr?: string; page?: string } = {}): WorkshopState & { folder: string; pageFile: string } {
+export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang, now: number, o: { kind?: Kind; series?: WorkshopState; nr?: string; page?: string; pr?: string } = {}): WorkshopState & { folder: string; pageFile: string } {
   const kind = o.kind ?? "single";
   const clean = kind === "guide" ? SECTIONS[lang].guide : checkTitle(title);
   let slug = slugOf(clean);
@@ -160,6 +164,7 @@ export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang,
     ...(nr ? { nr } : {}),
     ...(o.series?.page ? { seriesPage: o.series.page } : {}),
     ...(page ? { page } : {}),
+    ...(o.pr ? { pr: o.pr } : {}),
   };
   writeState(env, s);
   return { ...s, folder, pageFile };

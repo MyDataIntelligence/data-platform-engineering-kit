@@ -11,6 +11,8 @@
 - The wiki's HTML
 - An existing workshop: take it over
 - Publish, check live, clean up
+- A lesson from a pull request
+- Test it again, find old ones
 - A classroom session (slides, run sheet, invitation)
 
 A workshop teaches a colleague one thing of the team's platform by doing it: a dbt model, a file ingest, a pipeline.
@@ -40,6 +42,8 @@ not a lesson of its own: it goes under Vooraf nodig of lesson 01.
    become the steps.
 3. Measure the result with dpek (`fabric jobs`, `lakehouse tables`, `sql --query "SELECT COUNT(*) ..."`). Those numbers
    go under the expected results and under Result, as they came out. A green pipeline alone proves nothing about the data.
+   Keep each proof: `dpek workshop record --id <slug> --step 2 --run "<command>" --expect "<count or status>"` (`--step
+   result` for the end result). It runs the command and refuses what does not hold; `check` names a number nobody proved.
 4. Plan the screenshots in the register before you take them (below), then take them, then write `page.md`.
 5. `dpek workshop check --id <slug>`: fix every ✗ line, then check again.
 6. Publish and check live (last section).
@@ -129,6 +133,19 @@ and exercise numbers: publish stops when the new text drops one; a renamed headi
 3. Open the live page at 1280 px and at 360-390 px: images load, steps in order, Mermaid draws, answers open and close
    with Enter and Space, code copies, old and new links work, nothing runs off the side. Then `dpek workshop shot --id <slug> --shot <id> --status gecontroleerd` for each image you saw.
 4. Ask the user whether the Fabric items may go: `dpek workshop cleanup --id <slug>` lists them, `--yes` after their yes.
+
+## A lesson from a pull request
+
+"Maak een les van PR 42": `dpek workshop start --pr 42 --title "<what the reader does with it>"` (`--series <slug>` for a
+lesson) keeps the facts in `change.json`. Teach the one thing a colleague does differently now, not the diff: a new macro is
+a lesson, a renamed variable is not. Nothing to learn in it: say so and make no page. Build it yourself as in Steps.
+
+## Test it again, find old ones
+
+- `dpek workshop stale`: the published pages tested long ago, with another dbt version, or changed outside dpek.
+- `dpek workshop retest --id <slug>` lists the recorded commands; read them, then `--yes` runs them in this folder, on the
+  feature branch. All hold: the date on the page is today's, publish it. One fails: the date stays; correct the page and its
+  pictures from what you see now, never the expectation alone. Never type the date by hand.
 
 ## A classroom session
 
