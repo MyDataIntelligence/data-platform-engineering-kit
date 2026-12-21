@@ -10,6 +10,7 @@ import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { outputLanguage } from "../lib/language.js";
+import * as P from "../lib/png.js";
 import * as W from "../lib/workshop.js";
 
 const NL = "\n";
@@ -21,6 +22,7 @@ export const WORKSHOP_USAGE = [
   'dpek workshop start --series <slug> --title "<lesson>" [--nr NN] [--page <existing wiki page>] [--json] | start --series <slug> --guide [--page <existing wiki page>] [--json]   a lesson of a series (next number when --nr is left out), or its guide',
   "dpek workshop list [--json]                                                   the workshops and series on this PC, and where each was published",
   'dpek workshop shot --id <slug> --shot <id> [--step "<step>"] [--evidence "<source, environment, run>"] [--status gepland|gemaakt|geplaatst|gecontroleerd|tekst|geblokkeerd] [--reason "<why>"] [--replayed] [--json]   a screenshot in the register (its image is images/<id>.png); tekst and geblokkeerd say why; --replayed: real output shown again in a clean window, never a live capture',
+  "dpek workshop mark --id <slug> --shot <id> [--mask x,y,w,h]... [--box x,y,w,h] [--crop x,y,w,h] [--json]   on images/<id>.png: a solid black box over each name (gone from the pixels, never blurred), one orange frame round what the reader clicks, and the crop; pixels of the original, which stays as <id>.orig.png on this PC so a mark can be redone",
   "dpek workshop register --id <slug> [--json]                                   the register: each screenshot with its step, evidence and status, and the count per status",
   "dpek workshop shots --id <slug> [--json]                                      the Fabric items of the workshop in the branch's workspace, each with its portal link, for the screenshots",
   "dpek workshop check --id <slug> [--json]                                      the form of the page: sections in order, steps with an expected result, filled in, images present and in the register, Mermaid and answers the wiki shows, nothing personal",
@@ -99,6 +101,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       publish: { type: "boolean" },
       overwrite: { type: "boolean" },
       replayed: { type: "boolean" },
+      crop: { type: "string" },
+      box: { type: "string", multiple: true },
+      mask: { type: "string", multiple: true },
       page: { type: "string" },
       "allow-removed": { type: "boolean" },
       confirmed: { type: "boolean" },
@@ -149,6 +154,36 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (typeof v.shot !== "string") throw new DpekError("which screenshot? --shot <id>, e.g. 02-07 (its image is images/<id>.png)");
     const shot = W.setShot(s.folder, { shot: v.shot, step: v.step as string | undefined, evidence: v.evidence as string | undefined, status: v.status as string | undefined, reason: v.reason as string | undefined, replayed: v.replayed === true });
     return out({ id: s.slug, ...shot, now: W.statusOf(s.folder, shot), file: W.shotFile(shot.shot) }, `${s.slug} ${shot.shot}: ${W.statusOf(s.folder, shot)}${shot.replayed ? " (nagespeeld)" : ""} · ${shot.step}${shot.reason ? ` · ${shot.reason}` : ""}  (${W.shotFile(shot.shot)})`);
+  }
+
+  if (sub === "mark") {
+    const s = id();
+    if (typeof v.shot !== "string") throw new DpekError("which screenshot? --shot <id> (its image is images/<id>.png)");
+    const file = join(s.folder, W.shotFile(v.shot));
+    const orig = file.replace(/\.png$/, ".orig.png");
+    if (!existsSync(orig)) {
+      if (!existsSync(file)) throw new DpekError(`${W.shotFile(v.shot)} is not there yet: save the screenshot as ${file} first`);
+      copyFileSync(file, orig);
+    }
+    const masks = (p.values.mask as string[] | undefined) ?? [];
+    const boxes = (p.values.box as string[] | undefined) ?? [];
+    if (boxes.length > 1) throw new DpekError("one frame per screenshot (--box once): two frames make the reader choose; split it into two screenshots");
+    if (!masks.length && !boxes.length && typeof v.crop !== "string") throw new DpekError("what to do? --mask x,y,w,h (a name), --box x,y,w,h (where to click), --crop x,y,w,h");
+    const img = P.readPng(readFileSync(orig), W.shotFile(v.shot));
+    for (const m of masks) P.cover(img, P.rectOf(m, img, "--mask"));
+    if (boxes[0]) P.frame(img, P.rectOf(boxes[0], img, "--box"), [0xe8, 0x59, 0x0c]);
+    const done = typeof v.crop === "string" ? P.crop(img, P.rectOf(v.crop, img, "--crop")) : img;
+    const png = P.writePng(done);
+    writeFileSync(file, png);
+    const kb = Math.round(png.length / 1024);
+    const notes = [
+      done.width > 1600 ? `  ! ${done.width} px wide: crop to what the step shows (--crop), the wiki shows it at =480x or =800x` : "",
+      kb > W.LIMITS.imageKb ? `  ! ${kb} KB: crop tighter` : "",
+    ].filter(Boolean);
+    return out(
+      { id: s.slug, shot: v.shot, file, original: orig, width: done.width, height: done.height, kb, masks: masks.length, box: boxes.length > 0 },
+      [`${W.shotFile(v.shot)}: ${done.width}×${done.height}, ${kb} KB, ${masks.length} name(s) covered${boxes.length ? ", one frame" : ""}`, ...notes, `  the original stays as ${orig} (on this PC only, never uploaded): look at the image before you publish it`].join(NL),
+    );
   }
 
   if (sub === "register") {

@@ -40,6 +40,20 @@ A topic that does not fit in 6 steps becomes a series: `dpek workshop series --t
 the series page is live. `dpek workshop start --series <slug> --guide` adds the reference page `Handleiding` (terms, how
 the parts connect, management, problems). All items of a series share one prefix, so `cleanup` removes them together.
 
+## Crop, frame and cover
+
+`dpek workshop mark --id <slug> --shot <id> [--mask x,y,w,h]... [--box x,y,w,h] [--crop x,y,w,h]` works on any PNG
+(browser, editor, terminal): a solid black box over each name (the pixels are replaced, nothing is blurred), one orange
+frame round what the reader clicks, and the crop. It always starts from `<id>.orig.png`, which stays on this PC. In the
+browser the agent can also outline and black out with CSS before the capture; the Playwright MCP tool itself takes an
+element screenshot but has no mask option (a Playwright script does: `mask`, `maskColor`, `style`).
+
+## The wiki's HTML
+
+`check` refuses `<script>`, `<style>`, forms, SVG and an `<iframe>` outside `::: video`, and says when a colour of digits
+only (`#000000`) would become a work-item link. What the wiki shows follows its Markdown guidance
+(https://learn.microsoft.com/azure/devops/project/wiki/markdown-guidance); the list is in the skill reference.
+
 ## Taking over pages that are already on the wiki
 
 `--page <wiki path>` on `series` and `start` takes over an existing page: its path stays, so links from elsewhere keep
