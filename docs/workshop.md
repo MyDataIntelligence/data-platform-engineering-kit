@@ -65,7 +65,7 @@ heading (the wiki's anchor), an `<a id>` anchor or a link of the live page; `--a
 
 600 to 1200 words and 4 to 8 images are said when a page is outside them, never refused. An image is a PNG in `images/`,
 about 1000 px wide and under 250 KB, with alt text of at most 155 characters that says what you see, shown at
-`=480x` (a detail) or `=800x` (a full screen). A command and its output are text in a code block, never a picture. Image
+`=480x` (a detail) or `=800x` (a full screen). A command and its output are text in a code block; a picture of an editor or terminal window (that window only, no user paths or connection strings) only where the reader must recognise it, with the same text below it. Real output shown again in a clean window is registered as replayed (`dpek workshop shot --replayed`) with the run it came from. Image
 and text side by side only when checked at 1280 px and 360-390 px. Mermaid in `::: mermaid` with `graph LR|TD` (the wiki
 does not show `flowchart`). A handmade diagram keeps its editable source next to the PNG. A generated illustration only
 on a series overview, as an idea, never as proof, with no text, numbers, logos or screens in it.

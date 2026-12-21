@@ -20,7 +20,8 @@ One page when it fits in 6 steps. More (dbt from model to test to docs, an inges
 `dpek workshop series --title "<the series>"` makes the overview page (the route); then each lesson
 `dpek workshop start --series <slug> --title "<lesson>"` (numbered 01, 02, ...) and at most one
 `dpek workshop start --series <slug> --guide` (the reference: terms, how the parts connect, management, problems).
-A lesson is one page with one result; the next lesson starts where it ended.
+A lesson is one page with one result; the next lesson starts where it ended. Preparation (rights, tools, a workspace) is
+not a lesson of its own: it goes under Vooraf nodig of lesson 01.
 
 ## Steps
 
@@ -52,7 +53,8 @@ A lesson is one page with one result; the next lesson starts where it ended.
 ## Images: which, how, and the register
 
 - Which: the end result always, a button or menu that is hard to find, a state the reader must recognise. A command or its
-  output is text in a code block, never a picture. 4 to 8 per page.
+  output is text in a code block; a picture of an editor or terminal window only where the reader must recognise it,
+  and then the same text in a code block below it. 4 to 8 per page.
 - Register: `dpek workshop shot --id <slug> --shot 02-03 --step "Stap 3" --evidence "<source, workspace, run>"` for each
   planned image (`images/02-03.png`). It moves to gemaakt when the file is there, to geplaatst on publish;
   `--status tekst --reason "..."` when text says it better, `--status geblokkeerd --reason "<why; the best real
@@ -63,6 +65,10 @@ A lesson is one page with one result; the next lesson starts where it ended.
   client, or VS Code's browser tools. Wait until loaded, screenshot the element (not the whole page), and cover the
   workspace name, tenant, e-mail and personal names with a solid box, never blur. No browser: write it without screenshots
   (`--status tekst`) and say so.
+- Editor or terminal: capture that one window, never the whole desktop (the client's screenshot tool; on Windows
+  PowerShell with PrintWindow), with no user paths, user names or connection strings in view. Real output shown again
+  in a clean window to keep those out is registered with `--replayed --evidence "<the run it came from>"`, never as a
+  live capture.
 - Size: `![alt](images/02-03.png =480x)` for a detail, `=800x` for a full screen. Image and text side by side (an HTML
   table) only when you checked it at 1280 px and at 360-390 px wide; otherwise one below the other.
 

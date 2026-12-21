@@ -20,7 +20,7 @@ export const WORKSHOP_USAGE = [
   "    --page takes over a page that is on the wiki already (its path stays, so old links work): then dpek workshop pull first",
   'dpek workshop start --series <slug> --title "<lesson>" [--nr NN] [--page <existing wiki page>] [--json] | start --series <slug> --guide [--page <existing wiki page>] [--json]   a lesson of a series (next number when --nr is left out), or its guide',
   "dpek workshop list [--json]                                                   the workshops and series on this PC, and where each was published",
-  'dpek workshop shot --id <slug> --shot <id> [--step "<step>"] [--evidence "<source, environment, run>"] [--status gepland|gemaakt|geplaatst|gecontroleerd|tekst|geblokkeerd] [--reason "<why>"] [--json]   a screenshot in the register (its image is images/<id>.png); tekst and geblokkeerd say why',
+  'dpek workshop shot --id <slug> --shot <id> [--step "<step>"] [--evidence "<source, environment, run>"] [--status gepland|gemaakt|geplaatst|gecontroleerd|tekst|geblokkeerd] [--reason "<why>"] [--replayed] [--json]   a screenshot in the register (its image is images/<id>.png); tekst and geblokkeerd say why; --replayed: real output shown again in a clean window, never a live capture',
   "dpek workshop register --id <slug> [--json]                                   the register: each screenshot with its step, evidence and status, and the count per status",
   "dpek workshop shots --id <slug> [--json]                                      the Fabric items of the workshop in the branch's workspace, each with its portal link, for the screenshots",
   "dpek workshop check --id <slug> [--json]                                      the form of the page: sections in order, steps with an expected result, filled in, images present and in the register, Mermaid and answers the wiki shows, nothing personal",
@@ -98,6 +98,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       wiki: { type: "string" },
       publish: { type: "boolean" },
       overwrite: { type: "boolean" },
+      replayed: { type: "boolean" },
       page: { type: "string" },
       "allow-removed": { type: "boolean" },
       confirmed: { type: "boolean" },
@@ -146,8 +147,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "shot") {
     const s = id();
     if (typeof v.shot !== "string") throw new DpekError("which screenshot? --shot <id>, e.g. 02-07 (its image is images/<id>.png)");
-    const shot = W.setShot(s.folder, { shot: v.shot, step: v.step as string | undefined, evidence: v.evidence as string | undefined, status: v.status as string | undefined, reason: v.reason as string | undefined });
-    return out({ id: s.slug, ...shot, now: W.statusOf(s.folder, shot), file: W.shotFile(shot.shot) }, `${s.slug} ${shot.shot}: ${W.statusOf(s.folder, shot)} · ${shot.step}${shot.reason ? ` · ${shot.reason}` : ""}  (${W.shotFile(shot.shot)})`);
+    const shot = W.setShot(s.folder, { shot: v.shot, step: v.step as string | undefined, evidence: v.evidence as string | undefined, status: v.status as string | undefined, reason: v.reason as string | undefined, replayed: v.replayed === true });
+    return out({ id: s.slug, ...shot, now: W.statusOf(s.folder, shot), file: W.shotFile(shot.shot) }, `${s.slug} ${shot.shot}: ${W.statusOf(s.folder, shot)}${shot.replayed ? " (nagespeeld)" : ""} · ${shot.step}${shot.reason ? ` · ${shot.reason}` : ""}  (${W.shotFile(shot.shot)})`);
   }
 
   if (sub === "register") {
@@ -157,7 +158,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return out(
       { id: s.slug, shots: r.shots, counts: r.counts, report: W.reportOf(s.folder) },
       r.shots.length
-        ? [`register of ${s.slug}: ${counts}`, W.reportLine(W.reportOf(s.folder), s.lang), "| id | step | evidence | status | reason |", "| --- | --- | --- | --- | --- |", ...r.shots.map((x) => `| ${x.shot} | ${x.step} | ${x.evidence ?? "-"} | ${x.now} | ${x.reason ?? "-"} |`)].join(NL)
+        ? [`register of ${s.slug}: ${counts}`, W.reportLine(W.reportOf(s.folder), s.lang), "| id | step | evidence | status | reason |", "| --- | --- | --- | --- | --- |", ...r.shots.map((x) => `| ${x.shot} | ${x.step} | ${x.replayed ? "nagespeeld: " : ""}${x.evidence ?? "-"} | ${x.now} | ${x.reason ?? "-"} |`)].join(NL)
         : `no screenshots in the register of ${s.slug} yet: dpek workshop shot --id ${s.slug} --shot <id> --step "<step>"`,
     );
   }
