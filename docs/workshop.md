@@ -10,7 +10,10 @@ parts that must be the same every time.
 1. `dpek workshop start --title "<verb + result>"`: a work folder in `<config home>/workshops/<slug>` (never in the
    repository) with `page.md` from the template in the team language, `images/`, and the prefix `ws_<slug>_` that every
    Fabric item of this workshop gets.
-2. The agent builds it in the workspace of your feature branch, only there, and measures the result with dpek.
+2. The agent builds it in the workspace of your feature branch, only there, with synthetic practice data, and measures
+   the result with dpek. It pushes only to that feature branch (when the workshop teaches a push), never to main or
+   staging; it never merges a real pull request, deploys nothing beyond the workshop's items, and deletes only those,
+   after your yes.
 3. `dpek workshop shots --id <slug>`: the workshop's items in that workspace, each with its portal link and a file name.
    The agent opens them in the browser **you** are signed in with (it never signs in itself): Playwright through its
    Chrome extension, which drives your own Chrome with your sign-in, or the browser of the client. It takes the screenshots and
