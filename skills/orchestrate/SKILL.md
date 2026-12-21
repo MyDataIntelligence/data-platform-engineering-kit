@@ -1,11 +1,11 @@
 ---
 name: orchestrate
-description: "Splits one request over subagents and keeps the job board in the chat. Use when the user asks for subagents ('met subagents', 'parallel'), for long waits side by side (several pipelines or runs), or when two or more repositories of a story can really go on at the same time."
+description: "Hands work to subagents and keeps the job board in the chat. Use when work can go to a subagent (research, a change with its tests, a red pipeline, review threads), for long waits or two or more repositories side by side, or when the user asks ('met subagents', 'parallel')."
 ---
 # Orchestrate
 
 ## When
-Only: long waits side by side, 2+ repositories really in parallel, or the user asks ("met subagents": that request only; small fix: one `dpek-repo`, local tests, no story or pipeline id). Phases, contract, `dpek chat start` (only on the user's words): [reference](references/phases.md).
+Default: subagents do research, a change with its tests, a red pipeline, review threads and waits (small fix: one `dpek-repo`, local tests, no story or pipeline id). Yourself only when faster; say which. Phases, contract, `dpek chat start` (only on the user's words): [reference](references/phases.md).
 
 ## Steps
 1. One `dpek` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
