@@ -143,6 +143,30 @@ export async function itemUpdate(c: AdoClient, ctx: Ctx, v: Flags, id: number, f
   emit(ctx, v, { id, changed: ops.map((o) => o.path.replace("/fields/", "")) }, `${trace.dryRun ? "dry-run: would update" : "updated"} AB#${id}: ${ops.map((o) => o.path.replace("/fields/", "")).join(", ")}`);
 }
 
+/**
+ * A work item to another project of the organisation (and its area and iteration there): the board it belongs on. Azure
+ * DevOps keeps the id, the history and the links. An area or iteration path starts with its project; without one the
+ * project's own root is used.
+ */
+export async function itemMove(c: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {
+  const to = typeof v.to === "string" ? v.to.trim() : "";
+  if (!to) throw new DpekError('dpek workitem move needs --to "<project>" (the project of the board it belongs on; --area and --iteration for a path below it)');
+  const path = (given: unknown, what: string) => {
+    const p = typeof given === "string" && given.trim() ? given.trim() : to;
+    if (p.split("\\")[0].toLowerCase() !== to.toLowerCase()) throw new DpekError(`--${what} '${p}' is not a path of project ${to}: it starts with the project, e.g. "${to}\\<team>"`);
+    return p;
+  };
+  const area = path(v.area, "area");
+  const iteration = path(v.iteration, "iteration");
+  await c.jsonPatch("PATCH", `wit/workitems/${id}`, [
+    { op: "add", path: "/fields/System.TeamProject", value: to },
+    { op: "add", path: "/fields/System.AreaPath", value: area },
+    { op: "add", path: "/fields/System.IterationPath", value: iteration },
+  ]);
+  const url = `${c.remote.orgUrl}/${encodeURIComponent(to)}/_workitems/edit/${id}`;
+  emit(ctx, v, { id, project: to, areaPath: area, iterationPath: iteration, url }, `${trace.dryRun ? "dry-run: would move" : "moved"} AB#${id} to project ${to}, area ${area}: ${url}`);
+}
+
 /** Deleting a work item: blocked until the user's override for this one delete (--override, refusedDeletes.ts); it goes to the recycle bin. */
 export async function itemDelete(c: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {
   refuseDelete("work items", v.override);

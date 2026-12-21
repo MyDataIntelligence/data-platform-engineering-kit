@@ -651,16 +651,25 @@ export async function storyCreate(ctx: Ctx, o: { title?: string; bodyFile?: stri
       value: { rel: "System.LinkTypes.Hierarchy-Reverse", url: `${client.remote.orgUrl}/_apis/wit/workItems/${o.parent}` },
     });
   }
-  const created = await client.jsonPatch<{ id: number }>("POST", `wit/workitems/$${encodeURIComponent(type)}`, ops).catch(async (e: Error) => {
+  const created = await client.jsonPatch<{ id: number; fields?: Record<string, unknown> }>("POST", `wit/workitems/$${encodeURIComponent(type)}`, ops).catch(async (e: Error) => {
     throw (await noSuchType(root, client, type, !!o.type, e)) ?? e;
   });
   const url = client.workItemUrl(created.id);
   const by = (k: string) => composed.filled.filter((f) => f.by === k).map((f) => f.heading);
   const empties = by("empty");
+  // where it landed, as Azure DevOps answered: a story on another board than the team's shows at once
+  const project = String(created.fields?.["System.TeamProject"] ?? client.remote.project);
+  const areaPath = String(created.fields?.["System.AreaPath"] ?? "");
+  // no project was named anywhere: the repository's was used, which is not every team's stories project
+  const guessed = !o.project && !team.workItems?.project;
   return o.json
-    ? JSON.stringify({ id: created.id, url, type, emptySections: empties, template: found.source })
-    : `Story ${created.id} created: ${url}${empties.length ? ` (${emptyOf(team)}: ${empties.join(", ")})` : ""}; template: ${found.source}`;
+    ? JSON.stringify({ id: created.id, url, type, project, areaPath, ...(guessed ? { projectFrom: "repository" } : {}), emptySections: empties, template: found.source })
+    : `Story ${created.id} created: ${url}${empties.length ? ` (${emptyOf(team)}: ${empties.join(", ")})` : ""}; template: ${found.source}\nproject ${project}${areaPath && areaPath !== project ? `, area ${areaPath}` : ""}${guessed ? movedHint(created.id) : ""}`;
 }
+
+/** What to do when the repository's project is not where the team's stories live. */
+export const movedHint = (id: number) =>
+  `\nthe project is the repository's (no --project, no team.yaml workItems.project). Not your team's board? Move it: dpek workitem move --id ${id} --to "<project>" --area "<area path>"; for next time: dpek team set workItems.project "<project>"`;
 
 /** A 404 on creating a work item of `type`: when the project has no such type, the error names the one it has and how to set it. */
 async function noSuchType(root: string, client: AdoClient, type: string, given: boolean, e: Error): Promise<DpekError | undefined> {
