@@ -13,6 +13,8 @@
 - Publish, check live, clean up
 
 A workshop teaches a colleague one thing of the team's platform by doing it: a dbt model, a file ingest, a pipeline.
+The reader has no dpek: every step, check and clean-up on the page uses what the reader has (the Fabric portal, git,
+dbt, SQL); `dpek workshop` is only how you build and publish it, and `check` refuses a dpek command on the page.
 It is a tutorial: the end result is shown first, every step ends in something the reader sees, there are no choices,
 and it must work every time. You build what it describes yourself first, so the screenshots and the numbers are real.
 

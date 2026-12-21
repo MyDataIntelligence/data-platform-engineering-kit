@@ -12,7 +12,7 @@ On this page you <what you do in this lesson, in one sentence>.
 - <a verb you can check: you create, you run, you verify>
 
 ## Before you start
-- <rights, tools, a branch with a Fabric workspace of its own; each one checked with one command>
+- <rights, tools, a branch with a Fabric workspace of its own; each one checked in the portal or with a command the reader has (git, dbt)>
 
 ## Step 1: <what stands after this step>
 1. Open **<the label as the interface names it>**.
@@ -49,7 +49,7 @@ On this page you <what you do in this lesson, in one sentence>.
 | <what you see> | <why> | <what you do> |
 
 ## Clean up
-<the exact commands; what stays>
+<what the reader removes and how: in the portal (the label in bold) or with git, dbt or SQL; what stays for the next lesson>
 
 ## Next
 In the next lesson we get to work on <what comes then>: [<NN · title of the next lesson>](<path>). <A single workshop or the last lesson: leave it out.>

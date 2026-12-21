@@ -64,7 +64,7 @@ function goodPage(folder: string, o: { steps?: number; title?: string; register?
     [
       `## Stap ${i + 1}: De tabel orders staat in bronze`,
       "1. Open **Pipelines** in de werkruimte.",
-      "2. Draai `dpek fabric run --item ws_csv_load --wait`.",
+      "2. Draai `dbt run --select orders --target feature`.",
       i < 3 ? `\n   ![Een geslaagde stap ${i + 1}](images/${IMGS[i + 1]}.png =480x)\n` : "",
       i === 0 ? "> **Let op:** kies je eigen werkruimte.\n" : "",
       `> **Verwacht resultaat:** de run is geslaagd. ${words(40)}`,
@@ -119,7 +119,7 @@ function goodPage(folder: string, o: { steps?: number; title?: string; register?
     "| 404 | Verkeerde map | Kies Files |",
     "",
     "## Opruimen",
-    "`dpek workshop cleanup --id laad-een-csv-in-het-lakehouse --yes`",
+    "Verwijder in je werkruimte de lakehouse **ws_csv_lh** (**...** > **Delete**).",
     "",
     "## Verder",
     "In de volgende les gaan we aan de slag met tests: [03 · Klantomzet en tests](/Workshops/x/03).",
@@ -267,6 +267,14 @@ describe("the parts without side effects", () => {
     for (let i = 0; i < img.data.length; i++) img.data[i] = (i * 37) % 256;
     expect(P.readPng(P.writePng(img))).toEqual(img);
     expect(() => P.readPng(Buffer.from("not a png"))).toThrow("is not a PNG file");
+  });
+
+  it("the reader has no dpek: a dpek command anywhere on the page is refused, in a code block too", () => {
+    const folder = tmp();
+    const text = (md: string) => W.checkWorkshop(md, "nl", folder).lines.join("\n");
+    expect(text(goodPage(folder))).not.toContain("de lezer heeft geen dpek");
+    expect(text(goodPage(folder).replace("## Opruimen\n", "## Opruimen\n```\ndpek workshop cleanup --id csv --yes\n```\n"))).toMatch(/✗ regel \d+: een dpek-commando, maar de lezer heeft geen dpek/);
+    expect(text(goodPage(folder).replace("## Vooraf nodig\n", "## Vooraf nodig\n- Na te gaan met `dpek fabric branch-workspace`.\n"))).toContain("de lezer heeft geen dpek");
   });
 
   it("the wiki's HTML: what it shows passes, a script, a style or a bare iframe is refused, an iframe in ::: video is fine", () => {

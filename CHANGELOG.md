@@ -5,6 +5,7 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 ## 1.0.5
 
 - Workshops: a picture of an editor or terminal window is allowed where the reader must recognise it, with the same text in a code block below it. Real output shown again in a clean window (to keep user paths and connection details out of view) is registered as such: `dpek workshop shot --replayed --evidence "<the run>"`, and the report counts it. Preparation belongs under Vooraf nodig of lesson 01, not in a lesson of its own.
+- The reader of a workshop has no dpek: `check` refuses a `dpek` command on the page (in a code block too), and the template asks for steps, checks and clean up in the Fabric portal or with git, dbt or SQL.
 - `dpek workshop mark`: on any screenshot, a solid black box over each name, one orange frame round what the reader clicks, and the crop; it starts from the original each time, which stays on the PC. Works for browser, editor and terminal captures alike (no image library needed).
 - `dpek workshop check` knows the wiki's HTML: it refuses `<script>`, `<style>`, forms, SVG and an iframe outside `::: video`, warns about a colour of digits only (it becomes a work-item link) and about a page that points at an uncovered original.
 - The repository is public and the release workflow runs only on a version tag.

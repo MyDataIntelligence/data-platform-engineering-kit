@@ -1,5 +1,8 @@
 # Workshops for the wiki
 
+The reader of a workshop has no dpek: the page uses only the Fabric portal, git, dbt and SQL, and `check` refuses a
+`dpek` command on it. dpek is the author's tool.
+
 `/workshop` (any chat) makes a hands-on workshop for the team's Azure DevOps wiki: one thing of the platform learned by
 doing it, such as a dbt model or a file ingest, in one fixed form, with screenshots of what was really built and the
 measured result. The agent writes it with the `explain` skill (its reference `workshop.md`); `dpek workshop` does the
@@ -74,7 +77,7 @@ heading (the wiki's anchor), an `<a id>` anchor or a link of the live page; `--a
 | Resultaat | the measured values as a table (a table sample, an SQL query), then a screenshot of them: a green pipeline alone proves nothing |
 | Extra oefening | one task, the answer in `<details>` with a blank line after `</summary>` and after `</details>` |
 | Als het misgaat | a table message, cause, fix: at most 5 rows |
-| Opruimen | the exact commands |
+| Opruimen | what the reader removes and how, in the portal or with git, dbt or SQL; what stays for the next lesson |
 | Verder | in a series first "In de volgende les gaan we aan de slag met ..." with the link; at most 3 links |
 
 600 to 1200 words and 4 to 8 images are said when a page is outside them, never refused. An image is a PNG in `images/`,
