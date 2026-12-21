@@ -11,7 +11,8 @@ import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { outputLanguage } from "../lib/language.js";
 import type { SessionText } from "../lib/workshopSession.js";
-import * as P from "../lib/png.js";
+import { markShot } from "../lib/shotMark.js";
+import { slidesTemplate, writeDeck } from "../lib/teamSlides.js";
 import * as R from "../lib/workshopRetest.js";
 import * as W from "../lib/workshop.js";
 
@@ -60,7 +61,7 @@ const pageOf = (ctx: Ctx, s: W.WorkshopState, root: string) =>
 
 const clockOf = (slots: { from: string }[]) => slots[0].from;
 
-const jsonOf = <T>(s: Sub, what: string): T => {
+export const jsonOf = <T>(s: Sub, what: string): T => {
   const at = s.out.search(/[[{]/);
   try {
     return JSON.parse(s.out.slice(at)) as T;
@@ -68,7 +69,7 @@ const jsonOf = <T>(s: Sub, what: string): T => {
     throw new DpekError(`${what}: ${(s.err || s.out).trim().split(NL).pop() || "no answer"}`);
   }
 };
-const failed = (s: Sub, what: string) => new DpekError(`${what}: ${(s.err || s.out).trim().split(NL).slice(-3).join(" ") || `exit ${s.code}`}`);
+export const failed = (s: Sub, what: string) => new DpekError(`${what}: ${(s.err || s.out).trim().split(NL).slice(-3).join(" ") || `exit ${s.code}`}`);
 const notFound = (s: Sub) => s.code !== 0 && /404|not found/i.test(s.err + s.out);
 
 type Item = { id: string; displayName: string; type: string };
@@ -189,22 +190,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const s = id();
     if (typeof v.shot !== "string") throw new DpekError("which screenshot? --shot <id> (its image is images/<id>.png)");
     const file = join(s.folder, W.shotFile(v.shot));
-    const orig = file.replace(/\.png$/, ".orig.png");
-    if (!existsSync(orig)) {
-      if (!existsSync(file)) throw new DpekError(`${W.shotFile(v.shot)} is not there yet: save the screenshot as ${file} first`);
-      copyFileSync(file, orig);
-    }
     const masks = (p.values.mask as string[] | undefined) ?? [];
     const boxes = (p.values.box as string[] | undefined) ?? [];
-    if (boxes.length > 1) throw new DpekError("one frame per screenshot (--box once): two frames make the reader choose; split it into two screenshots");
-    if (!masks.length && !boxes.length && typeof v.crop !== "string") throw new DpekError("what to do? --mask x,y,w,h (a name), --box x,y,w,h (where to click), --crop x,y,w,h");
-    const img = P.readPng(readFileSync(orig), W.shotFile(v.shot));
-    for (const m of masks) P.cover(img, P.rectOf(m, img, "--mask"));
-    if (boxes[0]) P.frame(img, P.rectOf(boxes[0], img, "--box"), [0xe8, 0x59, 0x0c]);
-    const done = typeof v.crop === "string" ? P.crop(img, P.rectOf(v.crop, img, "--crop")) : img;
-    const png = P.writePng(done);
-    writeFileSync(file, png);
-    const kb = Math.round(png.length / 1024);
+    const { original: orig, kb, ...done } = markShot(file, W.shotFile(v.shot), { masks, boxes, crop: typeof v.crop === "string" ? v.crop : undefined });
     const notes = [
       done.width > 1600 ? `  ! ${done.width} px wide: crop to what the step shows (--crop), the wiki shows it at =480x or =800x` : "",
       kb > W.LIMITS.imageKb ? `  ! ${kb} KB: crop tighter` : "",
@@ -569,28 +557,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       const nl = series.lang === "nl";
       const files = { slides: join(dir, nl ? "dias.pptx" : "slides.pptx"), runSheet: join(dir, nl ? "draaiboek.md" : "run-sheet.md"), invitation: join(dir, nl ? "uitnodiging.md" : "invitation.md") };
       // the team's own PowerPoint: --template, else team.yaml workshop.slides, a path in the repository
-      let template: string | undefined;
-      if (typeof v.template === "string") template = resolve(ctx.cwd, v.template);
-      else {
-        const { loadTeamNear } = await import("../lib/team.js");
-        const named = loadTeamNear(ctx.cwd).workshop?.slides?.trim();
-        if (named) {
-          const { repoRoot } = await import("../lib/git.js");
-          template = resolve(repoRoot(ctx.cwd), named);
-        }
-      }
-      if (template && !existsSync(template)) throw new DpekError(`the PowerPoint template ${template} is not there (${typeof v.template === "string" ? "--template" : "team.yaml workshop.slides"})`);
+      const template = await slidesTemplate(ctx, typeof v.template === "string" ? v.template : undefined);
       const { deck } = await import("../lib/sessionDeck.js");
-      const { houseOf, intoTemplate } = await import("../lib/sessionTemplate.js");
-      const own = template ? readFileSync(template) : undefined;
-      let bytes = await deck(session, own && (await houseOf(own, basename(template!))));
-      if (own) bytes = await intoTemplate(own, bytes, basename(template!));
-      try {
-        writeFileSync(files.slides, bytes);
-      } catch (e) {
-        if (["EBUSY", "EPERM", "EACCES"].includes((e as NodeJS.ErrnoException).code ?? "")) throw new DpekError(`${files.slides} cannot be written: close it in PowerPoint first`);
-        throw e;
-      }
+      await writeDeck(files.slides, template, (house) => deck(session, house));
       writeFileSync(files.runSheet, S.runSheet(session), "utf8");
       writeFileSync(files.invitation, S.invitation(session), "utf8");
       const total = S.totalOf(slots);
