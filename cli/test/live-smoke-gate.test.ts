@@ -37,7 +37,10 @@ describe("scripts/check-live-smoke.mjs and live-smoke-status.mjs (the release wo
     const result = await checkLiveSmoke(TAG, api({}).get, ref);
     expect(result.ok).toBe(true);
     expect(result.line).toContain("NOT run");
-    for (const other of ["refs/heads/v1.0.0", "refs/tags/v0.9.9", "refs/tags/v1.0.1", "refs/tags/v1.0.0-rc"]) {
+    // the owner exempted v1.0.1 as well; the line names the tag it lets through
+    expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.0.1")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.0.1 - Azure DevOps live smoke NOT run") });
+    expect((await checkLiveSmoke(TAG, api({ head: "failure" }).get, "refs/tags/v1.0.1")).ok).toBe(false);
+    for (const other of ["refs/heads/v1.0.0", "refs/tags/v0.9.9", "refs/tags/v1.0.2", "refs/tags/v1.1.0", "refs/tags/v1.0.0-rc", "refs/tags/v1.0.10"]) {
       expect((await checkLiveSmoke(TAG, api({}).get, other)).ok).toBe(false);
     }
     for (const config of [{ tag: "failure", head: "success" }, { head: "error" }, { tag: "failure" }, { head: "pending" }, { sameTree: false }, { parents: [MAIN] }]) {

@@ -31,11 +31,18 @@ export function commitId(value, what) {
  * Whether the commit, or the release branch head it merged with the same tree, has a passed live smoke test.
  * @param {string} tagged the tagged commit
  * @param {(path: string) => Promise<any>} get a GET of the repository's API, path relative to repos/<owner>/<name>/
- * @param {string} [ref] exact GitHub ref, only used for the documented v1.0.0 exception
+ * @param {string} [ref] exact GitHub ref, only used for the releases the owner exempted (EXEMPT)
  * @returns {Promise<{ ok: boolean, line: string }>}
  */
+/**
+ * The releases the owner let through without a live smoke run, one decision per tag: v1.0.0 (the first release of the new
+ * repository) and v1.0.1 (adds dpek learn lesson and a panel button; the owner chose to skip the run). Every other tag needs
+ * a passed run. The exemption still refuses a run that failed or is pending, and a merge that changed files.
+ */
+const EXEMPT = ["refs/tags/v1.0.0", "refs/tags/v1.0.1"];
+
 export async function checkLiveSmoke(tagged, get, ref = "") {
-  const approvedTag = ref === "refs/tags/v1.0.0";
+  const approvedTag = EXEMPT.includes(ref);
   const sha = commitId(tagged, "the tagged commit");
   // the combined status holds the newest status of each context: a run that failed after one that passed counts as failed.
   // GitHub gives 30 contexts per page by default: 100, so a commit with many checks still shows its live-smoke status
@@ -60,7 +67,7 @@ export async function checkLiveSmoke(tagged, get, ref = "") {
       if (merged === "success") return { ok: true, line: `the live smoke passed on ${short(second)}, the release branch head that ${short(sha)} merged with the same files` };
       // Owner-approved one-release exception. No successful Azure status is recorded.
       if (approvedTag && own === "none" && merged === "none" && commit.tree?.sha && commit.parents.length === 2) {
-        return { ok: true, line: "WARNING: v1.0.0 only - Azure DevOps live smoke NOT run. Release exception approved." };
+        return { ok: true, line: `WARNING: ${ref.slice("refs/tags/".length)} - Azure DevOps live smoke NOT run. Release exception approved by the owner for this tag only.` };
       }
       found.push(`${merged} on its second parent ${short(second)}`);
     }
