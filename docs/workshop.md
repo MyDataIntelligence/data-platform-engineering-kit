@@ -43,6 +43,19 @@ A topic that does not fit in 6 steps becomes a series: `dpek workshop series --t
 the series page is live. `dpek workshop start --series <slug> --guide` adds the reference page `Handleiding` (terms, how
 the parts connect, management, problems). All items of a series share one prefix, so `cleanup` removes them together.
 
+## Testing again
+
+`dpek workshop record --id <slug> --step <N|result> --run "<command>" --expect "<count or status>"` runs a command of the
+workshop and keeps it with what its output must hold (1.204, 1,204 and 1204 are the same number). `dpek workshop retest --id
+<slug>` lists them; `--yes` runs them again in your folder, stops at the first that fails, and puts today in "Laatst getest"
+only when all hold. The commands run in your own shell: read the list first. `dpek workshop stale [--days 90]` names the
+published pages that need a look. All of it is in the work folder of the author (`steps.json`), so on the author's PC.
+
+## A lesson from a pull request
+
+`dpek workshop start --pr <N|url> --title "<what the reader does with it>"` starts a lesson with the facts of that change
+(`change.json`, from `dpek learn change`). The lesson teaches what a colleague does differently now, not the diff.
+
 ## A classroom session
 
 `dpek workshop session --series <slug> [--start 09:30] [--pause 15] [--slack 15] [--draft]` turns a series into a session. The

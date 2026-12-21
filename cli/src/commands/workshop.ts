@@ -12,6 +12,7 @@ import { DpekError } from "../lib/errors.js";
 import { outputLanguage } from "../lib/language.js";
 import type { SessionText } from "../lib/workshopSession.js";
 import * as P from "../lib/png.js";
+import * as R from "../lib/workshopRetest.js";
 import * as W from "../lib/workshop.js";
 
 const NL = "\n";
@@ -21,6 +22,7 @@ export const WORKSHOP_USAGE = [
   'dpek workshop series --title "<the series>" [--page <existing wiki page>] [--lang nl|en] [--json]          a series: its overview page (the route); lessons and a guide go below it',
   "    --page takes over a page that is on the wiki already (its path stays, so old links work): then dpek workshop pull first",
   'dpek workshop start --series <slug> --title "<lesson>" [--nr NN] [--page <existing wiki page>] [--json] | start --series <slug> --guide [--page <existing wiki page>] [--json]   a lesson of a series (next number when --nr is left out), or its guide',
+  'dpek workshop start --pr <N|url> --title "<what the reader does with it>" [--series <slug>] [--json]   a lesson about a change that was merged: its facts are kept in the work folder as change.json',
   "dpek workshop list [--json]                                                   the workshops and series on this PC, and where each was published",
   'dpek workshop shot --id <slug> --shot <id> [--step "<step>"] [--evidence "<source, environment, run>"] [--status gepland|gemaakt|geplaatst|gecontroleerd|tekst|geblokkeerd] [--reason "<why>"] [--replayed] [--json]   a screenshot in the register (its image is images/<id>.png); tekst and geblokkeerd say why; --replayed: real output shown again in a clean window, never a live capture',
   "dpek workshop mark --id <slug> --shot <id> [--mask x,y,w,h]... [--box x,y,w,h] [--crop x,y,w,h] [--json]   on images/<id>.png: a solid black box over each name (gone from the pixels, never blurred), one orange frame round what the reader clicks, and the crop; pixels of the original, which stays as <id>.orig.png on this PC so a mark can be redone",
@@ -29,6 +31,9 @@ export const WORKSHOP_USAGE = [
   "dpek workshop check --id <slug> [--json]                                      the form of the page: sections in order, steps with an expected result, filled in, images present and in the register, Mermaid and answers the wiki shows, nothing personal",
   "dpek workshop pull --id <slug> [--parent /Workshops] [--wiki W] [--json]      the live page into page.md (the old one kept as page.md.bak): work from what is on the wiki now",
   "dpek workshop publish --id <slug> [--parent /Workshops] [--wiki W] [--publish] [--overwrite] [--allow-removed] [--confirmed] [--json]   uploads the images, points the page at them, shows the diff; --publish writes it, with its row in the index or in the route of its series. A live page changed since the last publish or pull stops it (--overwrite); so does a heading, anchor or link of the live page the new text drops (--allow-removed)",
+  'dpek workshop record --id <slug> --step <N|result> --run "<command>" --expect "<count or status>"... [--json]   runs a command of the workshop and keeps it with what its output must hold; not kept when it does not hold now',
+  "dpek workshop retest --id <slug> [--yes] [--json]                             the recorded commands; --yes runs them again in this folder, compares, and only when all hold puts today in 'Laatst getest' of page.md",
+  "dpek workshop stale [--days 90] [--wiki W] [--json]                           the published workshops that need a look: tested long ago, with another dbt version, changed on the wiki outside dpek, or gone",
   "dpek workshop session --series <slug> [--start 09:30] [--pause 15] [--slack 15] [--draft] [--wiki W] [--json]   a classroom session from the lessons on the wiki: a PowerPoint with the facilitator's notes under the slides, a run sheet with times, and the invitation. The first run makes session.json (a question per lesson and what to say); filled in, the same command makes the files. --draft reads the work folders instead of the wiki",
   "dpek workshop cleanup --id <slug> [--yes] [--json]                           the Fabric items of the workshop (of a series: of the whole series); --yes deletes them (dpek fabric item delete, its guards apply)",
   "    The work folders are in <config home>/workshops; nothing goes into the repository.",
@@ -46,7 +51,7 @@ async function runDpek(ctx: Ctx, argv: string[]): Promise<Sub> {
 }
 
 /** The runner of other dpek commands; a test puts its own in (it sees each command and gives its answer). */
-export const runner: { dpek: (ctx: Ctx, argv: string[]) => Promise<Sub> } = { dpek: runDpek };
+export const runner: { dpek: (ctx: Ctx, argv: string[]) => Promise<Sub>; exec: typeof R.execute } = { dpek: runDpek, exec: R.execute };
 const dpek = (ctx: Ctx, argv: string[]) => runner.dpek(ctx, argv);
 
 /** The wiki page of a work folder; a lesson or guide below where its series is now (taken over or published). */
@@ -113,6 +118,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       pause: { type: "string" },
       slack: { type: "string" },
       draft: { type: "boolean" },
+      run: { type: "string" },
+      expect: { type: "string", multiple: true },
+      days: { type: "string" },
+      pr: { type: "string" },
       "allow-removed": { type: "boolean" },
       confirmed: { type: "boolean" },
       yes: { type: "boolean" },
@@ -140,13 +149,24 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const kind: W.Kind = sub === "series" ? "overview" : typeof v.series === "string" ? (v.guide ? "guide" : "lesson") : "single";
     const series = typeof v.series === "string" ? W.readState(ctx.env, v.series.trim()) : undefined;
     if (v.guide && !series) throw new DpekError("a guide belongs to a series: --series <slug> --guide");
-    const s = W.startWorkshop(ctx.env, String(v.title ?? ""), series?.lang ?? lang(), now, { kind, series, nr: typeof v.nr === "string" ? v.nr : undefined, page: typeof v.page === "string" ? v.page : undefined });
+    // a lesson about a change: its facts first, so nothing is made for a pull request that cannot be read
+    const pr = typeof v.pr === "string" ? v.pr.trim() : undefined;
+    let facts: string | undefined;
+    if (pr !== undefined) {
+      if (kind === "overview" || kind === "guide") throw new DpekError("--pr makes a lesson or a single workshop, not a series or a guide");
+      const r = await dpek(ctx, ["learn", "change", "--pr", pr, "--json", "--full"]);
+      if (r.code !== 0) throw failed(r, `the facts of pull request ${pr}`);
+      facts = JSON.stringify(jsonOf<unknown>(r, `the facts of pull request ${pr}`), null, 2);
+    }
+    const s = W.startWorkshop(ctx.env, String(v.title ?? ""), series?.lang ?? lang(), now, { kind, series, nr: typeof v.nr === "string" ? v.nr : undefined, page: typeof v.page === "string" ? v.page : undefined, pr });
+    if (facts) writeFileSync(join(s.folder, "change.json"), facts + NL, "utf8");
     const what = { single: "workshop", overview: "series", lesson: `lesson ${s.nr} of ${s.seriesTitle}`, guide: `guide of ${s.seriesTitle}` }[kind];
     return out(s, [
       `${what} ${s.slug}: ${s.pageFile}`,
       s.page ? `  takes over ${s.page}: dpek workshop pull --id ${s.slug} first, then work from the live text` : `  will be published as ${W.pagePath(s)}`,
       `  images: ${join(s.folder, "images")} as <id>.png, each in the register first (dpek workshop shot --id ${s.slug} --shot <id> --step "<step>")`,
       `  Fabric items you make for it start with ${s.prefix}, in the branch's workspace`,
+      ...(pr ? [`  the change: ${join(s.folder, "change.json")}: teach the one thing a colleague does differently now, not the diff`] : []),
       kind === "overview" ? `  lessons: dpek workshop start --series ${s.slug} --title "<lesson>"; a guide: --series ${s.slug} --guide` : `  next: build it, dpek workshop shots --id ${s.slug}, write the page, dpek workshop check --id ${s.slug}`,
     ].join(NL));
   }
@@ -210,6 +230,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const s = id();
     const md = readFileSync(join(s.folder, "page.md"), "utf8");
     const r = W.checkWorkshop(md, s.lang, s.folder, W.kindOf(s), s.slug);
+    const loose = R.unproven(md, s.lang, R.readSteps(s.folder));
+    if (loose.length) r.lines.push(`  ! ${s.lang === "nl" ? `geen vastgelegd commando bewijst dit onder Resultaat: ${loose.join(", ")}` : `no recorded command proves this under Result: ${loose.join(", ")}`} (dpek workshop record)`);
     out({ id: s.slug, errors: r.errors, lines: r.lines }, [`${s.slug}: ${r.errors ? `${r.errors} thing(s) to fix before it can be published` : "ready to publish"}`, ...r.lines].join(NL));
     if (r.errors) throw new DpekError(`fix the ✗ lines in ${join(s.folder, "page.md")} and check again`);
     return;
@@ -393,6 +415,66 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
           .filter(Boolean)
           .join(NL),
       );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  if (sub === "record") {
+    const s = id();
+    if (typeof v.run !== "string" || !v.run.trim()) throw new DpekError('which command? --run "<command>"');
+    if (typeof v.step !== "string" || !/^(\d|result)$/.test(v.step)) throw new DpekError("which step of the page? --step 1 to 6, or --step result");
+    const x = { step: v.step, run: v.run.trim(), expect: ((p.values.expect as string[] | undefined) ?? []).map((e) => e.trim()).filter(Boolean) };
+    if (!x.expect.length) throw new DpekError('what does it prove? --expect "<a count or a status the output holds>" (once or more)');
+    const all = R.record(s.folder, x, runner.exec(x.run, ctx.cwd, ctx.env));
+    return out({ id: s.slug, recorded: x, commands: all.length }, `${s.slug}: recorded for step ${x.step}, ${x.expect.length} fact(s) hold; ${all.length} command(s) in all`);
+  }
+
+  if (sub === "retest") {
+    const s = id();
+    const steps = R.readSteps(s.folder);
+    if (!steps.length) throw new DpekError(`nothing is recorded for ${s.slug}: dpek workshop record --id ${s.slug} --step <N> --run "<command>" --expect "<count>"`);
+    if (!v.yes) return out({ id: s.slug, steps, ran: false }, [`${steps.length} command(s) of ${s.slug}, to run in ${ctx.cwd}:`, ...steps.map((x) => `  step ${x.step}: ${x.run}  (expects ${x.expect.join(", ")})`), `run them: dpek workshop retest --id ${s.slug} --yes`].join(NL));
+    const results: (R.Recorded & { failures: string[]; tail?: string })[] = [];
+    for (const x of steps) {
+      const ran = runner.exec(x.run, ctx.cwd, ctx.env);
+      const failures = R.failuresOf(ran, x.expect);
+      results.push({ ...x, failures, ...(failures.length ? { tail: ran.out.trim().split(NL).slice(-8).join(NL) } : {}) });
+      if (failures.length) break; // the next step builds on this one
+    }
+    const bad = results.find((r) => r.failures.length);
+    const lines = results.map((r) => `  ${r.failures.length ? "✗" : "✓"} step ${r.step}: ${r.run}${r.failures.length ? `: ${r.failures.join("; ")}${NL}${r.tail}` : ""}`);
+    if (bad) {
+      out({ id: s.slug, ran: true, passed: false, results }, [`${s.slug}: the workshop no longer works as written`, ...lines, ...(results.length < steps.length ? [`  ${steps.length - results.length} command(s) after it did not run`] : [])].join(NL));
+      throw new DpekError(`${s.slug} step ${bad.step} fails: correct the page or the platform; the date on the page stays as it was`);
+    }
+    const pageFile = join(s.folder, "page.md");
+    const date = R.dateOf(now, s.lang);
+    writeFileSync(pageFile, R.withTested(readFileSync(pageFile, "utf8"), s.lang, date), "utf8");
+    const dbt = steps.some((x) => /\bdbt\b/.test(x.run)) ? R.dbtVersion(runner.exec("dbt --version", ctx.cwd, ctx.env)) : undefined;
+    W.writeState(ctx.env, { ...s, testedWith: dbt ? { dbt } : {} });
+    return out({ id: s.slug, ran: true, passed: true, date, dbt, results }, [`${s.slug}: all ${results.length} command(s) hold`, ...lines, `  page.md now says tested ${date}: dpek workshop publish --id ${s.slug} --publish`].join(NL));
+  }
+
+  if (sub === "stale") {
+    const days = v.days === undefined ? 90 : Number(v.days);
+    if (!Number.isInteger(days) || days < 1) throw new DpekError("--days is a number of days, e.g. 90");
+    const all = W.listStates(ctx.env).filter((x) => x.publishedHash);
+    if (!all.length) return out({ days, workshops: [] }, "no workshop was published from this PC");
+    const dbt = all.some((x) => x.testedWith?.dbt) ? R.dbtVersion(runner.exec("dbt --version", ctx.cwd, ctx.env)) : undefined;
+    const tmp = mkdtempSync(join(tmpdir(), "dpek-workshop-"));
+    try {
+      const rows: { id: string; page: string; why: string[] }[] = [];
+      for (const x of all) {
+        const page = pageOf(ctx, x, parent());
+        const file = join(tmp, "live.md");
+        const r = await dpek(ctx, ["wiki", "read", "--page", page, "--out", file, ...wikiFlags, "--json"]);
+        if (r.code !== 0 && !notFound(r)) throw failed(r, `reading ${page}`);
+        const live = r.code === 0 ? readFileSync(file, "utf8") : undefined;
+        rows.push({ id: x.slug, page, why: R.staleness(x, { live, changed: live !== undefined && W.hashOf(live) !== x.publishedHash, steps: R.readSteps(W.folderOf(ctx.env, x.slug)).length, now, days, dbt }) });
+      }
+      const old = rows.filter((r) => r.why.length);
+      return out({ days, workshops: rows }, [`${old.length} of ${rows.length} published page(s) need a look`, ...old.map((r) => `  ${r.id}: ${r.why.join("; ")}`), ...(old.length ? ["test one again: dpek workshop retest --id <slug>"] : [])].join(NL));
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
