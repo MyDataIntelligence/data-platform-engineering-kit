@@ -25,9 +25,13 @@ On this page you <what you do in this lesson, in one sentence>.
 > **Expected result:** <what you see now: the value or status as text>
 
 ## Result
-![<alt text>](images/<result>.png)
+<the measured values as text, from the checked run: a table sample and an SQL query with their outcome; a green pipeline alone does not prove them>
 
-<the measured facts as text, from the checked run: table, number of rows, values; a green pipeline alone does not prove them>
+| <Measure> | <Value> |
+| --- | --- |
+| <rows in table x> | <number> |
+
+![<alt text: the measured values as you see them>](images/<result>.png =800x)
 
 ## Extra exercise
 <a question that shows the next principle; leave it out when there is none>

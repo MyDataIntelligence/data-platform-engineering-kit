@@ -7,6 +7,7 @@
 - The page: story line and form
 - Images: which, how, and the register
 - Diagrams and illustrations
+- An existing workshop: take it over
 - Publish, check live, clean up
 
 A workshop teaches a colleague one thing of the team's platform by doing it: a dbt model, a file ingest, a pipeline.
@@ -26,8 +27,9 @@ A lesson is one page with one result; the next lesson starts where it ended.
 1. `dpek workshop start --title "<verb + result>"` (or a lesson, above) makes the work folder outside the repository with
    `page.md` from the team's template, `images/`, the register and the prefix of its Fabric items (`ws_<slug>_`).
 2. Build it in the workspace of the current feature branch, only there: `dpek fabric item create --name <prefix><name> ...`,
-   `dpek fabric run --item <prefix><name> --wait`, dbt or code as the workshop teaches it. Never an ACC or production
-   workspace. Write down each command you run: they become the steps.
+   `dpek fabric run --item <prefix><name> --wait`, dbt or code as the workshop teaches it, with synthetic practice data.
+   Never an ACC or production workspace, and no push, merge, delete or broad deploy. Write down each command you run:
+   they become the steps.
 3. Measure the result with dpek (`fabric jobs`, `lakehouse tables`, `sql --query "SELECT COUNT(*) ..."`). Those numbers
    go under the expected results and under Result, as they came out. A green pipeline alone proves nothing about the data.
 4. Plan the screenshots in the register before you take them (below), then take them, then write `page.md`.
@@ -39,8 +41,9 @@ A lesson is one page with one result; the next lesson starts where it ended.
 - Below the meta line: "Op deze pagina ga je ..." (what the reader does and ends with, in one sentence).
 - Each step: a bold UI label for what to click, one action per line (at most 7), the image right after the line it shows,
   `> **Let op:**` only for a real trap, and always `> **Verwacht resultaat:**` (what the reader sees, with the number).
-- Result: the measured facts. Extra oefening: one task with the answer in `<details>`, a blank
-  line after `</summary>`.
+- Result: the measured values as a table (a table sample and an SQL query with their outcome), then a screenshot of
+  those values. Extra oefening: one task, the answer in `<details><summary>Toon het antwoord</summary>`, a blank line
+  after `</summary>` and after `</details>`, and nothing in the visible part that gives the answer away.
 - Verder starts with "In de volgende les gaan we aan de slag met ...:" and a link to the next lesson in a series; the last lesson
   points to the guide. 600 to 1200 words per page. Alt text says what you see.
 
@@ -50,8 +53,9 @@ A lesson is one page with one result; the next lesson starts where it ended.
   output is text in a code block, never a picture. 4 to 8 per page.
 - Register: `dpek workshop shot --id <slug> --shot 02-03 --step "Stap 3" --evidence "<source, workspace, run>"` for each
   planned image (`images/02-03.png`). It moves to gemaakt when the file is there, to geplaatst on publish;
-  `--status tekst --reason "..."` when text says it better, `--status geblokkeerd --reason "..."` when it cannot be made.
-  `dpek workshop register --id <slug>` shows them all.
+  `--status tekst --reason "..."` when text says it better, `--status geblokkeerd --reason "<why; the best real
+  alternative>"` when it cannot be made or masked; never a placeholder image. `dpek workshop register --id <slug>` shows
+  them all, with the report line you give the user at the end (made, placed live, checked live, text, blocked, open).
 - How: `dpek workshop shots --id <slug>` lists the items with portal links. Open each in the browser the user is signed in
   with (never sign in yourself): Playwright through its Chrome extension (the user's own Chrome), the Chrome extension of the
   client, or VS Code's browser tools. Wait until loaded, screenshot the element (not the whole page), and cover the
@@ -63,10 +67,18 @@ A lesson is one page with one result; the next lesson starts where it ended.
 ## Diagrams and illustrations
 
 - Mermaid in `::: mermaid` blocks: `graph LR` or `graph TD` (not `flowchart`), `-->` arrows, short labels, at most ~10
-  nodes.
+  nodes. Call an explanatory diagram so: it is not a lineage capture.
 - A handmade diagram (draw.io, Excalidraw): keep the editable source next to the PNG in `images/`, export PNG.
 - A generated illustration: only on the overview page of a series, as a picture of the idea, never as proof of a step;
   no text, numbers, logos or screens in it, and the alt text says it is an illustration.
+
+## An existing workshop: take it over
+
+Pages already on the wiki keep their paths (links from elsewhere use them): `dpek workshop series --title "<series>"
+--page <its page>`, and per lesson `dpek workshop start --series <slug> --nr NN --title "<lesson>" --page <its page>`, then
+`dpek workshop pull --id <slug>` and rewrite from that live text, never from an old export. Keep headings, anchors, links
+and exercise numbers: publish stops when the new text drops one; a renamed heading keeps its old anchor as
+`<a id="..."></a>`, and `--allow-removed` only after the user's yes.
 
 ## Publish, check live, clean up
 
@@ -75,8 +87,8 @@ A lesson is one page with one result; the next lesson starts where it ended.
 2. `dpek workshop publish --id <slug>` uploads the images and shows the diff. The user asked for it: publish in the same
    turn with `--publish`, which adds the row to the `/Workshops` index, or for a lesson the row to the route of its series
    (the series page goes first).
-3. Open the live page at 1280 px and at 360-390 px: images load, Mermaid draws, `<details>` opens, nothing runs off the
-   side. Then `dpek workshop shot --id <slug> --shot <id> --status gecontroleerd` for each image you saw.
+3. Open the live page at 1280 px and at 360-390 px: images load, steps in order, Mermaid draws, answers open and close
+   with Enter and Space, code copies, old and new links work, nothing runs off the side. Then `dpek workshop shot --id <slug> --shot <id> --status gecontroleerd` for each image you saw.
 4. Ask the user whether the Fabric items may go: `dpek workshop cleanup --id <slug>` lists them, `--yes` after their yes.
 
 Never invent a step, a number or a screenshot: what you did not run is left out.

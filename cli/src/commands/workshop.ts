@@ -15,16 +15,17 @@ import * as W from "../lib/workshop.js";
 const NL = "\n";
 
 export const WORKSHOP_USAGE = [
-  'dpek workshop start --title "<what the reader builds>" [--lang nl|en] [--json]   one workshop of one page: a work folder outside the repository with page.md from the template, images/, the register and the prefix of its Fabric items',
-  'dpek workshop series --title "<the series>" [--lang nl|en] [--json]          a series: its overview page (the route); lessons and a guide go below it',
-  'dpek workshop start --series <slug> --title "<lesson>" [--nr NN] [--json] | start --series <slug> --guide [--json]   a lesson of a series (next number when --nr is left out), or its guide',
+  'dpek workshop start --title "<what the reader builds>" [--page <existing wiki page>] [--lang nl|en] [--json]   one workshop of one page: a work folder outside the repository with page.md from the template, images/, the register and the prefix of its Fabric items',
+  'dpek workshop series --title "<the series>" [--page <existing wiki page>] [--lang nl|en] [--json]          a series: its overview page (the route); lessons and a guide go below it',
+  "    --page takes over a page that is on the wiki already (its path stays, so old links work): then dpek workshop pull first",
+  'dpek workshop start --series <slug> --title "<lesson>" [--nr NN] [--page <existing wiki page>] [--json] | start --series <slug> --guide [--page <existing wiki page>] [--json]   a lesson of a series (next number when --nr is left out), or its guide',
   "dpek workshop list [--json]                                                   the workshops and series on this PC, and where each was published",
   'dpek workshop shot --id <slug> --shot <id> [--step "<step>"] [--evidence "<source, environment, run>"] [--status gepland|gemaakt|geplaatst|gecontroleerd|tekst|geblokkeerd] [--reason "<why>"] [--json]   a screenshot in the register (its image is images/<id>.png); tekst and geblokkeerd say why',
   "dpek workshop register --id <slug> [--json]                                   the register: each screenshot with its step, evidence and status, and the count per status",
   "dpek workshop shots --id <slug> [--json]                                      the Fabric items of the workshop in the branch's workspace, each with its portal link, for the screenshots",
   "dpek workshop check --id <slug> [--json]                                      the form of the page: sections in order, steps with an expected result, filled in, images present and in the register, Mermaid and answers the wiki shows, nothing personal",
   "dpek workshop pull --id <slug> [--parent /Workshops] [--wiki W] [--json]      the live page into page.md (the old one kept as page.md.bak): work from what is on the wiki now",
-  "dpek workshop publish --id <slug> [--parent /Workshops] [--wiki W] [--publish] [--overwrite] [--confirmed] [--json]   uploads the images, points the page at them, shows the diff; --publish writes it, with its row in the index or in the route of its series. A live page changed since the last publish or pull stops it (--overwrite)",
+  "dpek workshop publish --id <slug> [--parent /Workshops] [--wiki W] [--publish] [--overwrite] [--allow-removed] [--confirmed] [--json]   uploads the images, points the page at them, shows the diff; --publish writes it, with its row in the index or in the route of its series. A live page changed since the last publish or pull stops it (--overwrite); so does a heading, anchor or link of the live page the new text drops (--allow-removed)",
   "dpek workshop cleanup --id <slug> [--yes] [--json]                           the Fabric items of the workshop (of a series: of the whole series); --yes deletes them (dpek fabric item delete, its guards apply)",
   "    The work folders are in <config home>/workshops; nothing goes into the repository.",
 ].join(NL);
@@ -43,6 +44,10 @@ async function runDpek(ctx: Ctx, argv: string[]): Promise<Sub> {
 /** The runner of other dpek commands; a test puts its own in (it sees each command and gives its answer). */
 export const runner: { dpek: (ctx: Ctx, argv: string[]) => Promise<Sub> } = { dpek: runDpek };
 const dpek = (ctx: Ctx, argv: string[]) => runner.dpek(ctx, argv);
+
+/** The wiki page of a work folder; a lesson or guide below where its series is now (taken over or published). */
+const pageOf = (ctx: Ctx, s: W.WorkshopState, root: string) =>
+  s.series && !s.page ? W.pagePath({ ...s, seriesPage: W.readState(ctx.env, s.series).page ?? s.seriesPage }, root) : W.pagePath(s, root);
 
 const jsonOf = <T>(s: Sub, what: string): T => {
   const at = s.out.search(/[[{]/);
@@ -93,6 +98,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       wiki: { type: "string" },
       publish: { type: "boolean" },
       overwrite: { type: "boolean" },
+      page: { type: "string" },
+      "allow-removed": { type: "boolean" },
       confirmed: { type: "boolean" },
       yes: { type: "boolean" },
       json: { type: "boolean" },
@@ -119,11 +126,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const kind: W.Kind = sub === "series" ? "overview" : typeof v.series === "string" ? (v.guide ? "guide" : "lesson") : "single";
     const series = typeof v.series === "string" ? W.readState(ctx.env, v.series.trim()) : undefined;
     if (v.guide && !series) throw new DpekError("a guide belongs to a series: --series <slug> --guide");
-    const s = W.startWorkshop(ctx.env, String(v.title ?? ""), series?.lang ?? lang(), now, { kind, series, nr: typeof v.nr === "string" ? v.nr : undefined });
+    const s = W.startWorkshop(ctx.env, String(v.title ?? ""), series?.lang ?? lang(), now, { kind, series, nr: typeof v.nr === "string" ? v.nr : undefined, page: typeof v.page === "string" ? v.page : undefined });
     const what = { single: "workshop", overview: "series", lesson: `lesson ${s.nr} of ${s.seriesTitle}`, guide: `guide of ${s.seriesTitle}` }[kind];
     return out(s, [
       `${what} ${s.slug}: ${s.pageFile}`,
-      `  will be published as ${W.pagePath(s)}`,
+      s.page ? `  takes over ${s.page}: dpek workshop pull --id ${s.slug} first, then work from the live text` : `  will be published as ${W.pagePath(s)}`,
       `  images: ${join(s.folder, "images")} as <id>.png, each in the register first (dpek workshop shot --id ${s.slug} --shot <id> --step "<step>")`,
       `  Fabric items you make for it start with ${s.prefix}, in the branch's workspace`,
       kind === "overview" ? `  lessons: dpek workshop start --series ${s.slug} --title "<lesson>"; a guide: --series ${s.slug} --guide` : `  next: build it, dpek workshop shots --id ${s.slug}, write the page, dpek workshop check --id ${s.slug}`,
@@ -148,9 +155,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const r = W.registerView(s.folder);
     const counts = W.STATUSES.filter((st) => r.counts[st]).map((st) => `${r.counts[st]} ${st}`).join(", ");
     return out(
-      { id: s.slug, shots: r.shots, counts: r.counts },
+      { id: s.slug, shots: r.shots, counts: r.counts, report: W.reportOf(s.folder) },
       r.shots.length
-        ? [`register of ${s.slug}: ${counts}`, "| id | step | evidence | status | reason |", "| --- | --- | --- | --- | --- |", ...r.shots.map((x) => `| ${x.shot} | ${x.step} | ${x.evidence ?? "-"} | ${x.now} | ${x.reason ?? "-"} |`)].join(NL)
+        ? [`register of ${s.slug}: ${counts}`, W.reportLine(W.reportOf(s.folder), s.lang), "| id | step | evidence | status | reason |", "| --- | --- | --- | --- | --- |", ...r.shots.map((x) => `| ${x.shot} | ${x.step} | ${x.evidence ?? "-"} | ${x.now} | ${x.reason ?? "-"} |`)].join(NL)
         : `no screenshots in the register of ${s.slug} yet: dpek workshop shot --id ${s.slug} --shot <id> --step "<step>"`,
     );
   }
@@ -188,7 +195,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
 
   if (sub === "pull") {
     const s = id();
-    const page = W.pagePath(s, parent());
+    const page = pageOf(ctx, s, parent());
     const tmp = mkdtempSync(join(tmpdir(), "dpek-workshop-"));
     try {
       const file = join(tmp, "live.md");
@@ -216,7 +223,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       throw new DpekError(`fix the ✗ lines in ${join(s.folder, "page.md")}; dpek workshop check --id ${s.slug}`);
     }
     const root = parent();
-    const page = W.pagePath(s, root);
+    const page = pageOf(ctx, s, root);
     const local = [...new Set(W.imagesOf(md).map((i) => i.ref).filter((r) => /^images\/[^/]+$/.test(r)))];
     const tmp = mkdtempSync(join(tmpdir(), "dpek-workshop-"));
     try {
@@ -229,8 +236,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         if (!s.publishedHash) throw new DpekError(`${page} is on the wiki already and this work folder did not come from it: dpek workshop pull --id ${s.slug} first, merge, then publish (or --overwrite after the user's yes)`);
         if (W.hashOf(text) !== s.publishedHash) throw new DpekError(`${page} was changed on the wiki since dpek last published or pulled it: dpek workshop pull --id ${s.slug}, merge your changes in, then publish (or --overwrite after the user's yes)`);
       }
+      // headings (the anchors), explicit anchors and links of the live page stay, so links from elsewhere keep working
+      const lost = live.code === 0 ? W.lostOf(readFileSync(liveFile, "utf8"), md) : [];
+      if (lost.length && v.publish && !v["allow-removed"])
+        throw new DpekError([`${page}: the new text drops ${lost.length} heading(s), anchor(s) or link(s) of the live page, which links from elsewhere may use:`, ...lost.map((x) => `  ${x}`), `keep them (a renamed heading: keep the old one as <a id="..."></a>), or --allow-removed after the user's yes`].join(NL));
       // a lesson or a guide goes below its series: the overview page must be there
-      const seriesPage = s.seriesTitle ? `${root}/${s.seriesTitle}` : undefined;
+      const seriesPage = s.series ? W.pagePath(W.readState(ctx.env, s.series), root) : undefined;
       const overviewFile = join(tmp, "overview.md");
       if (seriesPage && v.publish) {
         const r = await dpek(ctx, ["wiki", "read", "--page", seriesPage, "--out", overviewFile, ...wikiFlags, "--json"]);
@@ -258,7 +269,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       if (!v.publish) {
         const d = await dpek(ctx, ["wiki", "update", "--page", page, "--body-file", body, ...wikiFlags, ...confirmed]);
         if (d.code !== 0) throw failed(d, `the diff of ${page}`);
-        return out({ id: s.slug, page, published: false, images: [...uploaded].map(([ref, to]) => ({ ref, to })), diff: d.out }, [`${s.slug} -> ${page} (not published, pass --publish)`, ...[...uploaded].map(([ref, to]) => `  ${ref} -> ${to}`), d.out].join(NL));
+        return out(
+          { id: s.slug, page, published: false, images: [...uploaded].map(([ref, to]) => ({ ref, to })), lost, diff: d.out },
+          [`${s.slug} -> ${page} (not published, pass --publish)`, ...[...uploaded].map(([ref, to]) => `  ${ref} -> ${to}`), ...lost.map((x) => `  ! dropped from the live page: ${x}`), d.out].join(NL),
+        );
       }
 
       const write = async (path: string, file: string, what: string) => {
@@ -304,14 +318,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         } else row = `the route of ${seriesPage} was not updated: ${(r.err || r.out).trim().split(NL).pop()}`;
       }
       const reg = W.registerView(s.folder);
-      const counts = W.STATUSES.filter((st) => reg.counts[st]).map((st) => `${reg.counts[st]} ${st}`).join(", ");
+      const report = W.reportOf(s.folder);
       return out(
-        { id: s.slug, page, published: true, images: uploaded.size, row, register: reg.counts },
+        { id: s.slug, page, published: true, images: uploaded.size, row, register: reg.counts, report },
         [
           `published ${page} with ${uploaded.size} image(s)`,
           pub.out,
           row,
-          counts ? `register: ${counts}` : "",
+          reg.shots.length ? W.reportLine(report, s.lang) : "",
           "now check it live (1280 px and 360-390 px): images load, steps in order, answers open with Enter and close with Space, code copies,",
           `links work; then dpek workshop shot --id ${s.slug} --shot <id> --status gecontroleerd for each screenshot you saw live`,
         ]
