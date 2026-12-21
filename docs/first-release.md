@@ -1,5 +1,8 @@
 # The first release of Data Platform Engineering Kit (1.0.0): what the owner sets up
 
+> This page is how 1.0.0 was set up, with a `staging` branch between a change and `main`. Since the release after 1.0.2 every change goes
+> to `main` and a release is made from a PC: [release-local.md](release-local.md).
+
 Data Platform Engineering Kit 1.0.0 starts in a new repository with one first commit and a new npm package. Nothing of this is done by the code:
 no repository was created, nothing was pushed and nothing was published. Do the steps in this order; the order matters at
 steps 2, 3 and 6. Two statements about npm below start with "as far as we know": they were not checked against the registry.

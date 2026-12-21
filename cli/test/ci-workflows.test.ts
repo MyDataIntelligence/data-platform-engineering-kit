@@ -90,11 +90,11 @@ describe("the ci workflow (.github/workflows/ci.yml)", () => {
     expect(windows?.run).toContain("dpek doctor --json --offline | ConvertFrom-Json");
   });
 
-  it("runs the whole suite on Windows after a working day and before a release, not for every pull request", () => {
+  it("runs the whole suite on Windows after a working day and on request, not for every pull request (they all go to main)", () => {
     expect(ci.on.schedule).toEqual([{ cron: "17 3 * * 2-6" }]);
     const windows = ci.jobs.windows;
     expect(windows["runs-on"]).toBe("windows-latest");
-    expect(windows.if).toBe("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.base_ref == 'main'");
+    expect(windows.if).toBe("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'");
     expect(runs(windows)).toContain("npm test -- --shard=${{ matrix.shard }}/3");
     expect(windows.strategy?.matrix.shard).toEqual([1, 2, 3]);
     // the nightly run is the Windows suite only
@@ -151,7 +151,13 @@ describe("the release workflow (.github/workflows/release.yml)", () => {
     expect((gate as Step & { env?: Record<string, string> }).env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
     expect(at("node scripts/check-release-tag.mjs")).toBeLessThan(at("node scripts/check-live-smoke.mjs"));
     expect(at("node scripts/check-live-smoke.mjs")).toBeLessThan(at("npm ci"));
-    expect(publish.steps.find((s) => s.name === "Publish next (staging)")?.if).toBe("github.ref == 'refs/heads/staging'");
+    // every change goes to main: a push there is the test version, and no staging branch is named any more
+    expect(publish.steps.find((s) => s.name === "Publish next (main)")?.if).toBe("github.ref == 'refs/heads/main'");
+    expect((workflow("release.yml") as unknown as { on: { push: { branches: string[] } } }).on.push.branches).toEqual(["main"]);
+    // a version released from a PC is on npm when its tag arrives: the workflow publishes nothing for it
+    const latest = publish.steps.find((s) => s.name === "Publish latest (version tag)")?.run ?? "";
+    expect(latest.indexOf("is on npm already")).toBeGreaterThan(-1);
+    expect(latest.indexOf("exit 0")).toBeLessThan(latest.indexOf("npm publish --access public"));
   });
 
   it("publishes one push of a branch or tag at a time and never stops a publish half-way", () => {
@@ -167,7 +173,7 @@ describe("the release workflow (.github/workflows/release.yml)", () => {
     expect(release.jobs.published).toMatchObject({ needs: "publish", uses: "./.github/workflows/tarball.yml", with: { version: "${{ needs.publish.outputs.version }}" } });
     expect(publish.outputs).toEqual({ version: "${{ steps.published.outputs.version }}" });
     const step = (name: string) => publish.steps.findIndex((s) => s.name === name);
-    const [latest, next, version] = [step("Publish latest (version tag)"), step("Publish next (staging)"), publish.steps.findIndex((s) => s.id === "published")];
+    const [latest, next, version] = [step("Publish latest (version tag)"), step("Publish next (main)"), publish.steps.findIndex((s) => s.id === "published")];
     expect([latest, next].every((i) => i >= 0), "a publish step was not found by its name").toBe(true);
     expect(version).toBeGreaterThan(Math.max(latest, next));
     const tarball = workflow("tarball.yml");

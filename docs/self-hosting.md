@@ -13,8 +13,8 @@ package name. Nothing in the CLI points at npmjs.com or GitHub:
 
 1. In Azure DevOps create a repository `data-platform-engineering-kit` and import `https://github.com/MyDataIntelligence/data-platform-engineering-kit`.
 2. Locally: `git remote add upstream https://github.com/MyDataIntelligence/data-platform-engineering-kit.git`.
-3. Pull updates when you want them: `git fetch upstream && git merge upstream/staging` on a branch, then a pull request into
-   your `staging`. Your own changes (renamed package, `azure-pipelines.yml` variables) are the only conflicts you can get.
+3. Pull updates when you want them: `git fetch upstream && git merge upstream/main` on a branch, then a pull request into
+   your `main`. Your own changes (renamed package, `azure-pipelines.yml` variables) are the only conflicts you can get.
 4. Keep team-specific skills out of the mirror (see [customize](customize.md)); then the merge stays trivial.
 
 ## Option B: own the fork
@@ -28,7 +28,7 @@ repository as a pull request, so everybody benefits.
    the project build service a Contributor.
 2. Add a pipeline from `azure-pipelines.yml` in the repository root and set the variable `FeedRegistry` to
    `https://pkgs.dev.azure.com/<org>/<project>/_packaging/<feed>/npm/registry/`.
-3. The pipeline builds and tests, then publishes with `npmAuthenticate`: every push to `staging` becomes
+3. The pipeline builds and tests, then publishes with `npmAuthenticate`: every push to `main` becomes
    `<version>-next.<build id>` on the dist-tag `next`; a tag `vX.Y.Z` becomes `X.Y.Z` on `latest`.
 4. Colleagues point npm at the feed once (user `.npmrc`):
 

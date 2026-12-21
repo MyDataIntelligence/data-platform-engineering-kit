@@ -36,7 +36,9 @@ jobs:
   # Every user is on Windows: the whole suite there after every working day and before a release (a pull request into main).
   # Not for every pull request: a Windows minute counts double and the suite takes several times longer there.
   windows:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.base_ref == 'main'
+    # every pull request goes to main now, so the base branch no longer tells a release from a change: the whole suite on
+    # Windows runs after every working day and on request (before a release: gh workflow run ci)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 60
     strategy: { fail-fast: false, matrix: { shard: [1, 2, 3] } }
