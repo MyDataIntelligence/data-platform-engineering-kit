@@ -1,6 +1,8 @@
 # Workshop: <werkwoord + resultaat, bv. Laad een bestand in het lakehouse>
 > Duur: <30-45> min · Niveau: <start|gevorderd> · Laatst getest: <datum>
 
+Op deze pagina ga je <wat je in deze les doet, in één zin>.
+
 ## Wat je bouwt
 <2-3 zinnen: wat er aan het eind staat en waarom je het zo bouwt.>
 
@@ -13,14 +15,29 @@
 - <rechten, tools, een branch met een eigen Fabric-workspace; elk punt na te gaan met één commando>
 
 ## Stap 1: <wat er na deze stap staat>
-1. <één handeling per regel; een commando als codeblok>
+1. Open **<het label zoals de interface het noemt>**.
+2. <één handeling per regel; code, SQL of een commando als codeblok, nooit als plaatje>
 
-**Controle:** <wat je nu ziet: uitvoer als tekst, of een screenshot>
+   ![<waar je klikt: een krappe uitsnede met hooguit één kader>](images/<les>-<nr>.png =480x)
+
+> **Let op:** <alleen als hier iets mis kan gaan; anders weglaten>
+
+> **Verwacht resultaat:** <wat je nu ziet: de waarde of status als tekst>
 
 ## Resultaat
 ![<alt-tekst>](images/<resultaat>.png)
 
-<de gemeten feiten: tabel en aantal rijen, run geslaagd, tijdstip>
+<de gemeten feiten als tekst, uit de gecontroleerde run: tabel, aantal rijen, waarden; een groene pipeline alleen bewijst die niet>
+
+## Extra oefening
+<een vraag die het volgende principe laat zien; weglaten als er geen is>
+
+<details>
+<summary>Toon het antwoord</summary>
+
+<het antwoord, en waarom>
+
+</details>
 
 ## Als het misgaat
 | Melding | Oorzaak | Oplossing |
@@ -31,4 +48,6 @@
 <de exacte commando's; wat blijft staan>
 
 ## Verder
-- <hooguit 3 links: de volgende workshop, uitleg, referentie>
+In de volgende les gaan we aan de slag met <wat er dan komt>: [<NN · titel van de volgende les>](<pad>). <Bij een losse workshop of de laatste les: weglaten.>
+
+- <hooguit 3 links: uitleg, referentie>
