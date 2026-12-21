@@ -1,6 +1,8 @@
 # Workshop: <verb + result, e.g. Load a file into the lakehouse>
 > Time: <30-45> min · Level: <start|advanced> · Last tested: <date>
 
+On this page you <what you do in this lesson, in one sentence>.
+
 ## What you build
 <2-3 sentences: what stands at the end and why it is built this way.>
 
@@ -13,14 +15,29 @@
 - <rights, tools, a branch with a Fabric workspace of its own; each one checked with one command>
 
 ## Step 1: <what stands after this step>
-1. <one action per line; a command as a code block>
+1. Open **<the label as the interface names it>**.
+2. <one action per line; code, SQL or a command as a code block, never a picture>
 
-**Check:** <what you see now: output as text, or a screenshot>
+   ![<where you click: a tight crop with at most one frame>](images/<lesson>-<nr>.png =480x)
+
+> **Watch out:** <only when something can go wrong here; else leave it out>
+
+> **Expected result:** <what you see now: the value or status as text>
 
 ## Result
 ![<alt text>](images/<result>.png)
 
-<the measured facts: table and number of rows, run succeeded, time>
+<the measured facts as text, from the checked run: table, number of rows, values; a green pipeline alone does not prove them>
+
+## Extra exercise
+<a question that shows the next principle; leave it out when there is none>
+
+<details>
+<summary>Show the answer</summary>
+
+<the answer, and why>
+
+</details>
 
 ## If it goes wrong
 | Message | Cause | Fix |
@@ -31,4 +48,6 @@
 <the exact commands; what stays>
 
 ## Next
-- <at most 3 links: the next workshop, explanation, reference>
+In the next lesson we get to work on <what comes then>: [<NN · title of the next lesson>](<path>). <A single workshop or the last lesson: leave it out.>
+
+- <at most 3 links: explanation, reference>

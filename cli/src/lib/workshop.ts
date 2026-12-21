@@ -1,22 +1,36 @@
 // A workshop for the team's wiki (dpek workshop, docs/workshop.md): a hands-on tutorial in one fixed form, with
-// screenshots of what the agent built in Fabric and the measured result. This file holds what has no side effects: the
-// template, the work folder, the check of the form, the images and their wiki names, the index row and the portal links.
+// screenshots of what the agent built in Fabric and the measured result. A short one is one page; a bigger one is a
+// series: an overview page with the route, lessons 01..n below it and, when it helps, a guide. This file holds what has
+// no side effects: the templates, the work folders, the register of screenshots, the check of the form, the images and
+// their wiki names, the index and route rows, and the portal links.
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { configHome } from "./configHome.js";
 import { DpekError } from "./errors.js";
 import { packRoot } from "./pack.js";
 
 export type Lang = "nl" | "en";
+/** single: one page; lesson: a page of a series; overview: the series page with the route; guide: its handleiding. */
+export type Kind = "single" | "lesson" | "overview" | "guide";
 
-/** The sections in their fixed order; "step" stands for one or more "Stap N: ..." sections. */
-export const SECTIONS: Record<Lang, { build: string; learn: string; before: string; step: string; check: string; result: string; wrong: string; clean: string; next: string; tested: string }> = {
-  nl: { build: "Wat je bouwt", learn: "Wat je leert", before: "Vooraf nodig", step: "Stap", check: "Controle", result: "Resultaat", wrong: "Als het misgaat", clean: "Opruimen", next: "Verder", tested: "Laatst getest" },
-  en: { build: "What you build", learn: "What you learn", before: "Before you start", step: "Step", check: "Check", result: "Result", wrong: "If it goes wrong", clean: "Clean up", next: "Next", tested: "Last tested" },
+/** The labels and sections of the form, per language; "step" stands for one or more "Stap N: ..." sections. */
+export const SECTIONS: Record<
+  Lang,
+  { build: string; learn: string; before: string; step: string; expected: string; check: string; caution: string; result: string; extra: string; wrong: string; clean: string; next: string; tested: string; lesson: string; guide: string; route: string }
+> = {
+  nl: { build: "Wat je bouwt", learn: "Wat je leert", before: "Vooraf nodig", step: "Stap", expected: "Verwacht resultaat", check: "Controle", caution: "Let op", result: "Resultaat", extra: "Extra oefening", wrong: "Als het misgaat", clean: "Opruimen", next: "Verder", tested: "Laatst getest", lesson: "Les", guide: "Handleiding", route: "Je eindigt met" },
+  en: { build: "What you build", learn: "What you learn", before: "Before you start", step: "Step", expected: "Expected result", check: "Check", caution: "Watch out", result: "Result", extra: "Extra exercise", wrong: "If it goes wrong", clean: "Clean up", next: "Next", tested: "Last tested", lesson: "Lesson", guide: "Guide", route: "You end with" },
 };
 
 /** The limits of the form: what a reader can follow in one sitting (docs/workshop.md says where they come from). */
 export const LIMITS = { titleChars: 60, steps: 6, actionsPerStep: 7, wordsMin: 600, wordsMax: 1200, imagesMin: 4, imagesMax: 8, imageKb: 250, imageHardMb: 19, alt: 155, wrongRows: 5, nextLinks: 3 };
+
+/** The statuses of a screenshot in the register, in the order a screenshot goes through them. */
+export const STATUSES = ["gepland", "gemaakt", "geplaatst", "gecontroleerd", "tekst", "geblokkeerd"] as const;
+export type Status = (typeof STATUSES)[number];
+/** A screenshot left out on purpose says why. */
+export const NEEDS_REASON: Status[] = ["tekst", "geblokkeerd"];
 
 /** Items the agent makes for a workshop carry this prefix in the feature workspace, so clean up finds exactly them. */
 export const prefixOf = (slug: string) => `ws_${slug.replace(/-/g, "_")}_`;
@@ -24,7 +38,7 @@ export const prefixOf = (slug: string) => `ws_${slug.replace(/-/g, "_")}_`;
 export const slugOf = (title: string): string =>
   title
     .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
     .replace(/^workshop:?\s*/, "")
     .replace(/[^a-z0-9]+/g, "-")
@@ -40,10 +54,20 @@ export interface WorkshopState {
   lang: Lang;
   prefix: string;
   createdAt: string;
+  /** absent in a workshop of 1.0.3: a single page */
+  kind?: Kind;
+  /** a lesson or guide: the slug and the title of its series */
+  series?: string;
+  seriesTitle?: string;
+  /** a lesson: its two-digit number */
+  nr?: string;
   /** the wiki page once it is published */
   page?: string;
+  /** the text dpek last published or pulled (normalized, sha256): a live page that differs was changed by someone else */
+  publishedHash?: string;
 }
 
+export const kindOf = (s: Pick<WorkshopState, "kind">): Kind => s.kind ?? "single";
 export const folderOf = (env: NodeJS.ProcessEnv, slug: string) => join(workshopsHome(env), slug);
 
 export function readState(env: NodeJS.ProcessEnv, slug: string): WorkshopState & { folder: string } {
@@ -56,7 +80,8 @@ export function readState(env: NodeJS.ProcessEnv, slug: string): WorkshopState &
 export function writeState(env: NodeJS.ProcessEnv, s: WorkshopState): void {
   const folder = folderOf(env, s.slug);
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, "workshop.json"), JSON.stringify(s, null, 2) + "\n", "utf8");
+  const { folder: _f, ...clean } = s as WorkshopState & { folder?: string };
+  writeFileSync(join(folder, "workshop.json"), JSON.stringify(clean, null, 2) + "\n", "utf8");
 }
 
 export function listStates(env: NodeJS.ProcessEnv): WorkshopState[] {
@@ -65,51 +90,170 @@ export function listStates(env: NodeJS.ProcessEnv): WorkshopState[] {
   return readdirSync(home)
     .filter((d) => existsSync(join(home, d, "workshop.json")))
     .map((d) => JSON.parse(readFileSync(join(home, d, "workshop.json"), "utf8")) as WorkshopState)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    .sort((a, b) => (a.series ?? a.slug).localeCompare(b.series ?? b.slug) || (a.nr ?? "").localeCompare(b.nr ?? "") || a.createdAt.localeCompare(b.createdAt));
 }
 
-/** The shipped template in the team language, with the title filled in. */
-export function templateFor(lang: Lang, title: string): string {
-  const file = join(packRoot(), "team-pack", ".agents", "skills", "_shared", "assets", lang === "en" ? "workshop.en.md" : "workshop.md");
-  const text = readFileSync(file, "utf8");
-  return text.replace(/^# Workshop: <[^>]*>/m, `# Workshop: ${title.replace(/^workshop:?\s*/i, "").trim()}`);
+/** The wiki path of a page: one workshop or a series under /Workshops, a lesson and the guide below their series. */
+export function pagePath(s: WorkshopState, parent = "/Workshops"): string {
+  const root = parent.replace(/\/+$/, "");
+  const k = kindOf(s);
+  if (k === "lesson") return `${root}/${s.seriesTitle}/${s.nr} ${s.title}`;
+  if (k === "guide") return `${root}/${s.seriesTitle}/${s.title}`;
+  return `${root}/${s.title}`;
 }
 
-/** A new work folder: page.md from the template, images/, and its state. Refused when one of that name is there. */
-export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang, now: number): WorkshopState & { folder: string; pageFile: string } {
+const asset = (name: string, lang: Lang) => readFileSync(join(packRoot(), "team-pack", ".agents", "skills", "_shared", "assets", lang === "en" ? name.replace(/\.md$/, ".en.md") : name), "utf8");
+
+/** The shipped template of a page kind in the team language, with the title filled in. */
+export function templateFor(lang: Lang, title: string, kind: Kind = "single", nr = ""): string {
+  if (kind === "overview") return asset("workshop-serie.md", lang).replace(/^# <[^>]*>/m, `# ${title}`);
+  if (kind === "guide") return asset("workshop-handleiding.md", lang).replace(/^# <[^>]*>/m, `# ${title}`);
+  const text = asset("workshop.md", lang);
+  return kind === "lesson" ? text.replace(/^# Workshop: <[^>]*>/m, `# ${nr} · ${title}`) : text.replace(/^# Workshop: <[^>]*>/m, `# Workshop: ${title}`);
+}
+
+const checkTitle = (title: string) => {
   const clean = title.trim().replace(/^workshop:?\s*/i, "");
-  if (!clean) throw new DpekError('dpek workshop start needs --title "<what the reader builds>", e.g. --title "Laad een CSV in het lakehouse"');
+  if (!clean) throw new DpekError('which title? --title "<what the reader builds>", e.g. --title "Laad een CSV in het lakehouse"');
   if (/[\\/#]/.test(clean)) throw new DpekError(`--title '${clean}' holds / \\ or #, which a wiki page name cannot have`);
-  const slug = slugOf(clean);
-  if (!slug) throw new DpekError(`--title '${clean}' gives no name of letters or digits`);
+  if (!slugOf(clean)) throw new DpekError(`--title '${clean}' gives no name of letters or digits`);
+  return clean;
+};
+
+/** A new work folder: page.md from the template, images/, an empty register, and its state. Refused when one is there. */
+export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang, now: number, o: { kind?: Kind; series?: WorkshopState; nr?: string } = {}): WorkshopState & { folder: string; pageFile: string } {
+  const kind = o.kind ?? "single";
+  const clean = kind === "guide" ? SECTIONS[lang].guide : checkTitle(title);
+  let slug = slugOf(clean);
+  let nr: string | undefined;
+  if (kind === "lesson" || kind === "guide") {
+    if (!o.series || kindOf(o.series) !== "overview") throw new DpekError("a lesson or a guide belongs to a series: --series <slug of the series> (dpek workshop series --title \"<title>\" makes one)");
+    if (kind === "lesson") {
+      const taken = listStates(env).filter((x) => x.series === o.series!.slug && x.nr).map((x) => Number(x.nr));
+      nr = o.nr ? o.nr.padStart(2, "0") : String((taken.length ? Math.max(...taken) : 0) + 1).padStart(2, "0");
+      if (!/^\d{2}$/.test(nr)) throw new DpekError(`--nr '${o.nr}' is not a lesson number (01 to 99)`);
+      if (taken.includes(Number(nr))) throw new DpekError(`lesson ${nr} of series ${o.series.slug} is there already: another --nr, or go on with that one`);
+      slug = `${o.series.slug}--${nr}-${slug}`;
+    } else slug = `${o.series.slug}--${slugOf(clean)}`;
+  }
   const folder = folderOf(env, slug);
   if (existsSync(join(folder, "workshop.json"))) throw new DpekError(`a workshop '${slug}' is on this PC already: ${folder} (go on with it, or another title)`);
   mkdirSync(join(folder, "images"), { recursive: true });
   const pageFile = join(folder, "page.md");
-  writeFileSync(pageFile, templateFor(lang, clean), "utf8");
-  const s: WorkshopState = { slug, title: clean, lang, prefix: prefixOf(slug), createdAt: new Date(now).toISOString() };
+  writeFileSync(pageFile, templateFor(lang, clean, kind, nr), "utf8");
+  writeRegister(folder, []);
+  const s: WorkshopState = {
+    slug,
+    title: clean,
+    lang,
+    // a series shares one prefix, so clean up of any page of it finds every item the series made
+    prefix: prefixOf(o.series?.slug ?? slug),
+    createdAt: new Date(now).toISOString(),
+    kind,
+    ...(o.series ? { series: o.series.slug, seriesTitle: o.series.title } : {}),
+    ...(nr ? { nr } : {}),
+  };
   writeState(env, s);
   return { ...s, folder, pageFile };
 }
 
-const HTML_TAG = /^<\/?(?:br|span|img|a|p|div|b|i|u|strong|em|code|sub|sup|table|thead|tbody|tr|td|th|mark|details|summary|kbd|hr)\b[^>]*>$/i;
+// ---- the register of screenshots ------------------------------------------------------------------------------------------
+
+export interface Shot {
+  /** "<lesson>-<nr>", e.g. "02-07"; its image is images/<shot>.png */
+  shot: string;
+  /** the step of the page it belongs to */
+  step: string;
+  /** where it comes from: the screen, the environment, the run */
+  evidence?: string;
+  status: Status;
+  /** why it is text or blocked, and the best real alternative */
+  reason?: string;
+}
+
+const registerFile = (folder: string) => join(folder, "shots.json");
+
+export function readRegister(folder: string): Shot[] {
+  const f = registerFile(folder);
+  if (!existsSync(f)) return [];
+  const raw = JSON.parse(readFileSync(f, "utf8")) as unknown;
+  return Array.isArray(raw) ? (raw as Shot[]).filter((x) => x && typeof x.shot === "string") : [];
+}
+
+export function writeRegister(folder: string, shots: Shot[]): void {
+  writeFileSync(registerFile(folder), JSON.stringify(shots, null, 2) + "\n", "utf8");
+}
+
+const SHOT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/;
+export const shotFile = (shot: string) => `images/${shot}.png`;
+
+/** A screenshot planned, or one updated: its step, evidence, status and reason. */
+export function setShot(folder: string, o: { shot: string; step?: string; evidence?: string; status?: string; reason?: string }): Shot {
+  if (!SHOT_ID.test(o.shot)) throw new DpekError(`--shot '${o.shot}' is not a screenshot id: letters, digits, - . _ (e.g. 02-07)`);
+  if (o.status !== undefined && !(STATUSES as readonly string[]).includes(o.status)) throw new DpekError(`--status '${o.status}': one of ${STATUSES.join(", ")}`);
+  const all = readRegister(folder);
+  const had = all.find((x) => x.shot === o.shot);
+  if (!had && !o.step?.trim()) throw new DpekError(`a new screenshot needs --step "<the step it shows>"`);
+  const next: Shot = {
+    shot: o.shot,
+    step: o.step?.trim() || had!.step,
+    ...(o.evidence?.trim() ? { evidence: o.evidence.trim() } : had?.evidence ? { evidence: had.evidence } : {}),
+    status: (o.status as Status | undefined) ?? had?.status ?? "gepland",
+    ...(o.reason?.trim() ? { reason: o.reason.trim() } : had?.reason ? { reason: had.reason } : {}),
+  };
+  if (NEEDS_REASON.includes(next.status) && !next.reason) throw new DpekError(`status ${next.status} says why: --reason "<why, and the best real alternative>"`);
+  writeRegister(folder, had ? all.map((x) => (x.shot === o.shot ? next : x)) : [...all, next]);
+  return next;
+}
+
+/** The status as it stands: a planned screenshot whose file is there is made. */
+export const statusOf = (folder: string, s: Shot): Status => (s.status === "gepland" && existsSync(join(folder, shotFile(s.shot))) ? "gemaakt" : s.status);
+
+/** The register with each status as it stands, and the count per status. */
+export function registerView(folder: string): { shots: (Shot & { now: Status })[]; counts: Record<Status, number> } {
+  const shots = readRegister(folder).map((s) => ({ ...s, now: statusOf(folder, s) }));
+  const counts = Object.fromEntries(STATUSES.map((st) => [st, shots.filter((s) => s.now === st).length])) as Record<Status, number>;
+  return { shots, counts };
+}
+
+/** After a publish: each uploaded screenshot is placed (one checked live already stays checked). */
+export function markPlaced(folder: string, refs: string[]): void {
+  const placed = new Set(refs.map((r) => shotIdOf(r)).filter(Boolean));
+  writeRegister(
+    folder,
+    readRegister(folder).map((s) => (placed.has(s.shot) && s.status !== "gecontroleerd" ? { ...s, status: "geplaatst" as Status } : s)),
+  );
+}
+
+/** The screenshot id of an image ref: images/02-07.png, or the attachment it became (ws-<slug>-02-07.png). */
+export function shotIdOf(ref: string, slug?: string): string {
+  const name = ref.split(/[\\/]/).pop()!.replace(/\.[a-z0-9]+$/i, "");
+  return slug && name.startsWith(`ws-${slug}-`) ? name.slice(`ws-${slug}-`.length) : name;
+}
 
 // ---- the check --------------------------------------------------------------------------------------------------------
+
+const HTML_TAG = /^<\/?(?:br|span|img|a|p|div|b|i|u|strong|em|code|sub|sup|table|thead|tbody|tr|td|th|mark|details|summary|kbd|hr|font|small|center|video)\b[^>]*>$/i;
 
 export interface Image {
   alt: string;
   ref: string;
+  /** the wiki's size, " =480x" or " =480x200", kept as written */
+  size: string;
   line: number;
 }
 
-/** The images of a page: `![alt](ref)`, outside code blocks. */
+/** `![alt](ref)`, `![alt](ref =480x)` and `![alt](ref "title")`, outside code blocks: alt, ref, size. */
+const IMAGE = /!\[([^\]]*)\]\(([^)\s]+)((?:\s+=\d*x\d*)?)(?:\s+"[^"]*")?\)/g;
+
+/** The images of a page, outside code blocks. */
 export function imagesOf(md: string): Image[] {
   const out: Image[] = [];
   let fence = false;
   md.split("\n").forEach((l, i) => {
     if (/^\s*(```|~~~)/.test(l)) fence = !fence;
     if (fence) return;
-    for (const m of l.matchAll(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) out.push({ alt: m[1], ref: m[2], line: i + 1 });
+    for (const m of l.matchAll(IMAGE)) out.push({ alt: m[1], ref: m[2], size: m[3].trim(), line: i + 1 });
   });
   return out;
 }
@@ -117,7 +261,9 @@ export function imagesOf(md: string): Image[] {
 const words = (md: string) =>
   md
     .replace(/```[\s\S]*?```/g, " ")
+    .replace(/:::\s*mermaid[\s\S]*?:::/g, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/<[^>]+>/g, " ")
     .replace(/[#>*|`_\-[\]()]/g, " ")
     .split(/\s+/)
     .filter((w) => /\p{L}/u.test(w)).length;
@@ -143,24 +289,41 @@ function sectionText(md: string, heading: string): string {
   return lines.slice(at + 1, end).join("\n");
 }
 
+/** The Mermaid blocks of a page: `::: mermaid ... :::` (the wiki's form) and ```mermaid fences. */
+function mermaidBlocks(md: string): { text: string; line: number }[] {
+  const out: { text: string; line: number }[] = [];
+  const lines = md.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const colon = /^\s*:::\s*mermaid\s*$/i.test(lines[i]);
+    const fence = /^\s*```\s*mermaid\s*$/i.test(lines[i]);
+    if (!colon && !fence) continue;
+    const start = i;
+    const body: string[] = [];
+    for (i++; i < lines.length && !(colon ? /^\s*:::\s*$/ : /^\s*```\s*$/).test(lines[i]); i++) body.push(lines[i]);
+    out.push({ text: body.join("\n"), line: start + 1 });
+  }
+  return out;
+}
+
 const T = {
   nl: {
     title: (n: number, max: number) => `titel ${n} tekens, hooguit ${max}: kort hem in`,
     titleOk: "de titel zegt wat je bouwt",
-    noTitle: 'geen titel "# Workshop: <werkwoord + resultaat>"',
+    noTitle: (form: string) => `geen titel "${form}"`,
     meta: "de regel met duur, niveau en laatst getest staat onder de titel",
     noMeta: 'geen regel "> Duur: ... · Niveau: ... · Laatst getest: <datum>" onder de titel',
     order: "de secties staan in de vaste volgorde",
     missing: (x: string) => `sectie "${x}" ontbreekt`,
-    wrongOrder: (x: string) => `sectie "${x}" staat niet op haar plek: volgorde Wat je bouwt, Wat je leert, Vooraf nodig, Stap 1..n, Resultaat, Als het misgaat, Opruimen, Verder`,
+    wrongOrder: (x: string) => `sectie "${x}" staat niet op haar plek: volgorde Wat je bouwt, Wat je leert, Vooraf nodig, Stap 1..n, Resultaat, (Extra oefening), Als het misgaat, Opruimen, Verder`,
     steps: (n: number) => `${n} stap(pen)`,
-    tooManySteps: (n: number, max: number) => `${n} stappen, hooguit ${max}: voeg stappen samen of maak er twee workshops van`,
+    tooManySteps: (n: number, max: number) => `${n} stappen, hooguit ${max}: voeg stappen samen, of maak er een serie van (dpek workshop series)`,
     noSteps: 'geen stap: "## Stap 1: <wat er na deze stap staat>"',
     actions: (s: string, n: number, max: number) => `${s}: ${n} handelingen, hooguit ${max}: splits de stap`,
-    noCheck: (s: string, l: string) => `${s}: geen "**${l}:**" met wat de lezer nu ziet`,
+    noExpected: (s: string, l: string) => `${s}: geen "> **${l}:**" met wat de lezer nu ziet`,
+    oldCheck: (n: number, l: string, c: string) => `${n} stap(pen) met "**${c}:**": het label is nu "> **${l}:**" (de oude vorm telt nog)`,
     placeholder: (x: string, line: number) => `regel ${line}: "${x}" is nog niet ingevuld`,
     words: (n: number) => `${n} woorden`,
-    wordsOut: (n: number, a: number, b: number) => `${n} woorden; een workshop houdt het bij ${a} tot ${b}`,
+    wordsOut: (n: number, a: number, b: number) => `${n} woorden; een les houdt het bij ${a} tot ${b}`,
     images: (n: number) => `${n} afbeelding(en), elk met alt-tekst en aanwezig`,
     imagesOut: (n: number, a: number, b: number) => `${n} afbeelding(en); ${a} tot ${b} is gangbaar: het eindresultaat, en wat de tekst alleen niet duidelijk maakt`,
     noAlt: (r: string) => `${r}: geen alt-tekst (zeg wat je ziet)`,
@@ -170,28 +333,41 @@ const T = {
     notLocal: (r: string) => `${r}: een afbeelding staat in images/ van de workshop (publish zet haar op de wiki)`,
     heavy: (r: string, kb: number) => `${r}: ${kb} KB, liever onder 250 KB (bijsnijden, of 1000 px breed)`,
     tooHeavy: (r: string, mb: number) => `${r}: ${mb} MB, de wiki neemt hooguit 19 MB per bijlage`,
+    svg: (r: string) => `${r}: de wiki toont geen SVG als bijlage: exporteer het diagram als PNG en bewaar de bron`,
     resultImage: 'onder "Resultaat" staat geen screenshot van het eindresultaat',
     wrongRows: (n: number) => `"Als het misgaat" heeft ${n} rijen, hooguit 5`,
     nextLinks: (n: number) => `"Verder" heeft ${n} links, hooguit 3`,
     personal: (x: string) => `"${x}" ziet eruit als een e-mailadres of id: zet er een neutrale naam voor in de plaats`,
+    mermaidFlow: (line: number) => `regel ${line}: Mermaid "flowchart" toont de wiki niet: schrijf "graph TD" of "graph LR"`,
+    mermaidArrow: (line: number) => `regel ${line}: Mermaid "---->" toont de wiki niet: schrijf "-->"`,
+    mermaidOk: (n: number) => `${n} Mermaid-diagram(men) in de vorm die de wiki toont`,
+    details: (line: number) => `regel ${line}: na </summary> hoort een lege regel, anders toont de wiki het antwoord niet goed`,
+    detailsOk: (n: number) => `${n} inklapbaar antwoord, standaard dicht`,
+    notRegistered: (r: string, id: string) => `${r} staat niet in het register: dpek workshop shot --id <slug> --shot ${id} --step "<de stap>"`,
+    noReason: (id: string, st: string) => `screenshot ${id} staat op ${st} zonder reden: --reason "<waarom, en het beste echte alternatief>"`,
+    unused: (id: string) => `screenshot ${id} is gemaakt maar staat niet in de pagina`,
+    register: (c: string) => `register: ${c}`,
+    route: "de routetabel met de lessen staat er",
+    noRoute: 'geen routetabel "| Les | Duur | Je eindigt met |": publish vult hem per les',
   },
   en: {
     title: (n: number, max: number) => `title ${n} characters, at most ${max}: shorten it`,
     titleOk: "the title says what you build",
-    noTitle: 'no title "# Workshop: <verb + result>"',
+    noTitle: (form: string) => `no title "${form}"`,
     meta: "the line with time, level and last tested is below the title",
     noMeta: 'no line "> Time: ... · Level: ... · Last tested: <date>" below the title',
     order: "the sections are in the fixed order",
     missing: (x: string) => `section "${x}" is missing`,
-    wrongOrder: (x: string) => `section "${x}" is out of place: order What you build, What you learn, Before you start, Step 1..n, Result, If it goes wrong, Clean up, Next`,
+    wrongOrder: (x: string) => `section "${x}" is out of place: order What you build, What you learn, Before you start, Step 1..n, Result, (Extra exercise), If it goes wrong, Clean up, Next`,
     steps: (n: number) => `${n} step(s)`,
-    tooManySteps: (n: number, max: number) => `${n} steps, at most ${max}: join steps or make two workshops`,
+    tooManySteps: (n: number, max: number) => `${n} steps, at most ${max}: join steps, or make it a series (dpek workshop series)`,
     noSteps: 'no step: "## Step 1: <what stands after this step>"',
     actions: (s: string, n: number, max: number) => `${s}: ${n} actions, at most ${max}: split the step`,
-    noCheck: (s: string, l: string) => `${s}: no "**${l}:**" with what the reader sees now`,
+    noExpected: (s: string, l: string) => `${s}: no "> **${l}:**" with what the reader sees now`,
+    oldCheck: (n: number, l: string, c: string) => `${n} step(s) with "**${c}:**": the label is now "> **${l}:**" (the old form still counts)`,
     placeholder: (x: string, line: number) => `line ${line}: "${x}" is not filled in`,
     words: (n: number) => `${n} words`,
-    wordsOut: (n: number, a: number, b: number) => `${n} words; a workshop keeps to ${a} to ${b}`,
+    wordsOut: (n: number, a: number, b: number) => `${n} words; a lesson keeps to ${a} to ${b}`,
     images: (n: number) => `${n} image(s), each with alt text and present`,
     imagesOut: (n: number, a: number, b: number) => `${n} image(s); ${a} to ${b} is usual: the end result, and what the text alone does not make clear`,
     noAlt: (r: string) => `${r}: no alt text (say what you see)`,
@@ -201,10 +377,22 @@ const T = {
     notLocal: (r: string) => `${r}: an image goes in the workshop's images/ (publish puts it on the wiki)`,
     heavy: (r: string, kb: number) => `${r}: ${kb} KB, better below 250 KB (crop, or 1000 px wide)`,
     tooHeavy: (r: string, mb: number) => `${r}: ${mb} MB, the wiki takes at most 19 MB per attachment`,
+    svg: (r: string) => `${r}: the wiki shows no SVG attachment: export the diagram as PNG and keep its source`,
     resultImage: 'no screenshot of the end result under "Result"',
     wrongRows: (n: number) => `"If it goes wrong" has ${n} rows, at most 5`,
     nextLinks: (n: number) => `"Next" has ${n} links, at most 3`,
     personal: (x: string) => `"${x}" looks like an e-mail address or an id: use a neutral name instead`,
+    mermaidFlow: (line: number) => `line ${line}: the wiki does not show Mermaid "flowchart": write "graph TD" or "graph LR"`,
+    mermaidArrow: (line: number) => `line ${line}: the wiki does not show Mermaid "---->": write "-->"`,
+    mermaidOk: (n: number) => `${n} Mermaid diagram(s) in the form the wiki shows`,
+    details: (line: number) => `line ${line}: an empty line belongs after </summary>, else the wiki shows the answer wrongly`,
+    detailsOk: (n: number) => `${n} collapsible answer(s), closed by default`,
+    notRegistered: (r: string, id: string) => `${r} is not in the register: dpek workshop shot --id <slug> --shot ${id} --step "<the step>"`,
+    noReason: (id: string, st: string) => `screenshot ${id} is ${st} without a reason: --reason "<why, and the best real alternative>"`,
+    unused: (id: string) => `screenshot ${id} is made but not in the page`,
+    register: (c: string) => `register: ${c}`,
+    route: "the route table of the lessons is there",
+    noRoute: 'no route table "| Lesson | Time | You end with |": publish fills it per lesson',
   },
 };
 
@@ -214,8 +402,12 @@ export interface CheckResult {
   errors: number;
 }
 
-/** Every check of the form, one line each: ✓ holds, ✗ must be fixed before publishing, ! should be, i for information. */
-export function checkWorkshop(md: string, lang: Lang, folder: string): CheckResult {
+/**
+ * Every check of the form of a page, one line each: ✓ holds, ✗ must be fixed before publishing, ! should be, i for
+ * information. What is checked follows the kind of page: a single workshop and a lesson have the whole form, the
+ * overview its route table, the guide only what every page has (filled in, images, diagrams, answers, the register).
+ */
+export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind = "single", slug?: string): CheckResult {
   const t = T[lang];
   const S = SECTIONS[lang];
   const out: string[] = [];
@@ -225,36 +417,48 @@ export function checkWorkshop(md: string, lang: Lang, folder: string): CheckResu
     if (!good) errors++;
   };
   const warn = (line: string) => out.push(`  ! ${line}`);
+  const full = kind === "single" || kind === "lesson";
 
-  const title = /^#\s+Workshop:\s*(.+)$/m.exec(md)?.[1]?.trim();
-  if (!title) ok(false, "", t.noTitle);
+  // the title, and the line below it
+  const form = kind === "single" ? "# Workshop: <werkwoord + resultaat>" : kind === "lesson" ? "# NN · <werkwoord + resultaat>" : "# <titel>";
+  const titleRe = kind === "single" ? /^#\s+Workshop:\s*(.+)$/m : kind === "lesson" ? /^#\s+\d{2}\s*·\s*(.+)$/m : /^#\s+(.+)$/m;
+  const title = titleRe.exec(md)?.[1]?.trim();
+  if (!title) ok(false, "", t.noTitle(form));
   else if ([...title].length > LIMITS.titleChars) warn(t.title([...title].length, LIMITS.titleChars));
   else ok(true, t.titleOk, "");
-  ok(new RegExp(`^>.*${S.tested}\\s*:\\s*\\S`, "mi").test(md), t.meta, t.noMeta);
+  if (kind !== "guide") ok(new RegExp(`^>.*${S.tested}\\s*:\\s*\\S`, "mi").test(md), t.meta, t.noMeta);
 
-  // the sections, in order; the steps between Vooraf nodig and Resultaat
-  const heads = headings(md);
-  const isStep = (h: string) => new RegExp(`^${S.step}\\s+\\d+\\s*:`, "i").test(h);
-  const steps = heads.filter(isStep);
-  const fixed = [S.build, S.learn, S.before, S.result, S.wrong, S.clean, S.next];
-  const missing = fixed.filter((x) => !heads.includes(x));
-  for (const m of missing) ok(false, "", t.missing(m));
-  if (!steps.length) ok(false, "", t.noSteps);
-  const order = heads.filter((h) => fixed.includes(h) || isStep(h)).map((h) => (isStep(h) ? S.step : h));
-  const want = [S.build, S.learn, S.before, S.step, S.result, S.wrong, S.clean, S.next];
-  const seq = order.filter((h, i) => i === 0 || !(h === S.step && order[i - 1] === S.step));
-  const misplaced = seq.find((h, i) => want.indexOf(h) < want.indexOf(seq[i - 1] ?? S.build));
-  if (!missing.length && steps.length) ok(!misplaced, t.order, t.wrongOrder(misplaced ?? ""));
-  if (steps.length) {
-    if (steps.length > LIMITS.steps) ok(false, "", t.tooManySteps(steps.length, LIMITS.steps));
-    else ok(true, t.steps(steps.length), "");
+  if (full) {
+    // the sections, in order; the steps between Vooraf nodig and Resultaat; an extra exercise after Resultaat
+    const heads = headings(md);
+    const isStep = (h: string) => new RegExp(`^${S.step}\\s+\\d+\\s*:`, "i").test(h);
+    const steps = heads.filter(isStep);
+    const fixed = [S.build, S.learn, S.before, S.result, S.wrong, S.clean, S.next];
+    const missing = fixed.filter((x) => !heads.includes(x));
+    for (const m of missing) ok(false, "", t.missing(m));
+    if (!steps.length) ok(false, "", t.noSteps);
+    const order = heads.filter((h) => fixed.includes(h) || isStep(h)).map((h) => (isStep(h) ? S.step : h));
+    const want = [S.build, S.learn, S.before, S.step, S.result, S.wrong, S.clean, S.next];
+    const seq = order.filter((h, i) => i === 0 || !(h === S.step && order[i - 1] === S.step));
+    const misplaced = seq.find((h, i) => want.indexOf(h) < want.indexOf(seq[i - 1] ?? S.build));
+    if (!missing.length && steps.length) ok(!misplaced, t.order, t.wrongOrder(misplaced ?? ""));
+    if (steps.length) {
+      if (steps.length > LIMITS.steps) ok(false, "", t.tooManySteps(steps.length, LIMITS.steps));
+      else ok(true, t.steps(steps.length), "");
+    }
+    let old = 0;
+    for (const s of steps) {
+      const body = sectionText(md, s);
+      const actions = body.split("\n").filter((l) => /^\s{0,3}\d+[.)]\s+/.test(l)).length;
+      if (actions > LIMITS.actionsPerStep) warn(t.actions(s, actions, LIMITS.actionsPerStep));
+      const expected = new RegExp(`\\*\\*${S.expected}\\s*:\\*\\*`, "i").test(body);
+      const legacy = new RegExp(`\\*\\*${S.check}\\s*:\\*\\*`, "i").test(body);
+      if (!expected && legacy) old++;
+      if (!expected && !legacy) ok(false, "", t.noExpected(s, S.expected));
+    }
+    if (old) out.push(`  i ${t.oldCheck(old, S.expected, S.check)}`);
   }
-  for (const s of steps) {
-    const body = sectionText(md, s);
-    const actions = body.split("\n").filter((l) => /^\s{0,3}\d+[.)]\s+/.test(l)).length;
-    if (actions > LIMITS.actionsPerStep) warn(t.actions(s, actions, LIMITS.actionsPerStep));
-    if (!new RegExp(`\\*\\*${S.check}\\s*:\\*\\*`, "i").test(body)) ok(false, "", t.noCheck(s, S.check));
-  }
+  if (kind === "overview") ok(new RegExp(`^\\|\\s*(?:${S.lesson}|Les|Lesson)\\s*\\|`, "mi").test(md), t.route, t.noRoute);
 
   // what is still the template's
   let fence = false;
@@ -266,20 +470,48 @@ export function checkWorkshop(md: string, lang: Lang, folder: string): CheckResu
     if (p) ok(false, "", t.placeholder(p, i + 1));
   });
 
-  // length
-  const n = words(md);
-  if (n < LIMITS.wordsMin || n > LIMITS.wordsMax) warn(t.wordsOut(n, LIMITS.wordsMin, LIMITS.wordsMax));
-  else out.push(`  ✓ ${t.words(n)}`);
+  // the wiki's own forms: Mermaid it renders, answers that open
+  const diagrams = mermaidBlocks(md);
+  let mermaidBad = 0;
+  for (const d of diagrams) {
+    if (/^\s*flowchart\b/m.test(d.text)) (ok(false, "", t.mermaidFlow(d.line)), mermaidBad++);
+    if (/-{4,}>/.test(d.text)) (ok(false, "", t.mermaidArrow(d.line)), mermaidBad++);
+  }
+  if (diagrams.length && !mermaidBad) out.push(`  ✓ ${t.mermaidOk(diagrams.length)}`);
+  const lines = md.split("\n");
+  let answers = 0;
+  lines.forEach((l, i) => {
+    if (!/<\/summary>\s*$/i.test(l)) return;
+    answers++;
+    if ((lines[i + 1] ?? "").trim() !== "") ok(false, "", t.details(i + 1));
+  });
+  if (answers && !out.some((l) => l.includes("</summary>"))) out.push(`  ✓ ${t.detailsOk(answers)}`);
 
-  // images: local, present, light, with alt text
+  // length
+  if (full) {
+    const n = words(md);
+    if (n < LIMITS.wordsMin || n > LIMITS.wordsMax) warn(t.wordsOut(n, LIMITS.wordsMin, LIMITS.wordsMax));
+    else out.push(`  ✓ ${t.words(n)}`);
+  }
+
+  // images: local, present, light, with alt text, each in the register
   const imgs = imagesOf(md);
+  const register = readRegister(folder);
+  const known = new Set(register.map((s) => s.shot));
   let imagesOk = true;
   for (const im of imgs) {
     const name = im.ref;
-    if (!/^images\/[^/]+$/.test(name)) {
-      if (!/^\/\.attachments\//.test(name)) ok(false, "", t.notLocal(name));
+    if (/^\/\.attachments\//.test(name)) {
+      // a page pulled from the wiki: its images are placed already; the register still names them
+      const id = shotIdOf(name, slug);
+      if (register.length && !known.has(id)) warn(t.notRegistered(name, id));
       continue;
     }
+    if (!/^images\/[^/]+$/.test(name)) {
+      ok(false, "", t.notLocal(name));
+      continue;
+    }
+    if (/\.svg$/i.test(name)) ok(false, "", t.svg(name));
     const file = join(folder, name);
     if (!existsSync(file)) {
       ok(false, "", t.missingImage(name));
@@ -294,18 +526,36 @@ export function checkWorkshop(md: string, lang: Lang, folder: string): CheckResu
       imagesOk = false;
     } else if ([...im.alt].length > LIMITS.alt) warn(t.longAlt(name, [...im.alt].length));
     else if (/^(afbeelding|screenshot|image|picture)\s+(van|of)\b/i.test(im.alt)) warn(t.altLead(name));
+    const id = shotIdOf(name);
+    if (!known.has(id)) ok(false, "", t.notRegistered(name, id));
   }
-  if (imgs.length < LIMITS.imagesMin || imgs.length > LIMITS.imagesMax) out.push(`  i ${t.imagesOut(imgs.length, LIMITS.imagesMin, LIMITS.imagesMax)}`);
-  else if (imagesOk) out.push(`  ✓ ${t.images(imgs.length)}`);
-  if (!missing.includes(S.result) && !imagesOf(sectionText(md, S.result)).length) ok(false, "", t.resultImage);
+  if (full) {
+    if (imgs.length < LIMITS.imagesMin || imgs.length > LIMITS.imagesMax) out.push(`  i ${t.imagesOut(imgs.length, LIMITS.imagesMin, LIMITS.imagesMax)}`);
+    else if (imagesOk) out.push(`  ✓ ${t.images(imgs.length)}`);
+    if (headings(md).includes(S.result) && !imagesOf(sectionText(md, S.result)).length) ok(false, "", t.resultImage);
+  }
 
-  // the short sections stay short
-  const rows = sectionText(md, S.wrong)
-    .split("\n")
-    .filter((l) => /^\s*\|/.test(l) && !/^\s*\|\s*-/.test(l));
-  if (rows.length - 1 > LIMITS.wrongRows) warn(t.wrongRows(rows.length - 1));
-  const links = (sectionText(md, S.next).match(/\]\(/g) ?? []).length;
-  if (links > LIMITS.nextLinks) warn(t.nextLinks(links));
+  // the register: a screenshot left out says why; one that is made belongs in the page
+  const inPage = new Set(imgs.map((i) => shotIdOf(i.ref, slug)));
+  for (const s of register) {
+    const now = statusOf(folder, s);
+    if (NEEDS_REASON.includes(now) && !s.reason) ok(false, "", t.noReason(s.shot, now));
+    if (now === "gemaakt" && !inPage.has(s.shot)) warn(t.unused(s.shot));
+  }
+  if (register.length) {
+    const { counts } = registerView(folder);
+    out.push(`  i ${t.register(STATUSES.filter((st) => counts[st]).map((st) => `${counts[st]} ${st}`).join(", "))}`);
+  }
+
+  if (full) {
+    // the short sections stay short
+    const rows = sectionText(md, S.wrong)
+      .split("\n")
+      .filter((l) => /^\s*\|/.test(l) && !/^\s*\|\s*-/.test(l));
+    if (rows.length - 1 > LIMITS.wrongRows) warn(t.wrongRows(rows.length - 1));
+    const links = (sectionText(md, S.next).match(/\]\(/g) ?? []).length;
+    if (links > LIMITS.nextLinks) warn(t.nextLinks(links));
+  }
 
   // nothing personal: an e-mail address or a GUID (a workspace or tenant id) in the text
   const personal = /[\w.+-]+@[\w-]+\.[\w.-]+|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.exec(md.replace(/```[\s\S]*?```/g, ""));
@@ -318,10 +568,17 @@ export function checkWorkshop(md: string, lang: Lang, folder: string): CheckResu
 /** The name an image gets in the wiki's .attachments: the workshop's slug first, so two workshops never share one. */
 export const attachmentName = (slug: string, ref: string) => `ws-${slug}-${ref.replace(/^images\//, "").replace(/[^A-Za-z0-9._-]+/g, "-")}`;
 
-/** The page with each local image pointed at its uploaded attachment; refs without an upload stay as they are. */
+/** The page with each local image pointed at its uploaded attachment, its size kept; refs without an upload stay. */
 export function withAttachments(md: string, uploaded: Map<string, string>): string {
-  return md.replace(/(!\[[^\]]*\]\()([^)\s]+)((?:\s+"[^"]*")?\))/g, (all, open: string, ref: string, close: string) => (uploaded.has(ref) ? `${open}${uploaded.get(ref)!.replace(/ /g, "%20")}${close}` : all));
+  return md.replace(new RegExp(IMAGE.source, "g"), (all, alt: string, ref: string, size: string) => {
+    if (!uploaded.has(ref)) return all;
+    const title = /(\s+"[^"]*")\)$/.exec(all)?.[1] ?? "";
+    return `![${alt}](${uploaded.get(ref)!.replace(/ /g, "%20")}${size}${title})`;
+  });
 }
+
+/** The text as dpek compares it: line ends and the end of the text do not count. */
+export const hashOf = (text: string) => createHash("sha256").update(text.replace(/\r\n/g, "\n").replace(/\s+$/, "")).digest("hex");
 
 const INDEX_HEAD: Record<Lang, string> = {
   nl: "# Workshops\n\nHands-on workshops van het team: elk bouwt één ding in een eigen Fabric-workspace, stap voor stap, met een controle na elke stap.\n\n| Workshop | Duur | Niveau | Laatst getest |\n| --- | --- | --- | --- |\n",
@@ -338,26 +595,54 @@ export function metaOf(md: string): { time: string; level: string; tested: strin
   return { time: part(/(?:Duur|Time)\s*:\s*([^·|]+)/i), level: part(/(?:Niveau|Level)\s*:\s*([^·|]+)/i), tested: part(/(?:Laatst getest|Last tested)\s*:\s*([^·|]+)/i) };
 }
 
+/** The first sentence of "Wat je bouwt": what the reader ends with, for the route table of a series. */
+export function endsWith(md: string, lang: Lang): string {
+  const body = sectionText(md, SECTIONS[lang].build)
+    .split("\n")
+    .filter((l) => l.trim() && !/^\s*!\[/.test(l))
+    .join(" ")
+    .trim();
+  const first = /^(.+?[.!?])(\s|$)/.exec(body)?.[1] ?? body;
+  return first.length > 90 ? `${first.slice(0, 87)}...` : first;
+}
+
+const escCell = (x: string) => x.replace(/\|/g, "\\|");
+
 /**
- * The index page with the row of this workshop: added at the end of the table, or replaced when its link is there. A page
- * without the table gets one; the text around it stays as written.
+ * A table with a row of this page: added at the end of the first table, or replaced when its link is there. A page
+ * without the table gets `head` (or the index head); the text around it stays as written.
  */
-export function withIndexRow(index: string | undefined, lang: Lang, page: string, title: string, meta: { time: string; level: string; tested: string }): string {
-  const row = `| [${title.replace(/\|/g, "\\|")}](${page.replace(/ /g, "%20")}) | ${meta.time || "-"} | ${meta.level || "-"} | ${meta.tested || "-"} |`;
-  const text = index?.trim() ? index.replace(/\s+$/, "") + "\n" : INDEX_HEAD[lang];
-  const lines = text.split("\n");
+function withRow(text: string | undefined, head: string, page: string, cells: string[]): string {
   const link = `](${page.replace(/ /g, "%20")})`;
+  const row = `| ${cells.map(escCell).join(" | ")} |`;
+  const base = text?.trim() ? text.replace(/\s+$/, "") + "\n" : head;
+  const lines = base.split("\n");
   const at = lines.findIndex((l) => /^\s*\|/.test(l) && l.includes(link));
   if (at >= 0) {
     lines[at] = row;
     return lines.join("\n");
   }
-  const sep = lines.findIndex((l) => /^\s*\|\s*-{3,}/.test(l));
-  if (sep < 0) return `${text.replace(/\s+$/, "")}\n\n${INDEX_HEAD[lang].split("\n").slice(4).join("\n")}${row}\n`;
+  const sep = lines.findIndex((l) => /^\s*\|\s*:?-{3,}/.test(l));
+  if (sep < 0) {
+    const table = head.split("\n").filter((l) => /^\s*\|/.test(l)).join("\n");
+    return `${base.replace(/\s+$/, "")}\n\n${table}\n${row}\n`;
+  }
   let end = sep + 1;
   while (end < lines.length && /^\s*\|/.test(lines[end])) end++;
   lines.splice(end, 0, row);
   return lines.join("\n");
+}
+
+/** The index page /Workshops with the row of one workshop or series. */
+export function withIndexRow(index: string | undefined, lang: Lang, page: string, title: string, meta: { time: string; level: string; tested: string }): string {
+  return withRow(index, INDEX_HEAD[lang], page, [`[${title}](${page.replace(/ /g, "%20")})`, meta.time || "-", meta.level || "-", meta.tested || "-"]);
+}
+
+/** The overview page of a series with the row of one lesson in its route table. */
+export function withRouteRow(overview: string, lang: Lang, page: string, label: string, time: string, ends: string): string {
+  const S = SECTIONS[lang];
+  const head = `| ${S.lesson} | ${lang === "en" ? "Time" : "Duur"} | ${S.route} |\n| --- | --- | --- |\n`;
+  return withRow(overview, head, page, [`[${label}](${page.replace(/ /g, "%20")})`, time || "-", ends || "-"]);
 }
 
 // ---- Fabric -------------------------------------------------------------------------------------------------------------
@@ -383,6 +668,3 @@ export function portalUrl(workspaceId: string, item?: { id: string; type: string
 
 /** The items of this workshop: their name starts with its prefix (case does not matter). */
 export const ofWorkshop = <T extends { displayName: string }>(items: T[], prefix: string): T[] => items.filter((i) => i.displayName.toLowerCase().startsWith(prefix.toLowerCase()));
-
-export const resolveIn = (folder: string, ref: string) => resolve(folder, ref);
-export const ensureDir = (file: string) => mkdirSync(dirname(file), { recursive: true });

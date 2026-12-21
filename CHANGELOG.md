@@ -2,6 +2,15 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.0.4
+
+- Workshop series (`dpek workshop series`, `dpek workshop start --series <slug>` and `--guide`): an overview page with the route, numbered lessons below it that each add their row to the route, and one guide (terms, how the parts connect, management, problems). The items of a series share one prefix.
+- A register of screenshots (`dpek workshop shot`, `dpek workshop register`): each image planned with its step, its evidence and its status (gepland, gemaakt, geplaatst, gecontroleerd; tekst or geblokkeerd with a reason). `check` refuses an image that is not in it.
+- The form of a workshop step: the UI label in bold, `> **Let op:**` for a trap and `> **Verwacht resultaat:**` at the end (`**Controle:**` still passes). Every page opens with "Op deze pagina ga je ..." and a lesson ends with the link to the next one. An extra exercise with its answer in `<details>`.
+- `dpek workshop pull` takes the live page into the work folder; `publish` stops when the live page changed since the last publish or pull (`--overwrite`). Image sizes (`=480x`) and titles survive the upload; `check` names Mermaid the wiki does not show (`flowchart`, `---->`) and a `<details>` answer without its blank line.
+- Workshop screenshots with Playwright through its Chrome extension, in the user's own signed-in Chrome.
+- CI stays within GitHub's free minutes: no nightly Windows suite and no second run after a merge.
+
 ## 1.0.3
 
 - Workshops for the wiki (`/workshop`, `dpek workshop start|list|shots|check|publish|cleanup`): a hands-on workshop in one fixed form (what you build, what you learn, before you start, at most six steps that each end in a check, the result with its numbers, if it goes wrong, clean up, next). The agent builds it in the branch's Fabric workspace under a prefix, takes the screenshots in the user's own signed-in browser, and `publish` uploads the images, writes the page under `/Workshops` and its row in the index page. `check` refuses a page that is not in the form yet.

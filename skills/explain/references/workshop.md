@@ -1,28 +1,82 @@
 # A workshop for the wiki (/workshop)
 
+## Contents
+
+- One workshop or a series
+- Steps
+- The page: story line and form
+- Images: which, how, and the register
+- Diagrams and illustrations
+- Publish, check live, clean up
+
 A workshop teaches a colleague one thing of the team's platform by doing it: a dbt model, a file ingest, a pipeline.
 It is a tutorial: the end result is shown first, every step ends in something the reader sees, there are no choices,
 and it must work every time. You build what it describes yourself first, so the screenshots and the numbers are real.
 
-1. `dpek workshop start --title "<verb + result>"` makes the work folder (outside the repository) with `page.md` from the
-   team's template, `images/`, and the prefix every Fabric item of this workshop gets (`ws_<slug>_`).
-2. Build it, in the workspace of the current feature branch, only there: `dpek fabric item create --name <prefix><name> ...`,
+## One workshop or a series
+
+One page when it fits in 6 steps. More (dbt from model to test to docs, an ingest from file to table to report): a series.
+`dpek workshop series --title "<the series>"` makes the overview page (the route); then each lesson
+`dpek workshop start --series <slug> --title "<lesson>"` (numbered 01, 02, ...) and at most one
+`dpek workshop start --series <slug> --guide` (the reference: terms, how the parts connect, management, problems).
+A lesson is one page with one result; the next lesson starts where it ended.
+
+## Steps
+
+1. `dpek workshop start --title "<verb + result>"` (or a lesson, above) makes the work folder outside the repository with
+   `page.md` from the team's template, `images/`, the register and the prefix of its Fabric items (`ws_<slug>_`).
+2. Build it in the workspace of the current feature branch, only there: `dpek fabric item create --name <prefix><name> ...`,
    `dpek fabric run --item <prefix><name> --wait`, dbt or code as the workshop teaches it. Never an ACC or production
    workspace. Write down each command you run: they become the steps.
 3. Measure the result with dpek (`fabric jobs`, `lakehouse tables`, `sql --query "SELECT COUNT(*) ..."`). Those numbers
-   go under the checks and under Result, as they came out.
-4. `dpek workshop shots --id <slug>` lists the items with their portal links. Open each in the browser the user is
-   signed in with (never sign in yourself): Playwright through its Chrome extension (the user's own Chrome, its sign-in),
-   the Chrome extension of the client, or VS Code's browser tools. Wait until it has loaded, take the screenshot cropped
-   to what the step shows (Playwright: the element, not the whole page), and save it as the file it names. Cover the workspace name, the tenant and personal names with a solid box. 4 to 8
-   images: the end result always, and a step whose button or menu is hard to find; a command or its output is text in a
-   code block, never a picture. No browser: write it without screenshots and say so.
-5. Write `page.md` in the team language, in the template's order: What you build (with the result screenshot), What you
-   learn, Before you start, Step 1..6 (at most 7 actions each, one per line, each step ending in `**Check:**`), Result,
-   If it goes wrong (at most 5 rows), Clean up, Next (at most 3 links). 600 to 1200 words. Alt text says what you see.
-6. `dpek workshop check --id <slug>`: fix every ✗ line, then check again.
-7. `dpek workshop publish --id <slug>` uploads the images and shows the diff of `/Workshops/<title>`. The user asked for
-   it: publish in the same turn with `--publish`, which also adds the row to the `/Workshops` index page.
-8. Ask the user whether the Fabric items may go: `dpek workshop cleanup --id <slug>` lists them, `--yes` after their yes.
+   go under the expected results and under Result, as they came out. A green pipeline alone proves nothing about the data.
+4. Plan the screenshots in the register before you take them (below), then take them, then write `page.md`.
+5. `dpek workshop check --id <slug>`: fix every ✗ line, then check again.
+6. Publish and check live (last section).
+
+## The page: story line and form
+
+- Below the meta line: "Op deze pagina ga je ..." (what the reader does and ends with, in one sentence).
+- Each step: a bold UI label for what to click, one action per line (at most 7), the image right after the line it shows,
+  `> **Let op:**` only for a real trap, and always `> **Verwacht resultaat:**` (what the reader sees, with the number).
+- Result: the measured facts. Extra oefening: one task with the answer in `<details>`, a blank
+  line after `</summary>`.
+- Verder starts with "In de volgende les gaan we aan de slag met ...:" and a link to the next lesson in a series; the last lesson
+  points to the guide. 600 to 1200 words per page. Alt text says what you see.
+
+## Images: which, how, and the register
+
+- Which: the end result always, a button or menu that is hard to find, a state the reader must recognise. A command or its
+  output is text in a code block, never a picture. 4 to 8 per page.
+- Register: `dpek workshop shot --id <slug> --shot 02-03 --step "Stap 3" --evidence "<source, workspace, run>"` for each
+  planned image (`images/02-03.png`). It moves to gemaakt when the file is there, to geplaatst on publish;
+  `--status tekst --reason "..."` when text says it better, `--status geblokkeerd --reason "..."` when it cannot be made.
+  `dpek workshop register --id <slug>` shows them all.
+- How: `dpek workshop shots --id <slug>` lists the items with portal links. Open each in the browser the user is signed in
+  with (never sign in yourself): Playwright through its Chrome extension (the user's own Chrome), the Chrome extension of the
+  client, or VS Code's browser tools. Wait until loaded, screenshot the element (not the whole page), and cover the
+  workspace name, tenant, e-mail and personal names with a solid box, never blur. No browser: write it without screenshots
+  (`--status tekst`) and say so.
+- Size: `![alt](images/02-03.png =480x)` for a detail, `=800x` for a full screen. Image and text side by side (an HTML
+  table) only when you checked it at 1280 px and at 360-390 px wide; otherwise one below the other.
+
+## Diagrams and illustrations
+
+- Mermaid in `::: mermaid` blocks: `graph LR` or `graph TD` (not `flowchart`), `-->` arrows, short labels, at most ~10
+  nodes.
+- A handmade diagram (draw.io, Excalidraw): keep the editable source next to the PNG in `images/`, export PNG.
+- A generated illustration: only on the overview page of a series, as a picture of the idea, never as proof of a step;
+  no text, numbers, logos or screens in it, and the alt text says it is an illustration.
+
+## Publish, check live, clean up
+
+1. `dpek workshop pull --id <slug>` before you change a page that is already live: you work from the live text, and
+   publish stops when the page changed on the wiki since (`--overwrite` only after the user's yes).
+2. `dpek workshop publish --id <slug>` uploads the images and shows the diff. The user asked for it: publish in the same
+   turn with `--publish`, which adds the row to the `/Workshops` index, or for a lesson the row to the route of its series
+   (the series page goes first).
+3. Open the live page at 1280 px and at 360-390 px: images load, Mermaid draws, `<details>` opens, nothing runs off the
+   side. Then `dpek workshop shot --id <slug> --shot <id> --status gecontroleerd` for each image you saw.
+4. Ask the user whether the Fabric items may go: `dpek workshop cleanup --id <slug>` lists them, `--yes` after their yes.
 
 Never invent a step, a number or a screenshot: what you did not run is left out.
