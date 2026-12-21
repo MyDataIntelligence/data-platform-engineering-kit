@@ -1,0 +1,223 @@
+// dpek workshop: a hands-on workshop for the team's wiki, in one fixed form (docs/workshop.md). The agent writes the page
+// from the template, builds what it describes in the branch's Fabric workspace under a prefix, takes the screenshots in the
+// user's own signed-in browser, checks the form and publishes. Everything that reaches Fabric or the wiki goes through
+// dpek's own fabric and wiki commands, with their guards (the workspace rules, the page the user confirmed).
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parse } from "../lib/args.js";
+import type { Ctx } from "../lib/context.js";
+import { DpekError } from "../lib/errors.js";
+import { outputLanguage } from "../lib/language.js";
+import * as W from "../lib/workshop.js";
+
+const NL = "\n";
+
+export const WORKSHOP_USAGE = [
+  'dpek workshop start --title "<what the reader builds>" [--lang nl|en] [--json]   a work folder outside the repository: page.md from the template, images/, and the prefix its Fabric items get',
+  "dpek workshop list [--json]                                                   the workshops on this PC and where each was published",
+  "dpek workshop shots --id <slug> [--json]                                      the Fabric items of the workshop in the branch's workspace, each with its portal link, for the screenshots",
+  "dpek workshop check --id <slug> [--json]                                      the form: sections in order, steps with a check, filled in, images present and light, alt text, nothing personal",
+  "dpek workshop publish --id <slug> [--parent /Workshops] [--wiki W] [--publish] [--confirmed] [--json]   uploads the images, points the page at them, shows the diff; --publish writes the page and its row in the index page",
+  "dpek workshop cleanup --id <slug> [--yes] [--json]                           the Fabric items of the workshop; --yes deletes them (dpek fabric item delete, its guards apply)",
+  "    The work folder is <config home>/workshops/<slug>; nothing goes into the repository.",
+].join(NL);
+
+type Sub = { code: number; out: string; err: string };
+
+/** Another dpek command, its answer kept: the guards and rules of that command apply as they do when the user runs it. */
+async function runDpek(ctx: Ctx, argv: string[]): Promise<Sub> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const { main } = await import("../router.js");
+  const code = await main(argv, { ...ctx, out: (l: string) => out.push(l), err: (l: string) => err.push(l) });
+  return { code, out: out.join(NL), err: err.join(NL) };
+}
+
+/** The runner of other dpek commands; a test puts its own in (it sees each command and gives its answer). */
+export const runner: { dpek: (ctx: Ctx, argv: string[]) => Promise<Sub> } = { dpek: runDpek };
+const dpek = (ctx: Ctx, argv: string[]) => runner.dpek(ctx, argv);
+
+const jsonOf = <T>(s: Sub, what: string): T => {
+  const at = s.out.search(/[[{]/);
+  try {
+    return JSON.parse(s.out.slice(at)) as T;
+  } catch {
+    throw new DpekError(`${what}: ${(s.err || s.out).trim().split(NL).pop() || "no answer"}`);
+  }
+};
+const failed = (s: Sub, what: string) => new DpekError(`${what}: ${(s.err || s.out).trim().split(NL).slice(-3).join(" ") || `exit ${s.code}`}`);
+
+type Item = { id: string; displayName: string; type: string };
+
+/** The branch's Fabric workspace, as dpek fabric finds it (team.yaml prefixes, the integration branch when none is linked). */
+async function branchWorkspace(ctx: Ctx): Promise<{ id: string; name: string }> {
+  const r = await dpek(ctx, ["fabric", "branch-workspace", "--json"]);
+  const j = jsonOf<{ result?: { status?: string; id?: string; name?: string } }>(r, "the branch's Fabric workspace");
+  const w = j.result ?? (j as { status?: string; id?: string; name?: string });
+  if (w.status !== "found" || !w.id) throw new DpekError(`no Fabric workspace for this branch (${w.status ?? "unknown"}): a workshop builds in the workspace of its feature branch; dpek fabric branch-workspace says why`);
+  return { id: w.id, name: w.name ?? w.id };
+}
+
+async function itemsOf(ctx: Ctx, wsId: string, prefix: string): Promise<Item[]> {
+  const r = await dpek(ctx, ["fabric", "items", "--workspace", wsId, "--json"]);
+  if (r.code !== 0) throw failed(r, "the items of the workspace");
+  const j = jsonOf<{ result?: Item[] } | Item[]>(r, "the items of the workspace");
+  return W.ofWorkshop(Array.isArray(j) ? j : (j.result ?? []), prefix);
+}
+
+export async function run(argv: string[], ctx: Ctx): Promise<void> {
+  const [sub, ...rest] = argv;
+  const p = parse(
+    rest,
+    {
+      title: { type: "string" },
+      lang: { type: "string" },
+      id: { type: "string" },
+      parent: { type: "string" },
+      wiki: { type: "string" },
+      publish: { type: "boolean" },
+      confirmed: { type: "boolean" },
+      yes: { type: "boolean" },
+      json: { type: "boolean" },
+    },
+    false,
+  );
+  const v = p.values as Record<string, string | boolean | undefined>;
+  const out = (data: unknown, text: string) => ctx.out(v.json ? JSON.stringify(data) : text);
+  const now = (ctx.now ?? Date.now)();
+  const id = () => {
+    if (typeof v.id !== "string" || !v.id.trim()) throw new DpekError("which workshop? --id <slug> (dpek workshop list)");
+    return W.readState(ctx.env, v.id.trim());
+  };
+
+  if (sub === "start") {
+    const lang: W.Lang = v.lang === "en" || v.lang === "nl" ? v.lang : outputLanguage(ctx.cwd);
+    const s = W.startWorkshop(ctx.env, String(v.title ?? ""), lang, now);
+    return out(s, [
+      `workshop ${s.slug}: ${s.pageFile}`,
+      `  images: ${join(s.folder, "images")}   (PNG, about 1000 px wide, cropped to what matters)`,
+      `  Fabric items you make for it start with ${s.prefix} (dpek fabric item create --name ${s.prefix}<name>), in the branch's workspace`,
+      `  next: build it, then dpek workshop shots --id ${s.slug}; write the page; dpek workshop check --id ${s.slug}`,
+    ].join(NL));
+  }
+
+  if (sub === "list") {
+    const all = W.listStates(ctx.env);
+    return out(all, all.length ? all.map((s) => `${s.slug}  ${s.createdAt.slice(0, 10)}  ${s.title}${s.page ? `  (published: ${s.page})` : ""}`).join(NL) : "no workshops on this PC (dpek workshop start --title \"<title>\")");
+  }
+
+  if (sub === "check") {
+    const s = id();
+    const md = readFileSync(join(s.folder, "page.md"), "utf8");
+    const r = W.checkWorkshop(md, s.lang, s.folder);
+    out({ id: s.slug, errors: r.errors, lines: r.lines }, [`workshop ${s.slug}: ${r.errors ? `${r.errors} thing(s) to fix before it can be published` : "ready to publish"}`, ...r.lines].join(NL));
+    if (r.errors) throw new DpekError(`fix the ✗ lines in ${join(s.folder, "page.md")} and check again`);
+    return;
+  }
+
+  if (sub === "shots") {
+    const s = id();
+    const ws = await branchWorkspace(ctx);
+    const items = await itemsOf(ctx, ws.id, s.prefix);
+    const list = W.portalUrl(ws.id);
+    const rows = items.map((i) => ({ name: i.displayName, type: i.type, ...W.portalUrl(ws.id, i), file: `images/${i.type.toLowerCase()}-${i.displayName.slice(s.prefix.length).replace(/[^A-Za-z0-9_-]+/g, "-") || "item"}.png` }));
+    return out(
+      { id: s.slug, workspace: ws, workspaceUrl: list.url, items: rows, mask: [ws.name] },
+      [
+        `${items.length} item(s) of workshop ${s.slug} in workspace ${ws.name}${items.length ? "" : ` (none starts with ${s.prefix} yet: dpek fabric item create --name ${s.prefix}<name>)`}`,
+        ...rows.map((r) => `  ${r.type} ${r.name}: ${r.url}${r.verified ? "" : "  (link not verified: else the workspace list)"}  -> ${r.file}`),
+        `  the workspace: ${list.url}`,
+        "Open each link in the browser the user is signed in with (never sign in yourself), wait until the page has loaded, take the",
+        `screenshot cropped to what the step shows, and save it under ${join(s.folder, "images")}. Cover the workspace name "${ws.name}",`,
+        "the tenant and every personal name with a solid box, never blur. No browser at hand: write the workshop without UI screenshots",
+        "and say so; the facts under Check and Result come from dpek (fabric jobs, lakehouse tables, sql), never from a picture.",
+      ].join(NL),
+    );
+  }
+
+  if (sub === "publish") {
+    const s = id();
+    const md = readFileSync(join(s.folder, "page.md"), "utf8");
+    const check = W.checkWorkshop(md, s.lang, s.folder);
+    if (check.errors) {
+      ctx.out([`workshop ${s.slug}: not published, ${check.errors} thing(s) to fix first`, ...check.lines].join(NL));
+      throw new DpekError(`fix the ✗ lines in ${join(s.folder, "page.md")}; dpek workshop check --id ${s.slug}`);
+    }
+    const parent = (typeof v.parent === "string" && v.parent.trim() ? v.parent.trim() : "/Workshops").replace(/\/+$/, "");
+    if (!parent.startsWith("/")) throw new DpekError(`--parent '${parent}' is a wiki path: /Workshops, or /Team/Workshops`);
+    const page = `${parent}/${s.title}`;
+    const wikiFlags = typeof v.wiki === "string" ? ["--wiki", v.wiki] : [];
+    const confirmed = v.confirmed ? ["--confirmed"] : [];
+    const local = [...new Set(W.imagesOf(md).map((i) => i.ref).filter((r) => /^images\/[^/]+$/.test(r)))];
+    const tmp = mkdtempSync(join(tmpdir(), "dpek-workshop-"));
+    try {
+      // the images: uploaded only with --publish; before that the page shows the names they will get
+      const uploaded = new Map<string, string>();
+      for (const ref of local) {
+        const name = W.attachmentName(s.slug, ref);
+        if (!v.publish) {
+          uploaded.set(ref, `/.attachments/${name}`);
+          continue;
+        }
+        const r = await dpek(ctx, ["wiki", "attach", "--file", join(s.folder, ref), "--name", name, "--page", parent, ...wikiFlags, "--json"]);
+        if (r.code !== 0) throw failed(r, `uploading ${ref}`);
+        const j = jsonOf<{ path?: string; name?: string }>(r, `uploading ${ref}`);
+        uploaded.set(ref, j.path ?? `/.attachments/${j.name ?? name}`);
+      }
+      const body = join(tmp, "page.md");
+      writeFileSync(body, W.withAttachments(md, uploaded), "utf8");
+
+      if (!v.publish) {
+        const d = await dpek(ctx, ["wiki", "update", "--page", page, "--body-file", body, ...wikiFlags, ...confirmed]);
+        if (d.code !== 0) throw failed(d, `the diff of ${page}`);
+        return out({ id: s.slug, page, published: false, images: [...uploaded].map(([ref, to]) => ({ ref, to })), diff: d.out }, [`workshop ${s.slug} -> ${page} (not published, pass --publish)`, ...[...uploaded].map(([ref, to]) => `  ${ref} -> ${to}`), d.out].join(NL));
+      }
+
+      // the index page first when it is not there yet: a page cannot be made below a page that does not exist
+      const indexFile = join(tmp, "index.md");
+      const read = await dpek(ctx, ["wiki", "read", "--page", parent, "--out", indexFile, ...wikiFlags, "--json"]);
+      const hadIndex = read.code === 0;
+      if (!hadIndex && !/404|not found/i.test(read.err + read.out)) throw failed(read, `reading ${parent}`);
+      const index = hadIndex ? readFileSync(indexFile, "utf8") : undefined;
+      if (!hadIndex) {
+        writeFileSync(indexFile, W.newIndex(s.lang), "utf8");
+        const made = await dpek(ctx, ["wiki", "update", "--page", parent, "--body-file", indexFile, "--publish", ...wikiFlags, ...confirmed]);
+        if (made.code !== 0) throw failed(made, `making the index page ${parent}`);
+      }
+      const pub = await dpek(ctx, ["wiki", "update", "--page", page, "--body-file", body, "--publish", ...wikiFlags, ...confirmed]);
+      if (pub.code !== 0) throw failed(pub, `publishing ${page}`);
+      writeFileSync(indexFile, W.withIndexRow(index, s.lang, page, s.title, W.metaOf(md)), "utf8");
+      const idx = await dpek(ctx, ["wiki", "update", "--page", parent, "--body-file", indexFile, "--publish", ...wikiFlags, ...confirmed]);
+      W.writeState(ctx.env, { ...s, page });
+      return out(
+        { id: s.slug, page, published: true, images: uploaded.size, index: idx.code === 0 },
+        [`published ${page} with ${uploaded.size} image(s)`, pub.out, idx.code === 0 ? `index ${parent}: row for ${s.title}` : `the index ${parent} was not updated: ${(idx.err || idx.out).trim().split(NL).pop()}`].filter(Boolean).join(NL),
+      );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  if (sub === "cleanup") {
+    const s = id();
+    const ws = await branchWorkspace(ctx);
+    const items = await itemsOf(ctx, ws.id, s.prefix);
+    if (!v.yes)
+      return out(
+        { id: s.slug, workspace: ws, items: items.map((i) => ({ name: i.displayName, type: i.type, id: i.id })), deleted: false },
+        items.length ? [`${items.length} item(s) of workshop ${s.slug} in ${ws.name}:`, ...items.map((i) => `  ${i.type} ${i.displayName}`), `delete them after the user's yes: dpek workshop cleanup --id ${s.slug} --yes`].join(NL) : `no item of workshop ${s.slug} (prefix ${s.prefix}) in ${ws.name}`,
+      );
+    const done: { name: string; ok: boolean; why?: string }[] = [];
+    for (const i of items) {
+      const r = await dpek(ctx, ["fabric", "item", "delete", "--workspace", ws.id, "--item", i.id, "--yes"]);
+      done.push({ name: i.displayName, ok: r.code === 0, ...(r.code === 0 ? {} : { why: (r.err || r.out).trim().split(NL).pop() }) });
+    }
+    const bad = done.filter((d) => !d.ok);
+    out({ id: s.slug, workspace: ws, deleted: done }, [`${done.length - bad.length} of ${done.length} item(s) of workshop ${s.slug} deleted in ${ws.name}`, ...bad.map((b) => `  not deleted: ${b.name}: ${b.why}`)].join(NL));
+    if (bad.length) throw new DpekError(`${bad.length} item(s) were not deleted (above)`);
+    return;
+  }
+
+  throw new DpekError(`usage:${NL}${WORKSHOP_USAGE}`);
+}

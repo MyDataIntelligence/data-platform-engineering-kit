@@ -124,6 +124,7 @@ export const commands: Record<string, CommandFn> = {
   prevent: lazy(() => import("./commands/prevent.js")),
   data: lazy(() => import("./commands/data.js")),
   learn: lazy(() => import("./commands/learn.js")),
+  workshop: lazy(() => import("./commands/workshop.js")),
   standup: lazy(() => import("./commands/standup.js")),
   handoff: lazy(() => import("./commands/handoff.js")),
   resume: lazy(() => import("./commands/resume.js")),

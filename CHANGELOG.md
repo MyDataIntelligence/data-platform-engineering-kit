@@ -2,6 +2,11 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.0.3
+
+- Workshops for the wiki (`/workshop`, `dpek workshop start|list|shots|check|publish|cleanup`): a hands-on workshop in one fixed form (what you build, what you learn, before you start, at most six steps that each end in a check, the result with its numbers, if it goes wrong, clean up, next). The agent builds it in the branch's Fabric workspace under a prefix, takes the screenshots in the user's own signed-in browser, and `publish` uploads the images, writes the page under `/Workshops` and its row in the index page. `check` refuses a page that is not in the form yet.
+- The release is made from a PC (`node cli/scripts/release-local.mjs`), and every change goes to `main`.
+
 ## 1.0.2
 
 - The TL;DR on top of a pull request is for its reader: one sentence with the result, and below it whether it was tested (the recorded integration test, the criteria). "Ready to merge" and the state of the pipeline are no longer written into it; the answer of `dpek pr create` and `dpek pr tldr` says them to the author, and the pull request shows its own checks. A block of an older version loses both with the next write. A pipeline that changes state no longer rewrites the description.
