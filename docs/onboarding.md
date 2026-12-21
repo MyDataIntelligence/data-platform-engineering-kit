@@ -145,6 +145,8 @@ In opencode 2.0 dpek is also in the screen (`plugins/dpek/` in opencode's config
     conversation in its terminal).
   - btw: w Hoeveel nog, d Wat doet hij, x Waarom rood, s Story, h Hoe werkt het, u Collega (also on the clipboard),
     v Vraag: answers in a window, like opencode's `/btw`; the conversation stays as it is.
+  - Visualiseer: l Wijziging sends `/leer rondleiding` to the chat: the agent makes a lesson of this branch's change with
+    `dpek learn lesson` (a guided tour, before and now side by side) and names the file to open in iDiagram.
   - Keys: ↑ ↓ (or k j) walk the rows, Enter opens (a file's diff, a build's run, a fold), space ticks a comment. A red
     build opens its run: the stages and the failed step's errors, 1 Fixen, 2 Opnieuw (after a yes). Fabric (a repository
     with Fabric items): the branch's workspace and its newest failure, read when you unfold it.

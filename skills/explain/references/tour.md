@@ -1,6 +1,7 @@
 # A visual lesson (iDiagram Learn)
 
-Only when the user wants to SEE the change ("laat het zien", "maak er een les van in iDiagram", "voor en nu", "rondleiding").
+Only when the user wants to SEE the change ("laat het zien", "maak er een les van in iDiagram", "voor en nu", "rondleiding",
+`/leer rondleiding`, the panel's Visualiseer button).
 The CLI builds the blocks; you write the story: what to look at, step by step.
 
 1. `dpek learn lesson --json` (add `--pr 42` or `--range a..b`). The answer names the lesson file and every block:

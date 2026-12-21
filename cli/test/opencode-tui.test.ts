@@ -81,7 +81,10 @@ describe("dpek in opencode's TUI: calm, each fact once, colour only on the mark"
       "btw2:h Hoe werkt het (btw)",
       "btw2:u Collega (btw)",
       "btw2:v Vraag (btw)",
+      "toon:l Wijziging",
     ]);
+    // visualiseer goes to the conversation as /leer rondleiding (the explain skill writes the tour): the agent works, so not aside
+    expect(actions(base).find((a) => a.group === "toon")).toEqual({ label: "Wijziging", command: "leer", text: "rondleiding", group: "toon", key: "l" });
     // d only while it works, x only while a build is red, last in the row so w and d never move
     expect(labels(withPr, true).filter((l) => l.startsWith("btw:"))).toEqual(["btw:c Check (btw)", "btw:w Hoeveel nog (btw)", "btw:d Wat doet hij (btw)", "btw:x Waarom rood (btw)"]);
     expect(labels(withPr).slice(0, 3)).toEqual(["werk:1 PR bijwerken", "werk:2 Fixen", "werk:3 Reacties"]);
