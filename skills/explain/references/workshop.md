@@ -173,7 +173,8 @@ a lesson, a renamed variable is not. Nothing to learn in it: say so and make no 
 2. The first run makes `session.json`. Slides hold keywords in the right order, never a sentence: at most 6 words a line, no
    full stop, no "je"/"wij", no slogan ("CSV → tabel", "schema.yml invullen", "PR openen"). The sentences of the wiki go to
    the notes by themselves; `answer` and `say` are notes too. No number that is not on the page.
-3. The same command again makes the PowerPoint (how the team works, the programme, then five slides a lesson: what you build, the theory, how it fits with the real
+3. The wiki is the workshop; the slides only present it and point the way, so nothing is on a slide that is not on the
+   wiki. The same command again makes the PowerPoint (how the team works, the programme, how to find the way on the wiki, then five slides a lesson: what you build, the theory, how it fits with the real
    screenshots, the assignment with the extra one for who is early, the discussion with the download for who is late), the
    run sheet and the invitation. In the team's own style when team.yaml `workshop.slides` or `--template <file>` names their
    PowerPoint; the user has one and it is not set: ask for the file, never imitate a house style.

@@ -3,6 +3,7 @@
 // the steps stay there. Every text is an ordinary text box, so the facilitator can change the deck.
 import * as pptx from "pptxgenjs";
 import { imageSize } from "./png.js";
+import { SECTIONS } from "./workshop.js";
 import { pack } from "./sessionTemplate.js";
 import JSZip from "jszip";
 import { notesOf, totalOf, type Picture, type Session, type Diagram } from "./workshopSession.js";
@@ -26,8 +27,8 @@ const M = 0.7;
 const BOTTOM = 6.75;
 
 const T = {
-  nl: { build: "Resultaat", theory: "Begrippen", fits: "Samenhang", here: "Hier werk je", ours: "Werkwijze", plan: "Programma", time: "Tijd", part: "Onderdeel", task: "Opdracht", open: "Stappen op de wiki", done: "Eindresultaat", early: "Extra opdracht", talk: "Bespreking", late: "Uitwerking", get: "Download op de wiki", then: "Volgende les", series: "Workshop op de wiki", guide: "Handleiding", close: "Vragen", feedback: "Klopt er iets niet op de wiki? Meld het, dan passen we het aan.", say: "VERTEL", half: "HALVERWEGE", stuck: "WAAR HET VASTLOOPT", answer: "ANTWOORD", extra: "ANTWOORD OP DE EXTRA OPDRACHT", min: "minuten", lesson: "Les" },
-  en: { build: "Result", theory: "Key concepts", fits: "Structure", here: "Where you work", ours: "Way of working", plan: "Programme", time: "Time", part: "Part", task: "Assignment", open: "Steps on the wiki", done: "End result", early: "Extra assignment", talk: "Discussion", late: "Solution", get: "Download on the wiki", then: "Next lesson", series: "Workshop on the wiki", guide: "Guide", close: "Questions", feedback: "Is something wrong on the wiki? Report it and we fix it.", say: "SAY", half: "HALFWAY", stuck: "WHERE IT GETS STUCK", answer: "ANSWER", extra: "ANSWER TO THE EXTRA ASSIGNMENT", min: "minutes", lesson: "Lesson" },
+  nl: { build: "Resultaat", theory: "Begrippen", fits: "Samenhang", here: "Hier werk je", ours: "Werkwijze", plan: "Programma", wiki: "Opbouw van de workshop", start: "Startpagina: route en lessen", openLesson: "Les openen", doSteps: "Opdracht: stappen in volgorde", doExtra: "Extra opdracht: eerder klaar", findAnswer: "Antwoord: openklikken", findSolution: "Uitwerking: bestanden downloaden", answerRow: "Toon het antwoord", solutionRow: "Download de uitwerking", time: "Tijd", part: "Onderdeel", task: "Opdracht", open: "Stappen op de wiki", done: "Eindresultaat", early: "Extra opdracht", talk: "Bespreking", late: "Uitwerking", get: "Download op de wiki", then: "Volgende les", series: "Workshop op de wiki", guide: "Handleiding", close: "Vragen", feedback: "Klopt er iets niet op de wiki? Meld het, dan passen we het aan.", say: "VERTEL", half: "HALVERWEGE", stuck: "WAAR HET VASTLOOPT", answer: "ANTWOORD", extra: "ANTWOORD OP DE EXTRA OPDRACHT", min: "minuten", lesson: "Les" },
+  en: { build: "Result", theory: "Key concepts", fits: "Structure", here: "Where you work", ours: "Way of working", plan: "Programme", wiki: "Structure of the workshop", start: "Start page: route and lessons", openLesson: "Open a lesson", doSteps: "Assignment: steps in order", doExtra: "Extra assignment: done early", findAnswer: "Answer: click to open", findSolution: "Solution: download the files", answerRow: "Show the answer", solutionRow: "Download the solution", time: "Time", part: "Part", task: "Assignment", open: "Steps on the wiki", done: "End result", early: "Extra assignment", talk: "Discussion", late: "Solution", get: "Download on the wiki", then: "Next lesson", series: "Workshop on the wiki", guide: "Guide", close: "Questions", feedback: "Is something wrong on the wiki? Report it and we fix it.", say: "SAY", half: "HALFWAY", stuck: "WHERE IT GETS STUCK", answer: "ANSWER", extra: "ANSWER TO THE EXTRA ASSIGNMENT", min: "minutes", lesson: "Lesson" },
 } as const;
 
 const section = (head: string, lines: string[]) => (lines.filter(Boolean).length ? `${head}\n${lines.map((l) => `- ${l}`).join("\n")}` : "");
@@ -115,10 +116,8 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
   const points = (slide: Slide, items: string[], x: number, y: number, w: number, h: number, o: { numbered?: boolean; fontSize?: number } = {}) =>
     text(slide, items.map((v, i) => ({ text: v, options: { bullet: o.numbered ? { type: "number" as const, indent: 26 } : { indent: 18 }, breakLine: i < items.length - 1, paraSpaceAfter: 10 } })), x, y, w, h, { fontSize: o.fontSize ?? 22 });
 
-  const open = cover(s.title);
-  text(open, s.text.goal.join("  ·  "), M, 3.1, W - 2 * M, 0.8, { objectName: "dpek-sub", fontSize: 20, color: onCover });
-  linked(open, t.series, s.url, M, 5.9, 5, { color: house?.ownCover ? C.accent : C.bright });
-  if (s.guideUrl) linked(open, t.guide, s.guideUrl, M + 5.5, 5.9, 4, { color: house?.ownCover ? C.accent : C.bright });
+  // the first slide is the title and nothing else
+  const open = cover(/^workshop\b/i.test(s.title) ? s.title : `Workshop: ${s.title}`);
   open.addNotes(s.goal || s.title);
 
   if (s.ours && s.ours.rows.length) {
@@ -132,6 +131,62 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
   const lines = s.slots.filter((x) => x.nr || x.kind === "pause" || x === s.slots[0] || x === s.slots[s.slots.length - 1]);
   table(plan, [t.time, t.part, ""], lines.map((x) => [x.from, x.what, `${x.minutes} min`]), M, TOP, W - 2 * M, [1.4, 9, 1.4], lines.length > 9 ? 14 : 18);
   plan.addNotes(section(t.plan.toUpperCase(), s.slots.map((x) => `${x.from} ${x.what} (${x.minutes} min)`)));
+
+  // how to find the way: the pages of this series as the wiki shows them, each number where it is on the page
+  const wiki = add(t.wiki);
+  const shown = s.lessons.find((l) => l.extra && l.solution) ?? s.lessons.find((l) => l.extra) ?? s.lessons[0];
+  const S = SECTIONS[s.lang];
+  const guide: { words: string; key: string }[] = [
+    { words: t.start, key: "start" },
+    { words: t.openLesson, key: "lesson" },
+    { words: t.doSteps, key: "steps" },
+    ...(shown.extra ? [{ words: t.doExtra, key: "extra" }] : []),
+    ...(shown.extra?.answer ? [{ words: t.findAnswer, key: "answer" }] : []),
+    ...(shown.solution ? [{ words: t.findSolution, key: "solution" }] : []),
+  ];
+  const mark = (key: string, x: number, y: number) => {
+    const n = guide.findIndex((g) => g.key === key) + 1;
+    if (n) wiki.addText(String(n), { shape: "ellipse", x, y, w: 0.34, h: 0.34, fontFace: FONT, fontSize: 13, bold: true, align: "center", valign: "middle", color: C.white, fill: { color: C.accent }, margin: 0 });
+  };
+  guide.forEach((g, k) => {
+    const y = TOP + k * 0.68;
+    mark(g.key, M, y + 0.03);
+    text(wiki, g.words, M + 0.55, y, 4.4, 0.4, { fontSize: 19, valign: "middle" });
+  });
+  const wx = 6.1;
+  const tree = 2.5;
+  const high = BOTTOM - TOP;
+  wiki.addShape("rect", { x: wx, y: TOP, w: W - M - wx, h: high, fill: { color: C.white }, line: { color: C.line, width: 1 } });
+  panel(wiki, wx, TOP, tree, high);
+  const entry = (words: string, url: string | undefined, y: number, on: boolean, inset: number) =>
+    linked(wiki, words.length > 26 ? `${words.slice(0, 24)}...` : words, url, wx + 0.55 + inset, y, tree - 0.6 - inset, { fontSize: 12, bold: on, color: on ? C.accent : C.ink });
+  entry(s.title, s.url, TOP + 0.15, false, 0);
+  mark("start", wx + 0.12, TOP + 0.18);
+  const listed = s.lessons.slice(0, 7);
+  listed.forEach((l, k) => {
+    const y = TOP + 0.6 + k * 0.42;
+    entry(`${l.nr} · ${l.title}`, l.url, y, l === shown, 0.15);
+    if (l === shown) mark("lesson", wx + 0.12, y + 0.03);
+  });
+  if (s.guideUrl) entry(t.guide, s.guideUrl, TOP + 0.6 + listed.length * 0.42, false, 0.15);
+  const px = wx + tree + 0.65;
+  const pw = W - M - px - 0.25;
+  text(wiki, `${shown.nr} · ${shown.title}`, px, TOP + 0.15, pw, 0.4, { fontSize: 17, bold: true, color: C.navy, valign: "middle" });
+  const parts: { words: string; key?: string; box?: boolean }[] = [
+    { words: S.theory },
+    ...Array.from({ length: Math.min(shown.steps, 6) }, (_x, k) => ({ words: `${S.step} ${k + 1}`, ...(k === 0 ? { key: "steps" } : {}) })),
+    ...(shown.extra ? [{ words: S.extra, key: "extra" }] : []),
+    ...(shown.extra?.answer ? [{ words: `▸ ${t.answerRow}`, key: "answer", box: true }] : []),
+    ...(shown.solution ? [{ words: t.solutionRow, key: "solution", box: true }] : []),
+  ];
+  const each = Math.min(0.44, (high - 0.85) / parts.length);
+  parts.forEach((part, k) => {
+    const y = TOP + 0.7 + k * each;
+    if (part.box) wiki.addShape("rect", { x: px, y, w: pw, h: each - 0.07, fill: { color: C.soft } });
+    text(wiki, part.words, px + (part.box ? 0.12 : 0), y, pw - 0.2, each - 0.07, { fontSize: 14, valign: "middle" });
+    if (part.key) mark(part.key, px - 0.47, y + (each - 0.07 - 0.34) / 2);
+  });
+  wiki.addNotes(section(t.wiki.toUpperCase(), guide.map((g, k) => `${k + 1}. ${g.words}`)));
 
   s.lessons.forEach((l, i) => {
     const n = notesOf(s, l.nr);

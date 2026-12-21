@@ -607,7 +607,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       ];
       return out(
         { id: series.slug, ready: true, from: clockOf(slots), to: end, minutes: total, files, slots, notes },
-        [`session ${series.title}: ${clockOf(slots)} - ${end}, ${lessons.length} lesson(s), ${lessons.length * 4 + 3 + (session.ours ? 1 : 0) + lessons.filter((l) => l.theory.concepts.length).length} slides${template ? ` in ${basename(template)}` : ""}`, `  slides      ${files.slides}`, `  run sheet   ${files.runSheet}  (for the facilitator: the answers are in it)`, `  invitation  ${files.invitation}`, ...notes.map((n) => `  ! ${n}`)].join(NL),
+        [`session ${series.title}: ${clockOf(slots)} - ${end}, ${lessons.length} lesson(s), ${lessons.length * 4 + 4 + (session.ours ? 1 : 0) + lessons.filter((l) => l.theory.concepts.length).length} slides${template ? ` in ${basename(template)}` : ""}`, `  slides      ${files.slides}`, `  run sheet   ${files.runSheet}  (for the facilitator: the answers are in it)`, `  invitation  ${files.invitation}`, ...notes.map((n) => `  ! ${n}`)].join(NL),
       );
     } finally {
       rmSync(tmp, { recursive: true, force: true });

@@ -63,7 +63,8 @@ first run makes `session.json` in `<work folder>/session/`, where the agent writ
 facilitator says per lesson; the next run checks it and makes:
 
 - **The PowerPoint** (ordinary text boxes, so you can change it): an opening slide, "Werkwijze" (from
-  the overview page), the programme with times, five slides a lesson and a
+  the overview page), the programme with times, the structure
+  of the workshop (start page, lesson, assignment, extra assignment, answer and solution, each a link), five slides a lesson and a
   closing slide. What you build, with the picture from the wiki; the theory in short, with the key concepts; how it fits
   together (the page's Mermaid row, else the route) with up to two screenshots of the steps; the assignment, "read the wiki and do the steps", with the link, the time, when you are done, and the extra
   assignment for who is early; the discussion, with the download of the solution for who is late. The steps stay on the wiki.
