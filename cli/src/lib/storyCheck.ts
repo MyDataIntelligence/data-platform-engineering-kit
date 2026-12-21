@@ -14,6 +14,8 @@ export interface StoredStory {
   attachments: { name: string; url: string }[];
   /** the signed-in user: only their own Aanpak comment is counted when the story also holds someone else's */
   me?: Who;
+  /** the Definition of Done field of the work item, when it holds something */
+  dod?: string;
 }
 
 /** A user as Azure DevOps names one: in connectionData, System.CreatedBy and a comment's createdBy. */
@@ -41,16 +43,30 @@ const T = {
   nl: {
     sentence: (s: string) => `de zin staat bovenaan (${s})`,
     noSentence: "de beschrijving begint niet met de zin \"Als <rol> wil ik <wat>, zodat <waarom>.\": zet die als eerste alinea",
+    bold: "Als, wil ik en zodat staan vet",
+    notBold: "Als, wil ik en zodat staan niet vet: schrijf **Als** ... **wil ik** ..., **zodat** ...",
+    oneMark: "hooguit één zin is gemarkeerd",
+    manyMarks: (n: number) => `${n} zinnen gemarkeerd, hooguit 1: markeer alleen de zin die het probleem benoemt (==zin==)`,
+    bareCode: (cell: string, x: string) => `${cell}: "${x}" staat er zonder uitleg: schrijf een gewone zin, of zeg erbij wat het is`,
+    noRules: "geen strepen in de beschrijving",
+    rules: "een streep (---) in de beschrijving: haal hem weg, de blokken hebben hun eigen naam",
+    sizeOpen: (l: string) => `"open:" in ${l}: wat nog uitgezocht moet worden hoort onder Open vragen`,
+    oldLabels: (x: string) => `${x} hoort nu onder Verwijzingen (Code, Toelichting, Gerelateerd)`,
+    numbered: "de acceptatiecriteria zijn een genummerde lijst",
+    notNumbered: "de acceptatiecriteria zijn geen genummerde lijst: schrijf 1. 2. 3., zonder [ ]",
+    dod: (n: number) => `Definition of Done in zijn eigen veld (${n} regels)`,
+    dodNone: "geen Definition of Done in een eigen veld (het type heeft dat veld niet, of het is leeg)",
+    dodInside: "Definition of Done staat in de beschrijving: die hoort in zijn eigen veld (kop ## Definition of Done)",
     table: "de tabel Nu | Straks heeft twee kolommen",
-    noTable: "geen tabel Nu | Straks boven de streep: één rij met kop \"Nu · ...\" | \"Straks · ...\" en één rij met de voorbeelden",
+    noTable: "geen tabel Nu | Straks: één rij met de koppen Nu | Straks en één rij met in elke cel een gewone zin",
     tableCols: (n: number) => `de tabel Nu | Straks heeft ${n} kolommen, niet 2: schrijf een | in een cel als \\|`,
     size: (l: string) => `${l} staat er, op één regel`,
-    noSize: (l: string) => `geen regel ${l} boven de streep`,
+    noSize: (l: string) => `geen regel ${l}`,
     sizeLines: (l: string) => `${l} staat niet op één regel: houd het bij één regel`,
     rule: "een streep (---) scheidt vertellen en naslaan",
     noRule: "geen streep (---) onder Omvang: wat je vertelt staat erboven, Details, Waar en Zie ook eronder",
-    lines: (n: number, max: number) => `${n} regels boven de streep (hooguit ${max})`,
-    tooMany: (n: number, max: number) => `${n} regels boven de streep, hooguit ${max}: kort in, of zet het onder de streep of in de comment`,
+    lines: (n: number, max: number) => `${n} regels tot en met de tabel en Omvang (hooguit ${max})`,
+    tooMany: (n: number, max: number) => `${n} regels tot en met de tabel en Omvang, hooguit ${max}: kort in, of zet het in de reactie Aanpak`,
     noPoints: "geen punten, uren of dagen in de beschrijving",
     points: (x: string) => `"${x}" in de beschrijving: geen punten, uren of dagen (die horen bij de schatting van het team)`,
     empty: (x: string) => `"${x}" is leeg: laat het blok weg`,
@@ -60,10 +76,10 @@ const T = {
     approachNone: (l: string) => `geen comment "${l}": schrijf de aanpak in een bestand en geef het mee met --comment-file`,
     approachMany: (l: string, n: number) => `${n} comments "${l}": er hoort er één, bijgewerkt bij elke refine`,
     approachOthers: (l: string, n: number) => `${n} comment(s) "${l}" van iemand anders niet meegeteld (alleen die van jou wordt bijgewerkt)`,
-    attached: (n: number) => `${n} bijlage(n) onder Details hangen aan de story`,
-    notAttached: (x: string) => `onder Details genoemd, maar niet aan de story gehangen: ${x}`,
-    linksOk: (n: number) => `${n} link(s) onder Details wijzen naar de goede comment of bijlage`,
-    linkWrong: (x: string) => `de link "${x}" onder Details wijst niet naar zijn comment of bijlage`,
+    attached: (n: number) => `${n} bijlage(n) onder Verwijzingen hangen aan de story`,
+    notAttached: (x: string) => `onder Verwijzingen genoemd, maar niet aan de story gehangen: ${x}`,
+    linksOk: (n: number) => `${n} link(s) naar een reactie of bijlage wijzen naar de goede`,
+    linkWrong: (x: string) => `de link "${x}" wijst niet naar zijn reactie of bijlage`,
     commentNote: "een link naar een comment is de werkitem-pagina met de comments; een adres van één comment is niet nagekeken",
     criteria: (n: number) => `${n} acceptatiecriteria in hun eigen veld`,
     criteriaCount: (n: number, a: number, b: number) => `${n} acceptatiecriteria, het moeten er ${a} tot ${b} zijn`,
@@ -76,21 +92,35 @@ const T = {
     shorten: "kort het in",
     toComment: "kort het in of zet het in de comment",
     toAttachment: "zet de rest in een bijlage",
-    blocks: { sentence: "de zin", cell: "cel", size: "Omvang", above: "boven de streep", line: "regel", criterion: "criterium", approach: "comment Aanpak" },
+    blocks: { sentence: "de zin", cell: "cel", size: "Omvang", above: "tot en met de tabel en Omvang", line: "regel", criterion: "criterium", approach: "reactie Aanpak" },
   },
   en: {
     sentence: (s: string) => `the sentence comes first (${s})`,
     noSentence: 'the description does not start with the sentence "As a <role>, I want <what>, so that <why>.": put it first',
+    bold: "As a, I want and so that are bold",
+    notBold: "As a, I want and so that are not bold: write **As a** ..., **I want** ..., **so that** ...",
+    oneMark: "at most one sentence is marked",
+    manyMarks: (n: number) => `${n} sentences marked, at most 1: mark only the sentence that names the problem (==sentence==)`,
+    bareCode: (cell: string, x: string) => `${cell}: "${x}" stands there unexplained: write a plain sentence, or say what it is`,
+    noRules: "no rule lines in the description",
+    rules: "a rule (---) in the description: take it out, the blocks have their own names",
+    sizeOpen: (l: string) => `"open:" in ${l}: what still has to be found out goes under Open questions`,
+    oldLabels: (x: string) => `${x} now goes under References (Code, Explanation, Related)`,
+    numbered: "the acceptance criteria are a numbered list",
+    notNumbered: "the acceptance criteria are not a numbered list: write 1. 2. 3., without [ ]",
+    dod: (n: number) => `Definition of Done in its own field (${n} lines)`,
+    dodNone: "no Definition of Done in a field of its own (the type has no such field, or it is empty)",
+    dodInside: "the Definition of Done is inside the description: it belongs in its own field (heading ## Definition of Done)",
     table: "the Now | Later table has two columns",
-    noTable: 'no Now | Later table above the rule: one row "Now · ..." | "Later · ..." and one row with the examples',
+    noTable: "no Now | Later table: one row with the headers Now | Later and one row with a plain sentence in each cell",
     tableCols: (n: number) => `the Now | Later table has ${n} columns, not 2: write a | inside a cell as \\|`,
     size: (l: string) => `${l} is there, on one line`,
-    noSize: (l: string) => `no ${l} line above the rule`,
+    noSize: (l: string) => `no ${l} line`,
     sizeLines: (l: string) => `${l} is not on one line: keep it to one line`,
     rule: "a rule (---) separates telling and looking up",
     noRule: "no rule (---) below Size: what you tell goes above it, Details, Where and See also below",
-    lines: (n: number, max: number) => `${n} lines above the rule (at most ${max})`,
-    tooMany: (n: number, max: number) => `${n} lines above the rule, at most ${max}: shorten it, or move it below the rule or into the comment`,
+    lines: (n: number, max: number) => `${n} lines up to the table and Size (at most ${max})`,
+    tooMany: (n: number, max: number) => `${n} lines up to the table and Size, at most ${max}: shorten it, or move it into the Approach comment`,
     noPoints: "no points, hours or days in the description",
     points: (x: string) => `"${x}" in the description: no points, hours or days (they belong to the team's estimate)`,
     empty: (x: string) => `"${x}" is empty: leave the block out`,
@@ -100,10 +130,10 @@ const T = {
     approachNone: (l: string) => `no "${l}" comment: write the approach in a file and pass it with --comment-file`,
     approachMany: (l: string, n: number) => `${n} "${l}" comments: there should be one, updated on every refine`,
     approachOthers: (l: string, n: number) => `${n} "${l}" comment(s) by someone else not counted (only yours is updated)`,
-    attached: (n: number) => `${n} attachment(s) named under Details are attached`,
-    notAttached: (x: string) => `named under Details but not attached: ${x}`,
-    linksOk: (n: number) => `${n} link(s) under Details point at the right comment or attachment`,
-    linkWrong: (x: string) => `the link "${x}" under Details does not point at its comment or attachment`,
+    attached: (n: number) => `${n} attachment(s) named under References are attached`,
+    notAttached: (x: string) => `named under References but not attached: ${x}`,
+    linksOk: (n: number) => `${n} link(s) to a comment or attachment point at the right one`,
+    linkWrong: (x: string) => `the link "${x}" does not point at its comment or attachment`,
     commentNote: "a link to a comment is the work item page with its comments; an address of one comment is not verified",
     criteria: (n: number) => `${n} acceptance criteria in their own field`,
     criteriaCount: (n: number, a: number, b: number) => `${n} acceptance criteria, there should be ${a} to ${b}`,
@@ -116,7 +146,7 @@ const T = {
     shorten: "shorten it",
     toComment: "shorten it or move it into the comment",
     toAttachment: "move the rest into an attachment",
-    blocks: { sentence: "the sentence", cell: "cell", size: "Size", above: "above the rule", line: "line", criterion: "criterion", approach: "Approach comment" },
+    blocks: { sentence: "the sentence", cell: "cell", size: "Size", above: "up to the table and Size", line: "line", criterion: "criterion", approach: "Approach comment" },
   },
 };
 
@@ -128,7 +158,7 @@ const OWN_TABLE = /^(?:nu|now|dit zien we|what we see)\b/i;
 const POINTS = /\b\d+(?:[.,]\d+)?\s*(?:story ?points?|punten|points?|pts|sp)\b/i;
 const DURATION = /(?<!(?:hooguit|at most|maximaal|max\.?|uiterlijk|within|binnen)\s{1,3})\b\d+(?:[.,]\d+)?\s*(?:uur|uren|hours?|hrs?|dagen|dag|days?|d|h)\b/i;
 const SIZING = /\b(?:geschat|schatting|inschatting|estimated?|estimate)\b/i;
-const EMPTY = /^(?:-|–|n\.?v\.?t\.?|n\/a|nvt|tbd|nb|niets|none|geen)$/i;
+const EMPTY = /^(?:-|–|n\.?v\.?t\.?|n\/a|nvt|tbd|nb|niets|none|geen|geen (?:extra )?(?:bijlagen?|details)|no (?:extra )?(?:attachments?|details))\.?$/i;
 
 /** The top-level blocks of a field: paragraphs, tables, code, lists, headings, quotes, rules. */
 function blocksOf(html: string): { tag: string; inner: string; raw: string }[] {
@@ -164,6 +194,17 @@ export const commentName = (html: string): string => htmlText(/<h[1-6]\b[^>]*>([
 
 const guidOf = (url: string): string => /attachments\/([0-9a-f-]{8,})/i.exec(url)?.[1]?.toLowerCase() ?? "";
 
+/** The blocks you look something up in; each comes only when it has something. Both languages, and the labels of before. */
+const LOOK_UP = [...new Set([LABELS.nl, LABELS.en].flatMap((x) => [x.openQuestions, x.dependencies, x.stakeholders, x.references, x.details, x.where, x.seeAlso, x.together]))];
+const GROUPS = [...new Set([LABELS.nl, LABELS.en].flatMap((x) => [x.code, x.explanation, x.related]))];
+const OLD_LABELS = [...new Set([LABELS.nl, LABELS.en].flatMap((x) => [x.details, x.where, x.seeAlso]))];
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** A paragraph that is only the name of a block ("Verwijzingen", "Open vragen:"). */
+const nameOf = (inner: string, names: string[]): string | undefined => {
+  const lines = linesOf(inner);
+  return lines.length === 1 ? names.find((n) => same(lines[0].replace(/:\s*$/, ""), n)) : undefined;
+};
+
 /** Every check of the build-up on what is stored, one line each. */
 export function checkStory(s: StoredStory, lang: Lang, limits: StoryLimits): string[] {
   const t = T[lang];
@@ -171,18 +212,27 @@ export function checkStory(s: StoredStory, lang: Lang, limits: StoryLimits): str
   const out: string[] = [];
   const ok = (good: boolean, yes: string, no: string) => out.push(good ? `  ✓ ${yes}` : `  ✗ ${no}`);
   const warn = (line: string) => out.push(`  ${line}`);
-  const blocks = blocksOf(s.description);
-  const rule = blocks.findIndex((b) => b.tag === "hr");
-  const above = rule < 0 ? blocks : blocks.slice(0, rule);
-  const below = rule < 0 ? [] : blocks.slice(rule + 1);
+  const all = blocksOf(s.description);
+  const blocks = all.filter((b) => b.tag !== "hr");
+  // what is told ends where what you look up begins: the first block that carries one of those names
+  // ("Verwijzingen" on a line of its own, or a line "Waar: ..." of a story written before)
+  const startsLookUp = (b: { tag: string; inner: string }) => b.tag !== "table" && (nameOf(b.inner, LOOK_UP) !== undefined || linesOf(b.inner).some((l) => labelled(l, LOOK_UP) !== undefined));
+  const cut = blocks.findIndex(startsLookUp);
+  const above = cut < 0 ? blocks : blocks.slice(0, cut);
+  const below = cut < 0 ? [] : blocks.slice(cut);
 
-  // 1. the sentence, first
+  // 1. the sentence, first, with its three anchors in bold
   const first = above.find((b) => htmlText(b.inner));
   const sentence = first && first.tag !== "table" ? htmlText(first.inner).replace(/\s+/g, " ") : "";
   ok(SENTENCE.test(sentence), t.sentence(sentence.split(/\s+/).slice(0, 4).join(" ") + " ..."), t.noSentence);
+  if (SENTENCE.test(sentence)) ok(/<(?:strong|b)\b[^>]*>\s*(?:als|as an?)\b/i.test(first?.inner ?? ""), t.bold, t.notBold);
   if (sentence && chars(sentence) > limits.sentence) warn(t.tooLong(t.blocks.sentence, chars(sentence), limits.sentence, t.shorten));
 
-  // 2. Nu | Straks side by side
+  // the one sentence that names the problem may be marked; more than one and nothing stands out
+  const marks = (s.description.match(/<span\b[^>]*\bbackground(?:-color)?\s*:[^>]*>|<mark\b/gi) ?? []).length;
+  if (marks) ok(marks === 1, t.oneMark, t.manyMarks(marks));
+
+  // 2. Nu | Straks side by side, in plain sentences
   const table = above.find((b) => b.tag === "table");
   const rows = table ? tableRows(table.inner) : [];
   const research = !!rows[0]?.[0]?.[0] && /^(dit zien we|what we see)/i.test(rows[0][0][0]);
@@ -190,16 +240,25 @@ export function checkStory(s: StoredStory, lang: Lang, limits: StoryLimits): str
   else {
     const wide = rows.find((r) => r.length !== 2);
     ok(!wide, t.table, t.tableCols(wide?.length ?? 0));
+    const cellName = (k: number, r: number) => `${t.blocks.cell} ${k === 0 ? (research ? L.seen : L.now) : research ? L.want : L.later}${rows.length > 2 ? ` (${r + 1})` : ""}`;
     for (const [r, row] of rows.slice(1).entries())
       for (const [k, cell] of row.entries()) {
-        const name = `${t.blocks.cell} ${k === 0 ? (research ? L.seen : L.now) : research ? L.want : L.later}${rows.length > 2 ? ` (${r + 1})` : ""}`;
+        const name = cellName(k, r);
         if (cell.length > limits.cellLines) warn(t.tooManyLines(name, cell.length, limits.cellLines));
         for (const l of cell) if (chars(l) > limits.cellChars) warn(t.tooLong(name, chars(l), limits.cellChars, t.shorten));
         if (!cell.length || cell.every((l) => EMPTY.test(l.trim()))) ok(false, "", t.empty(name));
       }
+    // a line that is only a code name ("orders_integrationtest") tells the reader nothing; a small drawing has spaces
+    const htmlRows = [...table.inner.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)].slice(1);
+    for (const [r, row] of htmlRows.entries())
+      for (const [k, c] of [...row[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]\s*>/gi)].entries())
+        for (const line of c[1].split(/<br\s*\/?>|<\/p>/i)) {
+          const code = /^\s*(?:<[^>]+>\s*)*<code\b[^>]*>([\s\S]*?)<\/code>(?:\s*<[^>]+>)*\s*$/i.exec(line)?.[1];
+          if (code !== undefined && !/\s/.test(htmlText(code).trim()) && htmlText(code).trim()) ok(false, "", t.bareCode(cellName(k, r), htmlText(code).trim()));
+        }
   }
 
-  // 3. Omvang, or Tijd and Uitkomst for a research: one line each
+  // 3. Omvang: only when it says something. A research keeps Tijd and Uitkomst
   const aboveLines = above.filter((b) => b.tag !== "table").flatMap((b) => linesOf(b.inner).map((l) => ({ l, block: b })));
   const find = (labels: string[]) => aboveLines.find((x) => labelled(x.l, labels) !== undefined);
   const size = find([L.size, LABELS.nl.size, LABELS.en.size]);
@@ -209,21 +268,21 @@ export function checkStory(s: StoredStory, lang: Lang, limits: StoryLimits): str
     ok(linesOf(size.block.inner).length === 1, t.size(L.size), t.sizeLines(L.size));
     if (chars(size.l) > limits.size) warn(t.tooLong(t.blocks.size, chars(size.l), limits.size, t.shorten));
     if (EMPTY.test(labelled(size.l, [L.size, LABELS.nl.size, LABELS.en.size]) ?? "")) ok(false, "", t.empty(L.size));
+    if (/(?:^|[·,;.]\s*)(?:nog\s+)?open\s*:/i.test(size.l)) ok(false, "", t.sizeOpen(L.size));
   } else if (time && outcome) {
     ok(true, t.size(`${L.time} + ${L.outcome}`), "");
     const n = chars(time.l) + chars(outcome.l);
     if (n > limits.size) warn(t.tooLong(`${L.time} + ${L.outcome}`, n, limits.size, t.shorten));
-  } else ok(false, "", t.noSize(research ? `${L.time} / ${L.outcome}` : L.size));
+  } else if (research) ok(false, "", t.noSize(`${L.time} / ${L.outcome}`));
 
-  // the whole of what is told: lines and characters
-  ok(rule >= 0, t.rule, t.noRule);
+  // the whole of what is told: lines and characters; no rule lines
+  ok(all.length === blocks.length, t.noRules, t.rules);
   const told = above.reduce((n, b) => n + (b.tag === "table" ? tableRows(b.inner).reduce((m, r) => m + Math.max(1, ...r.map((c) => c.length)), 0) : linesOf(b.inner).length), 0);
   ok(told <= limits.aboveLines, t.lines(told, limits.aboveLines), t.tooMany(told, limits.aboveLines));
   const aboveChars = chars(above.map((b) => htmlText(b.inner).replace(/\s+/g, " ")).join(" ").trim());
   if (aboveChars > limits.above) warn(t.tooLong(t.blocks.above, aboveChars, limits.above, t.toComment));
 
   // no estimate in the text; nothing empty
-  const text = htmlText(s.description);
   const timeBox = new RegExp(`^\\s*(?:${LABELS.nl.time}|${LABELS.en.time})\\s*:`, "i");
   const sizeLine = new RegExp(`^\\s*(?:${LABELS.nl.size}|${LABELS.en.size})\\s*:`, "i");
   // what is read for an estimate: no table cells, no urgency in brackets at the end of the sentence
@@ -240,25 +299,36 @@ export function checkStory(s: StoredStory, lang: Lang, limits: StoryLimits): str
     const v = labelled(x.l, Object.values(L));
     if (v !== undefined && (v === "" || EMPTY.test(v))) ok(false, "", t.empty(x.l.split(":")[0]));
   }
+  // a block that is only its name: left out, never an empty heading ("Verwijzingen" itself is followed by its groups)
+  for (const [i, b] of below.entries()) {
+    const name = nameOf(b.inner, [...LOOK_UP, ...GROUPS]);
+    if (name === undefined) continue;
+    const next = below[i + 1];
+    const nextName = next ? nameOf(next.inner, [...LOOK_UP, ...GROUPS]) : undefined;
+    const isReferences = [LABELS.nl.references, LABELS.en.references].some((r) => same(r, name));
+    if (!next || (nextName !== undefined && !(isReferences && GROUPS.some((g) => same(g, nextName))))) ok(false, "", t.empty(name));
+  }
+  // the names of before: said once, so the next refine moves them
+  const old = OLD_LABELS.filter((n) => belowLines.some((x) => labelled(x.l, [n]) !== undefined));
+  if (old.length) out.push(`  i ${t.oldLabels(old.join(", "))}`);
 
-  // 4-7. below the rule: Details first, each line short, its links right
-  for (const x of belowLines) if (chars(x.l) > limits.below) warn(t.tooLong(`${t.blocks.line} ${x.l.split(":")[0]}`, chars(x.l), limits.below, t.toComment));
-  const detailsAt = belowLines.findIndex((x) => labelled(x.l, [L.details, LABELS.nl.details]) !== undefined);
-  if (detailsAt >= 0) {
-    ok(detailsAt === 0, t.detailsFirst, t.detailsNotFirst);
-    // the links of the Details line itself: the paragraph's html split on its line breaks
-    const html = (below.flatMap((b) => b.inner.split(/<br\s*\/?>/i)).find((h) => labelled(htmlText(h), [L.details, LABELS.nl.details]) !== undefined) ?? "");
-    const links = linksIn(html);
-    const atts = links.filter((l) => guidOf(l.href));
+  // what you look up: each line short, its links to a comment or an attachment right
+  for (const x of belowLines) if (chars(x.l) > limits.below) warn(t.tooLong(`${t.blocks.line} ${x.l.split(":")[0].slice(0, 40)}`, chars(x.l), limits.below, t.toComment));
+  {
+    const links = linksIn(below.map((b) => b.raw).join(""));
+    const own = (href: string) => new RegExp(`_workitems/edit/${s.id}(?:\\b|[/?#])`).test(href) || href.split(/[?#]/)[0] === s.url;
+    const isComment = (text: string) => /\((?:comment|opmerking|reactie)\)/i.test(text);
+    // only the links that say they are a comment or an attachment of this story: a repository, a file or another story is not checked
+    const mine = links.filter((l) => guidOf(l.href) || isComment(l.text) || own(l.href));
+    const atts = mine.filter((l) => guidOf(l.href));
     const named = atts.map((l) => ({ link: l, name: (/[?&]fileName=([^&#]+)/i.exec(l.href)?.[1] ?? l.text.split(/\s+\(/)[0]).trim() }));
     const stored = new Map(s.attachments.map((a) => [guidOf(a.url), a.name.toLowerCase()]));
     const missing = named.filter((n) => !stored.has(guidOf(n.link.href)));
     if (atts.length) ok(!missing.length, t.attached(atts.length), t.notAttached(missing.map((m) => decodeURIComponent(m.name)).join(", ")));
-    const own = (href: string) => new RegExp(`_workitems/edit/${s.id}(?:\\b|[/?#])`).test(href) || href.split(/[?#]/)[0] === s.url;
     const commentNames = new Set(s.comments.map((c) => commentName(c.text).toLowerCase()));
     // an attachment link: its address is one of the story's attachments, and a file name in its text is that attachment's
     // a comment link: the story's own page, and a comment of that name exists
-    const wrong = links.filter((l) => {
+    const wrong = mine.filter((l) => {
       const g = guidOf(l.href);
       if (g) {
         const name = stored.get(g);
@@ -266,32 +336,43 @@ export function checkStory(s: StoredStory, lang: Lang, limits: StoryLimits): str
         return !name || (!!said && said !== name);
       }
       const label = l.text.replace(/\s*\(.*$/, "").trim().toLowerCase();
-      if (/\((?:comment|opmerking)\)/i.test(l.text)) return !own(l.href) || !commentNames.has(label);
+      if (isComment(l.text)) return !own(l.href) || !commentNames.has(label);
       return own(l.href) && !commentNames.has(label);
     });
-    if (links.length) ok(!wrong.length, t.linksOk(links.length), t.linkWrong(wrong.map((w) => w.text).join('", "')));
-    if (links.some((l) => !guidOf(l.href) && own(l.href))) out.push(`  i ${t.commentNote}`);
+    if (mine.length) ok(!wrong.length, t.linksOk(mine.length), t.linkWrong(wrong.map((w) => w.text).join('", "')));
+    if (mine.some((l) => !guidOf(l.href) && own(l.href))) out.push(`  i ${t.commentNote}`);
   }
 
-  // the one Aanpak comment, short
+  // the Aanpak comment: at most one of yours, short. A story that needs no approach has none
   const named = s.comments.filter((c) => [LABELS.nl.approach, LABELS.en.approach].some((n) => commentName(c.text).toLowerCase() === n.toLowerCase()));
   // the signed-in user's own when there is one (only that one is updated in place); else every one of that name
   const mine = s.me ? named.filter((c) => sameUser(c.by, s.me)) : [];
   const approaches = mine.length ? mine : named;
   if (named.length > approaches.length) out.push(`  i ${t.approachOthers(L.approach, named.length - approaches.length)}`);
-  ok(approaches.length === 1, t.approachOne(L.approach), approaches.length ? t.approachMany(L.approach, approaches.length) : t.approachNone(L.approach));
+  if (approaches.length) ok(approaches.length === 1, t.approachOne(L.approach), t.approachMany(L.approach, approaches.length));
   for (const a of approaches) {
     const n = chars(htmlText(a.text).replace(/\s+/g, " "));
     if (n > limits.approach) warn(t.tooLong(t.blocks.approach, n, limits.approach, t.toAttachment));
   }
 
-  // the criteria in their own field, 2 to 4, one line each
-  const items = [...s.criteria.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map((m) => htmlText(m[1]).replace(/^\[[ xX]\]\s*/, ""));
-  const criteria = items.length ? items : linesOf(s.criteria).map((l) => l.replace(/^(?:[-*]\s*)?\[[ xX]\]\s*/, ""));
+  // the criteria in their own field, 2 to 4, a numbered list, one line each
+  const items = [...s.criteria.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map((m) => htmlText(m[1]));
+  const lines = items.length ? items : linesOf(s.criteria);
+  const boxed = lines.some((l) => /^(?:[-*]\s*)?\[[ xX]\]/.test(l));
+  const criteria = lines.map((l) => l.replace(/^(?:[-*]\s*)?\[[ xX]\]\s*/, ""));
   if (/<h[1-6][^>]*>\s*(acceptatiecriteria|acceptance criteria)\s*<\/h/i.test(s.description)) ok(false, "", t.criteriaInside);
   if (!criteria.length) ok(false, "", t.criteriaEmpty);
-  else ok(criteria.length >= limits.criteriaMin && criteria.length <= limits.criteriaMax, t.criteria(criteria.length), t.criteriaCount(criteria.length, limits.criteriaMin, limits.criteriaMax));
+  else {
+    ok(criteria.length >= limits.criteriaMin && criteria.length <= limits.criteriaMax, t.criteria(criteria.length), t.criteriaCount(criteria.length, limits.criteriaMin, limits.criteriaMax));
+    ok(/<ol\b/i.test(s.criteria) && !boxed, t.numbered, t.notNumbered);
+  }
   for (const [i, c] of criteria.entries()) if (chars(c) > limits.criterion) warn(t.tooLong(`${t.blocks.criterion} ${i + 1}`, chars(c), limits.criterion, t.shorten));
+
+  // the Definition of Done: in its own field, never inside the description
+  if (/<h[1-6][^>]*>\s*(definition of done|dod)\s*<\/h/i.test(s.description)) ok(false, "", t.dodInside);
+  const dod = [...(s.dod ?? "").matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map((m) => htmlText(m[1])).filter(Boolean);
+  const dodLines = dod.length ? dod : linesOf(s.dod ?? "");
+  out.push(dodLines.length ? `  ✓ ${t.dod(dodLines.length)}` : `  i ${t.dodNone}`);
 
   // two or more open questions: not ready to size, said, never blocked
   const open = openOf(s.description);
@@ -315,6 +396,8 @@ export async function readStored(c: AdoClient, id: number): Promise<StoredStory 
     comments: await commentsOf(c, id),
     me: await signedIn(c),
     attachments: (w.relations ?? []).filter((r) => r.rel === "AttachedFile").map((r) => ({ name: String(r.attributes?.name ?? ""), url: r.url })),
+    // the Definition of Done field, under whatever reference name the process gave it
+    dod: String(Object.entries(f).find(([k]) => /definition[\s_.-]?of[\s_.-]?done|(?:^|[._])dod$/i.test(k))?.[1] ?? ""),
     fields: f,
     relations: w.relations ?? [],
   };

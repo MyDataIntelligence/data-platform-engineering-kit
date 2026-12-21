@@ -11,7 +11,7 @@ import type { AdoClient } from "./ado.js";
 import { DpekError } from "./errors.js";
 import { trace } from "./trace.js";
 import { asHtml, uploadAttachment } from "./workitemAdmin.js";
-import { LABELS, type Lang, type StoryLimits } from "./storyBuildUp.js";
+import { LABELS, withReference, type Lang, type StoryLimits } from "./storyBuildUp.js";
 import { checkStory, commentName, commentsOf, readStored, sameUser, signedIn, type Who } from "./storyCheck.js";
 import { overlapLine, togetherLine, withTogether, relationText, type Related } from "./storyRelated.js";
 
@@ -73,25 +73,14 @@ const read = (f: string) => {
   }
 };
 
-/** A link put on the Details line of a body (the line is made, first below the rule, when there is none). */
-export function withDetailsLink(body: string, link: string, label = "Details"): string {
-  const lines = body.split("\n");
-  const at = lines.findIndex((l) => /^\s*\**\s*details\s*:?/i.test(l));
-  if (at >= 0) {
-    lines[at] = `${lines[at].trimEnd()} · ${link}`;
-    return lines.join("\n");
-  }
-  const rule = lines.findIndex((l) => /^\s*([-*_])(\s*\1){2,}\s*$/.test(l));
-  if (rule < 0) return body;
-  lines.splice(rule + 1, 0, "", `**${label}:** ${link}`);
-  return lines.join("\n");
-}
+/** A link put under Verwijzingen > Toelichting of a body (the group is made when there is none). */
+export const withDetailsLink = (body: string, link: string, lang: Lang = "nl"): string => withReference(body, "explanation", [`- ${link}`], lang);
 
 /**
  * The extras around the section refine: attachments and comments first (the story text links to them), then the sections
  * through `refine` with the placeholders filled in, then the title; at the end a check of the work item as it is stored.
  * With the build-up (`bu`): a comment that exists by its heading ("Aanpak") is updated in place, never posted twice; the
- * "Samen met" line names the related stories; someone else's story gets the short version as a comment and keeps its text
+ * group Gerelateerd of Verwijzingen names the related stories; someone else's story gets the short version as a comment and keeps its text
  * (with `replace`: its old text is kept in a comment first); the check reads the build-up back.
  */
 export async function refineWithExtras(c: AdoClient, id: number, x: RefineExtras, bodyFile: string | undefined, refine: (bodyFile: string | undefined) => Promise<string>, bu?: BuildUpRun): Promise<string> {
@@ -115,7 +104,7 @@ export async function refineWithExtras(c: AdoClient, id: number, x: RefineExtras
     if (body !== undefined) {
       stored = await c.get<Stored>(`wit/workitems/${id}`, { $expand: "relations" });
       theirs = !sameUser(stored.fields?.["System.CreatedBy"] as Who | undefined, me);
-      body = withTogether(body, togetherLine(related, bu.lang));
+      body = withTogether(body, togetherLine(related, bu.lang), bu.lang);
     }
   }
   const existing = bu ? await commentsOf(c, id) : [];
@@ -144,22 +133,22 @@ export async function refineWithExtras(c: AdoClient, id: number, x: RefineExtras
     links.attachments.set(attachmentKey(a.name), a.url);
     lines.push(`attachment ${a.name}: ${a.url || "(dry-run)"}`);
   }
-  // someone else's story replaced on request: its description as it was, kept verbatim in a comment (once), linked from Details
+  // someone else's story replaced on request: its description as it was, kept verbatim in a comment (once), linked from Verwijzingen
   if (bu && body !== undefined && theirs && bu.replace) {
     const old = String(stored?.fields?.["System.Description"] ?? "");
     const have = existing.find((e) => commentName(e.text).toLowerCase() === L.original.toLowerCase());
     const kept = have ? { id: have.id } : old.trim() ? await c.post<{ id?: number }>(`wit/workItems/${id}/comments`, { text: `<h2>${L.original}</h2>${old}` }, COMMENTS) : undefined;
     for (const k of ORIGINAL_KEYS) links.comments.set(k, itemUrl);
     if (kept) {
-      if (!/\{\{\s*comment\s*:\s*(oorspronkelijke-tekst|original-text)\s*\}\}/i.test(body)) body = withDetailsLink(body, `[${L.original} (comment)](${itemUrl})`);
+      if (!/\{\{\s*comment\s*:\s*(oorspronkelijke-tekst|original-text)\s*\}\}/i.test(body)) body = withDetailsLink(body, `[${L.original} (${bu.lang === "nl" ? "reactie" : "comment"})](${itemUrl})`, bu.lang);
       lines.push(`comment ${L.original}: ${kept.id ?? "?"} (${have ? "kept from an earlier refine" : "the description before this refine, verbatim"})`);
     }
   }
   for (const k of comments) {
     // a comment may link to an attachment; a link to another comment is the work item, where the comments are
     let text = fillPlaceholders(k.text, links);
-    // more related stories than the Samen met line holds: the rest in the Aanpak comment
-    if (bu && related.length > 3 && [LABELS.nl.approach, LABELS.en.approach].some((n) => n.toLowerCase() === commentName(asHtml(text)).toLowerCase())) text += `\n\n**${L.together}:** ${related.slice(3).map((r) => relationText(r, bu.lang)).join(" · ")}`;
+    // more related stories than Gerelateerd holds: the rest in the Aanpak comment
+    if (bu && related.length > 3 && [LABELS.nl.approach, LABELS.en.approach].some((n) => n.toLowerCase() === commentName(asHtml(text)).toLowerCase())) text += `\n\n**${L.related}:** ${related.slice(3).map((r) => relationText(r, bu.lang)).join(" · ")}`;
     const r = await upsert(asHtml(text));
     links.comments.set(commentKey(k.file), itemUrl);
     lines.push(`comment ${commentKey(k.file)}: ${r.id} (${itemUrl})${r.updated ? ", updated in place" : ""}${othersNote(r)}; update it: dpek workitem comment-update --id ${id} --comment-id ${r.id} --text-file ${k.file}`);

@@ -13,7 +13,12 @@ export interface FieldLayout {
   primary: string;
   /** The acceptance criteria field; the main field when the type has none. */
   acceptance: string;
+  /** The Definition of Done field of the type (a custom field in most processes), when it has one. */
+  dod?: string;
 }
+
+/** A field whose reference name says Definition of Done ("Custom.DefinitionofDone", "Contoso.DoD"). */
+const DOD_FIELD = /definition[\s_.-]?of[\s_.-]?done|(?:^|[._])dod$/i;
 
 export const DEFAULT_LAYOUT: FieldLayout = { primary: DESCRIPTION, acceptance: ACCEPTANCE_FIELD };
 
@@ -26,7 +31,8 @@ export function layoutFor(type: string, typeFields: string[] | undefined): Field
   if (typeFields) {
     const has = (f: string) => typeFields.some((x) => x.toLowerCase() === f.toLowerCase());
     const primary = has(REPRO_FIELD) ? REPRO_FIELD : DESCRIPTION;
-    return { primary, acceptance: has(ACCEPTANCE_FIELD) ? ACCEPTANCE_FIELD : primary };
+    const dod = typeFields.find((f) => DOD_FIELD.test(f));
+    return { primary, acceptance: has(ACCEPTANCE_FIELD) ? ACCEPTANCE_FIELD : primary, ...(dod ? { dod } : {}) };
   }
   return /^bug$/i.test(type) ? { primary: REPRO_FIELD, acceptance: REPRO_FIELD } : DEFAULT_LAYOUT;
 }

@@ -1,4 +1,5 @@
 import { BrowseError } from "../browse/core.js";
+import { buildUpLang, buildUpOn, withDod } from "../storyBuildUp.js";
 import { mdToHtml, sectionsToFields, fieldFor, inTemplateHeadings, sectionWrites } from "../story.js";
 import { headingsMatch, parseSections, type Section } from "../templates.js";
 import { bumpGeneration, F, me, pointsField, projectTypes, resolveTypeName, statesOf, typeFieldsOf, type Stories } from "./core.js";
@@ -240,7 +241,8 @@ export async function storyForm(s: Stories, o: { type?: string }): Promise<{ typ
   const typeExists = await projectTypes(s).then((ts) => ts.some((t) => t.toLowerCase() === type.toLowerCase())).catch(() => undefined);
   const tf = await typeFieldsOf(s, type).catch(() => ({ fields: undefined as string[] | undefined, allowed: {} as Record<string, string[]> }));
   const tpl = await templateOf(s, type, tf.fields);
-  const sections = parseSections(tpl.text).sections.map((x) => ({ heading: x.heading, field: fieldFor(s.teamCfg, x.heading, tpl.layout), hint: x.body.trim() }));
+  // a section whose field the type does not have is no part of the form
+  const sections = parseSections(tpl.text).sections.map((x) => ({ heading: x.heading, field: fieldFor(s.teamCfg, x.heading, tpl.layout), hint: x.body.trim() })).filter((x) => x.field !== "");
   const areaPath = s.settings.areaPath ?? (await teamAreas(s).catch(() => ({ defaultArea: s.project }))).defaultArea;
   const iterationPath = await currentIteration(s);
   return {
@@ -276,7 +278,9 @@ export async function storyNew(s: Stories, o: NewOpts): Promise<{ id: number; re
   const type = await resolveTypeName(s, o.type);
   const tpl = await templateOf(s, type);
   // sections that are not given stay as the template wrote them (the hints), so the text is in template form
-  const given = inTemplateHeadings(parseSections(o.sections ?? "").sections, tpl.headings);
+  // the build-up: every new story carries the team's Definition of Done (left out when the type has no field for it)
+  const text = buildUpOn(s.teamCfg) && /user story|product backlog item|requirement|story/i.test(type) ? withDod(o.sections ?? "", s.teamCfg, buildUpLang(s.teamCfg, o.sections)) : (o.sections ?? "");
+  const given = inTemplateHeadings(parseSections(text).sections, tpl.headings);
   const secs: Section[] = parseSections(tpl.text).sections.map((t) => ({ heading: t.heading, body: given.find((g) => headingsMatch(g.heading, t.heading))?.body ?? "" }));
   for (const g of given) if (!secs.some((x) => headingsMatch(x.heading, g.heading))) secs.push(g);
   const fields = sectionsToFields(s.teamCfg, secs.filter((x) => x.body.trim()), tpl.layout);

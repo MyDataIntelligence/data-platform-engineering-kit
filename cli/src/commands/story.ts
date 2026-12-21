@@ -248,7 +248,7 @@ async function storyRelated(ctx: Ctx, v: Record<string, unknown>, id: number, wh
   if (v.json) return JSON.stringify({ id, states: got.states, read: got.read, related: got.found, line: line ?? null, notes: got.notes });
   const head = `AB#${id}: ${got.found.length} of ${got.read} stories before the work (${got.states.join(", ") || "-"}) share facts with it`;
   const order = got.found.length ? `\nAn order the user agrees to becomes a real link: dpek story order --id ${id} --after <n> (or --before <n>)` : "";
-  return [head, ...got.found.map(r.relatedRow), ...(line ? [`line: ${line}`] : []), ...got.notes.map((n) => `note: ${n}`)].join("\n") + order;
+  return [head, ...got.found.map(r.relatedRow), ...(line ? [`under ${b.LABELS[b.buildUpLang(team, template)].references} > ${b.LABELS[b.buildUpLang(team, template)].related}:\n${line}`] : []), ...got.notes.map((n) => `note: ${n}`)].join("\n") + order;
 }
 
 /** `dpek story order --id <n> --after <m>`: the Predecessor/Successor link in Azure DevOps; only after the user's yes. */
