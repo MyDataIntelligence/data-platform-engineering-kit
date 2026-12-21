@@ -74,6 +74,7 @@ export const SUBS: Record<string, string[]> = {
   probe: ["fabric", "devops", "api"],
   research: ["template", "save"],
   workshop: ["start", "series", "list", "shot", "mark", "register", "shots", "check", "pull", "publish", "record", "retest", "stale", "session", "cleanup"],
+  demo: ["start", "list", "items", "shots", "mark", "check", "slides", "live"],
   learn: ["change", "repo", "validate", "save", "list", "show", "forget", "concepts", "quiz", "diagram", "level", "after-pr", "flow", "glossary", "week", "onboarding", "item", "check", "lesson", "due", "answer", "gokje"],
   standup: [],
   handoff: [],
@@ -223,6 +224,7 @@ export const USAGES: Record<string, Load> = {
   research: async () => (await import("../commands/research.js")).RESEARCH_USAGE,
   learn: async () => (await import("../commands/learn.js")).LEARN_USAGE,
   workshop: async () => (await import("../commands/workshop.js")).WORKSHOP_USAGE,
+  demo: async () => (await import("../commands/demo.js")).DEMO_USAGE,
   standup: async () => "dpek standup [--since yesterday|today|<duration>] [--json]   (3-5 lines of what I did, read-only)",
   handoff: async () =>
     `dpek handoff [--to <name>] [--clipboard] [--wiki [--wiki-page <path>]] [--json]   (my open work as a short note)\ndpek handoff --new-chat [--id <story>] [--text "open questions, decisions" | --text-file <file>] [--user-asked] [--json]   (a handoff for a new chat and the one line to paste there; local only. While a goal runs it writes nothing and the goal goes on, unless the user asked for a new chat: their last message says so, or --user-asked)`,
@@ -310,6 +312,7 @@ export const EXAMPLES: Record<string, string> = {
   research: "dpek research template",
   learn: "dpek learn change --json",
   workshop: 'dpek workshop start --title "Laad een CSV in het lakehouse"',
+  demo: "dpek demo start --sprint current --env ACC",
   standup: "dpek standup",
   handoff: "dpek handoff --new-chat",
   insights: "dpek insights --days 7 --share",

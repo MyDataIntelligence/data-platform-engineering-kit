@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.0.6
+
+- `dpek demo` and `/demo`: show finished stories. `dpek demo start --story 123` or `--sprint current` reads the story (its Nu | Straks table, what it brings), the criteria, the pull requests and the Fabric items they changed, each with its portal link.
+- `dpek demo slides`: the sprint review, for users. Per story now and later, 1 to 3 real screenshots, and what it means for you, in the team's own PowerPoint. A technical word, a code name, a number without a source, or "available" while the pull request is still open is refused. What only the team notices is one line on one slide.
+- `dpek demo live`: the team review, live in Fabric. The links to open in order (the Fabric item, the outcome of its last run, the build, the folder in the repository, a website), what you tell and point at, the choice behind it and the question for the team, in the chat and as a page to keep open beside Fabric, with the screenshots in reserve.
+- `dpek demo shots`: the screenshots to take, each with its link, what to capture and the file. The agent takes them in the browser you are signed in with; one image under two names is refused.
+
 ## 1.0.5
 
 - Workshops: a picture of an editor or terminal window is allowed where the reader must recognise it, with the same text in a code block below it. Real output shown again in a clean window (to keep user paths and connection details out of view) is registered as such: `dpek workshop shot --replayed --evidence "<the run>"`, and the report counts it. Preparation belongs under Vooraf nodig of lesson 01, not in a lesson of its own.

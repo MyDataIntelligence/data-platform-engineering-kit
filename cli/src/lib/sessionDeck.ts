@@ -9,7 +9,7 @@ import JSZip from "jszip";
 import { notesOf, type Picture, type Session } from "./workshopSession.js";
 
 // its types say CommonJS, its file for import is a module: the class is the default export either way
-const Deck = (pptx as unknown as { default: new () => InstanceType<typeof pptx.default.default> }).default;
+export const Deck = (pptx as unknown as { default: new () => InstanceType<typeof pptx.default.default> }).default;
 
 const OWN = { ink: "14213D", mute: "4D566A", navy: "0F1F3D", accent: "0B6E7C", bright: "5FD4E4", soft: "E9F3F4", line: "D5D9DC", white: "FFFFFF", paper: "F7F7F4", onNavy: "FFFFFF", mark: "0B6E7C", onMark: "FFFFFF" };
 /** In the team's own PowerPoint every colour and font is one of its theme, and the background is its own. */
@@ -23,6 +23,8 @@ export interface House {
   /** its main colour is too light for letters or for white on it (yellow): then it is an area with dark letters */
   light: boolean;
 }
+/** The colours of a deck: dpek's own, or the theme of the team's PowerPoint. */
+export const paletteOf = (house?: House): typeof OWN => (!house ? OWN : house.light ? { ...HOUSE, accent: "tx1", onNavy: "tx1", onMark: "tx1" } : HOUSE);
 const W = 13.333;
 const M = 0.7;
 /** Where the slide ends, above the footer. */
@@ -37,7 +39,7 @@ const section = (head: string, lines: string[]) => (lines.filter(Boolean).length
 
 /** The deck as bytes; `house`: to be put in the team's own PowerPoint (lib/sessionTemplate.ts). */
 export async function deck(s: Session, house?: House): Promise<Buffer> {
-  const C = !house ? OWN : house.light ? { ...HOUSE, accent: "tx1", onNavy: "tx1", onMark: "tx1" } : HOUSE;
+  const C = paletteOf(house);
   const FONT = house ? "+mn-lt" : "Segoe UI";
   const t = T[s.lang];
   // below the title: a template with a low title pushes the rest down a little
