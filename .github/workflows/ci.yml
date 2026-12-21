@@ -1,9 +1,8 @@
 name: ci
+# Within GitHub's free minutes for a private repository (2000 a month; a Windows minute counts double): every pull request
+# once, the Windows suite only on request. No run after the merge: the release workflow tests main on that push already.
 on:
-  push: { branches: [main] }
   pull_request:
-  # after every working day: the whole suite on Windows (job `windows`), on the default branch
-  schedule: [{ cron: "17 3 * * 2-6" }]
   workflow_dispatch:
 # a newer push to the same pull request or branch stops the run of the older one
 concurrency: { group: "ci-${{ github.event_name }}-${{ github.ref }}", cancel-in-progress: true }
@@ -33,12 +32,10 @@ jobs:
     if: github.event_name != 'schedule'
     uses: ./.github/workflows/tarball.yml
 
-  # Every user is on Windows: the whole suite there after every working day and before a release (a pull request into main).
-  # Not for every pull request: a Windows minute counts double and the suite takes several times longer there.
+  # Every user is on Windows: the whole suite there on request, before a release (gh workflow run ci). Not on a schedule and
+  # not for every pull request: a Windows minute counts double, and three shards nightly used most of the free minutes.
   windows:
-    # every pull request goes to main now, so the base branch no longer tells a release from a change: the whole suite on
-    # Windows runs after every working day and on request (before a release: gh workflow run ci)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 60
     strategy: { fail-fast: false, matrix: { shard: [1, 2, 3] } }

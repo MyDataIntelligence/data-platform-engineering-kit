@@ -90,11 +90,13 @@ describe("the ci workflow (.github/workflows/ci.yml)", () => {
     expect(windows?.run).toContain("dpek doctor --json --offline | ConvertFrom-Json");
   });
 
-  it("runs the whole suite on Windows after a working day and on request, not for every pull request (they all go to main)", () => {
-    expect(ci.on.schedule).toEqual([{ cron: "17 3 * * 2-6" }]);
+  it("stays within the free minutes: the Windows suite only on request, no schedule, and no second run after a merge", () => {
+    expect((ci.on as Record<string, unknown>).schedule).toBeUndefined();
+    expect((ci.on as Record<string, unknown>).push).toBeUndefined();
+    expect(Object.keys(ci.on).sort()).toEqual(["pull_request", "workflow_dispatch"]);
     const windows = ci.jobs.windows;
     expect(windows["runs-on"]).toBe("windows-latest");
-    expect(windows.if).toBe("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'");
+    expect(windows.if).toBe("github.event_name == 'workflow_dispatch'");
     expect(runs(windows)).toContain("npm test -- --shard=${{ matrix.shard }}/3");
     expect(windows.strategy?.matrix.shard).toEqual([1, 2, 3]);
     // the nightly run is the Windows suite only
