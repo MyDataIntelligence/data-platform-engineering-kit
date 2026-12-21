@@ -1,12 +1,12 @@
-// The PowerPoint of a workshop session: an opening slide, how the team works, the programme, five slides a lesson
-// (what we build, the theory in short, how it fits, the assignment, the discussion) and a closing slide, with the facilitator's notes under each. Text, pictures and links come from the wiki;
+// The PowerPoint of a workshop session: the title, the programme, the structure of the workshop, how the team
+// works, three slides a lesson (key concepts, assignment, discussion) and the questions, with the facilitator's notes under each. Text, pictures and links come from the wiki;
 // the steps stay there. Every text is an ordinary text box, so the facilitator can change the deck.
 import * as pptx from "pptxgenjs";
 import { imageSize } from "./png.js";
 import { SECTIONS } from "./workshop.js";
 import { pack } from "./sessionTemplate.js";
 import JSZip from "jszip";
-import { notesOf, totalOf, type Picture, type Session, type Diagram } from "./workshopSession.js";
+import { notesOf, type Picture, type Session } from "./workshopSession.js";
 
 // its types say CommonJS, its file for import is a module: the class is the default export either way
 const Deck = (pptx as unknown as { default: new () => InstanceType<typeof pptx.default.default> }).default;
@@ -27,8 +27,8 @@ const M = 0.7;
 const BOTTOM = 6.75;
 
 const T = {
-  nl: { build: "Resultaat", theory: "Begrippen", fits: "Samenhang", here: "Hier werk je", ours: "Werkwijze", plan: "Programma", wiki: "Opbouw van de workshop", start: "Startpagina: route en lessen", openLesson: "Les openen", doSteps: "Opdracht: stappen in volgorde", doExtra: "Extra opdracht: eerder klaar", findAnswer: "Antwoord: openklikken", findSolution: "Uitwerking: bestanden downloaden", answerRow: "Toon het antwoord", solutionRow: "Download de uitwerking", time: "Tijd", part: "Onderdeel", task: "Opdracht", open: "Stappen op de wiki", done: "Eindresultaat", early: "Extra opdracht", talk: "Bespreking", late: "Uitwerking", get: "Download op de wiki", then: "Volgende les", series: "Workshop op de wiki", guide: "Handleiding", close: "Vragen", feedback: "Klopt er iets niet op de wiki? Meld het, dan passen we het aan.", say: "VERTEL", half: "HALVERWEGE", stuck: "WAAR HET VASTLOOPT", answer: "ANTWOORD", extra: "ANTWOORD OP DE EXTRA OPDRACHT", min: "minuten", lesson: "Les" },
-  en: { build: "Result", theory: "Key concepts", fits: "Structure", here: "Where you work", ours: "Way of working", plan: "Programme", wiki: "Structure of the workshop", start: "Start page: route and lessons", openLesson: "Open a lesson", doSteps: "Assignment: steps in order", doExtra: "Extra assignment: done early", findAnswer: "Answer: click to open", findSolution: "Solution: download the files", answerRow: "Show the answer", solutionRow: "Download the solution", time: "Time", part: "Part", task: "Assignment", open: "Steps on the wiki", done: "End result", early: "Extra assignment", talk: "Discussion", late: "Solution", get: "Download on the wiki", then: "Next lesson", series: "Workshop on the wiki", guide: "Guide", close: "Questions", feedback: "Is something wrong on the wiki? Report it and we fix it.", say: "SAY", half: "HALFWAY", stuck: "WHERE IT GETS STUCK", answer: "ANSWER", extra: "ANSWER TO THE EXTRA ASSIGNMENT", min: "minutes", lesson: "Lesson" },
+  nl: { theory: "Begrippen", plan: "Programma", wiki: "Opbouw van de workshop", start: "Startpagina: route en lessen", openLesson: "Les openen", doSteps: "Opdracht: stappen in volgorde", doExtra: "Extra opdracht: eerder klaar", findAnswer: "Antwoord: openklikken", findSolution: "Uitwerking: bestanden downloaden", answerRow: "Toon het antwoord", solutionRow: "Download de uitwerking", time: "Tijd", part: "Onderdeel", task: "Opdracht", open: "Stappen op de wiki", done: "Eindresultaat", early: "Extra opdracht", talk: "Bespreking", late: "Uitwerking", get: "Download op de wiki", then: "Volgende les", series: "Workshop op de wiki", guide: "Handleiding", close: "Vragen", feedback: "Klopt er iets niet op de wiki? Meld het, dan passen we het aan.", say: "VERTEL", half: "HALVERWEGE", stuck: "WAAR HET VASTLOOPT", answer: "ANTWOORD", extra: "ANTWOORD OP DE EXTRA OPDRACHT", min: "minuten", lesson: "Les" },
+  en: { theory: "Key concepts", plan: "Programme", wiki: "Structure of the workshop", start: "Start page: route and lessons", openLesson: "Open a lesson", doSteps: "Assignment: steps in order", doExtra: "Extra assignment: done early", findAnswer: "Answer: click to open", findSolution: "Solution: download the files", answerRow: "Show the answer", solutionRow: "Download the solution", time: "Time", part: "Part", task: "Assignment", open: "Steps on the wiki", done: "End result", early: "Extra assignment", talk: "Discussion", late: "Solution", get: "Download on the wiki", then: "Next lesson", series: "Workshop on the wiki", guide: "Guide", close: "Questions", feedback: "Is something wrong on the wiki? Report it and we fix it.", say: "SAY", half: "HALFWAY", stuck: "WHERE IT GETS STUCK", answer: "ANSWER", extra: "ANSWER TO THE EXTRA ASSIGNMENT", min: "minutes", lesson: "Lesson" },
 } as const;
 
 const section = (head: string, lines: string[]) => (lines.filter(Boolean).length ? `${head}\n${lines.map((l) => `- ${l}`).join("\n")}` : "");
@@ -88,16 +88,6 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
     slide.addShape("rect", { ...at, fill: { type: "none" }, line: { color: C.line, width: 0.75 } });
     return at.h;
   };
-  const row = (slide: Slide, d: Diagram, y: number, h: number) => {
-    const gap = 0.5;
-    const w = Math.min(3, (W - 2 * M - gap * (d.nodes.length - 1)) / d.nodes.length);
-    d.nodes.forEach((n, i) => {
-      const x = M + i * (w + gap);
-      const on = d.at === i;
-      slide.addText(n, { shape: "rect", x, y, w, h, fontFace: FONT, fontSize: 16, bold: true, align: "center", valign: "middle", color: on ? C.white : C.ink, fill: { color: on ? C.navy : C.white }, line: { color: on ? C.navy : C.accent, width: 1 }, margin: 4, fit: "shrink" });
-      if (i) slide.addShape("line", { x: x - gap + 0.05, y: y + h / 2, w: gap - 0.1, h: 0, line: { color: C.mute, width: 1.5, endArrowType: "triangle" } });
-    });
-  };
   /** A table with a dark head and thin lines, as wide as asked; the first column stands out. */
   const table = (slide: Slide, head: string[], rows: string[][], x: number, y: number, w: number, cols: number[], fontSize = 15) => {
     const total = cols.reduce((a, b) => a + b, 0);
@@ -110,8 +100,6 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
       { x, y, w, colW: cols.map((c) => (c / total) * w), fontFace: FONT, fontSize, valign: "middle", margin: [0.06, 0.1, 0.06, 0.1] },
     );
   };
-  const route = (at?: number): Diagram => ({ nodes: s.lessons.map((l) => `${l.nr} · ${l.title}`), ...(at === undefined ? {} : { at }) });
-
   /** Keywords below each other: large, with air, numbered where the order counts. */
   const points = (slide: Slide, items: string[], x: number, y: number, w: number, h: number, o: { numbered?: boolean; fontSize?: number } = {}) =>
     text(slide, items.map((v, i) => ({ text: v, options: { bullet: o.numbered ? { type: "number" as const, indent: 26 } : { indent: 18 }, breakLine: i < items.length - 1, paraSpaceAfter: 10 } })), x, y, w, h, { fontSize: o.fontSize ?? 22 });
@@ -119,12 +107,6 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
   // the first slide is the title and nothing else
   const open = cover(/^workshop\b/i.test(s.title) ? s.title : `Workshop: ${s.title}`);
   open.addNotes(s.goal || s.title);
-
-  if (s.ours && s.ours.rows.length) {
-    const ours = add(t.ours);
-    table(ours, s.ours.head, s.ours.rows.slice(0, 8), M, TOP, W - 2 * M, s.ours.head.map((_h, i) => (i === 0 ? 3 : 4.4)), 18);
-    ours.addNotes([s.ours.idea, section(t.ours.toUpperCase(), s.ours.rows.map((r) => r.join(" · ")))].filter(Boolean).join("\n\n"));
-  }
 
   const plan = add(t.plan);
   // a lesson is one line of the programme: its explanation and discussion are in the run sheet
@@ -159,7 +141,7 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
   wiki.addShape("rect", { x: wx, y: TOP, w: W - M - wx, h: high, fill: { color: C.white }, line: { color: C.line, width: 1 } });
   panel(wiki, wx, TOP, tree, high);
   const entry = (words: string, url: string | undefined, y: number, on: boolean, inset: number) =>
-    linked(wiki, words.length > 26 ? `${words.slice(0, 24)}...` : words, url, wx + 0.55 + inset, y, tree - 0.6 - inset, { fontSize: 12, bold: on, color: on ? C.accent : C.ink });
+    linked(wiki, words.length > 26 ? `${words.slice(0, 24)}...` : words, url, wx + 0.55 + inset, y, tree - 0.6 - inset, { fontSize: 11, bold: on, color: on ? C.accent : C.ink });
   entry(s.title, s.url, TOP + 0.15, false, 0);
   mark("start", wx + 0.12, TOP + 0.18);
   const listed = s.lessons.slice(0, 7);
@@ -188,15 +170,31 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
   });
   wiki.addNotes(section(t.wiki.toUpperCase(), guide.map((g, k) => `${k + 1}. ${g.words}`)));
 
+  if (s.flow) {
+    // the way of working: one box per step, large enough to talk about
+    const flow = add(s.flow.title);
+    const gap = 0.55;
+    const steps = s.flow.steps;
+    const w = (W - 2 * M - gap * (steps.length - 1)) / steps.length;
+    const y = TOP + 0.7;
+    const h = 1.9;
+    steps.forEach((x, k) => {
+      const at = M + k * (w + gap);
+      const last = k === steps.length - 1;
+      flow.addShape("rect", { x: at, y, w, h, fill: { color: last ? C.navy : C.white }, line: { color: last ? C.navy : C.accent, width: 1.25 } });
+      text(flow, x.name, at + 0.12, y + 0.25, w - 0.24, x.detail ? 0.75 : h - 0.5, { fontSize: steps.length > 4 ? 17 : 20, bold: true, align: "center", valign: "middle", color: last ? C.white : C.ink });
+      if (x.detail) text(flow, x.detail, at + 0.12, y + 1.05, w - 0.24, 0.65, { fontSize: 15, align: "center", color: last ? C.white : C.mute });
+      if (k) flow.addShape("line", { x: at - gap + 0.06, y: y + h / 2, w: gap - 0.12, h: 0, line: { color: C.mute, width: 2, endArrowType: "triangle" } });
+    });
+    flow.addNotes(section(s.flow.title.toUpperCase(), s.flow.notes));
+  }
+
   s.lessons.forEach((l, i) => {
     const n = notesOf(s, l.nr);
     const x = s.text.lessons.find((y) => y.nr === l.nr)!;
     const kicker = (what: string) => `${t.lesson} ${l.nr} · ${what}`;
 
-    const build = add(`${t.build}: ${l.title}`, kicker(`${l.minutes} ${t.min}`));
-    points(build, x.result, M, TOP, l.result ? 4.6 : 11, 4.4);
-    if (l.result) picture(build, l.result, 5.8, TOP, W - 5.8 - M, BOTTOM - TOP);
-    build.addNotes([section(t.say, n.say), l.builds].filter(Boolean).join("\n\n"));
+    const start = [section(t.say, n.say), l.builds].filter(Boolean).join("\n\n");
 
     const th = l.theory;
     if (th.concepts.length) {
@@ -206,8 +204,8 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
       const step = Math.min(0.95, (BOTTOM - TOP) / th.concepts.length);
       th.concepts.forEach((c, k) => {
         const y = TOP + k * step;
-        text(theory, c.name, M, y, 1.9, step - 0.15, { bold: true, fontSize: 22, color: C.accent });
-        text(theory, x.concepts.find((q) => q.name === c.name)?.what ?? "", M + 2, y, wide - 2, step - 0.15, { fontSize: 22 });
+        text(theory, c.name, M, y, 2.4, step - 0.15, { bold: true, fontSize: 22, color: C.accent });
+        text(theory, x.concepts.find((q) => q.name === c.name)?.what ?? "", M + 2.6, y, wide - 2.6, step - 0.15, { fontSize: 22 });
       });
       if (code) {
         const at = M + wide + 0.4;
@@ -216,30 +214,27 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
         label(theory, th.hard!.title, at + 0.3, TOP + 0.25, w - 0.6, { fontSize: 16 });
         text(theory, code, at + 0.3, TOP + 0.85, w - 0.6, 2.3, { fontFace: "Consolas", fontSize: 15 });
       }
-      theory.addNotes([th.idea, section(t.theory.toUpperCase(), th.concepts.map((c) => `${c.name}: ${c.what}${c.where ? ` (${c.where})` : ""}`)), th.hard ? `${th.hard.title.toUpperCase()}\n${th.hard.text}` : ""].filter(Boolean).join("\n\n"));
-    }
-
-    const fits = add(t.fits, kicker(l.title));
-    row(fits, l.diagram ?? route(i), TOP, 0.75);
-    if (l.screens.length) {
-      const w = l.screens.length === 2 ? (W - 2 * M - 0.5) / 2 : W - 2 * M;
-      l.screens.forEach((pic, k) => picture(fits, pic, M + k * (w + 0.5), 3.4 + down, w, 3.2 - down));
-      fits.addNotes(section(t.here.toUpperCase(), l.screens.map((pic) => pic.alt)));
+      theory.addNotes([start, th.idea, section(t.theory.toUpperCase(), th.concepts.map((c) => `${c.name}: ${c.what}${c.where ? ` (${c.where})` : ""}`)), th.hard ? `${th.hard.title.toUpperCase()}\n${th.hard.text}` : ""].filter(Boolean).join("\n\n"));
     }
 
     const task = add(`${t.task}: ${l.title}`, kicker(`${l.minutes} ${t.min}`));
-    const right = 7.4;
+    const right = 6.6;
+    const room = W - M - right;
     points(task, x.steps, M, TOP, right - M - 0.5, 3.7, { numbered: true });
-    linked(task, t.open, l.url, M, 6.1, 6, { fontSize: 20 });
+    linked(task, t.open, l.url, M, 6.2, 5, { fontSize: 20 });
+    // the real screenshot above, what they must reach and the extra assignment below it
+    const seen = l.picture ? picture(task, l.picture, right, TOP, room, 2.35 - down) : 0;
     const boxes = [{ head: t.done, body: x.done }, ...(l.extra ? [{ head: t.early, body: [x.extra] }] : [])];
-    const tall = boxes.length === 2 ? 2.1 : 3;
+    const y = seen ? TOP + seen + 0.3 : TOP;
+    const wide = (room - 0.25 * (boxes.length - 1)) / boxes.length;
+    const tall = Math.min(2.1, 6.6 - y);
     boxes.forEach((b, k) => {
-      const y = TOP + k * (tall + 0.25);
-      panel(task, right, y, W - M - right, tall);
-      label(task, b.head, right + 0.3, y + 0.2, W - M - right - 0.6, { fontSize: 16 });
-      points(task, b.body, right + 0.3, y + 0.65, W - M - right - 0.6, tall - 0.8, { fontSize: 20 });
+      const at = right + k * (wide + 0.25);
+      panel(task, at, y, wide, tall);
+      label(task, b.head, at + 0.25, y + 0.15, wide - 0.5, { fontSize: 16 });
+      points(task, b.body, at + 0.25, y + 0.6, wide - 0.5, tall - 0.7, { fontSize: 18 });
     });
-    task.addNotes([section(t.done.toUpperCase(), [l.doneWhen]), section(t.half, n.halfway), section(t.stuck, n.trouble), l.extra ? section(t.early.toUpperCase(), [l.extra.question]) : "", n.extra ? section(t.extra, [n.extra]) : ""].filter(Boolean).join("\n\n"));
+    task.addNotes([th.concepts.length ? "" : start, section(t.done.toUpperCase(), [l.doneWhen]), section(t.half, n.halfway), section(t.stuck, n.trouble), l.extra ? section(t.early.toUpperCase(), [l.extra.question]) : "", n.extra ? section(t.extra, [n.extra]) : ""].filter(Boolean).join("\n\n"));
 
     const talk = add(t.talk, kicker(l.title));
     text(talk, n.question, M, TOP, W - 2 * M, 0.6, { fontSize: 26 });
@@ -254,7 +249,7 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
   });
 
   const close = cover(t.close);
-  text(close, s.text.closing.map((c, i) => `${i + 1}.  ${c.question}`).join("\n"), M, 3.1, W - 2 * M, 1.8, { objectName: "dpek-sub", fontSize: 22, color: onCover });
+  text(close, s.text.closing.map((c, i) => (s.text.closing.length > 1 ? `${i + 1}.  ` : "") + c.question).join("\n"), M, 3.1, W - 2 * M, 1.8, { objectName: "dpek-sub", fontSize: 22, color: onCover });
   linked(close, t.series, s.url, M, 5.9, 5, { color: house?.ownCover ? C.accent : C.bright });
   close.addNotes([section(t.answer, s.text.closing.map((c, i) => `${i + 1}. ${c.answer}`)), t.feedback].join("\n\n"));
 

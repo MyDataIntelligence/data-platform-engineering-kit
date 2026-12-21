@@ -560,12 +560,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         throw new DpekError(`${file} is not JSON: ${(e as Error).message}`);
       }
       const errors = S.checkText(raw, lessons);
-      const wordy = S.longCells(S.oursOf(overview.md, series.lang));
-      if (wordy.length) errors.push(...wordy.map((c) => `the overview page, "${W.SECTIONS[series.lang].ours}": '${c}' is a sentence: at most ${S.WORDS.line} words a cell`));
+      const wordy = S.wordyFlow(S.flowOf(overview.md, series.lang));
+      if (wordy.length) errors.push(...wordy.map((c) => `the overview page, "${W.SECTIONS[series.lang].ours}": '${c}' is a sentence: at most ${S.WORDS.line} words`));
       if (errors.length) throw new DpekError([`fix ${file}:`, ...errors.map((e) => `  ✗ ${e}`)].join(NL));
       const slots = S.schedule(lessons, o);
       const goal = S.plain((overview.md.replace(/\r\n/g, "\n").split(/\n\s*\n/).find((b) => b.trim() && !/^\s*(#|>|\||:::|!\[|\[\[|<)/.test(b)) ?? "").trim());
-      const session = { title: series.title, goal, lang: series.lang, ours: S.oursOf(overview.md, series.lang), url: overview.url, guideUrl, lessons, text: raw as SessionText, slots };
+      const session = { title: series.title, goal, lang: series.lang, flow: S.flowOf(overview.md, series.lang), url: overview.url, guideUrl, lessons, text: raw as SessionText, slots };
       const nl = series.lang === "nl";
       const files = { slides: join(dir, nl ? "dias.pptx" : "slides.pptx"), runSheet: join(dir, nl ? "draaiboek.md" : "run-sheet.md"), invitation: join(dir, nl ? "uitnodiging.md" : "invitation.md") };
       // the team's own PowerPoint: --template, else team.yaml workshop.slides, a path in the repository
@@ -598,16 +598,16 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       const notes = [
         ...lessons.flatMap((l) => l.missing.map((m) => `lesson ${l.nr}: no picture for ${m}: it is not on this PC or the wiki, or not a PNG`)),
         ...lessons.filter((l, i) => !l.solution && i < lessons.length - 1).map((l) => `lesson ${l.nr} has no solution to download: who is not done in time cannot go on`),
-        ...lessons.filter((l) => !l.result && !l.screens.length).map((l) => `lesson ${l.nr} has no screenshot of the environment: the slides show none`),
+        ...lessons.filter((l) => !l.picture).map((l) => `lesson ${l.nr} has no screenshot of the environment: the slides show none`),
         ...lessons.filter((l) => !l.theory.concepts.length).map((l) => `lesson ${l.nr} has no "${W.SECTIONS[series.lang].theory}": its theory slide is left out`),
         ...lessons.filter((l) => !l.extra).map((l) => `lesson ${l.nr} has no extra exercise for who is done early`),
-        ...(session.ours ? [] : [`the overview page has no "${W.SECTIONS[series.lang].ours}": the session shows the tool, not how the team uses it`]),
+        ...(session.flow ? [] : [`the overview page has no "${W.SECTIONS[series.lang].ours}" with a Mermaid row: the session shows the tool, not how the team uses it`]),
         ...(total > 240 ? [`${Math.round(total / 6) / 10} hours is long for one session: two sessions, or fewer lessons`] : []),
         ...(v.draft ? ["a draft: no links to the wiki yet; run it again without --draft after publishing"] : []),
       ];
       return out(
         { id: series.slug, ready: true, from: clockOf(slots), to: end, minutes: total, files, slots, notes },
-        [`session ${series.title}: ${clockOf(slots)} - ${end}, ${lessons.length} lesson(s), ${lessons.length * 4 + 4 + (session.ours ? 1 : 0) + lessons.filter((l) => l.theory.concepts.length).length} slides${template ? ` in ${basename(template)}` : ""}`, `  slides      ${files.slides}`, `  run sheet   ${files.runSheet}  (for the facilitator: the answers are in it)`, `  invitation  ${files.invitation}`, ...notes.map((n) => `  ! ${n}`)].join(NL),
+        [`session ${series.title}: ${clockOf(slots)} - ${end}, ${lessons.length} lesson(s), ${lessons.length * 2 + 4 + (session.flow ? 1 : 0) + lessons.filter((l) => l.theory.concepts.length).length} slides${template ? ` in ${basename(template)}` : ""}`, `  slides      ${files.slides}`, `  run sheet   ${files.runSheet}  (for the facilitator: the answers are in it)`, `  invitation  ${files.invitation}`, ...notes.map((n) => `  ! ${n}`)].join(NL),
       );
     } finally {
       rmSync(tmp, { recursive: true, force: true });

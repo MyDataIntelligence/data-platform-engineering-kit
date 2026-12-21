@@ -30,12 +30,10 @@ export interface Lesson {
   builds: string;
   /** what the reader sees at the end of the last step */
   doneWhen: string;
-  result?: Picture;
-  /** the screenshots of the steps, at most two: the screens the reader works in */
-  screens: Picture[];
+  /** the end result, else the first screenshot of a step */
+  picture?: Picture;
   /** the theory in short: the idea, the key concepts, and the hard part with its example */
   theory: { idea: string; concepts: { name: string; what: string; where: string }[]; hard?: { title: string; text: string; code: string } };
-  diagram?: Diagram;
   extra?: { question: string; answer: string };
   /** the ready-made files for who is not done in time: where on the wiki, and what to do with them */
   solution?: { url?: string; how: string };
@@ -47,18 +45,10 @@ export interface Lesson {
   text: string;
 }
 
-export interface Diagram {
-  nodes: string[];
-  /** the node to stand out: this lesson, in the route of the series */
-  at?: number;
-}
-
 /** What the agent writes, in session.json. Everything but `answer` and `say` is on a slide: keywords, no sentences. */
 export interface SessionText {
   lessons: {
     nr: string;
-    /** what they end up with */
-    result: string[];
     /** each key concept of the page, in a few words */
     concepts: { name: string; what: string }[];
     /** the steps of the page in their order, one line each */
@@ -100,7 +90,7 @@ export function minutesOf(time: string): number | undefined {
 }
 
 /** The nodes of a simple Mermaid graph in reading order (`A[Bron] --> B[Model]`); undefined when it is not one row of 2 to 6. */
-export function diagramOf(md: string): Diagram | undefined {
+export function diagramOf(md: string): string[] | undefined {
   const block = /(?::::|```)\s*mermaid\s*\n([\s\S]*?)\n\s*(?::::|```)/i.exec(md)?.[1];
   if (!block || !/^\s*(?:graph|flowchart)\b/m.test(block)) return undefined;
   const label = new Map<string, string>();
@@ -121,7 +111,7 @@ export function diagramOf(md: string): Diagram | undefined {
   if (starts.length !== 1) return undefined;
   const nodes: string[] = [];
   for (let at: string | undefined = starts[0]; at; at = next.get(at)) nodes.push(label.get(at) ?? at);
-  return nodes.length >= 2 && nodes.length <= 6 ? { nodes } : undefined;
+  return nodes.length >= 2 && nodes.length <= 6 ? nodes : undefined;
 }
 
 const cells = (row: string) =>
@@ -165,14 +155,12 @@ export function readLesson(p: PageIn, lang: Lang): Lesson {
     minutes,
     builds: plain(build.replace(/(?::::|```)[\s\S]*?\n\s*(?::::|```)/g, "")),
     doneWhen: plain(label).replace(/^\p{Ll}/u, (c) => c.toUpperCase()),
-    result: [...pictures(build), ...pictures(sectionText(md, S.result))][0],
-    screens: pictures(stepHeads.map((h) => sectionText(md, h)).join("\n")).slice(0, 2),
+    picture: [build, sectionText(md, S.result), ...stepHeads.map((h) => sectionText(md, h))].flatMap(pictures)[0],
     theory: {
       idea: plain((theory.split(/^\s*\||^###/m)[0] ?? "").trim()),
       concepts: conceptsOf(md, lang).map((c) => ({ name: plain(c[0]), what: plain(c[1]), where: plain(c[2] ?? "") })),
       ...(hard ? { hard: { title: plain(hard[1]), text: plain(hard[2].replace(code, "")), code: code.exec(hard[2])?.[1] ?? "" } } : {}),
     },
-    diagram: diagramOf(md),
     ...(question ? { extra: { question, answer: plain(answer) } } : {}),
     ...(how ? { solution: { ...(p.url ? { url: p.url } : {}), how: plain(how) } } : {}),
     trouble: rows.map(cells).filter((c) => c.length >= 3).map(([message, cause, fix]) => ({ message, cause, fix })),
@@ -183,16 +171,29 @@ export function readLesson(p: PageIn, lang: Lang): Lesson {
   };
 }
 
-/** The cells of "Werkwijze" that are a sentence: the table is a slide as it is. */
-export const longCells = (ours: Session["ours"]): string[] => (ours?.rows ?? []).flat().filter((c) => c.split(/\s+/).length > WORDS.line);
-
-/** "Werkwijze" of the overview page; undefined when it is not there. */
-export function oursOf(md: string, lang: Lang): Session["ours"] {
-  const part = sectionText(md.replace(/\r\n/g, "\n"), SECTIONS[lang].ours);
-  const head = /^\s*\|(.+)\|\s*$/m.exec(part)?.[1];
-  const rows = tableRows(part).map((r) => r.map(plain));
-  return head && rows.length ? { idea: plain(part.split(/^\s*\|/m)[0]), head: head.split("|").map((c) => plain(c)), rows } : undefined;
+/** The way of working as the overview page draws it: from what you change to what the pipeline makes of it. */
+export interface Flow {
+  title: string;
+  steps: { name: string; detail: string }[];
+  /** the text and the table of the section: for the notes */
+  notes: string[];
 }
+
+/** The section "Werkwijze" of the overview page: its Mermaid row (`A[Naam<br/>detail] --> B[...]`) under its own title. */
+export function flowOf(md: string, lang: Lang): Flow | undefined {
+  const name = SECTIONS[lang].ours;
+  const part = sectionText(md.replace(/\r\n/g, "\n"), name);
+  const nodes = diagramOf(part.replace(/<br\s*\/?>/gi, "\u0001"));
+  if (!nodes) return undefined;
+  return {
+    title: /^###\s+(.+)$/m.exec(part)?.[1].trim() ?? name,
+    steps: nodes.map((n) => ({ name: n.split("\u0001")[0].trim(), detail: n.split("\u0001").slice(1).join(" ").trim() })),
+    notes: [plain(part.replace(/^###.*$/m, "").replace(/(?::::|```)[\s\S]*?\n\s*(?::::|```)/, "").split(/^\s*\|/m)[0]), ...tableRows(part).map((r) => r.map(plain).join(" · "))].filter(Boolean),
+  };
+}
+
+/** The words of the flow that are a sentence: it is a slide as it is. */
+export const wordyFlow = (flow?: Flow): string[] => (flow?.steps ?? []).flatMap((x) => [x.name, x.detail]).filter((c) => c.split(/\s+/).length > WORDS.line);
 
 // ---- the schedule -------------------------------------------------------------------------------------------------------
 
@@ -255,7 +256,6 @@ export function skeleton(lessons: Pick<Lesson, "nr" | "theory" | "steps" | "extr
   return {
     lessons: lessons.map((l) => ({
       nr: l.nr,
-      result: [key, key],
       concepts: l.theory.concepts.map((c) => ({ name: c.name, what: key })),
       steps: Array.from({ length: l.steps }, () => key),
       done: [key],
@@ -307,7 +307,6 @@ export function checkText(raw: unknown, lessons: Lesson[]): string[] {
       errors.push(`${where}: not in session.json`);
       continue;
     }
-    lines(`${where} result`, r.result, 1, 4, l.text);
     lines(`${where} steps`, r.steps, l.steps, l.steps, l.text);
     lines(`${where} done`, r.done, 1, 3, l.text);
     if (l.extra) lines(`${where} extra`, [r.extra], 1, 1, l.text);
@@ -341,8 +340,8 @@ export interface Session {
   /** what the reader can do after the series, from its overview page */
   goal: string;
   lang: Lang;
-  /** how the team works with it, from the overview page: what you do, what the pipeline does */
-  ours?: { idea: string; head: string[]; rows: string[][] };
+  /** how the team works with it, from the overview page */
+  flow?: Flow;
   url?: string;
   guideUrl?: string;
   lessons: Lesson[];
