@@ -3,7 +3,7 @@
 // facilitator says. Here: reading the pages, the schedule, the check, and the schedule and the invitation as Markdown;
 // lib/sessionDeck.ts makes the PowerPoint. No network here, so the tests run it as it is.
 import { DpekError } from "./errors.js";
-import { SECTIONS, SOLUTION_LINK, imagesOf, metaOf, sectionText, type Lang } from "./workshop.js";
+import { SECTIONS, SOLUTION_LINK, conceptsOf, tableRows, imagesOf, metaOf, sectionText, type Lang } from "./workshop.js";
 
 export interface PageIn {
   nr: string;
@@ -31,8 +31,10 @@ export interface Lesson {
   /** what the reader sees at the end of the last step */
   doneWhen: string;
   result?: Picture;
-  /** the first picture of a step: the screen the reader works in */
-  screen?: Picture;
+  /** the screenshots of the steps, at most two: the screens the reader works in */
+  screens: Picture[];
+  /** the theory in short: the idea, the key concepts, and the hard part with its example */
+  theory: { idea: string; concepts: { name: string; what: string; where: string }[]; hard?: { title: string; text: string; code: string } };
   diagram?: Diagram;
   extra?: { question: string; answer: string };
   /** the ready-made files for who is not done in time: where on the wiki, and what to do with them */
@@ -124,14 +126,15 @@ export function readLesson(p: PageIn, lang: Lang): Lesson {
   const last = stepHeads.length ? sectionText(md, stepHeads[stepHeads.length - 1]) : "";
   const label = new RegExp(`^\\s*>?\\s*\\*\\*(?:${S.expected}|${S.check})\\s*:\\*\\*\\s*([\\s\\S]*)`, "im").exec(last)?.[1] ?? "";
   const missing: string[] = [];
-  const picture = (section: string): Picture | undefined => {
-    for (const im of imagesOf(section)) {
+  const pictures = (section: string): Picture[] =>
+    imagesOf(section).flatMap((im) => {
       const file = p.imageFile(im.ref);
-      if (file) return { file, alt: im.alt };
-      missing.push(im.ref);
-    }
-    return undefined;
-  };
+      if (!file) missing.push(im.ref);
+      return file ? [{ file, alt: im.alt }] : [];
+    });
+  const theory = sectionText(md, S.theory);
+  const hard = /^###\s+(.+)\n([\s\S]*)$/m.exec(theory);
+  const code = /```[^\n]*\n([\s\S]*?)\n\s*```/;
   const build = sectionText(md, S.build);
   const extra = sectionText(md, S.extra);
   const answer = /<details[^>]*>([\s\S]*?)<\/details>/i.exec(extra)?.[1]?.replace(/<summary[^>]*>[\s\S]*?<\/summary>/i, "") ?? "";
@@ -146,8 +149,13 @@ export function readLesson(p: PageIn, lang: Lang): Lesson {
     minutes,
     builds: plain(build.replace(/(?::::|```)[\s\S]*?\n\s*(?::::|```)/g, "")),
     doneWhen: plain(label).replace(/^\p{Ll}/u, (c) => c.toUpperCase()),
-    result: picture(build) ?? picture(sectionText(md, S.result)),
-    screen: picture(stepHeads.map((h) => sectionText(md, h)).join("\n")),
+    result: [...pictures(build), ...pictures(sectionText(md, S.result))][0],
+    screens: pictures(stepHeads.map((h) => sectionText(md, h)).join("\n")).slice(0, 2),
+    theory: {
+      idea: plain((theory.split(/^\s*\||^###/m)[0] ?? "").trim()),
+      concepts: conceptsOf(md, lang).map((c) => ({ name: plain(c[0]), what: plain(c[1]), where: plain(c[2] ?? "") })),
+      ...(hard ? { hard: { title: plain(hard[1]), text: plain(hard[2].replace(code, "")), code: code.exec(hard[2])?.[1] ?? "" } } : {}),
+    },
     diagram: diagramOf(md),
     ...(question ? { extra: { question, answer: plain(answer) } } : {}),
     ...(how ? { solution: { ...(p.url ? { url: p.url } : {}), how: plain(how) } } : {}),
@@ -157,6 +165,14 @@ export function readLesson(p: PageIn, lang: Lang): Lesson {
     missing: [...new Set(missing)],
     text: md,
   };
+}
+
+/** "Zo werkt het bij ons" of the overview page; undefined when it is not there. */
+export function oursOf(md: string, lang: Lang): Session["ours"] {
+  const part = sectionText(md.replace(/\r\n/g, "\n"), SECTIONS[lang].ours);
+  const head = /^\s*\|(.+)\|\s*$/m.exec(part)?.[1];
+  const rows = tableRows(part).map((r) => r.map(plain));
+  return head && rows.length ? { idea: plain(part.split(/^\s*\|/m)[0]), head: head.split("|").map((c) => plain(c)), rows } : undefined;
 }
 
 // ---- the schedule -------------------------------------------------------------------------------------------------------
@@ -186,7 +202,7 @@ const T = {
 } as const;
 
 /** The slots of the session. A break comes after a lesson once 75 minutes have passed since the last one, never at the end. */
-export function schedule(lessons: Pick<Lesson, "nr" | "title" | "minutes" | "doneWhen">[], o: { start: number; pause: number; slack: number; lang: Lang }): Slot[] {
+export function schedule(lessons: (Pick<Lesson, "nr" | "title" | "minutes" | "doneWhen"> & { theory?: Lesson["theory"] })[], o: { start: number; pause: number; slack: number; lang: Lang }): Slot[] {
   const t = T[o.lang];
   const out: Slot[] = [];
   let at = o.start;
@@ -199,7 +215,8 @@ export function schedule(lessons: Pick<Lesson, "nr" | "title" | "minutes" | "don
   };
   add(10, "together", t.welcome, t.welcomeDone);
   lessons.forEach((l, i) => {
-    add(5, "together", `${t.explain} ${l.nr}`);
+    // key concepts take time to explain
+    add(l.theory?.concepts.length ? 10 : 5, "together", `${t.explain} ${l.nr}`);
     add(l.minutes, "work", `${t.lesson} ${l.nr} · ${l.title}`, l.doneWhen, l.nr);
     add(l.minutes <= 20 ? 5 : 10, "together", `${t.discuss} ${l.nr}`);
     if (i < lessons.length - 1 && since >= 75) add(o.pause, "pause", t.pause);
@@ -277,6 +294,8 @@ export interface Session {
   /** what the reader can do after the series, from its overview page */
   goal: string;
   lang: Lang;
+  /** how the team works with it, from the overview page: what you do, what the pipeline does */
+  ours?: { idea: string; head: string[]; rows: string[][] };
   url?: string;
   guideUrl?: string;
   lessons: Lesson[];

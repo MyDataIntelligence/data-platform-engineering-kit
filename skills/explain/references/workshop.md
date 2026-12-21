@@ -2,6 +2,7 @@
 
 ## Contents
 
+- The team's way, not the tool
 - One workshop or a series
 - Steps
 - The page: story line and form
@@ -20,6 +21,18 @@ The reader has no dpek: every step, check and clean-up on the page uses what the
 dbt, SQL); `dpek workshop` is only how you build and publish it, and `check` refuses a dpek command on the page.
 It is a tutorial: the end result is shown first, every step ends in something the reader sees, there are no choices,
 and it must work every time. You build what it describes yourself first, so the screenshots and the numbers are real.
+
+## The team's way, not the tool
+
+A workshop shows how this team uses the tool, not the tool in general: that is in its own docs. Readers know a little of it.
+
+1. Read first how it goes here: the repository (project file, folders, YAML files, macros), the pipeline YAML, `dpek
+   guidelines show`, the wiki. Name the file and line each fact comes from; what you cannot find, ask the user. Never fill
+   it in from general knowledge.
+2. The overview page has "Zo werkt het bij ons": per row what you do (which file, which key) and what the pipeline then does.
+3. The lessons follow the work of a colleague: make the first model, fill in the YAML, change a file and open the pull
+   request, set the schedule. One lesson is one such task, in the team's own folders and names, with synthetic data.
+4. Theory only as far as the task needs it.
 
 ## One workshop or a series
 
@@ -51,6 +64,10 @@ not a lesson of its own: it goes under Vooraf nodig of lesson 01.
 ## The page: story line and form
 
 - Below the meta line: "Op deze pagina ga je ..." (what the reader does and ends with, in one sentence).
+- De theorie in het kort, before step 1 of every lesson: the idea in one or two sentences, 2 to 5 key concepts the
+  assignment needs (seed, model, macro; what it is in one sentence, and where the reader meets it), and only when something
+  is hard one `###` part of at most 80 words with a small example. Check each definition against the tool's own docs. At
+  most 200 words: more goes in the guide.
 - Each step: a bold UI label for what to click, one action per line (at most 7), the image right after the line it shows,
   `> **Let op:**` only for a real trap, and always `> **Verwacht resultaat:**` (what the reader sees, with the number).
 - Result: the measured values as a table (a table sample and an SQL query with their outcome), then a screenshot of
@@ -154,8 +171,10 @@ a lesson, a renamed variable is not. Nothing to learn in it: say so and make no 
 1. The lessons are live first: the slides take their text, pictures and links from the wiki (`--draft`: from the work folders).
 2. The first run makes `session.json`. Write per lesson one question about why, its answer, and 1 to 4 short points the
    facilitator says; then 1 to 3 closing questions. No step from the wiki, no number that is not on the page.
-3. The same command again makes the PowerPoint (four slides a lesson: what you build, how it fits, the assignment with the
-   extra one for who is early, the discussion with the download for who is late), the run sheet and the invitation.
+3. The same command again makes the PowerPoint (how the team works, the programme, then five slides a lesson: what you build, the theory, how it fits with the real
+   screenshots, the assignment with the extra one for who is early, the discussion with the download for who is late), the
+   run sheet and the invitation. In the team's own style when team.yaml `workshop.slides` or `--template <file>` names their
+   PowerPoint; the user has one and it is not set: ask for the file, never imitate a house style.
 4. Look at every slide, fix each `!` line, and give the user the three files. The answers are in the notes and the run
    sheet: never put those on the wiki, and never send the invitation yourself.
 

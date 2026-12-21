@@ -5,7 +5,7 @@
 // dpek's own fabric and wiki commands, with their guards (the workspace rules, the page the user confirmed).
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
@@ -34,7 +34,7 @@ export const WORKSHOP_USAGE = [
   'dpek workshop record --id <slug> --step <N|result> --run "<command>" --expect "<count or status>"... [--json]   runs a command of the workshop and keeps it with what its output must hold; not kept when it does not hold now',
   "dpek workshop retest --id <slug> [--yes] [--json]                             the recorded commands; --yes runs them again in this folder, compares, and only when all hold puts today in 'Laatst getest' of page.md",
   "dpek workshop stale [--days 90] [--wiki W] [--json]                           the published workshops that need a look: tested long ago, with another dbt version, changed on the wiki outside dpek, or gone",
-  "dpek workshop session --series <slug> [--start 09:30] [--pause 15] [--slack 15] [--draft] [--wiki W] [--json]   a classroom session from the lessons on the wiki: a PowerPoint with the facilitator's notes under the slides, a run sheet with times, and the invitation. The first run makes session.json (a question per lesson and what to say); filled in, the same command makes the files. --draft reads the work folders instead of the wiki",
+  "dpek workshop session --series <slug> [--start 09:30] [--pause 15] [--slack 15] [--template <.pptx|.potx>] [--draft] [--wiki W] [--json]   a classroom session from the lessons on the wiki: a PowerPoint with the facilitator's notes under the slides, a run sheet with times, and the invitation. The first run makes session.json (a question per lesson and what to say); filled in, the same command makes the files. The slides are in the team's own PowerPoint when team.yaml workshop.slides or --template names it. --draft reads the work folders instead of the wiki",
   "dpek workshop cleanup --id <slug> [--yes] [--json]                           the Fabric items of the workshop (of a series: of the whole series); --yes deletes them (dpek fabric item delete, its guards apply)",
   "    The work folders are in <config home>/workshops; nothing goes into the repository.",
 ].join(NL);
@@ -118,6 +118,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       pause: { type: "string" },
       slack: { type: "string" },
       draft: { type: "boolean" },
+      template: { type: "string" },
       run: { type: "string" },
       expect: { type: "string", multiple: true },
       days: { type: "string" },
@@ -500,7 +501,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     try {
       // the text on the wiki is what the participants read; a draft is for looking at the slides before publishing
       const absent: string[] = [];
-      const read = async (x: W.WorkshopState): Promise<{ md: string; url?: string }> => {
+      const read = async (x: W.WorkshopState): Promise<{ md: string; url?: string; project?: string; wikiId?: string }> => {
         const page = pageOf(ctx, x, root);
         if (v.draft) return { md: readFileSync(join(W.folderOf(ctx.env, x.slug), "page.md"), "utf8") };
         const file = join(tmp, `${x.slug}.md`);
@@ -510,7 +511,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
           return { md: "" };
         }
         if (r.code !== 0) throw failed(r, `reading ${page}`);
-        return { md: readFileSync(file, "utf8"), url: jsonOf<{ url?: string }>(r, `reading ${page}`).url };
+        const j = jsonOf<{ url?: string; project?: string; wikiId?: string }>(r, `reading ${page}`);
+        return { md: readFileSync(file, "utf8"), url: j.url, project: j.project, wikiId: j.wikiId };
       };
       const overview = await read(series);
       const pages: (Awaited<ReturnType<typeof read>> & { s: W.WorkshopState })[] = [];
@@ -518,6 +520,17 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       const guide = states.find((x) => W.kindOf(x) === "guide" && x.page);
       const guideUrl = guide && !v.draft ? (await read(guide)).url : undefined;
       if (absent.length) throw new DpekError([`not on the wiki yet, so there is nothing for the participants to follow:`, ...absent.map((a) => `  ${a}`), "or --draft to see the slides from the work folders"].join(NL));
+      // the real screenshots: from the work folder, else from the wiki itself
+      const isPng = (f: string) => existsSync(f) && readFileSync(f).subarray(1, 4).toString("latin1") === "PNG";
+      const local = (x: W.WorkshopState, ref: string) => join(W.folderOf(ctx.env, x.slug), "images", `${W.shotIdOf(decodeURIComponent(ref), x.slug)}.png`);
+      const fetched = new Map<string, string>();
+      for (const x of pages)
+        for (const { ref } of W.imagesOf(x.md)) {
+          if (!ref.startsWith("/.attachments/") || fetched.has(ref) || isPng(local(x.s, ref)) || !x.project || !x.wikiId) continue;
+          const r = await dpek(ctx, ["wiki", "browse", "attachment", "--project", x.project, "--wiki", x.wikiId, "--ref", decodeURIComponent(ref)]);
+          const f = r.code === 0 ? jsonOf<{ file?: string }>(r, ref).file : undefined;
+          if (f && isPng(f)) fetched.set(ref, f);
+        }
       const lessons = pages.map((x) =>
         S.readLesson(
           {
@@ -526,8 +539,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
             md: x.md,
             url: x.url,
             imageFile: (ref) => {
-              const f = join(W.folderOf(ctx.env, x.s.slug), "images", `${W.shotIdOf(decodeURIComponent(ref), x.s.slug)}.png`);
-              return existsSync(f) ? f : undefined;
+              const f = local(x.s, ref);
+              return isPng(f) ? f : fetched.get(ref);
             },
           },
           series.lang,
@@ -550,10 +563,26 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       if (errors.length) throw new DpekError([`fix ${file}:`, ...errors.map((e) => `  ✗ ${e}`)].join(NL));
       const slots = S.schedule(lessons, o);
       const goal = S.plain((overview.md.replace(/\r\n/g, "\n").split(/\n\s*\n/).find((b) => b.trim() && !/^\s*(#|>|\||:::|!\[|\[\[|<)/.test(b)) ?? "").trim());
-      const session = { title: series.title, goal, lang: series.lang, url: overview.url, guideUrl, lessons, text: raw as SessionText, slots };
+      const session = { title: series.title, goal, lang: series.lang, ours: S.oursOf(overview.md, series.lang), url: overview.url, guideUrl, lessons, text: raw as SessionText, slots };
       const nl = series.lang === "nl";
       const files = { slides: join(dir, nl ? "dias.pptx" : "slides.pptx"), runSheet: join(dir, nl ? "draaiboek.md" : "run-sheet.md"), invitation: join(dir, nl ? "uitnodiging.md" : "invitation.md") };
-      const bytes = await (await import("../lib/sessionDeck.js")).deck(session);
+      // the team's own PowerPoint: --template, else team.yaml workshop.slides, a path in the repository
+      let template: string | undefined;
+      if (typeof v.template === "string") template = resolve(ctx.cwd, v.template);
+      else {
+        const { loadTeamNear } = await import("../lib/team.js");
+        const named = loadTeamNear(ctx.cwd).workshop?.slides?.trim();
+        if (named) {
+          const { repoRoot } = await import("../lib/git.js");
+          template = resolve(repoRoot(ctx.cwd), named);
+        }
+      }
+      if (template && !existsSync(template)) throw new DpekError(`the PowerPoint template ${template} is not there (${typeof v.template === "string" ? "--template" : "team.yaml workshop.slides"})`);
+      const { deck } = await import("../lib/sessionDeck.js");
+      const { houseOf, intoTemplate } = await import("../lib/sessionTemplate.js");
+      const own = template ? readFileSync(template) : undefined;
+      let bytes = await deck(session, own && (await houseOf(own, basename(template!))));
+      if (own) bytes = await intoTemplate(own, bytes, basename(template!));
       try {
         writeFileSync(files.slides, bytes);
       } catch (e) {
@@ -565,15 +594,18 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       const total = S.totalOf(slots);
       const end = S.clock(o.start + total);
       const notes = [
-        ...lessons.flatMap((l) => l.missing.map((m) => `lesson ${l.nr}: ${m} is not on this PC, so its slide has no picture`)),
+        ...lessons.flatMap((l) => l.missing.map((m) => `lesson ${l.nr}: no picture for ${m}: it is not on this PC or the wiki, or not a PNG`)),
         ...lessons.filter((l, i) => !l.solution && i < lessons.length - 1).map((l) => `lesson ${l.nr} has no solution to download: who is not done in time cannot go on`),
+        ...lessons.filter((l) => !l.result && !l.screens.length).map((l) => `lesson ${l.nr} has no screenshot of the environment: the slides show none`),
+        ...lessons.filter((l) => !l.theory.concepts.length).map((l) => `lesson ${l.nr} has no "${W.SECTIONS[series.lang].theory}": its theory slide is left out`),
         ...lessons.filter((l) => !l.extra).map((l) => `lesson ${l.nr} has no extra exercise for who is done early`),
+        ...(session.ours ? [] : [`the overview page has no "${W.SECTIONS[series.lang].ours}": the session shows the tool, not how the team uses it`]),
         ...(total > 240 ? [`${Math.round(total / 6) / 10} hours is long for one session: two sessions, or fewer lessons`] : []),
         ...(v.draft ? ["a draft: no links to the wiki yet; run it again without --draft after publishing"] : []),
       ];
       return out(
         { id: series.slug, ready: true, from: clockOf(slots), to: end, minutes: total, files, slots, notes },
-        [`session ${series.title}: ${clockOf(slots)} - ${end}, ${lessons.length} lesson(s), ${lessons.length * 4 + 2} slides`, `  slides      ${files.slides}`, `  run sheet   ${files.runSheet}  (for the facilitator: the answers are in it)`, `  invitation  ${files.invitation}`, ...notes.map((n) => `  ! ${n}`)].join(NL),
+        [`session ${series.title}: ${clockOf(slots)} - ${end}, ${lessons.length} lesson(s), ${lessons.length * 4 + 3 + (session.ours ? 1 : 0) + lessons.filter((l) => l.theory.concepts.length).length} slides${template ? ` in ${basename(template)}` : ""}`, `  slides      ${files.slides}`, `  run sheet   ${files.runSheet}  (for the facilitator: the answers are in it)`, `  invitation  ${files.invitation}`, ...notes.map((n) => `  ! ${n}`)].join(NL),
       );
     } finally {
       rmSync(tmp, { recursive: true, force: true });

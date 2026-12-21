@@ -14,6 +14,17 @@ On this page you <what you do in this lesson, in one sentence>.
 ## Before you start
 - <rights, tools, a branch with a Fabric workspace of its own; each one checked in the portal or with a command the reader has (git, dbt)>
 
+## The theory in short
+<one or two sentences: which idea is behind this, and why we do it this way>
+
+| Concept | What it is | In this lesson |
+| --- | --- | --- |
+| <key concept, e.g. Model> | <one sentence, without another new concept> | <where you meet it: the file or the step> |
+| <key concept, e.g. Seed> | <one sentence> | <where> |
+
+### <The hard part, e.g. What does ref() do?>
+<at most 80 words with a small example of a few lines; leave it out when nothing in this lesson is hard>
+
 ## Step 1: <what stands after this step>
 1. Open **<the label as the interface names it>**.
 2. <one action per line; code, SQL or a command as a code block, never a picture>
