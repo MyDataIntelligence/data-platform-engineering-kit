@@ -23,7 +23,7 @@ From `dpek pr impact`: per action their files, field old -> new and how to check
 "- jobs/x.yaml: rename target_table -> destination.table; check: make validate-jobs".
 
 ## The TL;DR on top
-The CLI writes it and keeps it fresh (every write of the description, `dpek wait`, `dpek pr checks`): the first sentence of the summary with "Ready to merge." or "Not ready to merge yet.", and below it the recorded integration test, the pipeline and the criteria. Never write or edit it yourself, so give the summary a first sentence that says the result. The pipeline ended while no dpek command looked: `dpek pr tldr`; a sentence of your own: `dpek pr tldr --text "<one sentence>"`.
+The CLI writes it for the reader of the pull request and keeps it fresh with every write of the description: the first sentence of the summary, and below it whether it was tested (the recorded integration test, the criteria). It never says "ready to merge" or what the pipeline does: the command's answer says that to you (`tldr: ...`), and the pull request shows its own checks. Never write or edit it yourself, so give the summary a first sentence that says what the change does for its user. By hand: `dpek pr tldr`; a sentence of your own: `dpek pr tldr --text "<one sentence>"`.
 
 ## Template rules
 - A branch template's block ("Release metadata") stays last: fill its lines, never empty them. Follow the notes the template gives per field.

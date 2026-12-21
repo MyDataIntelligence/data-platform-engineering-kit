@@ -155,9 +155,10 @@ export async function prChecks(ctx: Ctx, o: { pr: string; json?: boolean }): Pro
     blockers,
     canComplete: blockers.length === 0,
   };
-  // the TL;DR on top of the description says what these checks say: made fresh here, where the outcome is read (also by
-  // the editor, which asks with --json). Only a block that is there, only a PR of this repository, written only when it
-  // changed; no read beyond the two above while the PR has build policies (prTldr.ts)
+  // the TL;DR on top of the description is made fresh here (also for the editor, which asks with --json). It says nothing
+  // of these checks: what can change is the commit its integration test ran on, and a block of an older dpek loses its
+  // verdict and pipeline state. Only a block that is there, only a PR of this repository, written only when it changed;
+  // no read beyond the two above while the PR has build policies (prTldr.ts)
   const tl = !place.linked && place.root && pr.status === "active" ? await import("./prTldr.js") : undefined;
   const fresh = tl ? tl.refreshedLine(id, await tl.refreshTldr(ctx, client, id, { root: place.root, pr, policies })) : "";
   if (o.json) return JSON.stringify(result);
@@ -190,8 +191,8 @@ export async function prRequeue(ctx: Ctx, o: { pr: string; policy?: string; json
     throw new DpekError(needle ? `PR !${id}: no idle policy matches '${o.policy}' (see dpek pr checks --pr ${id})` : `PR !${id}: no failed policy to requeue${manual.length ? ` (${manual.map((p) => p.name).join(", ")}: a manual trigger, only on request: dpek pr requeue --pr ${id} --policy "<name>")` : ""}`);
   }
   for (const p of pick) await client.patch(`policy/evaluations/${p.evaluationId}`, {}, PREVIEW);
-  // a build that runs again is not green any more: the TL;DR on top of the description says so at once (prTldr.ts)
-  if (!place.linked && place.root) await (await import("./prTldr.js")).refreshTldr(ctx, client, id, { root: place.root });
+  // a build that runs again is not green any more: a TL;DR of an older dpek that still says so loses it (prTldr.ts)
+  if (!place.linked && place.root) await (await import("./prTldr.js")).refreshTldr(ctx, client, id, { root: place.root, takeBackGreen: true });
   return o.json ? JSON.stringify({ pr: id, requeued: pick.map((p) => p.name) }) : `PR !${id}: requeued ${pick.map((p) => p.name).join(", ")}; follow with dpek pipeline follow --pr ${id}`;
 }
 
