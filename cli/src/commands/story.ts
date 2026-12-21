@@ -5,6 +5,22 @@ import { repoRoot } from "../lib/git.js";
 import { findStoryTemplate, storyCreate, storyRefine, storyShow } from "../lib/story.js";
 import { clientForDir } from "../lib/repos.js";
 import { loadTeam, readUtf8, type TeamConfig } from "../lib/team.js";
+import { readSettings } from "../lib/stories/core.js";
+
+/**
+ * The project of the user's own stories board (dpek stories settings, saved per organisation), when it is not the
+ * repository's: a team whose stories live in another project than its code gets a new story on its own board, also
+ * before team.yaml names that project.
+ */
+function savedStoriesProject(ctx: Ctx): string | undefined {
+  try {
+    const remote = clientForDir(ctx, repoRoot(ctx.cwd)).remote;
+    const saved = readSettings(ctx.env, remote.org).project?.trim();
+    return saved && saved.toLowerCase() !== remote.project.toLowerCase() ? saved : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** team.yaml `workItems.project` of the repository here, when it names another project than the repository's. */
 function teamStoriesProject(ctx: Ctx): string | undefined {
@@ -310,7 +326,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   // the project of the team's stories: --project, else team.yaml workItems.project (when it is not the repository's)
   const teamProject = !v.project ? teamStoriesProject(ctx) : undefined;
-  const project = v.project ?? teamProject;
+  // a new story also goes to the project of the user's saved stories board; reading one by its id needs no such guess
+  const project = v.project ?? teamProject ?? (sub === "create" ? savedStoriesProject(ctx) : undefined);
   const where = { org: v.org, project };
   if (sub === "check") return void ctx.out(await storyCheck(ctx, v, idOf(v, p.positionals), where));
   if (sub === "related") return void ctx.out(await storyRelated(ctx, v, idOf(v, p.positionals), where));

@@ -31,7 +31,7 @@ export const SUBS: Record<string, string[]> = {
   review: ["show", "prepare", "post"],
   wiki: ["list", "pages", "read", "create", "update", "move", "delete", "attach", "history", "create-wiki", "browse", "links"],
   release: ["plan", "run"],
-  workitem: ["state", "create", "get", "update", "comment", "comment-update", "comments", "history", "link", "unlink", "tag", "untag", "attach", "attachments", "types", "delete", "restore"],
+  workitem: ["state", "create", "get", "update", "move", "comment", "comment-update", "comments", "history", "link", "unlink", "tag", "untag", "attach", "attachments", "types", "delete", "restore"],
   evidence: ["add"],
   port: [],
   crossrepo: ["status", "impact", "link-prs", "test-resources"],

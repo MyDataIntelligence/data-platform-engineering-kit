@@ -39,6 +39,40 @@ describe("story html conversion", () => {
 });
 
 describe("story create", () => {
+  it("says the project and area the story landed in, and how to move it when the project was only the repository's", async () => {
+    const dir = setup();
+    write(dir, "body.md", "## Description\nAls gebruiker wil ik CSV.\n");
+    const made = { id: 501, fields: { "System.TeamProject": "test-project", "System.AreaPath": "test-project\\Team" } };
+    const f = fakeFetch([{ method: "POST", match: /workitems\/\$User%20Story\?/, respond: () => ({ body: made }) }]);
+    const a = ctxFor(dir, f.fn);
+    expect(await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`], a.ctx, commands)).toBe(0);
+    const [, where, hint] = a.lines[0].split("\n");
+    expect(where).toBe("project test-project, area test-project\\Team");
+    expect(hint).toContain('dpek workitem move --id 501 --to "<project>"');
+    expect(hint).toContain("dpek team set workItems.project");
+    const b = ctxFor(dir, f.fn);
+    expect(await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`, "--json"], b.ctx, commands)).toBe(0);
+    expect(JSON.parse(b.lines[0])).toMatchObject({ id: 501, project: "test-project", areaPath: "test-project\\Team", projectFrom: "repository" });
+  });
+
+  it("a new story goes to the project of the user's saved stories board when team.yaml names none", async () => {
+    const dir = setup();
+    write(dir, "body.md", "## Description\nAls gebruiker wil ik CSV.\n");
+    const f = fakeFetch([{ method: "POST", match: /workitems\/\$/, respond: () => ({ body: { id: 502 } }) }]);
+    const { ctx } = ctxFor(dir, f.fn);
+    const { saveSettings } = await import("../src/lib/stories/core.js");
+    saveSettings(ctx.env, "ferron-org", { project: "boards-project" });
+    await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`], ctx, commands);
+    // every call for the new story asks the saved project; nothing is created in the repository's
+    expect(f.calls.some((c) => c.url.includes("/boards-project/"))).toBe(true);
+    expect(f.calls.some((c) => c.method === "POST" && c.url.includes("/test-project/"))).toBe(false);
+    // the same project as the repository's is no other project: the repository's path is used
+    saveSettings(ctx.env, "ferron-org", { project: "Test-Project" });
+    f.calls.length = 0;
+    await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`], ctx, commands);
+    expect(f.calls.some((c) => c.method === "POST" && c.url.includes("/test-project/_apis/wit/workitems/$"))).toBe(true);
+  });
+
   it("maps template sections to ADO fields, fills missing ones with emptySection, adds parent", async () => {
     const dir = setup();
     write(dir, "body.md", "## Description\nAls gebruiker wil ik CSV.\n\n## Acceptance criteria\n- [ ] Header aanwezig\n");
@@ -46,7 +80,7 @@ describe("story create", () => {
     const { ctx, lines } = ctxFor(dir, f.fn);
     const code = await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`, "--parent", "90"], ctx, commands);
     expect(code).toBe(0);
-    expect(lines[0]).toBe("Story 501 created: https://dev.azure.com/ferron-org/test-project/_workitems/edit/501 (Niet van toepassing: Technical notes, Out of scope); template: built-in (no team template found; add .agents/skills/_shared/assets/story-template.md to use your own; added one in Azure DevOps? run again with --refresh-template)");
+    expect(lines[0].split("\n")[0]).toBe("Story 501 created: https://dev.azure.com/ferron-org/test-project/_workitems/edit/501 (Niet van toepassing: Technical notes, Out of scope); template: built-in (no team template found; add .agents/skills/_shared/assets/story-template.md to use your own; added one in Azure DevOps? run again with --refresh-template)");
     const call = f.calls.find((c) => c.method === "POST")!;
     expect(String(call.headers["Content-Type"])).toContain("application/json-patch+json");
     const ops = call.body as { op: string; path: string; value: any }[];
