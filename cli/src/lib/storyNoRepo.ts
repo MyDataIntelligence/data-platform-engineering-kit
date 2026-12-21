@@ -85,7 +85,7 @@ export async function storyCreateNoRepo(ctx: Ctx, o: NoRepoOpts & { title: strin
   const s = await noRepoStories(ctx, o);
   const { storyNew } = await import("./stories/write.js");
   const r = await storyNew(s, { type: o.type, title: o.title, sections: o.body, parent: o.parent });
-  return o.json ? JSON.stringify({ id: r.id, url: r.url, type: r.type, template: r.template }) : `Story ${r.id} created: ${r.url}; template: ${r.template}`;
+  return o.json ? JSON.stringify({ id: r.id, url: r.url, type: r.type, project: s.project, template: r.template }) : `Story ${r.id} created: ${r.url}; template: ${r.template}\nproject ${s.project}`;
 }
 
 /** Where a story draft (or a refinement) is written: dpek's own stories folder, never the repository's working folder. */

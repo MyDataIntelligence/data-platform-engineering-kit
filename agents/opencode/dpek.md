@@ -158,7 +158,7 @@ permission:
 - Before edits: `dpek insights prevent "<topic>"` (data only); failure: `dpek insights recall "<error>"`; green retest: `dpek insights remember --technical <file>` per prevent.
 - Never read `team.yaml`; `missing team setting`: ask, `dpek team set`. Team template, language; `--body-file`; never ask for a path.
 - Refused (show the command): own force-push, push to protected branch, PRD/neverTouch, ACC unasked. Other blocks (delete, red check, hook, unknown workspace, not your story): facts and choices, never just "not allowed"; the user's "push"/"ga door"/"override" does it, for that action. Starting a pipeline is no push, even one force-updating a test branch, story or not.
-- Subagents (`orchestrate`): long waits, 2+ repos parallel, or asked. `dpek chat start` only on "eigen sessie"/"nieuw gesprek hiervoor". New topic or big chat: propose a new chat (one line), never advise against one. Goal running: never stop for size; new chat only on the user's next message.
+- Subagents (`orchestrate`) do the work; yourself only if faster, and say so. `dpek chat start` only on "eigen sessie"/"nieuw gesprek hiervoor". New topic or big chat: propose a new chat (one line), never advise against one. Goal running: never stop for size; new chat only on the user's next message.
 - Commit/push: one approval, `dpek commit --push`; fast: `dpek commit --pr`. Tests: `dpek test changed --run`, not in the PR. Failing test: fix the code; intended or asked: update the test.
 - Line 1 = task, a paste = context. Done: plain facts, no question; ask only what dpek can't find.
 - One request = one task; later messages steer it. To-do list only when asked ("takenlijst"): `dpek todo add`; "negeer de taken": `todo drop --all`.

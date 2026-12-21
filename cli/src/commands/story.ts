@@ -5,6 +5,22 @@ import { repoRoot } from "../lib/git.js";
 import { findStoryTemplate, storyCreate, storyRefine, storyShow } from "../lib/story.js";
 import { clientForDir } from "../lib/repos.js";
 import { loadTeam, readUtf8, type TeamConfig } from "../lib/team.js";
+import { readSettings } from "../lib/stories/core.js";
+
+/**
+ * The project of the user's own stories board (dpek stories settings, saved per organisation), when it is not the
+ * repository's: a team whose stories live in another project than its code gets a new story on its own board, also
+ * before team.yaml names that project.
+ */
+function savedStoriesProject(ctx: Ctx): string | undefined {
+  try {
+    const remote = clientForDir(ctx, repoRoot(ctx.cwd)).remote;
+    const saved = readSettings(ctx.env, remote.org).project?.trim();
+    return saved && saved.toLowerCase() !== remote.project.toLowerCase() ? saved : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** team.yaml `workItems.project` of the repository here, when it names another project than the repository's. */
 function teamStoriesProject(ctx: Ctx): string | undefined {
@@ -232,7 +248,7 @@ async function storyRelated(ctx: Ctx, v: Record<string, unknown>, id: number, wh
   if (v.json) return JSON.stringify({ id, states: got.states, read: got.read, related: got.found, line: line ?? null, notes: got.notes });
   const head = `AB#${id}: ${got.found.length} of ${got.read} stories before the work (${got.states.join(", ") || "-"}) share facts with it`;
   const order = got.found.length ? `\nAn order the user agrees to becomes a real link: dpek story order --id ${id} --after <n> (or --before <n>)` : "";
-  return [head, ...got.found.map(r.relatedRow), ...(line ? [`line: ${line}`] : []), ...got.notes.map((n) => `note: ${n}`)].join("\n") + order;
+  return [head, ...got.found.map(r.relatedRow), ...(line ? [`under ${b.LABELS[b.buildUpLang(team, template)].references} > ${b.LABELS[b.buildUpLang(team, template)].related}:\n${line}`] : []), ...got.notes.map((n) => `note: ${n}`)].join("\n") + order;
 }
 
 /** `dpek story order --id <n> --after <m>`: the Predecessor/Successor link in Azure DevOps; only after the user's yes. */
@@ -310,7 +326,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   // the project of the team's stories: --project, else team.yaml workItems.project (when it is not the repository's)
   const teamProject = !v.project ? teamStoriesProject(ctx) : undefined;
-  const project = v.project ?? teamProject;
+  // a new story also goes to the project of the user's saved stories board; reading one by its id needs no such guess
+  const project = v.project ?? teamProject ?? (sub === "create" ? savedStoriesProject(ctx) : undefined);
   const where = { org: v.org, project };
   if (sub === "check") return void ctx.out(await storyCheck(ctx, v, idOf(v, p.positionals), where));
   if (sub === "related") return void ctx.out(await storyRelated(ctx, v, idOf(v, p.positionals), where));

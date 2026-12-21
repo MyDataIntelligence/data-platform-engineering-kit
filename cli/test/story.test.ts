@@ -17,6 +17,9 @@ function setup() {
   return dir;
 }
 
+/** A table as dpek writes one from markdown: visible lines and a header row. */
+const mdTable = (rows: string[][]) => `<table border="1" cellpadding="6" style="border-collapse:collapse">${rows.map((r, k) => `<tr>${r.map((c) => (k === 0 ? `<th align="left" valign="top">${c}</th>` : `<td valign="top">${c}</td>`)).join("")}</tr>`).join("")}</table>`;
+
 describe("story html conversion", () => {
   it("round trips headings and lists", () => {
     const md = "Intro <b>\n\n## Notes\n\n- a & b\n- c";
@@ -39,6 +42,40 @@ describe("story html conversion", () => {
 });
 
 describe("story create", () => {
+  it("says the project and area the story landed in, and how to move it when the project was only the repository's", async () => {
+    const dir = setup();
+    write(dir, "body.md", "## Description\nAls gebruiker wil ik CSV.\n");
+    const made = { id: 501, fields: { "System.TeamProject": "test-project", "System.AreaPath": "test-project\\Team" } };
+    const f = fakeFetch([{ method: "POST", match: /workitems\/\$User%20Story\?/, respond: () => ({ body: made }) }]);
+    const a = ctxFor(dir, f.fn);
+    expect(await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`], a.ctx, commands)).toBe(0);
+    const [, where, hint] = a.lines[0].split("\n");
+    expect(where).toBe("project test-project, area test-project\\Team");
+    expect(hint).toContain('dpek workitem move --id 501 --to "<project>"');
+    expect(hint).toContain("dpek team set workItems.project");
+    const b = ctxFor(dir, f.fn);
+    expect(await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`, "--json"], b.ctx, commands)).toBe(0);
+    expect(JSON.parse(b.lines[0])).toMatchObject({ id: 501, project: "test-project", areaPath: "test-project\\Team", projectFrom: "repository" });
+  });
+
+  it("a new story goes to the project of the user's saved stories board when team.yaml names none", async () => {
+    const dir = setup();
+    write(dir, "body.md", "## Description\nAls gebruiker wil ik CSV.\n");
+    const f = fakeFetch([{ method: "POST", match: /workitems\/\$/, respond: () => ({ body: { id: 502 } }) }]);
+    const { ctx } = ctxFor(dir, f.fn);
+    const { saveSettings } = await import("../src/lib/stories/core.js");
+    saveSettings(ctx.env, "ferron-org", { project: "boards-project" });
+    await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`], ctx, commands);
+    // every call for the new story asks the saved project; nothing is created in the repository's
+    expect(f.calls.some((c) => c.url.includes("/boards-project/"))).toBe(true);
+    expect(f.calls.some((c) => c.method === "POST" && c.url.includes("/test-project/"))).toBe(false);
+    // the same project as the repository's is no other project: the repository's path is used
+    saveSettings(ctx.env, "ferron-org", { project: "Test-Project" });
+    f.calls.length = 0;
+    await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`], ctx, commands);
+    expect(f.calls.some((c) => c.method === "POST" && c.url.includes("/test-project/_apis/wit/workitems/$"))).toBe(true);
+  });
+
   it("maps template sections to ADO fields, fills missing ones with emptySection, adds parent", async () => {
     const dir = setup();
     write(dir, "body.md", "## Description\nAls gebruiker wil ik CSV.\n\n## Acceptance criteria\n- [ ] Header aanwezig\n");
@@ -46,7 +83,7 @@ describe("story create", () => {
     const { ctx, lines } = ctxFor(dir, f.fn);
     const code = await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`, "--parent", "90"], ctx, commands);
     expect(code).toBe(0);
-    expect(lines[0]).toBe("Story 501 created: https://dev.azure.com/ferron-org/test-project/_workitems/edit/501 (Niet van toepassing: Technical notes, Out of scope); template: built-in (no team template found; add .agents/skills/_shared/assets/story-template.md to use your own; added one in Azure DevOps? run again with --refresh-template)");
+    expect(lines[0].split("\n")[0]).toBe("Story 501 created: https://dev.azure.com/ferron-org/test-project/_workitems/edit/501 (Niet van toepassing: Technical notes, Out of scope); template: built-in (no team template found; add .agents/skills/_shared/assets/story-template.md to use your own; added one in Azure DevOps? run again with --refresh-template)");
     const call = f.calls.find((c) => c.method === "POST")!;
     expect(String(call.headers["Content-Type"])).toContain("application/json-patch+json");
     const ops = call.body as { op: string; path: string; value: any }[];
@@ -264,7 +301,7 @@ describe("story refine writes only the sections of the body file", () => {
 
   it("a table whose text the new text has (dpek read it as a table and wrote it back) is not kept a second time", async () => {
     const { val } = await run("## Description\n| Column | Type |\n| --- | --- |\n| order_id | int |\n");
-    expect(val("System.Description")).toBe(`<table><tr><td>Column</td><td>Type</td></tr><tr><td>order_id</td><td>int</td></tr></table><div>${IMG}</div><h2>Technical notes</h2><p>keep <code>this</code></p><h3>Risks</h3><ol><li>one</li></ol>`);
+    expect(val("System.Description")).toBe(`${mdTable([["Column", "Type"], ["order_id", "int"]])}<div>${IMG}</div><h2>Technical notes</h2><p>keep <code>this</code></p><h3>Risks</h3><ol><li>one</li></ol>`);
   });
 
   it("story show shows a table as a table: a row per line and a cell per column, never glued text", async () => {
@@ -356,7 +393,8 @@ describe("story refine of a description whose headings are typed as text, not as
     const IMG2 = '<img src="https://dev.azure.com/ferron-test/_apis/wit/attachments/2?fileName=b.png">';
     const TABLE = "<table><tr><td>Column</td><td>Type</td></tr><tr><td>order_id</td><td>int</td></tr></table>";
     const d = await refine(`<p>Intro</p>${TABLE}<div>${IMG2}</div><p>## Technical notes<br>old notes</p>`, "## Technical notes\nnew notes\n");
-    expect(d.value).toBe(`<p>Intro</p>${TABLE}<h2>Technical notes</h2><p>new notes</p><div>${IMG2}</div>`);
+    // the field is written anew from its text: the table comes back as dpek writes one
+    expect(d.value).toBe(`<p>Intro</p>${mdTable([["Column", "Type"], ["order_id", "int"]])}<h2>Technical notes</h2><p>new notes</p><div>${IMG2}</div>`);
     expect(d.lines[0]).toContain("its formatting does not; picture b.png kept at its end");
     // the table of the section that is replaced is kept below, and named
     const t = await refine(`<p>Intro</p><p>## Technical notes<br>old notes</p>${TABLE}`, "## Technical notes\nnew notes\n");
@@ -371,11 +409,11 @@ describe("story refine of a description whose headings are typed as text, not as
   it("written anew: a table with a picture in a cell stays once, in its place; only its picture goes to the end", async () => {
     const IMG3 = '<img src="https://dev.azure.com/ferron-test/_apis/wit/attachments/3?fileName=p.png">';
     const d = await refine(`<p>Intro</p><table><tr><td>Screen</td><td>Shot</td></tr><tr><td>login</td><td>${IMG3}</td></tr></table><p>## Technical notes<br>old notes</p>`, "## Technical notes\nnew notes\n");
-    expect(d.value).toBe(`<p>Intro</p><table><tr><td>Screen</td><td>Shot</td></tr><tr><td>login</td><td></td></tr></table><h2>Technical notes</h2><p>new notes</p><div>${IMG3}</div>`);
+    expect(d.value).toBe(`<p>Intro</p>${mdTable([["Screen", "Shot"], ["login", ""]])}<h2>Technical notes</h2><p>new notes</p><div>${IMG3}</div>`);
     expect(d.lines[0]).toContain("its formatting does not; picture p.png kept at its end");
     // a section with a heading of its own, written back with that table: the picture goes below it, the table once
     const h = await refine(`<p>Intro</p><h2>Technical notes</h2><table><tr><td>Screen</td><td>Shot</td></tr><tr><td>login</td><td>${IMG3}</td></tr></table>`, "## Technical notes\n| Screen | Shot |\n| --- | --- |\n| login |  |\n");
-    expect(h.value).toBe(`<p>Intro</p><h2>Technical notes</h2><table><tr><td>Screen</td><td>Shot</td></tr><tr><td>login</td><td></td></tr></table><div>${IMG3}</div>`);
+    expect(h.value).toBe(`<p>Intro</p><h2>Technical notes</h2>${mdTable([["Screen", "Shot"], ["login", ""]])}<div>${IMG3}</div>`);
     expect(h.lines[0]).toContain("the old Technical notes held picture p.png: kept below the new text");
   });
 

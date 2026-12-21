@@ -47,6 +47,31 @@ describe("dpek workitem (administration)", () => {
     expect(bad.errs.join(NL)).toContain("at least one --field");
   });
 
+  it("moves a work item to another project with its area and iteration there; a path of another project is refused", async () => {
+    const { dir } = makeRepo();
+    const patches: any[] = [];
+    const r: Route[] = [{ method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: {} }) }];
+    const a = ctxFor(dir, fakeFetch(r).fn);
+    expect(await main(["workitem", "move", "--id", "12", "--to", "boards-project", "--area", "boards-project\\Core team"], a.ctx)).toBe(0);
+    expect(patches[0]).toEqual([
+      { op: "add", path: "/fields/System.TeamProject", value: "boards-project" },
+      { op: "add", path: "/fields/System.AreaPath", value: "boards-project\\Core team" },
+      // no iteration given: the project's own root
+      { op: "add", path: "/fields/System.IterationPath", value: "boards-project" },
+    ]);
+    expect(a.lines.join(NL)).toContain("moved AB#12 to project boards-project, area boards-project\\Core team: ");
+    expect(a.lines.join(NL)).toContain("/boards-project/_workitems/edit/12");
+    patches.length = 0;
+    const bad = ctxFor(dir, fakeFetch(r).fn);
+    expect(await main(["workitem", "move", "--id", "12", "--to", "boards-project", "--area", "other\\Team"], bad.ctx)).toBe(1);
+    expect(bad.errs.join(NL)).toContain("--area 'other\\Team' is not a path of project boards-project");
+    const none = ctxFor(dir, fakeFetch(r).fn);
+    expect(await main(["workitem", "move", "--id", "12"], none.ctx)).toBe(1);
+    expect(none.errs.join(NL)).toContain("needs --to");
+    expect(await main(["workitem", "move", "--id", "12", "--to", "boards-project", "--dry-run"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
+    expect(patches).toEqual([]);
+  });
+
   it("comments, lists comments and history", async () => {
     const { dir } = makeRepo();
     const posted: any[] = [];

@@ -2,6 +2,15 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.0.2
+
+- The TL;DR on top of a pull request is for its reader: one sentence with the result, and below it whether it was tested (the recorded integration test, the criteria). "Ready to merge" and the state of the pipeline are no longer written into it; the answer of `dpek pr create` and `dpek pr tldr` says them to the author, and the pull request shows its own checks. A block of an older version loses both with the next write. A pipeline that changes state no longer rewrites the description.
+- Stories, a new form of the nu-straks build-up: the sentence with Als, wil ik and zodat in bold, at most one marked sentence that names the problem (`==...==`), a Nu | Straks table with lines and plain sentences, and after that only the blocks that have something: Omvang, Open vragen, Afhankelijkheden, Belanghebbenden and Verwijzingen (Code, Toelichting, Gerelateerd). No rule lines, no "Details: Geen extra bijlage", no code name without what it is. `dpek story check` checks this form.
+- Acceptance criteria are a numbered list, and every new story gets the team's Definition of Done in the field of its own (team.yaml `workItems.definitionOfDone`; without it two default lines). A type without such a field gets none, and the answer says so.
+- Templates for the Aanpak comment and for the attachment with all places (a markdown table) ship with dpek, next to the story template.
+- `dpek story create` uses the project of your saved stories board before the repository's, and names the project and area the story landed in. `dpek workitem move --id N --to <project>` moves a work item to the board it belongs on.
+- The main agent directs and subagents do the work by default; it does something itself only when that is faster, and says which.
+
 ## 1.0.1
 
 - A lesson to look at (`dpek learn lesson`): a change as a guided tour for iDiagram Learn. The command builds the blocks from the facts (folders, files and changed names on levels, each with its status and its before and after lines, new and removed names told apart) and a plain tour; `--file story.json` puts the written story on top (the sentences of the tour, a sentence per block, walk-throughs of a rule) and refuses one that does not fit. The file is read in the browser and not uploaded.

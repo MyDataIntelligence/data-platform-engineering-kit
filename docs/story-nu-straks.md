@@ -1,7 +1,8 @@
 # The nu-straks story build-up
 
-A story refined with this build-up has one fixed order, so it can be told from a shared screen: what is above the rule is
-what you tell, top to bottom; below it is what you look up. Everything you tell fits on the first screen.
+A story refined with this build-up has one fixed order, so people who do not know the code can read it from a shared
+screen: first what you tell (the sentence, the problem, now and later), then what you look up. Each block comes only when
+it has something to say, and there are no rule lines.
 
 ## On by default
 
@@ -21,28 +22,50 @@ source line says so. Only stories get it: a Bug or a Task is refined with its ow
 
 ## The build-up
 
-Description, above the rule (told):
+Description, in this order:
 
-1. The team's sentence: "Als <rol> wil ik <wat>, zodat <waarom>." ("As a <role>, I want <what>, so that <why>."), with an
-   incident or number that makes it urgent in brackets at the end.
-2. A two-column table: "Nu · <what the example is>" | "Straks · schets, mag anders", one row of 1 to 3 lines of code,
-   data or a small flow per cell, each line its own code span joined with `<br>` (`` `a`<br>`b` ``; a `<br>` inside one
-   span is split the same way). A `|` inside a cell is written `\|`.
-3. `**Omvang:**` on one line: how much · how many kinds · the one open question. Never points, hours or days. The check
-   flags points anywhere, and hours or days on the Omvang line or next to "geschat"; the urgency in brackets after the
-   sentence and the examples in the table may say "3 dagen" or "elke 2 uur".
+1. The team's sentence, with its three anchors in bold: "**Als** <rol> **wil ik** <wat>, **zodat** <waarom>."
+   ("**As a** <role>, **I want** <what>, **so that** <why>.")
+2. At most one marked sentence (`==...==`, the yellow of the editor's highlighter): the one that names the problem. Left
+   out when "zodat" says it already, and on a small change or a research.
+3. A table with the headers "Nu" | "Straks" and one body row, with visible lines. Each cell is a plain sentence or two.
+   A code name without what it is does not belong there; a small drawing only for an order or a flow.
+4. `**Omvang:**` on one line, how many places in how many repositories, only when it says something. Never points, hours
+   or days, and no open question on this line.
+5. Only when there is something to put in them:
+   - **Open vragen**: a numbered list of what this story still has to find out.
+   - **Afhankelijkheden**: what this story waits for, or what waits for it.
+   - **Belanghebbenden**: who notices it or has to decide.
+   - **Verwijzingen**, in up to three groups: **Code** (repository, folder, file, and what it is), **Toelichting** (the
+     Aanpak comment and the attachments, as links, with what is in each) and **Gerelateerd** (stories and pull requests,
+     with why).
 
-Below the rule (looked up): `**Details:**` (links to the Aanpak comment and the attachments), `**Waar:**` (repositories
-with what is in each, a workspace, "zoek op <term>"), `**Zie ook:**`, and `**Samen met:**` when other stories overlap.
+Fields of their own, both a numbered list:
 
-Acceptance criteria in their own field: 2 to 4 checkboxes, the first in plain language for the product owner. One comment
-"Aanpak" (your own, updated in place on every refine; a teammate's comment of that name is left as it is, since only its
-author may edit it) and an attachment for everything long. A research ("Onderzoek: ...?") has
-"Dit zien we" | "Dit willen we weten" and `**Tijd:**` and `**Uitkomst:**` instead of Omvang; a vague story writes
-"Open vraag: ..." where the facts are missing. A part that cannot be filled is left out, never "n.v.t.".
+- **Acceptance criteria**: 2 to 4 lines, the first in plain language for the product owner. No `[ ]`.
+- **Definition of Done**: the same list on every new story. dpek writes it into the field of the work item type whose
+  reference name says Definition of Done (a custom field in most processes); a field of another name is set with
+  `workItems.sectionFields`. A type without such a field gets no Definition of Done, and the answer of `story create`
+  says so; it is never written into the description.
+
+```yaml
+workItems:
+  definitionOfDone:                # the team's own list; without it: the two lines below, in the team language
+    - Integratietest geslaagd
+    - Met de stakeholder gecommuniceerd dat het af is
+```
+
+The how goes into one comment "Aanpak" (your own, updated in place on every refine; a teammate's comment of that name is
+left as it is, since only its author may edit it): one sentence with the idea, numbered steps, and pitfalls and what is
+outside the story only when there is something. Everything long goes into an attachment: a markdown file with one table,
+repository | file and line | what changes. dpek ships a template for the story, the comment and the attachment
+(`story-nu-straks.md`, `story-aanpak.md`, `story-plekken.md` in the team pack, each with an `.en` variant).
+
+A research ("Onderzoek: ...?") has "Dit zien we" | "Dit willen we weten" and `**Tijd:**` and `**Uitkomst:**` instead of
+Omvang.
 
 Someone else's story: the short version goes on as a comment "Voorstel" and the author's text stays; `--replace` writes
-it and keeps the old description verbatim in a comment "Oorspronkelijke tekst", linked from Details.
+it and keeps the old description verbatim in a comment "Oorspronkelijke tekst".
 
 ## Limits
 
@@ -53,11 +76,11 @@ workItems:
   storyLimits:
     sentence: 200      # the sentence
     cellLines: 3       # lines per Nu or Straks cell
-    cellChars: 70      # characters per line of a cell
-    size: 160          # Omvang (or Tijd and Uitkomst together)
-    above: 700         # everything above the rule
-    aboveLines: 12     # lines above the rule
-    below: 180         # each line below the rule
+    cellChars: 160     # characters per line of a cell
+    size: 120          # Omvang (or Tijd and Uitkomst together)
+    above: 900         # what is told: the sentence, the marked problem, the table and Omvang
+    aboveLines: 12     # its lines
+    below: 220         # each line after that
     criterion: 140     # each acceptance criterion
     criteriaMin: 2
     criteriaMax: 4
@@ -81,6 +104,6 @@ Proposed in the process: New, Define, Refine, Ready, Approved, ...; done and clo
 and lists the ones that share facts: the same tables, files, repositories (one shared repository alone does not count) or
 search terms, the same parent feature, a very similar title, or a Predecessor/Successor link. A shared tag alone does not
 count either (teams put the same tag on most stories). A refine puts at most three
-in the `Samen met` line ("#4720 raakt dezelfde tabel silver.klant: samen oppakken?"), the rest in the Aanpak comment.
+under Verwijzingen, Gerelateerd ("#4720 raakt dezelfde tabel silver.klant: samen oppakken?"), the rest in the Aanpak comment.
 An order is only text until the user agrees; then `dpek story order --id <n> --after <m>` (or `--before <m>`) sets the
 real link.

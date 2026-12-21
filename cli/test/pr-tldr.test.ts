@@ -33,8 +33,10 @@ import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
 import { prWorld, type PrWorld } from "./prWorld.js";
 
-// The user: "nobody really reads my PRs". Every pull request dpek writes starts with a TL;DR: one sentence with the result
-// and the verdict, and below it only the checks dpek has a fact for. Never a unit test, Ruff or lint; never green without a fact.
+// The user: "nobody really reads my PRs". Every pull request dpek writes starts with a TL;DR for the reader: one sentence
+// with the result, and below it whether it was tested, as far as dpek has a fact for that. Never a unit test, Ruff or lint;
+// never green without a fact. Whether it may merge and what the pipeline says are the author's: the answer of the commands
+// says them, the block does not.
 
 const RUN = "https://dev.azure.com/ferron-org/test-project/_build/results?buildId=8841";
 const SUMMARY = "The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Reviewers need nothing else.";
@@ -49,31 +51,32 @@ const description = (parts: string[]) => `${["## Summary", "", SUMMARY, "", ...p
 const facts = (o: Partial<TldrFacts> = {}): TldrFacts => ({ on: true, lang: "en", title: "1234: Fabric base URL in one place", ...o });
 const head = (d: string) => d.split("\n\n")[0];
 
-describe("the block: one sentence with the verdict, and only the checks there is a fact for", () => {
-  it("everything proven: the result, 'Ready to merge.' and the three checks, on top of the template's first section", () => {
+describe("the block: one sentence for the reader, and below it only whether it was tested", () => {
+  it("everything proven: the result and the checks of testing, on top of the template's first section; no verdict, no pipeline", () => {
     const d = withFreshTldr(description([criteria(["Passed", "Passed", "Passed"]), "", tests([ROW_PASS])]), facts({ pipeline: "green" }));
     expect(head(d)).toBe(
-      [TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Ready to merge.", "> ✅ integration test (run 8841) · ✅ pipeline green · ✅ 3 of 3 criteria proven"].join("\n"),
+      [TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same.", "> ✅ integration test (run 8841) · ✅ 3 of 3 criteria proven"].join("\n"),
     );
+    expect(head(d)).not.toMatch(/merge|pipeline/i);
     // above the first section; the author's text below it is exactly as it was
     expect(d.slice(head(d).length + 2)).toBe(description([criteria(["Passed", "Passed", "Passed"]), "", tests([ROW_PASS])]));
     expect(parseSections(d).sections.map((s) => s.heading)).toEqual(["Summary", "Acceptance criteria", "Tests"]);
   });
 
-  it("something is not there yet: 'Not ready to merge yet.', each check with its own mark", () => {
+  it("something is not there yet: each check of testing with its own mark, and still no verdict and no pipeline", () => {
     const d = withFreshTldr(description([criteria(["Passed", "Passed", "Passed"]), "", "## Tests", "", "Not run yet: the Robot integration test orders (pipeline robot) for this branch."]), facts({ pipeline: "running", integrationExpected: true }));
     expect(head(d)).toBe(
-      [TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Not ready to merge yet.", "> ⏳ integration test not run · ⏳ pipeline running · ✅ 3 of 3 criteria proven"].join("\n"),
+      [TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same.", "> ⏳ integration test not run · ✅ 3 of 3 criteria proven"].join("\n"),
     );
   });
 
   it("Dutch when the team set the PR language: the same block in Dutch, the label stays TL;DR", () => {
     const body = `## Samenvatting\n\n${SAMENVATTING}\n\n## Acceptatiecriteria\n\n| Criterium | Hoe getest | Uitkomst | Link |\n|---|---|---|---|\n| A | Fabric-run | Geslaagd | — |\n| B | Fabric-run | Geslaagd | — |\n| C | Fabric-run | Geslaagd | — |\n\n${tests([ROW_PASS]).replace("## Tests", "## Testen")}\n`;
     expect(head(withFreshTldr(body, facts({ lang: "nl", pipeline: "green" })))).toBe(
-      [TLDR_MARK, "> **TL;DR** De Fabric base-URL staat nu op één plek (config/fabric.py); gedrag is gelijk. Klaar om te mergen.", "> ✅ integratietest (run 8841) · ✅ pipeline groen · ✅ 3 van 3 criteria bewezen"].join("\n"),
+      [TLDR_MARK, "> **TL;DR** De Fabric base-URL staat nu op één plek (config/fabric.py); gedrag is gelijk.", "> ✅ integratietest (run 8841) · ✅ 3 van 3 criteria bewezen"].join("\n"),
     );
     expect(head(withFreshTldr(body.replace(ROW_PASS, "").replace("| C | Fabric-run | Geslaagd |", "| C | Fabric-run | Nog niet uitgevoerd |"), facts({ lang: "nl", pipeline: "running", integrationExpected: true })))).toBe(
-      [TLDR_MARK, "> **TL;DR** De Fabric base-URL staat nu op één plek (config/fabric.py); gedrag is gelijk. Nog niet klaar om te mergen.", "> ⏳ integratietest niet gedraaid · ⏳ pipeline loopt · ⏳ 2 van 3 criteria bewezen"].join("\n"),
+      [TLDR_MARK, "> **TL;DR** De Fabric base-URL staat nu op één plek (config/fabric.py); gedrag is gelijk.", "> ⏳ integratietest niet gedraaid · ⏳ 2 van 3 criteria bewezen"].join("\n"),
     );
     expect(pipelineCheck("failed", "nl")).toEqual({ kind: "pipeline", state: "failed", text: "pipeline rood" });
     expect(pipelineCheck("failed", "en")!.text).toBe("pipeline failed");
@@ -92,8 +95,11 @@ describe("the block: one sentence with the verdict, and only the checks there is
     const t = tldrOf(description(["## Tests", "", "Not run yet."]), facts({ pipeline: undefined, integrationExpected: false }))!;
     expect(t.checks).toEqual([]);
     expect(t.verdict).toBeUndefined();
-    // only a pipeline: that one check, and the verdict follows it
-    expect(tldrOf(description([]), facts({ pipeline: "green" }))!.text.split("\n").slice(1)).toEqual([`> **TL;DR** ${SUMMARY.split(". ")[0]}. Ready to merge.`, "> ✅ pipeline green"]);
+    // only a pipeline: the commands know that one check and the verdict that follows it; the block is the sentence alone
+    const only = tldrOf(description([]), facts({ pipeline: "green" }))!;
+    expect(only.checks).toEqual([{ kind: "pipeline", state: "green", text: "pipeline green" }]);
+    expect(only.verdict).toBe("ready");
+    expect(only.text.split("\n").slice(1)).toEqual([`> **TL;DR** ${SUMMARY.split(". ")[0]}.`]);
   });
 });
 
@@ -124,7 +130,7 @@ describe("each check: green, still running or not run, failed, absent", () => {
     expect(recordedTests(d).filter((r) => !r.unit)).toEqual([]);
     expect(integrationCheck(d, false)).toBeUndefined();
     const all = withFreshTldr(description([criteria(["Passed"]), "", tests([...unit, ROW_PASS])]), facts({ pipeline: "green" }));
-    expect(head(all)).toContain("✅ integration test (run 8841) · ✅ pipeline green · ✅ 1 of 1 criterion proven");
+    expect(head(all)).toContain("✅ integration test (run 8841) · ✅ 1 of 1 criterion proven");
     expect(head(all)).not.toMatch(/unit|pytest|ruff|lint|mypy|format|type.?check/i);
     // every wording of the block, in both languages, passes the noise check of PR text
     for (const lang of ["en", "nl"])
@@ -168,7 +174,7 @@ describe("each check: green, still running or not run, failed, absent", () => {
   });
 });
 
-describe("the verdict is 'ready' only when every check shown is green, and never without a fact", () => {
+describe("the verdict, for the answer of the commands and never in the block, is 'ready' only when every check is green", () => {
   const all = [criteria(["Passed", "Passed"]), "", tests([ROW_PASS])];
 
   it("one check that is not green: not ready", () => {
@@ -180,36 +186,49 @@ describe("the verdict is 'ready' only when every check shown is green, and never
     expect(tldrOf(description([criteria(["Passed", "Passed"]), "", tests([ROW_FAIL])]), facts({ pipeline: "green" }))!.verdict).toBe("notReady");
   });
 
-  it("a pipeline that could not be read is never green: no 'ready' for a new block, and an old block keeps what it said of it", () => {
+  it("a pipeline that could not be read is never green: no 'ready', and what a block of an older dpek said of it counts for the answer only", () => {
     const fresh = tldrOf(description(all), facts({ pipeline: "unknown" }))!;
     expect(fresh.checks.map((c) => c.kind)).toEqual(["integration", "criteria"]);
     expect(fresh.verdict).toBeUndefined();
     expect(fresh.text).not.toMatch(/merge|pipeline/i);
-    const before = withFreshTldr(description(all), facts({ pipeline: "running" }));
-    const after = tldrOf(before, facts({ pipeline: "unknown" }))!;
+    // a block of an older dpek named the pipeline: its 'running' is no worse than before, so the verdict keeps it
+    const older = `${TLDR_MARK}\n> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Not ready to merge yet.\n> ✅ integration test (run 8841) · ⏳ pipeline running · ✅ 2 of 2 criteria proven\n\n${description(all)}`;
+    const after = tldrOf(older, facts({ pipeline: "unknown" }))!;
     expect(after.checks.find((c) => c.kind === "pipeline")).toEqual({ kind: "pipeline", state: "waiting", text: "pipeline running" });
     expect(after.verdict).toBe("notReady");
+    expect(after.text).not.toMatch(/merge|pipeline/i);
+    // a block of this version names no pipeline: there is nothing to keep, and nothing is called ready
+    const now = tldrOf(withFreshTldr(description(all), facts({ pipeline: "running" })), facts({ pipeline: "unknown" }))!;
+    expect(now.checks.map((c) => c.kind)).toEqual(["integration", "criteria"]);
+    expect(now.verdict).toBeUndefined();
   });
 });
 
 describe("the block is dpek's: found and replaced exactly, nothing else touched", () => {
   const body = description([criteria(["Passed", "Not run yet"]), "", "## Tests", "", "Not run yet."]);
 
-  it("rewriting is idempotent: twice gives one block; a new state replaces the old block in place", () => {
+  it("rewriting is idempotent: twice gives one block; a new state of the tests replaces the old block in place, the pipeline changes nothing", () => {
     const once = withFreshTldr(body, facts({ pipeline: "running" }));
     expect(withFreshTldr(once, facts({ pipeline: "running" }))).toBe(once);
-    const green = withFreshTldr(once, facts({ pipeline: "green" }));
-    expect(green.split(TLDR_MARK)).toHaveLength(2);
-    expect(green.split("**TL;DR**")).toHaveLength(2);
-    expect(head(green)).toContain("✅ pipeline green · ⏳ 1 of 2 criteria proven");
-    expect(green.slice(head(green).length + 2)).toBe(body);
-    expect(readTldr(green).rest).toBe(body);
+    expect(head(once)).toContain("⏳ 1 of 2 criteria proven");
+    // the pipeline is no part of the block: another state of it writes the same text
+    expect(withFreshTldr(once, facts({ pipeline: "green" }))).toBe(once);
+    expect(withFreshTldr(once, facts({ pipeline: "failed" }))).toBe(once);
+    // the second criterion is proven: the line of checks is replaced in place
+    const proven = body.replace("| Not run yet |", "| Passed |");
+    expect(proven).not.toBe(body);
+    const next = withFreshTldr(once.replace(body, proven), facts({ pipeline: "green" }));
+    expect(next.split(TLDR_MARK)).toHaveLength(2);
+    expect(next.split("**TL;DR**")).toHaveLength(2);
+    expect(head(next)).toContain("✅ 2 of 2 criteria proven");
+    expect(next.slice(head(next).length + 2)).toBe(proven);
+    expect(readTldr(next).rest).toBe(proven);
   });
 
   it("the author's text is never touched: quotes, comments, the count line and a block that stays last keep their place", () => {
     const own = `**1/2 acceptance criteria proven**\n\n## Summary\n\n> a quote the author wrote\n\n${SUMMARY}\n\n<!-- a hint of the team template -->\n\n## Notes\n\n> **TL;DR** of the author, inside a section\n\n## Release metadata\n\n<!-- dpek: this block stays last -->\n- Change type: Fixed\n`;
     const d = withFreshTldr(own, facts({ pipeline: "green" }));
-    expect(d.startsWith(`${TLDR_MARK}\n> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Ready to merge.\n> ✅ pipeline green\n\n**1/2 acceptance criteria proven**\n\n## Summary\n`)).toBe(true);
+    expect(d.startsWith(`${TLDR_MARK}\n> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same.\n\n**1/2 acceptance criteria proven**\n\n## Summary\n`)).toBe(true);
     expect(withoutTldr(d)).toBe(own);
     expect(withoutTldr(withFreshTldr(d, facts({ pipeline: "failed" })))).toBe(own);
     // the block counts for the 4000 characters like any text above the sections, and stays on top when a section is cut
@@ -231,7 +250,7 @@ describe("the block is dpek's: found and replaced exactly, nothing else touched"
   it("a description without the block (an older PR, one made by hand) gets it with the next write", () => {
     const old = "Typed in the web UI, without a template.\n";
     expect(readTldr(old).block).toBeUndefined();
-    expect(withFreshTldr(old, facts({ pipeline: "green" }))).toBe(`${TLDR_MARK}\n> **TL;DR** Typed in the web UI, without a template. Ready to merge.\n> ✅ pipeline green\n\n${old}`);
+    expect(withFreshTldr(old, facts({ pipeline: "green" }))).toBe(`${TLDR_MARK}\n> **TL;DR** Typed in the web UI, without a template.\n\n${old}`);
   });
 
   it("the action-section check of a description still sees its sections, with the block on top", () => {
@@ -265,10 +284,10 @@ describe("the sentence: the first of the summary, cut cleanly, else the title; t
   it("an own sentence (--tldr, pr tldr --text) stays through later writes; an empty one gives the summary's back", () => {
     const body = description([]);
     const own = withFreshTldr(body, facts({ sentence: "One place for the Fabric base URL, nothing changes for users", pipeline: "running" }));
-    expect(head(own)).toBe(`${TLDR_OWN_MARK}\n> **TL;DR** One place for the Fabric base URL, nothing changes for users. Not ready to merge yet.\n> ⏳ pipeline running`);
+    expect(head(own)).toBe(`${TLDR_OWN_MARK}\n> **TL;DR** One place for the Fabric base URL, nothing changes for users.`);
     const later = withFreshTldr(own.replace(SUMMARY, "A summary that was rewritten later."), facts({ pipeline: "green" }));
-    expect(head(later)).toBe(`${TLDR_OWN_MARK}\n> **TL;DR** One place for the Fabric base URL, nothing changes for users. Ready to merge.\n> ✅ pipeline green`);
-    expect(head(withFreshTldr(later, facts({ sentence: "", pipeline: "green" })))).toBe(`${TLDR_MARK}\n> **TL;DR** A summary that was rewritten later. Ready to merge.\n> ✅ pipeline green`);
+    expect(head(later)).toBe(`${TLDR_OWN_MARK}\n> **TL;DR** One place for the Fabric base URL, nothing changes for users.`);
+    expect(head(withFreshTldr(later, facts({ sentence: "", pipeline: "green" })))).toBe(`${TLDR_MARK}\n> **TL;DR** A summary that was rewritten later.`);
   });
 });
 
@@ -370,22 +389,25 @@ const finished = (o: object = {}) => ({ id: 8841, buildNumber: "8841", status: "
 const ADD = ["pr", "tests", "add", "--from-robot", "8841", "--checked", "the orders flow in the feature workspace", "--expected", "1,204 rows", "--actual", "1,204 rows"];
 
 describe("dpek pr create writes the block on top", () => {
-  it("a new pull request to a branch with a build policy: the pipeline has yet to end, so it is not ready; the answer says so", async () => {
+  it("a new pull request to a branch with a build policy: the pipeline has yet to end; the answer says not ready, the block does not", async () => {
     const t = world();
     t.checks.policies = [BUILD_POLICY];
     const r = await t.run(["pr", "create", "--summary-text", SUMMARY]);
     expect(r.code, r.err).toBe(0);
     expect(head(t.pr().description)).toBe(
-      [TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Not ready to merge yet.", "> ⏳ pipeline running · ⏳ 0 of 2 criteria proven"].join("\n"),
+      [TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same.", "> ⏳ 0 of 2 criteria proven"].join("\n"),
     );
     // above the count line of the criteria and the first section of the team template
     expect(t.pr().description.split("\n\n").slice(1, 3)).toEqual(["**0/2 acceptance criteria proven**", "## Summary"]);
-    expect(r.out).toContain("tldr: not ready to merge yet (pipeline running, 0 of 2 criteria proven); dpek wait, dpek pr checks and every dpek pr update make it fresh, by hand: dpek pr tldr");
-    // a draft: its build validation waits until it is published
+    expect(head(t.pr().description)).not.toMatch(/merge|pipeline/i);
+    expect(r.out).toContain("tldr: not ready to merge yet (pipeline running, 0 of 2 criteria proven); for you, not in the block on top: that names the tests and criteria only (fresh with every dpek pr update, by hand: dpek pr tldr)");
+    // a draft: its build validation waits until it is published; the answer says so, the block stays the same
     const d = world();
     d.checks.policies = [BUILD_POLICY];
-    expect((await d.run(["pr", "create", "--summary-text", SUMMARY, "--draft"])).code).toBe(0);
-    expect(head(d.pr().description)).toContain("⏳ pipeline not run");
+    const draft = await d.run(["pr", "create", "--summary-text", SUMMARY, "--draft"]);
+    expect(draft.code).toBe(0);
+    expect(draft.out).toContain("tldr: not ready to merge yet (pipeline not run, 0 of 2 criteria proven)");
+    expect(head(d.pr().description)).toBe(head(t.pr().description));
   });
 
   it("Dutch when the team set pullRequest.language, with its own sentence when the author gives one", async () => {
@@ -394,13 +416,13 @@ describe("dpek pr create writes the block on top", () => {
     t.prove([C1, C2]);
     expect((await t.run(["pr", "create", "--summary-text", SAMENVATTING])).code).toBe(0);
     expect(t.pr().description.split("\n\n").slice(0, 3)).toEqual([
-      [TLDR_MARK, "> **TL;DR** De Fabric base-URL staat nu op één plek (config/fabric.py); gedrag is gelijk. Nog niet klaar om te mergen.", "> ⏳ pipeline loopt · ✅ 2 van 2 criteria bewezen"].join("\n"),
+      [TLDR_MARK, "> **TL;DR** De Fabric base-URL staat nu op één plek (config/fabric.py); gedrag is gelijk.", "> ✅ 2 van 2 criteria bewezen"].join("\n"),
       "**2/2 acceptatiecriteria bewezen**",
       "## Samenvatting",
     ]);
     const own = world({ team: "pullRequest:\n  language: nl\n" });
     expect((await own.run(["pr", "create", "--summary-text", SAMENVATTING, "--tldr", "Eén plek voor de Fabric base-URL"])).code).toBe(0);
-    expect(head(own.pr().description).split("\n").slice(0, 2)).toEqual([TLDR_OWN_MARK, "> **TL;DR** Eén plek voor de Fabric base-URL. Nog niet klaar om te mergen."]);
+    expect(head(own.pr().description).split("\n").slice(0, 2)).toEqual([TLDR_OWN_MARK, "> **TL;DR** Eén plek voor de Fabric base-URL."]);
     // the author's own sentence is PR text: counts of unit tests and lint are refused there as everywhere
     const noisy = world();
     expect((await noisy.run(["pr", "create", "--summary-text", SUMMARY, "--tldr", "All 212 unit tests passed and ruff is clean"])).code).not.toBe(0);
@@ -424,14 +446,15 @@ describe("dpek pr create writes the block on top", () => {
     const t = world({ team: "robot:\n  pipeline: robot\n" });
     expect((await t.run(["pr", "create", "--summary-text", SUMMARY])).code).toBe(0);
     expect(head(t.pr().description)).toContain("> ⏳ integration test not run · ⏳ 0 of 2 criteria proven");
-    expect(head(t.pr().description)).toContain("Not ready to merge yet.");
+    expect(head(t.pr().description)).not.toMatch(/merge/i);
   });
 
   it("a team that keeps the criteria table out of the description: no criteria check either", async () => {
     const t = world({ team: "pullRequest:\n  criteriaInDescription: false\n" });
     t.checks.policies = [BUILD_POLICY];
     expect((await t.run(["pr", "create", "--summary-text", SUMMARY])).code).toBe(0);
-    expect(head(t.pr().description)).toBe([TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Not ready to merge yet.", "> \u23f3 pipeline running"].join("\n"));
+    // the pipeline is its only check: the block is the sentence alone
+    expect(head(t.pr().description)).toBe([TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same."].join("\n"));
     expect(t.pr().description).not.toMatch(/Acceptance criteria|proven/);
   });
 
@@ -449,7 +472,7 @@ describe("dpek pr create writes the block on top", () => {
   });
 });
 
-describe("the block does not go stale: every place that writes the description or learns the outcome makes it fresh", () => {
+describe("the block does not go stale: every place that writes the description makes it fresh; the pipeline alone never writes it", () => {
   /** a pull request made while its pipeline ran, with both criteria proven */
   async function made(team = "robot:\n  pipeline: robot\n") {
     const t = world({ team });
@@ -457,60 +480,83 @@ describe("the block does not go stale: every place that writes the description o
     t.prove([C1, C2]);
     expect((await t.run(["pr", "create", "--summary-text", SUMMARY])).code).toBe(0);
     t.checks.evaluations = [evaluation("running")];
-    expect(head(t.pr().description)).toContain(`> ${team ? "⏳ integration test not run · " : ""}⏳ pipeline running · ✅ 2 of 2 criteria proven`);
+    expect(head(t.pr().description)).toContain(`> ${team ? "⏳ integration test not run · " : ""}✅ 2 of 2 criteria proven`);
     return t;
   }
 
-  it("after a recorded integration test run (pr tests add) and a finished pipeline (pr checks): ready, with the run", async () => {
+  const patchesOf = (t: Awaited<ReturnType<typeof made>>) => t.w.calls.filter((c) => c.method === "PATCH" && /pullrequests\/\d+\?/i.test(c.url)).length;
+
+  it("after a recorded integration test run (pr tests add) the block names the run; a pipeline that ends (pr checks) writes nothing", async () => {
     const t = await made();
     t.checks.builds[8841] = finished();
     const add = await t.run(ADD);
     expect(add.code, add.err).toBe(0);
     expect(head(t.pr().description)).toBe(
-      [TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Not ready to merge yet.", "> ✅ integration test (run 8841) · ⏳ pipeline running · ✅ 2 of 2 criteria proven"].join("\n"),
+      [TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same.", "> ✅ integration test (run 8841) · ✅ 2 of 2 criteria proven"].join("\n"),
     );
-    // the pipeline ends: the command that reads its outcome writes it
+    // the pipeline ends: the block does not name it, so the command that reads the outcome writes nothing and says nothing of the block
+    const block = head(t.pr().description);
+    const patches = patchesOf(t);
     t.checks.evaluations = [evaluation("approved")];
     const checks = await t.run(["pr", "checks", "--pr", String(t.id())]);
     expect(checks.code, checks.err).toBe(0);
-    expect(head(t.pr().description)).toBe(
-      [TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Ready to merge.", "> ✅ integration test (run 8841) · ✅ pipeline green · ✅ 2 of 2 criteria proven"].join("\n"),
-    );
-    expect(checks.out).toContain(`PR !${t.id()}: TL;DR on top updated: ready to merge`);
+    expect(head(t.pr().description)).toBe(block);
+    expect(block).not.toMatch(/merge|pipeline/i);
+    expect(checks.out).not.toContain("TL;DR");
+    expect(patchesOf(t)).toBe(patches);
     expect(t.pr().description.split(TLDR_MARK)).toHaveLength(2);
-    // nothing changed since: nothing is written, and nothing is said
-    const patches = t.w.calls.filter((c) => c.method === "PATCH" && /pullrequests\/\d+\?/i.test(c.url)).length;
     const again = await t.run(["pr", "checks", "--pr", String(t.id()), "--json"]);
     expect(again.out).not.toContain("TL;DR");
-    expect(t.w.calls.filter((c) => c.method === "PATCH" && /pullrequests\/\d+\?/i.test(c.url))).toHaveLength(patches);
+    expect(patchesOf(t)).toBe(patches);
   });
 
-  it("a red integration test run or a red pipeline: the block says so, and it is not ready", async () => {
+  it("a block of an older dpek, with its verdict and its pipeline state: the next look takes both out, once", async () => {
+    const t = await made("");
+    const rest = readTldr(t.pr().description).rest;
+    t.pr().description = `${TLDR_MARK}\n${"> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same."} Ready to merge.\n> ✅ pipeline green · ✅ 2 of 2 criteria proven\n\n${rest}`;
+    t.checks.evaluations = [evaluation("approved")];
+    const checks = await t.run(["pr", "checks", "--pr", String(t.id())]);
+    expect(checks.code, checks.err).toBe(0);
+    expect(head(t.pr().description)).toBe([TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same.", "> ✅ 2 of 2 criteria proven"].join("\n"));
+    expect(readTldr(t.pr().description).rest).toBe(rest);
+    // the verdict goes to the author, in the answer
+    expect(checks.out).toContain(`PR !${t.id()}: TL;DR on top updated; for you, not in the block: ready to merge`);
+    const patches = patchesOf(t);
+    expect((await t.run(["pr", "checks", "--pr", String(t.id())])).out).not.toContain("TL;DR");
+    expect(patchesOf(t)).toBe(patches);
+  });
+
+  it("a red integration test run: the block says so; a red pipeline is not written into it", async () => {
     const t = await made();
     t.checks.builds[8841] = finished({ result: "failed" });
     expect((await t.run([...ADD.slice(0, -1), "1,198 rows"])).code).toBe(0);
-    expect(head(t.pr().description)).toContain("> ❌ integration test failed (run 8841) · ⏳ pipeline running");
+    expect(head(t.pr().description)).toContain("> ❌ integration test failed (run 8841)");
     t.checks.evaluations = [evaluation("rejected")];
     expect((await t.run(["pr", "checks", "--pr", String(t.id()), "--json"])).code).toBe(0);
-    expect(head(t.pr().description)).toContain("Not ready to merge yet.\n> ❌ integration test failed (run 8841) · ❌ pipeline failed · ✅ 2 of 2 criteria proven");
+    expect(head(t.pr().description)).toContain("> ❌ integration test failed (run 8841) · ✅ 2 of 2 criteria proven");
+    expect(head(t.pr().description)).not.toMatch(/merge|pipeline/i);
   });
 
-  it("green is taken back when the pipeline runs again (a requeue), and comes back when dpek wait finds the build approved", async () => {
+  it("a pipeline that turns green, runs again (a requeue) and ends green: the block stays as it is, and the author hears it from the answer", async () => {
     const t = await made("");
+    const block = head(t.pr().description);
+    const patches = patchesOf(t);
     t.checks.evaluations = [evaluation("approved")];
-    expect((await t.run(["pr", "tldr"])).out).toContain("✅ pipeline green");
-    expect(head(t.pr().description)).toContain("Ready to merge.");
+    const byHand = await t.run(["pr", "tldr"]);
+    expect(byHand.out).toContain("TL;DR is up to date");
+    expect(byHand.out).toContain("  for you, not in the block: ready to merge");
     // the target branch moved on and the build is requeued
     t.checks.evaluations = [evaluation("approved", { expired: true })];
     const requeued = await t.run(["pr", "requeue", "--pr", String(t.id())]);
     expect(requeued.code, requeued.err).toBe(0);
-    expect(head(t.pr().description)).toContain("Not ready to merge yet.\n> ⏳ pipeline running");
-    // the build ended green and nothing runs any more: the answer of dpek wait, and the block with it
+    // the build ended green and nothing runs any more
     t.checks.evaluations = [evaluation("approved")];
     const waited = await t.run(["wait", "--pr", String(t.id())]);
     expect(waited.code, waited.err).toBe(0);
-    expect(waited.out).toContain(`PR !${t.id()}: TL;DR on top updated: ready to merge`);
-    expect(head(t.pr().description)).toContain("Ready to merge.\n> ✅ pipeline green · ✅ 2 of 2 criteria proven");
+    expect(waited.out).not.toContain("TL;DR");
+    expect(head(t.pr().description)).toBe(block);
+    expect(block).not.toMatch(/merge|pipeline/i);
+    expect(patchesOf(t)).toBe(patches);
   });
 
   it("dpek pr tldr: by hand, also for a pull request made without dpek; --text gives the sentence", async () => {
@@ -522,14 +568,14 @@ describe("the block does not go stale: every place that writes the description o
     expect(t.w.prs.get(7).description).toBe("Typed in the web UI.\n");
     const first = await t.run(["pr", "tldr", "--pr", "7"]);
     expect(first.code, first.err).toBe(0);
-    expect(t.w.prs.get(7).description).toBe(`${TLDR_MARK}\n> **TL;DR** Typed in the web UI. Not ready to merge yet.\n> ⏳ pipeline running\n\nTyped in the web UI.\n`);
+    expect(t.w.prs.get(7).description).toBe(`${TLDR_MARK}\n> **TL;DR** Typed in the web UI.\n\nTyped in the web UI.\n`);
     expect(first.out).toContain("PR !7: TL;DR updated: https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/7");
-    expect(first.out).toContain("  **TL;DR** Typed in the web UI. Not ready to merge yet.\n  ⏳ pipeline running");
+    expect(first.out).toContain("  **TL;DR** Typed in the web UI.\n  for you, not in the block: not ready to merge yet (pipeline running)");
     expect((await t.run(["pr", "tldr", "--pr", "7"])).out).toContain("PR !7: TL;DR is up to date");
     t.checks.evaluations = [evaluation("approved")];
     const own = await t.run(["pr", "tldr", "--pr", "7", "--text", "The Fabric base URL lives in config/fabric.py", "--json"]);
     expect(JSON.parse(own.out)).toMatchObject({ pr: 7, changed: true, own: true, verdict: "ready", sentence: "The Fabric base URL lives in config/fabric.py.", checks: [{ kind: "pipeline", state: "green", text: "pipeline green" }] });
-    expect(t.w.prs.get(7).description).toBe(`${TLDR_OWN_MARK}\n> **TL;DR** The Fabric base URL lives in config/fabric.py. Ready to merge.\n> ✅ pipeline green\n\nTyped in the web UI.\n`);
+    expect(t.w.prs.get(7).description).toBe(`${TLDR_OWN_MARK}\n> **TL;DR** The Fabric base URL lives in config/fabric.py.\n\nTyped in the web UI.\n`);
   });
 
   it("dpek pr update keeps the block on top, the author's text as written, and follows a new summary", async () => {
@@ -538,7 +584,7 @@ describe("the block does not go stale: every place that writes the description o
     const upd = await t.run(["pr", "update", "--pr", String(t.id()), "--section", "Summary", "--replace-text", "Every caller reads the Fabric base URL from config/fabric.py. Nothing changes for users."]);
     expect(upd.code, upd.err).toBe(0);
     const after = t.pr().description as string;
-    expect(head(after)).toBe([TLDR_MARK, "> **TL;DR** Every caller reads the Fabric base URL from config/fabric.py. Not ready to merge yet.", "> ⏳ pipeline running · ✅ 2 of 2 criteria proven"].join("\n"));
+    expect(head(after)).toBe([TLDR_MARK, "> **TL;DR** Every caller reads the Fabric base URL from config/fabric.py.", "> ✅ 2 of 2 criteria proven"].join("\n"));
     expect(after.split(TLDR_MARK)).toHaveLength(2);
     // the sections the update did not name are as they were
     const body = (d: string, h: string) => parseSections(d).sections.find((s) => s.heading === h)?.body;
@@ -550,17 +596,17 @@ describe("the block does not go stale: every place that writes the description o
     expect(body(t.pr().description, "Summary")).toBe("Every caller reads the Fabric base URL from config/fabric.py. Users notice nothing.");
   });
 
-  it("dpek pr copy: the copied description never carries the verdict of the old pull request", async () => {
+  it("dpek pr copy: the copied description never carries the verdict or the pipeline of the old pull request (a block of an older dpek)", async () => {
     const t = world();
     const of = (id: number, description: string) => ({ pullRequestId: id, title: "Fabric base URL in one place", status: "active", description, sourceRefName: "refs/heads/feature/1234-fabric-url", targetRefName: "refs/heads/main", repository: { id: "repo-guid", name: "test-repo", project: { id: "proj-guid" } } });
-    const ready = withFreshTldr(description([tests([ROW_PASS])]), facts({ pipeline: "green" }));
-    expect(head(ready)).toContain("Ready to merge.");
+    const ready = `${TLDR_MARK}\n${"> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same."} Ready to merge.\n> ✅ integration test (run 8841) · ✅ pipeline green\n\n${description([tests([ROW_PASS])])}`;
+    expect(readTldr(ready).block?.checks.map((c) => c.kind)).toEqual(["integration", "pipeline"]);
     t.w.prs.set(41, of(41, ready));
     t.w.prs.set(57, of(57, ""));
     // the new pull request's own build still runs
     t.checks.evaluations = [evaluation("running")];
     expect((await t.run(["pr", "copy", "--from", "41", "--to", "57"])).code).toBe(0);
-    expect(head(t.w.prs.get(57).description)).toBe([TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Not ready to merge yet.", "> \u2705 integration test (run 8841) \u00b7 \u23f3 pipeline running"].join("\n"));
+    expect(head(t.w.prs.get(57).description)).toBe([TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same.", "> \u2705 integration test (run 8841)"].join("\n"));
     expect(withoutTldr(t.w.prs.get(57).description)).toBe(withoutTldr(ready));
   });
 
@@ -576,8 +622,11 @@ describe("the block does not go stale: every place that writes the description o
   });
 });
 
-describe("where dpek learns the outcome of the pipeline later, the block follows it", () => {
+describe("where dpek learns the outcome of the pipeline later: the block is left alone; only one of an older dpek loses its verdict and pipeline", () => {
   const HEAD = "2".repeat(40);
+  /** the block as this version writes it: nothing of the pipeline */
+  const FRESH = `${TLDR_MARK}\n> **TL;DR** ${SUMMARY.split(". ")[0]}.\n\n## Summary\n\n${SUMMARY}\n`;
+  /** the block as an older dpek wrote it */
   const STALE = `${TLDR_MARK}\n> **TL;DR** ${SUMMARY.split(". ")[0]}. Not ready to merge yet.\n> ⏳ pipeline running\n\n## Summary\n\n${SUMMARY}\n`;
 
   /** PR 42 of this repository: one run of its newest commit that ended, and a build policy that may not have caught up yet. */
@@ -604,14 +653,27 @@ describe("where dpek learns the outcome of the pipeline later, the block follows
     return { ...c, patched, pr, calls: f.calls, policy: (status: string) => void (o.policy = status) };
   }
 
-  it("dpek wait --pr: the runs ended green while the policy still says running: the block says green, the answer says the block changed", async () => {
+  it("a block of this version: dpek wait, pipeline follow and pr checks write nothing and say nothing of it, whatever the pipeline did", async () => {
+    for (const o of [{ result: "succeeded", policy: "running" }, { result: "succeeded", policy: "approved" }, { result: "failed", policy: "rejected" }]) {
+      const s = pushed({ ...o, description: FRESH });
+      expect(await main(["wait", "--pr", "42"], s.ctx)).toBe(0);
+      expect(await main(["wait", "--branch", "f"], s.ctx)).toBe(0);
+      // a red run ends pipeline follow with exit 1: its own answer, not the block's
+      expect(await main(["pipeline", "follow", "--pr", "42"], s.ctx)).toBe(o.result === "failed" ? 1 : 0);
+      expect(await main(["pr", "checks", "--pr", "42"], s.ctx)).toBe(0);
+      expect(s.patched).toEqual([]);
+      expect(s.pr.description).toBe(FRESH);
+      expect(s.lines.join("\n")).not.toContain("TL;DR");
+    }
+  });
+
+  it("dpek wait --pr and a block of an older dpek: its verdict and pipeline go with one write, and the answer gives the author the verdict", async () => {
     const s = pushed({ result: "succeeded", policy: "running" });
     expect(await main(["wait", "--pr", "42"], s.ctx)).toBe(0);
     expect(s.patched).toHaveLength(1);
-    expect(head(s.patched[0])).toBe(`${TLDR_MARK}\n> **TL;DR** ${SUMMARY.split(". ")[0]}. Ready to merge.\n> ✅ pipeline green`);
-    expect(s.patched[0].slice(head(s.patched[0]).length)).toBe(`\n\n## Summary\n\n${SUMMARY}\n`);
-    expect(s.lines.join("\n")).toContain("PR !42: TL;DR on top updated: ready to merge");
-    // the same wait again, the policy has caught up: the block is fresh, nothing is written or said
+    expect(s.patched[0]).toBe(FRESH);
+    expect(s.lines.join("\n")).toContain("PR !42: TL;DR on top updated; for you, not in the block: ready to merge");
+    // the same wait again, the policy has caught up: nothing is written or said
     s.policy("approved");
     s.lines.length = 0;
     expect(await main(["wait", "--pr", "42"], s.ctx)).toBe(0);
@@ -619,18 +681,17 @@ describe("where dpek learns the outcome of the pipeline later, the block follows
     expect(s.lines.join("\n")).not.toContain("TL;DR");
   });
 
-  it("dpek wait --branch (what the push hook runs) and a red run: failed, and not ready", async () => {
-    const s = pushed({ result: "failed", policy: "rejected", description: STALE.replace("Not ready to merge yet.\n> ⏳ pipeline running", "Ready to merge.\n> ✅ pipeline green") });
+  it("dpek wait --branch (what the push hook runs) and a red run: an older block that said green loses that, once", async () => {
+    const s = pushed({ result: "failed", policy: "rejected", description: STALE.replace("Not ready to merge yet.", "Ready to merge.").replace("⏳ pipeline running", "✅ pipeline green") });
     expect(await main(["wait", "--branch", "f"], s.ctx)).toBe(0);
-    // already before the wait: a block that said green while the new run is red
-    expect(head(s.pr.description)).toBe(`${TLDR_MARK}\n> **TL;DR** ${SUMMARY.split(". ")[0]}. Not ready to merge yet.\n> ❌ pipeline failed`);
+    expect(s.pr.description).toBe(FRESH);
     expect(s.patched).toHaveLength(1);
   });
 
-  it("dpek pipeline follow --pr: the same when its runs end", async () => {
+  it("dpek pipeline follow --pr: the same for an older block when its runs end", async () => {
     const s = pushed({ result: "succeeded", policy: "running" });
     expect(await main(["pipeline", "follow", "--pr", "42"], s.ctx)).toBe(0);
-    expect(head(s.pr.description)).toContain("Ready to merge.\n> ✅ pipeline green");
+    expect(s.pr.description).toBe(FRESH);
     expect(s.patched).toHaveLength(1);
   });
 
@@ -643,11 +704,11 @@ describe("where dpek learns the outcome of the pipeline later, the block follows
     expect(s.lines.join("\n")).not.toContain("TL;DR");
   });
 
-  it("dpek watch --mine: my own pull request whose block says another state than its build policy gets it fresh, in the background", async () => {
+  it("dpek watch --mine: a block of this version costs no read and no write, whatever the pipeline does; one of an older dpek is made fresh once", async () => {
     const { runMine } = await import("../src/lib/watchMine.js");
     const { dir } = makeRepo();
     write(dir, ".agents/skills/_shared/references/team.yaml", "language: en\nrepositories:\n  - name: test-repo\n    defaultTarget: main\n");
-    const pr = { pullRequestId: 42, title: "Fabric base URL in one place", status: "active", description: STALE, sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", createdBy: { id: "me" }, reviewers: [], repository: { id: "r1", name: "test-repo", project: { id: "p1" } } };
+    const pr = { pullRequestId: 42, title: "Fabric base URL in one place", status: "active", description: FRESH, sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", createdBy: { id: "me" }, reviewers: [], repository: { id: "r1", name: "test-repo", project: { id: "p1" } } };
     const patched: string[] = [];
     let policy = "running";
     const f = fakeFetch([
@@ -662,15 +723,24 @@ describe("where dpek learns the outcome of the pipeline later, the block follows
     ]);
     const c = ctxFor(dir, f.fn);
     const spec = { id: "mine", mine: true, until: "done" as const, notify: false, timeoutMs: Number.MAX_SAFE_INTEGER, intervalMs: 1000, started: 0 };
-    // the block says what the policy says: nothing is read for it beyond what the watch reads anyway
+    const own = () => f.calls.filter((x) => /repositories\/test-repo\/pullrequests\/42\?/i.test(x.url));
+    // the block names no pipeline: nothing is read for it beyond what the watch reads anyway, while it runs and when it ended
     await runMine(c.ctx, spec, { maxPolls: 1 });
+    policy = "approved";
+    await runMine(c.ctx, spec, { maxPolls: 2 });
+    policy = "rejected";
+    await runMine(c.ctx, spec, { maxPolls: 2 });
     expect(patched).toEqual([]);
-    expect(f.calls.filter((x) => /repositories\/test-repo\/pullrequests\/42\?/i.test(x.url))).toEqual([]);
-    // the pipeline ended and nobody ran a dpek command: the next look of the watch writes it
+    expect(own()).toEqual([]);
+    // a block of an older dpek still says 'pipeline running': the next look takes its pipeline and verdict out, and that is all
+    pr.description = STALE;
+    await runMine(c.ctx, spec, { maxPolls: 2 });
+    expect(patched).toEqual([FRESH]);
+    const reads = own().length;
     policy = "approved";
     await runMine(c.ctx, spec, { maxPolls: 2 });
     expect(patched).toHaveLength(1);
-    expect(head(patched[0])).toBe(`${TLDR_MARK}\n> **TL;DR** ${SUMMARY.split(". ")[0]}. Ready to merge.\n> ✅ pipeline green`);
+    expect(own()).toHaveLength(reads);
   });
 });
 
@@ -692,8 +762,8 @@ describe("pullRequest.tldr is a team setting like the others: validate, show and
     t.checks.policies = [BUILD_POLICY];
     const p = await teamPreview(ctxFor(t.dir, t.fn).ctx, { kind: "pr" });
     // no summary yet (the agent writes it when the pull request is made): the sentence is the title
-    expect(head(p.markdown)).toBe([TLDR_MARK, "> **TL;DR** Fabric base URL in one place. Not ready to merge yet.", "> \u23f3 pipeline running \u00b7 \u23f3 0 of 2 criteria proven"].join("\n"));
-    expect(p.sources.find((x) => x.what === "TL;DR")).toEqual({ what: "TL;DR", value: "Fabric base URL in one place.", from: "pullRequest.tldr (on by default): the first sentence of the summary, else the title; below it the checks there is a fact for", how: "filled" });
+    expect(head(p.markdown)).toBe([TLDR_MARK, "> **TL;DR** Fabric base URL in one place.", "> \u23f3 0 of 2 criteria proven"].join("\n"));
+    expect(p.sources.find((x) => x.what === "TL;DR")).toEqual({ what: "TL;DR", value: "Fabric base URL in one place.", from: "pullRequest.tldr (on by default): the first sentence of the summary, else the title; below it whether it was tested (integration test, criteria), as far as there is a fact", how: "filled" });
     const off = world({ team: "pullRequest:\n  tldr: false\n" });
     const q = await teamPreview(ctxFor(off.dir, off.fn).ctx, { kind: "pr" });
     expect(q.markdown).not.toContain("TL;DR");
@@ -745,17 +815,18 @@ describe("a description over 4000 characters: the block stays on top, one block,
     const all = () => `${t.pr().description}\n${(t.w.threads.get(t.id()) ?? []).map((x: any) => x.comments[0].content).join("\n")}`;
     const whole = () => {
       expect(t.pr().description.length).toBeLessThanOrEqual(4000);
-      expect(t.pr().description.startsWith(`${TLDR_MARK}\n> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. `)).toBe(true);
+      expect(t.pr().description.startsWith(`${TLDR_MARK}\n> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same.\n`)).toBe(true);
       expect(all().split(TLDR_MARK)).toHaveLength(2);
       expect(paragraphs.filter((p) => !all().includes(p))).toEqual([]);
     };
     whole();
-    expect(head(t.pr().description)).toContain("Not ready to merge yet.\n> ⏳ pipeline running · ⏳ 0 of 2 criteria proven");
+    expect(head(t.pr().description)).toContain("> ⏳ 0 of 2 criteria proven");
+    expect(head(t.pr().description)).not.toMatch(/merge|pipeline/i);
     t.checks.builds[8841] = finished();
     t.checks.evaluations = [evaluation("approved")];
     expect((await t.run(ADD)).code).toBe(0);
     whole();
-    expect(head(t.pr().description)).toContain("> ✅ integration test (run 8841) · ✅ pipeline green · ⏳ 0 of 2 criteria proven");
+    expect(head(t.pr().description)).toContain("> ✅ integration test (run 8841) · ⏳ 0 of 2 criteria proven");
     expect((await t.run(["pr", "checks", "--pr", String(t.id())])).code).toBe(0);
     whole();
   });
@@ -780,7 +851,7 @@ describe("green needs a row that says it passed, on the commit the pull request 
     expect(integrationCheck(old("zie het log"), false, "nl")!.text).toBe("integratietest uitslag onbekend");
     const t = tldrOf(old("see the log"), facts({ pipeline: "green" }))!;
     expect(t.verdict).toBe("notReady");
-    expect(t.text).toContain("> ⏳ integration test result unknown · ✅ pipeline green");
+    expect(t.text).toContain("> ⏳ integration test result unknown");
     // the words dpek writes itself, and the plain ones of a team
     for (const cell of ["pass", "pass (12/12 tests)", "geslaagd (ws, job 12ab34cd)", "Passed", "12/12 tests", "✅ OK"]) expect(integrationCheck(old(cell), false)!.state, cell).toBe("green");
     expect(integrationCheck(old("11/12 tests"), false)!.text).toBe("integration test partly passed (run 8841)");
@@ -807,7 +878,8 @@ describe("green needs a row that says it passed, on the commit the pull request 
     expect(integrationCheck(d, false, "nl", "ffffffffff")!.text).toBe("integratietest niet gedraaid op de nieuwste commit");
     const t = tldrOf(d, facts({ pipeline: "green", head: "ffffffffffbbbbbbbbbbccccccccccdddddddddd" }))!;
     expect(t.verdict).toBe("notReady");
-    expect(t.text).toContain("Not ready to merge yet.\n> ⏳ integration test not run on the newest commit · ✅ pipeline green");
+    expect(t.text).toContain("> ⏳ integration test not run on the newest commit");
+    expect(t.text).not.toMatch(/merge|pipeline/i);
     // a row without a commit (typed by hand, or older than this rule) and a pull request whose commit is not known: as recorded
     expect(integrationCheck(description([tests([ROW_PASS])]), false, "en", "ffffffffff")!.state).toBe("green");
     expect(integrationCheck(d, false)!.state).toBe("green");
@@ -826,42 +898,44 @@ describe("green needs a row that says it passed, on the commit the pull request 
     const add = await t.run(ADD);
     expect(add.code, add.err).toBe(0);
     expect(t.pr().description).toContain(`[run](${RUN})<!-- dpek:at 1111111111 -->`);
-    expect(head(t.pr().description)).toContain("Ready to merge.\n> ✅ integration test (run 8841) · ✅ pipeline green · ✅ 2 of 2 criteria proven");
-    // a push: the pipeline ran again and is green, the Robot run is of the commit before
+    expect(head(t.pr().description)).toContain("> ✅ integration test (run 8841) · ✅ 2 of 2 criteria proven");
+    // a push: the pipeline ran again and is green, the Robot run is of the commit before: this the block does follow
     t.pr().lastMergeSourceCommit = { commitId: "2222222222aaaaaaaaaabbbbbbbbbbcccccccccc" };
     expect((await t.run(["pr", "checks", "--pr", String(t.id())])).code).toBe(0);
-    expect(head(t.pr().description)).toContain("Not ready to merge yet.\n> ⏳ integration test not run on the newest commit · ✅ pipeline green · ✅ 2 of 2 criteria proven");
+    expect(head(t.pr().description)).toContain("> ⏳ integration test not run on the newest commit · ✅ 2 of 2 criteria proven");
     // the same row recorded again (the run is of this commit now): green again, one row
     expect((await t.run(ADD)).code).toBe(0);
     expect(t.pr().description.split("dpek:at")).toHaveLength(2);
-    expect(head(t.pr().description)).toContain("Ready to merge.\n> ✅ integration test (run 8841)");
+    expect(head(t.pr().description)).toContain("> ✅ integration test (run 8841)");
+    expect(head(t.pr().description)).not.toMatch(/merge|pipeline/i);
   });
 });
 
-describe("a pipeline that could not be read is never green, also when the block said green before", () => {
-  it("an old green goes and nothing is called ready; an old 'running' or 'failed' stays", () => {
+describe("a pipeline that could not be read is never green, also when a block of an older dpek said green before", () => {
+  it("an old green goes and nothing is called ready; an old 'failed' still counts for the verdict; neither is written", () => {
     const all = [criteria(["Passed", "Passed"]), "", tests([ROW_PASS])];
-    const ready = withFreshTldr(description(all), facts({ pipeline: "green" }));
-    expect(head(ready)).toContain("Ready to merge.");
-    const after = tldrOf(ready, facts({ pipeline: "unknown" }))!;
+    /** the block as an older dpek wrote it, with its verdict and the pipeline */
+    const older = (verdict: string, pipeline: string) => `${TLDR_MARK}\n> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. ${verdict}\n> ✅ integration test (run 8841) · ${pipeline} · ✅ 2 of 2 criteria proven\n\n${description(all)}`;
+    const after = tldrOf(older("Ready to merge.", "✅ pipeline green"), facts({ pipeline: "unknown" }))!;
     expect(after.checks.map((c) => c.kind)).toEqual(["integration", "criteria"]);
     expect(after.verdict).toBeUndefined();
     expect(after.text).not.toMatch(/merge|pipeline/i);
     // with a check that is open the verdict is the honest one
     expect(tldrOf(withFreshTldr(description([criteria(["Passed", "Not run yet"])]), facts({ pipeline: "green" })), facts({ pipeline: "unknown" }))!.verdict).toBe("notReady");
-    const failed = tldrOf(withFreshTldr(description(all), facts({ pipeline: "failed" })), facts({ pipeline: "unknown" }))!;
+    const failed = tldrOf(older("Not ready to merge yet.", "❌ pipeline failed"), facts({ pipeline: "unknown" }))!;
     expect(failed.checks.find((c) => c.kind === "pipeline")).toEqual({ kind: "pipeline", state: "failed", text: "pipeline failed" });
     expect(failed.verdict).toBe("notReady");
+    expect(failed.text).not.toMatch(/merge|pipeline/i);
   });
 
-  it("dpek pr update while the build policies cannot be read: the old 'Ready to merge' is not written again", async () => {
+  it("dpek pr update while the build policies cannot be read: the 'Ready to merge' of an older block is not written again", async () => {
     const t = world();
     t.checks.policies = [BUILD_POLICY];
     t.prove([C1, C2]);
     expect((await t.run(["pr", "create", "--summary-text", SUMMARY])).code).toBe(0);
-    t.checks.evaluations = [evaluation("approved")];
-    expect((await t.run(["pr", "tldr"])).code).toBe(0);
-    expect(head(t.pr().description)).toContain("Ready to merge.\n> ✅ pipeline green");
+    // the block as an older dpek left it when the pipeline was green
+    t.pr().description = (t.pr().description as string).replace("behaviour is the same.\n> ✅ 2 of 2", "behaviour is the same. Ready to merge.\n> ✅ pipeline green · ✅ 2 of 2");
+    expect(head(t.pr().description)).toContain("Ready to merge.\n> ✅ pipeline green · ✅ 2 of 2 criteria proven");
     const broken = (async (input: any, init: any = {}) => (/_apis\/policy\/evaluations/.test(String(input)) ? new Response("{}", { status: 500 }) : t.fn(input, init))) as unknown as typeof fetch;
     const { ctx, errs } = ctxFor(t.dir, broken);
     ctx.sleep = async () => undefined;
@@ -873,14 +947,18 @@ describe("a pipeline that could not be read is never green, also when the block 
 describe("a required build that starts only on request", () => {
   const MANUAL = { ...BUILD_POLICY, settings: { ...BUILD_POLICY.settings, manualQueueOnly: true } };
 
-  it("a new pull request: 'pipeline not run' while it is required, no item when it is optional", async () => {
+  it("a new pull request: the answer says 'pipeline not run' while it is required and nothing when it is optional; the block names neither", async () => {
     const t = world({ branch: "feature/fabric-url" });
     t.checks.policies = [MANUAL];
-    expect((await t.run(["pr", "create", "--summary-text", SUMMARY])).code).toBe(0);
-    expect(head(t.pr().description)).toBe([TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Not ready to merge yet.", "> ⏳ pipeline not run"].join("\n"));
+    const made = await t.run(["pr", "create", "--summary-text", SUMMARY]);
+    expect(made.code, made.err).toBe(0);
+    expect(made.out).toContain("tldr: not ready to merge yet (pipeline not run)");
+    expect(head(t.pr().description)).toBe([TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same."].join("\n"));
     const o = world({ branch: "feature/fabric-url" });
     o.checks.policies = [{ ...MANUAL, isBlocking: false }];
-    expect((await o.run(["pr", "create", "--summary-text", SUMMARY])).code).toBe(0);
+    const optional = await o.run(["pr", "create", "--summary-text", SUMMARY]);
+    expect(optional.code, optional.err).toBe(0);
+    expect(optional.out).not.toContain("tldr:");
     expect(head(o.pr().description)).toBe([TLDR_MARK, "> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same."].join("\n"));
   });
 });
@@ -900,7 +978,7 @@ describe("the sentence is what the author wrote", () => {
     expect(oneSentence("Reads the URL from config/fabric.py. `BASE_URL` is gone.")).toBe("Reads the URL from config/fabric.py.");
   });
 
-  it("a cut of a very long sentence never leaves bold or a link open in front of the verdict", () => {
+  it("a cut of a very long sentence never leaves bold or a link open in the block", () => {
     const filler = "of the orders of every day of the week ".repeat(6);
     const bold = oneSentence(`The export **${filler}end** and more`);
     expect(bold.length).toBeLessThanOrEqual(200);
@@ -940,11 +1018,11 @@ describe("the author's own sentence stays through every write", () => {
   it("a second dpek pr create on the same branch keeps it; pr create --tldr \"\" gives the summary's back", async () => {
     const t = world();
     expect((await t.run(["pr", "create", "--summary-text", SUMMARY, "--tldr", "My own sentence about the result"])).code).toBe(0);
-    expect(head(t.pr().description).split("\n").slice(0, 2)).toEqual([TLDR_OWN_MARK, "> **TL;DR** My own sentence about the result. Not ready to merge yet."]);
+    expect(head(t.pr().description).split("\n").slice(0, 2)).toEqual([TLDR_OWN_MARK, "> **TL;DR** My own sentence about the result."]);
     for (const more of [[], ["--overwrite-sections", "--summary-text", SUMMARY]]) {
       const again = await t.run(["pr", "create", ...more]);
       expect(again.code, again.err).toBe(0);
-      expect(head(t.pr().description).split("\n").slice(0, 2)).toEqual([TLDR_OWN_MARK, "> **TL;DR** My own sentence about the result. Not ready to merge yet."]);
+      expect(head(t.pr().description).split("\n").slice(0, 2)).toEqual([TLDR_OWN_MARK, "> **TL;DR** My own sentence about the result."]);
       expect(t.pr().description.split("**TL;DR**")).toHaveLength(2);
     }
   });
@@ -954,9 +1032,9 @@ describe("the author's own sentence stays through every write", () => {
     const own = readTldr(withFreshTldr(body, facts({ sentence: "One place for the Fabric base URL", pipeline: "failed" }))).block!;
     expect(own.own).toBe(true);
     const anew = "Notes typed in a file, without headings.\n";
-    expect(head(withFreshTldr(anew, facts({ pipeline: "green", old: own })))).toBe(`${TLDR_OWN_MARK}\n> **TL;DR** One place for the Fabric base URL. Ready to merge.\n> ✅ pipeline green`);
+    expect(head(withFreshTldr(anew, facts({ pipeline: "green", old: own })))).toBe(`${TLDR_OWN_MARK}\n> **TL;DR** One place for the Fabric base URL.`);
     // and what it said of a pipeline that cannot be read now
-    expect(head(withFreshTldr(anew, facts({ pipeline: "unknown", old: own })))).toBe(`${TLDR_OWN_MARK}\n> **TL;DR** One place for the Fabric base URL. Not ready to merge yet.\n> ❌ pipeline failed`);
+    expect(head(withFreshTldr(anew, facts({ pipeline: "unknown", old: own })))).toBe(`${TLDR_OWN_MARK}\n> **TL;DR** One place for the Fabric base URL.`);
   });
 
   it("dpek pr update --body-file --as-is replaces the whole description and keeps the own sentence", async () => {
@@ -973,11 +1051,14 @@ describe("only dpek's own block is dpek's", () => {
   const body = description(["## Tests", "", "Not run yet."]);
 
   it("a quote the author puts right under the block stays, through every rewrite", () => {
-    const once = withFreshTldr(body, facts({ pipeline: "green" }));
-    const noted = once.replace("✅ pipeline green\n", "✅ pipeline green\n> Reviewer note: do not merge before Friday.\n");
-    const next = withFreshTldr(noted, facts({ pipeline: "failed" }));
-    expect(next).toContain("> ❌ pipeline failed\n\n> Reviewer note: do not merge before Friday.\n\n## Summary");
+    const once = withFreshTldr(description([tests([ROW_PASS])]), facts({ pipeline: "green" }));
+    const noted = once.replace("✅ integration test (run 8841)\n", "✅ integration test (run 8841)\n> Reviewer note: do not merge before Friday.\n");
+    expect(noted).not.toBe(once);
+    // the test turns red: the line of checks is replaced, the author's quote below it stays
+    const next = withFreshTldr(noted.replace(ROW_PASS, ROW_FAIL), facts({ pipeline: "green" }));
+    expect(next).toContain("> ❌ integration test failed (run 8850)\n\n> Reviewer note: do not merge before Friday.\n\n## Summary");
     expect(next.split("**TL;DR**")).toHaveLength(2);
+    // and a pipeline that changes state changes nothing
     expect(withFreshTldr(next, facts({ pipeline: "failed" }))).toBe(next);
   });
 
@@ -987,7 +1068,7 @@ describe("only dpek's own block is dpek's", () => {
     expect(withoutTldr(hand)).toBe(hand);
     expect(withFreshTldr(hand, { on: false, lang: "en" })).toBe(hand);
     const on = withFreshTldr(hand, facts({ pipeline: "green" }));
-    expect(on.startsWith(`${TLDR_MARK}\n> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same. Ready to merge.\n> ✅ pipeline green\n\n> **TL;DR** Do not merge before Friday, see below.\n> Needs release 2.1 first.\n\n## Summary`)).toBe(true);
+    expect(on.startsWith(`${TLDR_MARK}\n> **TL;DR** The Fabric base URL now lives in one place (config/fabric.py); behaviour is the same.\n\n> **TL;DR** Do not merge before Friday, see below.\n> Needs release 2.1 first.\n\n## Summary`)).toBe(true);
     expect(withFreshTldr(on, facts({ pipeline: "green" }))).toBe(on);
     // the team switched the block off because it writes its own: dpek pr update leaves that quote where it is
     const t = world({ team: "pullRequest:\n  tldr: false\n" });
@@ -999,15 +1080,15 @@ describe("only dpek's own block is dpek's", () => {
   });
 
   it("the block shown as an example in a code fence is text of the author", () => {
-    const shown = `## Summary\n\nHow the block looks:\n\n\`\`\`\n${TLDR_MARK}\n> **TL;DR** example. Ready to merge.\n> ✅ pipeline green\n\`\`\`\n\nEnd.\n`;
+    const shown = `## Summary\n\nHow the block looks:\n\n\`\`\`\n${TLDR_MARK}\n> **TL;DR** example.\n\`\`\`\n\nEnd.\n`;
     expect(readTldr(shown).block).toBeUndefined();
     const d = withFreshTldr(shown, facts({ pipeline: "running" }));
     expect(withoutTldr(d)).toBe(shown);
     expect(withFreshTldr(d, facts({ pipeline: "running" }))).toBe(d);
-    expect(head(d)).toBe(`${TLDR_MARK}\n> **TL;DR** How the block looks. Not ready to merge yet.\n> ⏳ pipeline running`);
+    expect(head(d)).toBe(`${TLDR_MARK}\n> **TL;DR** How the block looks.`);
   });
 
-  it("the story context reads the summary of a pull request, not the verdict of its block", () => {
+  it("the story context reads the summary of a pull request, not its block", () => {
     const merged = withFreshTldr(description([criteria(["Passed", "Passed"])]), facts({ pipeline: "running" }));
     const summary = readDescription(merged).summary;
     expect(summary).not.toMatch(/TL;DR|merge|pipeline|⏳/);

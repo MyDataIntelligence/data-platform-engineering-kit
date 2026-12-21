@@ -86,7 +86,7 @@ describe("story template: fixed order and a visible source", () => {
     write(dir, ".agents/skills/_shared/assets/story-template.md", NL_STORY);
     write(dir, "body.md", "## Context\nOrders exporteren.\n\n## Gebruikersverhaal\nAls planner wil ik CSV.\n\n## Acceptatiecriteria\n- [ ] Kop aanwezig\n");
     const created = await run(dir, ["story", "create", "--title", "CSV", "--body-file", `${dir}/body.md`], [{ method: "POST", match: /workitems\/\$User%20Story\?/, respond: () => ({ body: { id: 77 } }) }]);
-    expect(created.out).toMatch(/^Story 77 created: .*; template: \.agents\/skills\/_shared\/assets\/story-template\.md$/);
+    expect(created.out.split("\n")[0]).toMatch(/^Story 77 created: .*; template: \.agents\/skills\/_shared\/assets\/story-template\.md$/);
     const wi = { id: 77, fields: { "System.WorkItemType": "User Story", "System.State": "New", "System.Title": "CSV", "System.Description": "<h2>Context</h2><p>x</p>" } };
     const refined = await run(dir, ["story", "refine", "77"], [{ match: /wit\/workitems\/77\?/, respond: () => ({ body: wi }) }]);
     expect(refined.out).toContain("template: .agents/skills/_shared/assets/story-template.md");

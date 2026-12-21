@@ -11,7 +11,7 @@ import { missingSetting } from "./team-guide.js";
 import { findTypeTemplate, knownType } from "./workItemType.js";
 import { findWorkItemTemplate, localTemplate, type FoundTemplate } from "./workItemTemplate.js";
 import { stripSignature } from "./noSignature.js";
-import { buildUpLang, buildUpLangNote, buildUpOn, buildUpTemplate, canonicalHeading, canonicalTemplate, withBuildUp } from "./storyBuildUp.js";
+import { buildUpLang, buildUpLangNote, buildUpOn, buildUpTemplate, canonicalHeading, canonicalTemplate, withBuildUp, withDod } from "./storyBuildUp.js";
 
 export const DEFAULT_STORY_TEMPLATE = `## Description
 As a <role>, I want <goal>, so that <benefit>.
@@ -29,8 +29,13 @@ As a <role>, I want <goal>, so that <benefit>.
 /** heading -> field. team.yaml `sectionFields` first; unmapped headings live inside the type's main text field (Description, or ReproSteps for a Bug) under their own `##` heading. */
 export function fieldFor(team: TeamConfig, heading: string, layout: FieldLayout = DEFAULT_LAYOUT): string {
   for (const [h, f] of Object.entries(team.workItems?.sectionFields ?? {})) if (headingsMatch(h, heading)) return f;
+  // the Definition of Done has a field of its own or none at all: it is never written into the description
+  if (isDodHeading(heading)) return layout.dod ?? NO_FIELD;
   return normHeading(heading) === "acceptancecriteria" ? layout.acceptance : layout.primary;
 }
+
+/** A section whose field the work item type does not have: it is left out. */
+export const NO_FIELD = "";
 
 export function isPrimaryDescription(heading: string) {
   return normHeading(heading) === "description";
@@ -91,10 +96,18 @@ function inline(line: string): string {
         out += emphasis(esc(part.slice(at, k))) + `<a href="${esc(m[2]).replace(/"/g, "%22")}">${emphasis(esc(m[1]))}</a>`;
         at = k + m[0].length;
       }
-      return out + emphasis(esc(part.slice(at)));
+      return highlight(out + emphasis(esc(part.slice(at))));
     })
     .join("");
 }
+
+/** The colour of the editor's own highlighter in Azure DevOps: one click there takes it off again. */
+const HIGHLIGHT = "background-color:rgb(255, 255, 0)";
+/** `==the sentence that names the problem==` is marked, as with the editor's highlighter. */
+const highlight = (html: string): string => html.replace(/==(?=\S)([^=]+?)(?<=\S)==/g, `<span style="${HIGHLIGHT}">$1</span>`);
+
+/** Is this heading the Definition of Done? */
+export const isDodHeading = (heading: string): boolean => /^(definitionofdone|dod)$/.test(normHeading(heading));
 
 /** **bold**, *italic* and _italic_ in escaped text; a lone * or a snake_case word stays as it is. */
 const emphasis = (t: string) =>
@@ -143,7 +156,8 @@ export function mdToHtml(mdIn: string): string {
       const rows = [tableCells(line)];
       for (i += 2; isTableRow(lines[i]); i++) rows.push(tableCells(lines[i]));
       i--;
-      out.push(`<table>${rows.map((r) => `<tr>${r.map((c) => `<td>${cellHtml(c)}</td>`).join("")}</tr>`).join("")}</table>`);
+      // visible lines and a header row: a table reads as a table, and stays one the editor can edit
+      out.push(`<table border="1" cellpadding="6" style="border-collapse:collapse">${rows.map((r, k) => `<tr>${r.map((c) => (k === 0 ? `<th align="left" valign="top">${cellHtml(c)}</th>` : `<td valign="top">${cellHtml(c)}</td>`)).join("")}</tr>`).join("")}</table>`);
     } else if ((m = /^(#{1,6})\s+(.*?)\s*#*$/.exec(line))) {
       flush();
       closeLists();
@@ -252,6 +266,11 @@ export function htmlToMd(html: string): string {
     // a table stays a markdown table: a row per line, the first row as its header (its cells as plain text)
     .replace(/<table\b[^>]*>([\s\S]*?)<\/table\s*>/gi, (_m, inner: string) => tableToMd(inner))
     .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, "`$1`")
+    // marked text (the editor's highlighter, or <mark>) back to ==text==
+    .replace(/<span\b[^>]*\bbackground(?:-color)?\s*:[^>]*>([\s\S]*?)<\/span>|<mark\b[^>]*>([\s\S]*?)<\/mark>/gi, (m, a: string | undefined, b: string | undefined) => {
+      const t = (a ?? b ?? "").replace(/<[^>]+>/g, "").trim();
+      return t ? `==${a ?? b}==` : m;
+    })
     // bold and italic, unless the text is a heading typed in bold ("## Technical notes"): that stays a heading line
     .replace(/<(strong|b|em|i)\b[^>]*>([\s\S]*?)<\/\1>/gi, (m, tag: string, text: string) => {
       const t = text.replace(/<[^>]+>/g, "").trim();
@@ -278,6 +297,7 @@ export function sectionsToFields(team: TeamConfig, sections: Section[], layout: 
   let desc = "";
   for (const s of sections) {
     const f = fieldFor(team, s.heading, layout);
+    if (f === NO_FIELD) continue;
     if (f !== layout.primary) {
       out[f] = mdToHtml(s.body);
       continue;
@@ -303,7 +323,8 @@ export function fieldsToSections(team: TeamConfig, fields: Record<string, any>, 
     if (hit) used.add(hit.heading);
     return hit?.body ?? "";
   };
-  for (const h of templateHeadings) sections.push({ heading: h, body: take(h) });
+  // a section whose field the type does not have (a Definition of Done without a field for it) is no section of this item
+  for (const h of templateHeadings) if (fieldFor(team, h, layout) !== NO_FIELD) sections.push({ heading: h, body: take(h) });
   for (const s of parsed.sections) if (!used.has(s.heading) && !pushed(s.heading)) sections.push(s);
   return sections;
 }
@@ -478,6 +499,11 @@ export function sectionWrites(team: TeamConfig, stored: Record<string, any>, hea
   for (const p of inTemplateHeadings(patch, current.map((c) => c.heading))) {
     const heading = current.find((c) => headingsMatch(c.heading, p.heading))?.heading ?? p.heading;
     const f = fieldFor(team, heading, layout);
+    if (f === NO_FIELD) {
+      // never a write to a field that is not there, and never into the description instead
+      notes.push(`${heading} not written: the type has no field for it (another name: team.yaml workItems.sectionFields)`);
+      continue;
+    }
     const body = p.body.trim() ? p.body : empty;
     changed.push(heading);
     if (f === layout.primary) {
@@ -630,12 +656,17 @@ export async function storyCreate(ctx: Ctx, o: { title?: string; bodyFile?: stri
   if (!o.type && story.ask) throw missingSetting("workItems.storyType", story.choices);
   const shown = await findStoryTemplate(root, client, team, o.refreshTemplate, story.type);
   const found = shown.buildUp ? { ...shown, text: canonicalTemplate(shown.text) } : shown;
-  const body = readUtf8(o.bodyFile);
+  const written = readUtf8(o.bodyFile);
+  // the build-up: every new story carries the team's Definition of Done, in the field the type has for it
+  const body = buildUpOn(team) ? withDod(written, team, buildUpLang(team, written)) : written;
   const given = parseSections(body).sections;
   const named = given.length ? renderSections(inTemplateHeadings(given, templateHeadings(found.text))) : body;
   const composed = compose({ template: found.text, body: named, code: {}, emptyText: emptyOf(team) });
   const type = o.type ?? story.type;
-  const fields = sectionsToFields(team, parseSections(composed.text).sections, await typeLayout(root, client, type));
+  const layout = await typeLayout(root, client, type);
+  const fields = sectionsToFields(team, parseSections(composed.text).sections, layout);
+  // a type without a Definition of Done field: the list is left out and said, never written into the description
+  const noDod = buildUpOn(team) && !layout.dod && !Object.keys(team.workItems?.sectionFields ?? {}).some(isDodHeading);
   const wi = team.workItems ?? {};
   const ops: unknown[] = [{ op: "add", path: "/fields/System.Title", value: o.title }];
   for (const [f, v] of Object.entries(fields)) ops.push({ op: "add", path: `/fields/${f}`, value: v });
@@ -651,16 +682,29 @@ export async function storyCreate(ctx: Ctx, o: { title?: string; bodyFile?: stri
       value: { rel: "System.LinkTypes.Hierarchy-Reverse", url: `${client.remote.orgUrl}/_apis/wit/workItems/${o.parent}` },
     });
   }
-  const created = await client.jsonPatch<{ id: number }>("POST", `wit/workitems/$${encodeURIComponent(type)}`, ops).catch(async (e: Error) => {
+  const created = await client.jsonPatch<{ id: number; fields?: Record<string, unknown> }>("POST", `wit/workitems/$${encodeURIComponent(type)}`, ops).catch(async (e: Error) => {
     throw (await noSuchType(root, client, type, !!o.type, e)) ?? e;
   });
   const url = client.workItemUrl(created.id);
   const by = (k: string) => composed.filled.filter((f) => f.by === k).map((f) => f.heading);
   const empties = by("empty");
+  // where it landed, as Azure DevOps answered: a story on another board than the team's shows at once
+  const project = String(created.fields?.["System.TeamProject"] ?? client.remote.project);
+  const areaPath = String(created.fields?.["System.AreaPath"] ?? "");
+  // no project was named anywhere: the repository's was used, which is not every team's stories project
+  const guessed = !o.project && !team.workItems?.project;
   return o.json
-    ? JSON.stringify({ id: created.id, url, type, emptySections: empties, template: found.source })
-    : `Story ${created.id} created: ${url}${empties.length ? ` (${emptyOf(team)}: ${empties.join(", ")})` : ""}; template: ${found.source}`;
+    ? JSON.stringify({ id: created.id, url, type, project, areaPath, ...(guessed ? { projectFrom: "repository" } : {}), emptySections: empties, template: found.source })
+    : `Story ${created.id} created: ${url}${empties.length ? ` (${emptyOf(team)}: ${empties.join(", ")})` : ""}; template: ${found.source}${noDod ? NO_DOD_FIELD(type) : ""}\nproject ${project}${areaPath && areaPath !== project ? `, area ${areaPath}` : ""}${guessed ? movedHint(created.id) : ""}`;
 }
+
+/** The type has no field for the Definition of Done: said in one line, with how to name the field. */
+export const NO_DOD_FIELD = (type: string) =>
+  `\nno Definition of Done written: the type ${type} has no field for it. A field of another name: dpek team set workItems.sectionFields '{"Definition of Done": "<field reference name>"}'`;
+
+/** What to do when the repository's project is not where the team's stories live. */
+export const movedHint = (id: number) =>
+  `\nthe project is the repository's (no --project, no team.yaml workItems.project). Not your team's board? Move it: dpek workitem move --id ${id} --to "<project>" --area "<area path>"; for next time: dpek team set workItems.project "<project>"`;
 
 /** A 404 on creating a work item of `type`: when the project has no such type, the error names the one it has and how to set it. */
 async function noSuchType(root: string, client: AdoClient, type: string, given: boolean, e: Error): Promise<DpekError | undefined> {
