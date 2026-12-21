@@ -28,8 +28,10 @@ A lesson is one page with one result; the next lesson starts where it ended.
    `page.md` from the team's template, `images/`, the register and the prefix of its Fabric items (`ws_<slug>_`).
 2. Build it in the workspace of the current feature branch, only there: `dpek fabric item create --name <prefix><name> ...`,
    `dpek fabric run --item <prefix><name> --wait`, dbt or code as the workshop teaches it, with synthetic practice data.
-   Never an ACC or production workspace, and no push, merge, delete or broad deploy. Write down each command you run:
-   they become the steps.
+   Never an ACC or production workspace. A push only to the workshop's own feature branch (when the workshop teaches
+   it), never to main or staging; never a merge of a real pull request; no deploy beyond the items with the prefix;
+   delete only what the workshop made, with `cleanup` after the user's yes. Write down each command you run: they
+   become the steps.
 3. Measure the result with dpek (`fabric jobs`, `lakehouse tables`, `sql --query "SELECT COUNT(*) ..."`). Those numbers
    go under the expected results and under Result, as they came out. A green pipeline alone proves nothing about the data.
 4. Plan the screenshots in the register before you take them (below), then take them, then write `page.md`.
