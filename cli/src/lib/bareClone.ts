@@ -4,6 +4,12 @@ import { DpekError } from "./errors.js";
 import { tryGit } from "./gitx.js";
 
 /**
+ * git in a bare repository, named with --git-dir. git refuses to find a bare repository from its working directory when
+ * safe.bareRepository is "explicit" (a hardening some users and machines set); named this way it works everywhere.
+ */
+const bareGit = (g: string, args: string[]) => tryGit(g, [`--git-dir=${g}`, ...args]);
+
+/**
  * Clones without a work tree. Many people keep one main clone per repository that is bare (`git clone --bare`, or the
  * `<repo>/.bare` + `.git: gitdir: ./.bare` layout) and work only in its worktrees, for example
  * `C:\git\<group>\<REPO NAME>` with `C:\git\<group>\worktrees\<branch>\<repo>--<branch>`. Such a folder is the repository:
@@ -88,7 +94,7 @@ export interface Worktree {
 /** The worktrees of a main clone that exist on disk (`git worktree list --porcelain`), without the bare entry itself. */
 export function worktreesOf(clone: string): Worktree[] {
   const g = mainGitDir(clone)?.gitDir ?? clone;
-  const r = tryGit(g, ["worktree", "list", "--porcelain"]);
+  const r = bareGit(g, ["worktree", "list", "--porcelain"]);
   if (!r.ok) return [];
   const out: Worktree[] = [];
   for (const block of r.out.split(/\n\s*\n/)) {
@@ -143,10 +149,10 @@ export function workTreeFor(clone: string, branch?: string): { path: string; bra
   const b = want || "main";
   const path = worktreePathFor(clone, b, all);
   const g = m.gitDir;
-  const has = tryGit(g, ["rev-parse", "--verify", "--quiet", `refs/heads/${b}`]).ok;
-  const add = has ? tryGit(g, ["worktree", "add", path, b]) : tryGit(g, ["worktree", "add", "-b", b, path, `origin/${b}`]);
+  const has = bareGit(g, ["rev-parse", "--verify", "--quiet", `refs/heads/${b}`]).ok;
+  const add = has ? bareGit(g, ["worktree", "add", path, b]) : bareGit(g, ["worktree", "add", "-b", b, path, `origin/${b}`]);
   // checked out elsewhere already, or no such branch: a detached worktree at it still gives a work tree to run in
-  const ok = add.ok || tryGit(g, ["worktree", "add", "--detach", path, has ? b : `origin/${b}`]).ok;
+  const ok = add.ok || bareGit(g, ["worktree", "add", "--detach", path, has ? b : `origin/${b}`]).ok;
   if (!ok) throw new DpekError(`could not make a worktree of ${clone} on ${b}: ${add.err.split("\n")[0]}; run: git -C "${clone}" worktree add "${path}" ${b}`);
   return { path, branch: b, made: true };
 }
@@ -156,10 +162,10 @@ export function workTreeFor(clone: string, branch?: string): { path: string; bra
  * (origin/main) is missing. The standard refspec is added once (the usual setup for worktrees of a bare clone).
  */
 export function ensureFetchRefspec(gitDir: string): boolean {
-  if (tryGit(gitDir, ["config", "--get", "remote.origin.url"]).out.trim() === "") return false;
-  if (tryGit(gitDir, ["config", "--get-all", "remote.origin.fetch"]).out.trim() !== "") return false;
-  tryGit(gitDir, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
-  tryGit(gitDir, ["fetch", "--quiet", "origin"]);
+  if (bareGit(gitDir, ["config", "--get", "remote.origin.url"]).out.trim() === "") return false;
+  if (bareGit(gitDir, ["config", "--get-all", "remote.origin.fetch"]).out.trim() !== "") return false;
+  bareGit(gitDir, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+  bareGit(gitDir, ["fetch", "--quiet", "origin"]);
   return true;
 }
 

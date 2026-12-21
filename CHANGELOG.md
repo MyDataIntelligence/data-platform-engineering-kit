@@ -10,6 +10,7 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 - Templates for the Aanpak comment and for the attachment with all places (a markdown table) ship with dpek, next to the story template.
 - `dpek story create` uses the project of your saved stories board before the repository's, and names the project and area the story landed in. `dpek workitem move --id N --to <project>` moves a work item to the board it belongs on.
 - The main agent directs and subagents do the work by default; it does something itself only when that is faster, and says which.
+- dpek works where git has `safe.bareRepository=explicit` (a hardening some machines set): a bare main clone and its worktrees are named with `--git-dir`, and configuration in the environment that does not touch a key no longer sends dpek back to running git for it.
 
 ## 1.0.1
 

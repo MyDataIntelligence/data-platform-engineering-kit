@@ -1,15 +1,20 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // No vitest in here: test/global-setup.ts builds the world of a run outside the test workers, where vitest cannot be loaded.
 
 export const ADO_URL = "https://dev.azure.com/ferron-org/test-project/_git/test-repo";
 
+/** A bare repository (no work tree): git finds one from its working directory only when safe.bareRepository allows it. */
+const isBare = (dir: string) => !existsSync(join(dir, ".git")) && existsSync(join(dir, "HEAD")) && existsSync(join(dir, "objects")) && existsSync(join(dir, "refs"));
+
 export function sh(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
   // git as PATH finds it: a test runs the git of the machine it runs on (the developer's, the runner's), wherever that is
   // installed, so a fixed path would not find it everywhere; the PATH is the one the test run was started with
-  const r = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { // NOSONAR: S4036, PATH is the test run's, see above
+  // a bare repository is named with --git-dir, as git wants it where safe.bareRepository is "explicit"
+  const named = args[0] !== "init" && args[0] !== "clone" && isBare(cwd) ? [`--git-dir=${cwd}`] : [];
+  const r = spawnSync("git", [...named, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { // NOSONAR: S4036, PATH is the test run's, see above
     cwd,
     encoding: "utf8",
     env,
