@@ -87,7 +87,7 @@ function goodPage(folder: string, o: { steps?: number; title?: string; register?
     "## Vooraf nodig",
     `- Een feature-branch met een eigen werkruimte. ${words(60)}`,
     "",
-    "## De theorie in het kort",
+    "## Begrippen",
     "dbt bepaalt zelf de volgorde.",
     "",
     "| Begrip | Wat het is | In deze les |",
@@ -246,7 +246,7 @@ describe("the parts without side effects", () => {
     expect(two.split("\n").filter((l) => l.startsWith("| ["))).toEqual(["| [01 · Start](/Workshops/dbt/01%20Start) | 15 min | Een werkruimte. |", "| [02 · Tabel](/Workshops/dbt/02%20Tabel) | 15 min | Een tabel. |"]);
     expect(two).toContain("## Extra's");
     // a table above it is not the route
-    const ours = "## Zo werkt het bij ons\n| Wat | Jij doet |\n| --- | --- |\n| a | b |\n\n";
+    const ours = "## Werkwijze\n| Wat | Jij doet |\n| --- | --- |\n| a | b |\n\n";
     expect(W.withRouteRow(ours + overview, "nl", "/W/01", "01", "5 min", "x.")).toContain("| --- | --- | --- |\n| [01](/W/01) | 5 min | x. |");
     expect(W.endsWith("## Wat je bouwt\nEen tabel met één order. En meer.\n", "nl")).toBe("Een tabel met één order.");
   });
@@ -285,7 +285,7 @@ describe("the parts without side effects", () => {
     const text = (md: string) => W.checkWorkshop(md, "nl", folder).lines.join("\n");
     const good = goodPage(folder);
     expect(text(good)).toContain("✓ 2 kernbegrippen uitgelegd");
-    expect(text(good.replace(/## De theorie in het kort[\s\S]*?(?=## Stap 1)/, ""))).toContain('✗ sectie "De theorie in het kort" ontbreekt');
+    expect(text(good.replace(/## Begrippen[\s\S]*?(?=## Stap 1)/, ""))).toContain('✗ sectie "Begrippen" ontbreekt');
     expect(text(good.replace("| Model | Een `select` die een tabel wordt. | stap 1 |\n", ""))).toContain("heeft 1 begrip(pen)");
     expect(text(good.replace("dbt bepaalt zelf de volgorde.", "woord ".repeat(220)))).toContain("hooguit 200: de rest hoort in de handleiding");
     expect(W.conceptsOf(good, "nl")[0]).toEqual(["Seed", "Een CSV die dbt inlaadt.", "`seeds/orders.csv`"]);

@@ -14,7 +14,7 @@ Op deze pagina ga je <wat je in deze les doet, in één zin>.
 ## Vooraf nodig
 - <rechten, tools, een branch met een eigen Fabric-workspace; elk punt na te gaan in de portal of met een commando dat de lezer heeft (git, dbt)>
 
-## De theorie in het kort
+## Begrippen
 <één of twee zinnen: welk idee zit hierachter, en waarom doen we het zo>
 
 | Begrip | Wat het is | In deze les |
@@ -22,7 +22,7 @@ Op deze pagina ga je <wat je in deze les doet, in één zin>.
 | <kernbegrip, bv. Model> | <één zin, zonder een ander nieuw begrip> | <waar je het tegenkomt: het bestand of de stap> |
 | <kernbegrip, bv. Seed> | <één zin> | <waar> |
 
-### <Het lastige onderdeel, bv. Wat doet ref()?>
+### <Het lastige onderdeel, bv. ref()>
 <hooguit 80 woorden met een klein voorbeeld van een paar regels; weglaten als niets in deze les lastig is>
 
 ## Stap 1: <wat er na deze stap staat>

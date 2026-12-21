@@ -19,8 +19,8 @@ export const SECTIONS: Record<
   Lang,
   { build: string; learn: string; before: string; theory: string; step: string; expected: string; check: string; caution: string; result: string; extra: string; wrong: string; clean: string; next: string; tested: string; lesson: string; guide: string; route: string; ours: string }
 > = {
-  nl: { build: "Wat je bouwt", learn: "Wat je leert", before: "Vooraf nodig", theory: "De theorie in het kort", step: "Stap", expected: "Verwacht resultaat", check: "Controle", caution: "Let op", result: "Resultaat", extra: "Extra oefening", wrong: "Als het misgaat", clean: "Opruimen", next: "Verder", tested: "Laatst getest", lesson: "Les", guide: "Handleiding", route: "Je eindigt met", ours: "Zo werkt het bij ons" },
-  en: { build: "What you build", learn: "What you learn", before: "Before you start", theory: "The theory in short", step: "Step", expected: "Expected result", check: "Check", caution: "Watch out", result: "Result", extra: "Extra exercise", wrong: "If it goes wrong", clean: "Clean up", next: "Next", tested: "Last tested", lesson: "Lesson", guide: "Guide", route: "You end with", ours: "How we work" },
+  nl: { build: "Wat je bouwt", learn: "Wat je leert", before: "Vooraf nodig", theory: "Begrippen", step: "Stap", expected: "Verwacht resultaat", check: "Controle", caution: "Let op", result: "Resultaat", extra: "Extra oefening", wrong: "Als het misgaat", clean: "Opruimen", next: "Verder", tested: "Laatst getest", lesson: "Les", guide: "Handleiding", route: "Je eindigt met", ours: "Werkwijze" },
+  en: { build: "What you build", learn: "What you learn", before: "Before you start", theory: "Key concepts", step: "Step", expected: "Expected result", check: "Check", caution: "Watch out", result: "Result", extra: "Extra exercise", wrong: "If it goes wrong", clean: "Clean up", next: "Next", tested: "Last tested", lesson: "Lesson", guide: "Guide", route: "You end with", ours: "Way of working" },
 };
 
 /** The limits of the form: what a reader can follow in one sitting (docs/workshop.md says where they come from). */
@@ -362,7 +362,7 @@ export function tableRows(text: string): string[][] {
     .map((l) => l.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|")));
 }
 
-/** The key concepts of a lesson: the rows of the table in "De theorie in het kort". */
+/** The key concepts of a lesson: the rows of the table in "Begrippen". */
 export const conceptsOf = (md: string, lang: Lang): string[][] => tableRows(sectionText(md, SECTIONS[lang].theory)).filter((c) => c.length >= 2 && c[0] && c[1]);
 
 /** The Mermaid blocks of a page: `::: mermaid ... :::` (the wiki's form) and ```mermaid fences. */
@@ -390,7 +390,7 @@ const T = {
     noMeta: 'geen regel "> Duur: ... · Niveau: ... · Laatst getest: <datum>" onder de titel',
     order: "de secties staan in de vaste volgorde",
     missing: (x: string) => `sectie "${x}" ontbreekt`,
-    wrongOrder: (x: string) => `sectie "${x}" staat niet op haar plek: volgorde Wat je bouwt, Wat je leert, Vooraf nodig, De theorie in het kort, Stap 1..n, Resultaat, (Extra oefening), Als het misgaat, Opruimen, Verder`,
+    wrongOrder: (x: string) => `sectie "${x}" staat niet op haar plek: volgorde Wat je bouwt, Wat je leert, Vooraf nodig, Begrippen, Stap 1..n, Resultaat, (Extra oefening), Als het misgaat, Opruimen, Verder`,
     steps: (n: number) => `${n} stap(pen)`,
     tooManySteps: (n: number, max: number) => `${n} stappen, hooguit ${max}: voeg stappen samen, of maak er een serie van (dpek workshop series)`,
     noSteps: 'geen stap: "## Stap 1: <wat er na deze stap staat>"',
@@ -437,10 +437,10 @@ const T = {
     hexColor: (line: number) => `regel ${line}: een kleur van alleen cijfers (#000000) wordt op de wiki een link naar een work item: schrijf \\#000000, een kleurnaam of rgb()`,
     origImage: (line: number) => `regel ${line}: <id>.orig.png is de opname zonder afdekking: verwijs naar images/<id>.png`,
     dpekForReader: (line: number) => `regel ${line}: een dpek-commando, maar de lezer heeft geen dpek: schrijf wat de lezer zelf doet (de portal, git, dbt, SQL)`,
-    noOurs: 'geen "## Zo werkt het bij ons" met een tabel (Wat, Jij doet, De pipeline doet): de serie gaat over hoe jullie het gebruiken, niet over het gereedschap',
+    noOurs: 'geen "## Werkwijze" met een tabel (Onderdeel, Zelf, Pipeline): de serie gaat over hoe jullie het gebruiken, niet over het gereedschap',
     concepts: (n: number) => `${n} kernbegrippen uitgelegd`,
-    conceptsOut: (n: number, a: number, b: number) => `"De theorie in het kort" heeft ${n} begrip(pen) in de tabel "| Begrip | Wat het is | In deze les |", het zijn er ${a} tot ${b}`,
-    theoryLong: (n: number, max: number) => `"De theorie in het kort" telt ${n} woorden, hooguit ${max}: de rest hoort in de handleiding`,
+    conceptsOut: (n: number, a: number, b: number) => `"Begrippen" heeft ${n} begrip(pen) in de tabel "| Begrip | Wat het is | In deze les |", het zijn er ${a} tot ${b}`,
+    theoryLong: (n: number, max: number) => `"Begrippen" telt ${n} woorden, hooguit ${max}: de rest hoort in de handleiding`,
     solution: (n: number) => (n ? `de uitwerking staat klaar als download (${n} bestand(en))` : "de uitwerking staat als download op de wiki"),
     noSolutionFiles: "de pagina linkt naar solution.zip, maar solution/ in de werkmap is leeg: zet daar de bestanden zoals ze na de les zijn",
     noSolutionLink: 'solution/ heeft bestanden, maar de pagina linkt er niet naar: "[Download de uitwerking](solution.zip)" onder "Als het misgaat", met waar ze horen en welk commando je draait',
@@ -455,7 +455,7 @@ const T = {
     noMeta: 'no line "> Time: ... · Level: ... · Last tested: <date>" below the title',
     order: "the sections are in the fixed order",
     missing: (x: string) => `section "${x}" is missing`,
-    wrongOrder: (x: string) => `section "${x}" is out of place: order What you build, What you learn, Before you start, The theory in short, Step 1..n, Result, (Extra exercise), If it goes wrong, Clean up, Next`,
+    wrongOrder: (x: string) => `section "${x}" is out of place: order What you build, What you learn, Before you start, Key concepts, Step 1..n, Result, (Extra exercise), If it goes wrong, Clean up, Next`,
     steps: (n: number) => `${n} step(s)`,
     tooManySteps: (n: number, max: number) => `${n} steps, at most ${max}: join steps, or make it a series (dpek workshop series)`,
     noSteps: 'no step: "## Step 1: <what stands after this step>"',
@@ -502,10 +502,10 @@ const T = {
     hexColor: (line: number) => `line ${line}: a colour of digits only (#000000) becomes a link to a work item on the wiki: write \\#000000, a colour name or rgb()`,
     origImage: (line: number) => `line ${line}: <id>.orig.png is the capture without covering: point at images/<id>.png`,
     dpekForReader: (line: number) => `line ${line}: a dpek command, but the reader has no dpek: write what the reader does (the portal, git, dbt, SQL)`,
-    noOurs: 'no "## How we work" with a table (What, You do, The pipeline does): the series is about how the team uses it, not about the tool',
+    noOurs: 'no "## Way of working" with a table (Part, Yourself, Pipeline): the series is about how the team uses it, not about the tool',
     concepts: (n: number) => `${n} key concepts explained`,
-    conceptsOut: (n: number, a: number, b: number) => `"The theory in short" has ${n} concept(s) in the table "| Concept | What it is | In this lesson |", it takes ${a} to ${b}`,
-    theoryLong: (n: number, max: number) => `"The theory in short" has ${n} words, at most ${max}: the rest belongs in the guide`,
+    conceptsOut: (n: number, a: number, b: number) => `"Key concepts" has ${n} concept(s) in the table "| Concept | What it is | In this lesson |", it takes ${a} to ${b}`,
+    theoryLong: (n: number, max: number) => `"Key concepts" has ${n} words, at most ${max}: the rest belongs in the guide`,
     solution: (n: number) => (n ? `the solution is ready as a download (${n} file(s))` : "the solution is on the wiki as a download"),
     noSolutionFiles: "the page links to solution.zip, but solution/ in the work folder is empty: put the files there as they are after the lesson",
     noSolutionLink: 'solution/ has files, but the page does not link to them: "[Download the solution](solution.zip)" under "If it goes wrong", with where they go and which command to run',
@@ -815,7 +815,7 @@ function withRow(text: string | undefined, head: string, page: string, cells: st
     lines[at] = row;
     return lines.join("\n");
   }
-  // the table with this head: a page may have another one above it (the overview's "Zo werkt het bij ons")
+  // the table with this head: a page may have another one above it (the overview's "Werkwijze")
   const first = /^\s*\|\s*([^|]+?)\s*\|/m.exec(head.split("\n").find((l) => /^\s*\|/.test(l)) ?? "")?.[1] ?? "";
   const own = lines.findIndex((l, i) => l.trim().toLowerCase().startsWith(`| ${first.toLowerCase()} |`) && /^\s*\|\s*:?-{3,}/.test(lines[i + 1] ?? ""));
   const sep = own >= 0 ? own + 1 : -1;

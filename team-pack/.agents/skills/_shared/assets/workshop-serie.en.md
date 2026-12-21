@@ -8,13 +8,13 @@ graph LR
   A[<lesson 1: result>] --> B[<lesson 2: result>] --> C[<lesson 3: result>]
 :::
 
-## How we work
+## Way of working
 <one or two sentences: what we use it for, and what the pipeline takes over>
 
-| What | You do | The pipeline does |
+| Part | Yourself | Pipeline |
 | --- | --- | --- |
-| <e.g. A new model> | <the file you make or fill in, with its folder> | <what then happens by itself, and where you see it> |
-| <e.g. The schedule> | <which YAML file, which line> | <what then changes> |
+| <e.g. A new model> | <keywords: the file and its folder> | <keywords: what happens by itself> |
+| <e.g. The schedule> | <keywords: which YAML file> | <keywords> |
 
 ## The route
 

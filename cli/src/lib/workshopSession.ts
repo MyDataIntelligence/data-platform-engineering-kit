@@ -53,11 +53,28 @@ export interface Diagram {
   at?: number;
 }
 
-/** What the agent writes, in session.json. */
+/** What the agent writes, in session.json. Everything but `answer` and `say` is on a slide: keywords, no sentences. */
 export interface SessionText {
-  lessons: { nr: string; question: string; answer: string; say: string[] }[];
+  goal: string[];
+  lessons: {
+    nr: string;
+    /** what they end up with */
+    result: string[];
+    /** each key concept of the page, in a few words */
+    concepts: { name: string; what: string }[];
+    /** the steps of the page in their order, one line each */
+    steps: string[];
+    done: string[];
+    extra: string;
+    question: string;
+    answer: string;
+    say: string[];
+  }[];
   closing: { question: string; answer: string }[];
 }
+
+/** The most words of one line on a slide, and of a question. */
+export const WORDS = { line: 6, question: 9 };
 
 /** Markdown as plain text: for a slide, a note or an invitation. */
 export const plain = (md: string): string =>
@@ -167,7 +184,10 @@ export function readLesson(p: PageIn, lang: Lang): Lesson {
   };
 }
 
-/** "Zo werkt het bij ons" of the overview page; undefined when it is not there. */
+/** The cells of "Werkwijze" that are a sentence: the table is a slide as it is. */
+export const longCells = (ours: Session["ours"]): string[] => (ours?.rows ?? []).flat().filter((c) => c.split(/\s+/).length > WORDS.line);
+
+/** "Werkwijze" of the overview page; undefined when it is not there. */
 export function oursOf(md: string, lang: Lang): Session["ours"] {
   const part = sectionText(md.replace(/\r\n/g, "\n"), SECTIONS[lang].ours);
   const head = /^\s*\|(.+)\|\s*$/m.exec(part)?.[1];
@@ -230,16 +250,23 @@ export const totalOf = (slots: Slot[]) => slots.reduce((n, s) => n + s.minutes, 
 
 // ---- what the agent writes, and its check ---------------------------------------------------------------------------------
 
-export function skeleton(lessons: Pick<Lesson, "nr">[], lang: Lang): SessionText {
+export function skeleton(lessons: Pick<Lesson, "nr" | "theory" | "steps" | "extra">[], lang: Lang): SessionText {
   const nl = lang === "nl";
+  const key = nl ? "<steekwoorden>" : "<keywords>";
   return {
+    goal: [key, key],
     lessons: lessons.map((l) => ({
       nr: l.nr,
-      question: nl ? "<één vraag die laat nadenken over waarom, niet over welke knop>" : "<one question about why, not about which button>",
-      answer: nl ? "<het antwoord, in één of twee zinnen>" : "<the answer, in one or two sentences>",
-      say: [nl ? "<wat je vertelt voordat ze beginnen: 1 tot 4 korte punten>" : "<what you say before they start: 1 to 4 short points>"],
+      result: [key, key],
+      concepts: l.theory.concepts.map((c) => ({ name: c.name, what: key })),
+      steps: Array.from({ length: l.steps }, () => key),
+      done: [key],
+      extra: l.extra ? key : "",
+      question: nl ? "<korte vraag naar het waarom>" : "<short question about why>",
+      answer: nl ? "<het antwoord, in één of twee zinnen: alleen in de notities>" : "<the answer, in one or two sentences: in the notes only>",
+      say: [nl ? "<wat je vertelt voordat ze beginnen: 1 tot 4 punten, alleen in de notities>" : "<what you say before they start: 1 to 4 points, in the notes only>"],
     })),
-    closing: [{ question: nl ? "<een vraag over de hele serie: 1 tot 3>" : "<a question about the whole series: 1 to 3>", answer: nl ? "<het antwoord>" : "<the answer>" }],
+    closing: [{ question: nl ? "<korte slotvraag: 1 tot 3>" : "<short closing question: 1 to 3>", answer: nl ? "<het antwoord>" : "<the answer>" }],
   };
 }
 
@@ -263,6 +290,20 @@ export function checkText(raw: unknown, lessons: Lesson[]): string[] {
     // a number of two digits or more is a fact: it stands on the wiki page, or it is made up
     for (const n of numbersIn(v)) if (n.length > 1 && !known.has(n)) errors.push(`${where}: the number ${n} is not on the wiki page`);
   };
+  /** Lines of a slide: keywords, so few words and no full stop. */
+  const lines = (where: string, value: unknown, min: number, max: number, source: string, words = WORDS.line) => {
+    const all = Array.isArray(value) ? value : [];
+    if (all.length < min || all.length > max) errors.push(`${where}: ${min === max ? min : `${min} to ${max}`} line(s), not ${all.length}`);
+    all.forEach((v, i) => {
+      const at = all.length > 1 ? `${where} ${i + 1}` : where;
+      text(at, v, 80, source, true);
+      const n = str(v).split(/\s+/).filter((w) => /[\p{L}\d]/u.test(w)).length;
+      if (n > words) errors.push(`${at}: ${n} words, at most ${words}: keywords, no sentence`);
+      if (/[.;]$/.test(str(v))) errors.push(`${at}: no full stop: keywords, no sentence`);
+    });
+  };
+  const everything = lessons.map((l) => l.text).join("\n");
+  lines("goal", x.goal, 1, 4, everything);
   for (const l of lessons) {
     const r = rows.find((y) => y && str(y.nr) === l.nr);
     const where = `lesson ${l.nr}`;
@@ -270,7 +311,17 @@ export function checkText(raw: unknown, lessons: Lesson[]): string[] {
       errors.push(`${where}: not in session.json`);
       continue;
     }
-    text(`${where} question`, r.question, 140, l.text, true);
+    lines(`${where} result`, r.result, 1, 4, l.text);
+    lines(`${where} steps`, r.steps, l.steps, l.steps, l.text);
+    lines(`${where} done`, r.done, 1, 3, l.text);
+    if (l.extra) lines(`${where} extra`, [r.extra], 1, 1, l.text);
+    lines(`${where} question`, [r.question], 1, 1, l.text, WORDS.question);
+    const concepts = Array.isArray(r.concepts) ? r.concepts : [];
+    for (const c of l.theory.concepts) {
+      const mine = concepts.find((y) => str(y?.name) === c.name);
+      if (mine) lines(`${where} concept ${c.name}`, [mine.what], 1, 1, l.text);
+      else errors.push(`${where}: the concept '${c.name}' of the page is not in session.json`);
+    }
     text(`${where} answer`, r.answer, 300, l.text, false);
     const say = Array.isArray(r.say) ? r.say : [];
     if (!say.length || say.length > 4) errors.push(`${where} say: 1 to 4 points, not ${say.length}`);
@@ -281,7 +332,7 @@ export function checkText(raw: unknown, lessons: Lesson[]): string[] {
   if (!closing.length || closing.length > 3) errors.push(`closing: 1 to 3 questions, not ${closing.length}`);
   const all = lessons.map((l) => l.text).join("\n");
   closing.forEach((c, i) => {
-    text(`closing ${i + 1} question`, c?.question, 140, all, true);
+    lines(`closing ${i + 1} question`, [c?.question], 1, 1, all, WORDS.question);
     text(`closing ${i + 1} answer`, c?.answer, 300, all, false);
   });
   return errors;

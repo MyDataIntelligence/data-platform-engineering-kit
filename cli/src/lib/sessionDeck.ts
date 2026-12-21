@@ -26,17 +26,9 @@ const M = 0.7;
 const BOTTOM = 6.75;
 
 const T = {
-  nl: { build: "Resultaat", theory: "De theorie in het kort", fits: "Zo hangt het samen", here: "Hier werk je", ours: "Zo werkt het bij ons", plan: "Programma", time: "Tijd", part: "Onderdeel", task: "Opdracht", read: "Voer de stappen op de wiki uit", open: "Open de les op de wiki", done: "Klaar als", early: "Eerder klaar", talk: "Bespreken", late: "Niet op tijd klaar", get: "Download de uitwerking op de wiki", then: "Hierna", series: "De workshop op de wiki", guide: "Handleiding", close: "Samenvatting en vragen", feedback: "Klopt er iets niet op de wiki? Meld het, dan passen we het aan.", say: "VERTEL", half: "HALVERWEGE", stuck: "WAAR HET VASTLOOPT", answer: "ANTWOORD", extra: "ANTWOORD OP DE EXTRA OPDRACHT", min: "minuten", lesson: "Les" },
-  en: { build: "Result", theory: "The theory in short", fits: "How it fits together", here: "Where you work", ours: "How we work", plan: "Programme", time: "Time", part: "Part", task: "Assignment", read: "Do the steps on the wiki", open: "Open the lesson on the wiki", done: "Done when", early: "Done early", talk: "Discuss", late: "Not done in time", get: "Download the solution on the wiki", then: "Next", series: "The workshop on the wiki", guide: "Guide", close: "Summary and questions", feedback: "Is something wrong on the wiki? Report it and we fix it.", say: "SAY", half: "HALFWAY", stuck: "WHERE IT GETS STUCK", answer: "ANSWER", extra: "ANSWER TO THE EXTRA ASSIGNMENT", min: "minutes", lesson: "Lesson" },
+  nl: { build: "Resultaat", theory: "Begrippen", fits: "Samenhang", here: "Hier werk je", ours: "Werkwijze", plan: "Programma", time: "Tijd", part: "Onderdeel", task: "Opdracht", open: "Stappen op de wiki", done: "Eindresultaat", early: "Extra opdracht", talk: "Bespreking", late: "Uitwerking", get: "Download op de wiki", then: "Volgende les", series: "Workshop op de wiki", guide: "Handleiding", close: "Vragen", feedback: "Klopt er iets niet op de wiki? Meld het, dan passen we het aan.", say: "VERTEL", half: "HALVERWEGE", stuck: "WAAR HET VASTLOOPT", answer: "ANTWOORD", extra: "ANTWOORD OP DE EXTRA OPDRACHT", min: "minuten", lesson: "Les" },
+  en: { build: "Result", theory: "Key concepts", fits: "Structure", here: "Where you work", ours: "Way of working", plan: "Programme", time: "Time", part: "Part", task: "Assignment", open: "Steps on the wiki", done: "End result", early: "Extra assignment", talk: "Discussion", late: "Solution", get: "Download on the wiki", then: "Next lesson", series: "Workshop on the wiki", guide: "Guide", close: "Questions", feedback: "Is something wrong on the wiki? Report it and we fix it.", say: "SAY", half: "HALFWAY", stuck: "WHERE IT GETS STUCK", answer: "ANSWER", extra: "ANSWER TO THE EXTRA ASSIGNMENT", min: "minutes", lesson: "Lesson" },
 } as const;
-
-/** At most `max` characters, cut after a sentence or a word: a slide is read in seconds, the wiki has the rest. */
-export function short(text: string, max: number): string {
-  if ([...text].length <= max) return text;
-  const part = [...text].slice(0, max).join("");
-  const sentence = /^([\s\S]*[.!?])\s/.exec(part)?.[1];
-  return sentence && sentence.length > max / 3 ? sentence : `${part.replace(/\s+\S*$/, "")}...`;
-}
 
 const section = (head: string, lines: string[]) => (lines.filter(Boolean).length ? `${head}\n${lines.map((l) => `- ${l}`).join("\n")}` : "");
 
@@ -119,97 +111,97 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
   };
   const route = (at?: number): Diagram => ({ nodes: s.lessons.map((l) => `${l.nr} · ${l.title}`), ...(at === undefined ? {} : { at }) });
 
+  /** Keywords below each other: large, with air, numbered where the order counts. */
+  const points = (slide: Slide, items: string[], x: number, y: number, w: number, h: number, o: { numbered?: boolean; fontSize?: number } = {}) =>
+    text(slide, items.map((v, i) => ({ text: v, options: { bullet: o.numbered ? { type: "number" as const, indent: 26 } : { indent: 18 }, breakLine: i < items.length - 1, paraSpaceAfter: 10 } })), x, y, w, h, { fontSize: o.fontSize ?? 22 });
+
   const open = cover(s.title);
-  text(open, short(s.goal, 260), M, 3.1, 9.5, 1.5, { objectName: "dpek-sub", fontSize: 20, color: onCover });
+  text(open, s.text.goal.join("  ·  "), M, 3.1, W - 2 * M, 0.8, { objectName: "dpek-sub", fontSize: 20, color: onCover });
   linked(open, t.series, s.url, M, 5.9, 5, { color: house?.ownCover ? C.accent : C.bright });
   if (s.guideUrl) linked(open, t.guide, s.guideUrl, M + 5.5, 5.9, 4, { color: house?.ownCover ? C.accent : C.bright });
+  open.addNotes(s.goal || s.title);
 
   if (s.ours && s.ours.rows.length) {
     const ours = add(t.ours);
-    if (s.ours.idea) text(ours, short(s.ours.idea, 220), M, TOP - 0.2, W - 2 * M, 0.7);
-    table(ours, s.ours.head, s.ours.rows.slice(0, 7).map((r) => r.map((c) => short(c, 120))), M, s.ours.idea ? TOP + 0.65 : TOP, W - 2 * M, s.ours.head.map((_h, i) => (i === 0 ? 2.4 : 4.6)));
-    ours.addNotes(section(t.ours.toUpperCase(), s.ours.rows.map((r) => r.join(" · "))));
+    table(ours, s.ours.head, s.ours.rows.slice(0, 8), M, TOP, W - 2 * M, s.ours.head.map((_h, i) => (i === 0 ? 3 : 4.4)), 18);
+    ours.addNotes([s.ours.idea, section(t.ours.toUpperCase(), s.ours.rows.map((r) => r.join(" · ")))].filter(Boolean).join("\n\n"));
   }
 
-  const plan = add(t.plan, `${s.slots[0].from} · ${totalOf(s.slots)} ${t.min}`);
+  const plan = add(t.plan);
   // a lesson is one line of the programme: its explanation and discussion are in the run sheet
   const lines = s.slots.filter((x) => x.nr || x.kind === "pause" || x === s.slots[0] || x === s.slots[s.slots.length - 1]);
-  table(plan, [t.time, t.part, ""], lines.map((x) => [x.from, x.what, `${x.minutes} min`]), M, TOP - 0.1, W - 2 * M, [1.4, 9, 1.4], lines.length > 9 ? 13 : 16);
+  table(plan, [t.time, t.part, ""], lines.map((x) => [x.from, x.what, `${x.minutes} min`]), M, TOP, W - 2 * M, [1.4, 9, 1.4], lines.length > 9 ? 14 : 18);
   plan.addNotes(section(t.plan.toUpperCase(), s.slots.map((x) => `${x.from} ${x.what} (${x.minutes} min)`)));
 
   s.lessons.forEach((l, i) => {
     const n = notesOf(s, l.nr);
-    const kicker = (x: string) => `${t.lesson} ${l.nr} · ${x}`;
+    const x = s.text.lessons.find((y) => y.nr === l.nr)!;
+    const kicker = (what: string) => `${t.lesson} ${l.nr} · ${what}`;
 
-    const build = add(l.title, kicker(t.build));
-    if (l.result) {
-      text(build, short(l.builds, 260), M, TOP, 4.4, 4.4);
-      picture(build, l.result, 5.6, TOP, W - 5.6 - M, BOTTOM - TOP);
-    } else text(build, short(l.builds, 400), M, TOP, 10, 4, { fontSize: 20 });
-    build.addNotes(section(t.say, n.say));
+    const build = add(`${t.build}: ${l.title}`, kicker(`${l.minutes} ${t.min}`));
+    points(build, x.result, M, TOP, l.result ? 4.6 : 11, 4.4);
+    if (l.result) picture(build, l.result, 5.8, TOP, W - 5.8 - M, BOTTOM - TOP);
+    build.addNotes([section(t.say, n.say), l.builds].filter(Boolean).join("\n\n"));
 
     const th = l.theory;
     if (th.concepts.length) {
       const theory = add(t.theory, kicker(l.title));
-      const wide = th.hard ? 7.3 : W - 2 * M;
-      if (th.idea) text(theory, short(th.idea, 200), M, TOP - 0.2, W - 2 * M, 0.7);
-      const top = th.idea ? TOP + 0.65 : TOP;
-      const where = th.concepts.some((c) => c.where);
-      const nl = s.lang === "nl";
-      table(theory, nl ? ["Begrip", "Wat het is", ...(where ? ["In deze les"] : [])] : ["Concept", "What it is", ...(where ? ["In this lesson"] : [])], th.concepts.map((c) => [c.name, short(c.what, 130), ...(where ? [short(c.where, 60)] : [])]), M, top, wide, where ? [1.3, 3.9, 2.2] : [1.3, 5], 14);
-      if (th.hard) {
-        const x = M + wide + 0.4;
-        const w = W - M - x;
-        panel(theory, x, top, w, BOTTOM - top);
-        label(theory, th.hard.title, x + 0.25, top + 0.2, w - 0.5, { fontSize: 16 });
-        text(theory, short(th.hard.text, 260), x + 0.25, top + 0.65, w - 0.5, th.hard.code ? 1.75 : 3, { fontSize: 14 });
-        if (th.hard.code) text(theory, th.hard.code.split("\n").slice(0, 6).join("\n"), x + 0.25, top + 2.5, w - 0.5, BOTTOM - top - 2.7, { fontFace: "Consolas", fontSize: 13 });
+      const code = th.hard?.code ? th.hard.code.split("\n").slice(0, 8).join("\n") : "";
+      const wide = code ? 6.6 : W - 2 * M;
+      const step = Math.min(0.95, (BOTTOM - TOP) / th.concepts.length);
+      th.concepts.forEach((c, k) => {
+        const y = TOP + k * step;
+        text(theory, c.name, M, y, 1.9, step - 0.15, { bold: true, fontSize: 22, color: C.accent });
+        text(theory, x.concepts.find((q) => q.name === c.name)?.what ?? "", M + 2, y, wide - 2, step - 0.15, { fontSize: 22 });
+      });
+      if (code) {
+        const at = M + wide + 0.4;
+        const w = W - M - at;
+        panel(theory, at, TOP, w, 3.4);
+        label(theory, th.hard!.title, at + 0.3, TOP + 0.25, w - 0.6, { fontSize: 16 });
+        text(theory, code, at + 0.3, TOP + 0.85, w - 0.6, 2.3, { fontFace: "Consolas", fontSize: 15 });
       }
-      theory.addNotes([section(t.theory.toUpperCase(), th.concepts.map((c) => `${c.name}: ${c.what}${c.where ? ` (${c.where})` : ""}`)), th.hard ? `${th.hard.title.toUpperCase()}\n${th.hard.text}` : ""].filter(Boolean).join("\n\n"));
+      theory.addNotes([th.idea, section(t.theory.toUpperCase(), th.concepts.map((c) => `${c.name}: ${c.what}${c.where ? ` (${c.where})` : ""}`)), th.hard ? `${th.hard.title.toUpperCase()}\n${th.hard.text}` : ""].filter(Boolean).join("\n\n"));
     }
 
     const fits = add(t.fits, kicker(l.title));
     row(fits, l.diagram ?? route(i), TOP, 0.75);
     if (l.screens.length) {
-      label(fits, t.here, M, 3.2 + down, 5);
       const w = l.screens.length === 2 ? (W - 2 * M - 0.5) / 2 : W - 2 * M;
-      l.screens.forEach((pic, k) => {
-        const x = M + k * (w + 0.5);
-        const h = picture(fits, pic, x, 3.65 + down, w, 2.6 - down);
-        text(fits, short(pic.alt, 110), x, 3.65 + down + h + 0.1, w, 0.45, { fontSize: 13, color: C.mute });
-      });
+      l.screens.forEach((pic, k) => picture(fits, pic, M + k * (w + 0.5), 3.4 + down, w, 3.2 - down));
+      fits.addNotes(section(t.here.toUpperCase(), l.screens.map((pic) => pic.alt)));
     }
 
     const task = add(`${t.task}: ${l.title}`, kicker(`${l.minutes} ${t.min}`));
-    text(task, t.read, M, TOP, 7, 0.4, { fontSize: 20 });
-    linked(task, t.open, l.url, M, TOP + 0.5, 7, { fontSize: 20 });
-    const half = (W - 2 * M - 0.4) / 2;
-    const box = (head: string, body: string, x: number) => {
-      panel(task, x, 3.4 + down, half, 2.7);
-      label(task, head, x + 0.3, 3.65 + down, half - 0.6, { fontSize: 16 });
-      text(task, short(body, 240), x + 0.3, 4.1 + down, half - 0.6, 1.9);
-    };
-    if (l.doneWhen) box(t.done, l.doneWhen, M);
-    if (l.extra) box(t.early, l.extra.question, l.doneWhen ? M + half + 0.4 : M);
-    task.addNotes([section(t.half, n.halfway), section(t.stuck, n.trouble), n.extra ? section(t.extra, [n.extra]) : ""].filter(Boolean).join("\n\n"));
+    const right = 7.4;
+    points(task, x.steps, M, TOP, right - M - 0.5, 3.7, { numbered: true });
+    linked(task, t.open, l.url, M, 6.1, 6, { fontSize: 20 });
+    const boxes = [{ head: t.done, body: x.done }, ...(l.extra ? [{ head: t.early, body: [x.extra] }] : [])];
+    const tall = boxes.length === 2 ? 2.1 : 3;
+    boxes.forEach((b, k) => {
+      const y = TOP + k * (tall + 0.25);
+      panel(task, right, y, W - M - right, tall);
+      label(task, b.head, right + 0.3, y + 0.2, W - M - right - 0.6, { fontSize: 16 });
+      points(task, b.body, right + 0.3, y + 0.65, W - M - right - 0.6, tall - 0.8, { fontSize: 20 });
+    });
+    task.addNotes([section(t.done.toUpperCase(), [l.doneWhen]), section(t.half, n.halfway), section(t.stuck, n.trouble), l.extra ? section(t.early.toUpperCase(), [l.extra.question]) : "", n.extra ? section(t.extra, [n.extra]) : ""].filter(Boolean).join("\n\n"));
 
-    const talk = add(n.question, kicker(t.talk));
+    const talk = add(t.talk, kicker(l.title));
+    text(talk, n.question, M, TOP, W - 2 * M, 0.6, { fontSize: 26 });
     if (l.solution) {
-      panel(talk, M, 2.9, W - 2 * M, 2.2);
-      label(talk, t.late, M + 0.3, 3.15, 8, { fontSize: 16 });
-      text(talk, short(l.solution.how, 240), M + 0.3, 3.6, W - 2 * M - 0.6, 0.75);
-      linked(talk, t.get, l.solution.url, M + 0.3, 4.45, 8);
+      panel(talk, M, 3.4, 6.2, 1.6);
+      label(talk, t.late, M + 0.3, 3.65, 5.6, { fontSize: 16 });
+      linked(talk, t.get, l.solution.url, M + 0.3, 4.15, 5.6, { fontSize: 22 });
     }
     const next = s.lessons[i + 1];
     if (next) linked(talk, `${t.then}: ${next.nr} · ${next.title}`, next.url, M, 6.1, W - 2 * M);
-    talk.addNotes(section(t.answer, [n.answer]));
+    talk.addNotes([section(t.answer, [n.answer]), l.solution ? section(t.late.toUpperCase(), [l.solution.how]) : ""].filter(Boolean).join("\n\n"));
   });
 
   const close = cover(t.close);
-  text(close, s.text.closing.map((c, i) => `${i + 1}.  ${c.question}`).join("\n\n"), M, 3.1, W - 2 * M, 2, { objectName: "dpek-sub", fontSize: 20, color: onCover });
-  text(close, t.feedback, M, 5.35, W - 2 * M, 0.4, { fontSize: 16, color: onCover });
+  text(close, s.text.closing.map((c, i) => `${i + 1}.  ${c.question}`).join("\n"), M, 3.1, W - 2 * M, 1.8, { objectName: "dpek-sub", fontSize: 22, color: onCover });
   linked(close, t.series, s.url, M, 5.9, 5, { color: house?.ownCover ? C.accent : C.bright });
-  close.addNotes(section(t.answer, s.text.closing.map((c, i) => `${i + 1}. ${c.answer}`)));
+  close.addNotes([section(t.answer, s.text.closing.map((c, i) => `${i + 1}. ${c.answer}`)), t.feedback].join("\n\n"));
 
   return pack(await JSZip.loadAsync((await p.write({ outputType: "nodebuffer" })) as Buffer));
 }

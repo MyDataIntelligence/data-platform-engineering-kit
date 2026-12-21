@@ -551,7 +551,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       mkdirSync(dir, { recursive: true });
       if (!existsSync(file)) {
         writeFileSync(file, JSON.stringify(S.skeleton(lessons, series.lang), null, 2) + NL, "utf8");
-        return out({ id: series.slug, file, ready: false }, [`${file} is ready to fill in: per lesson one question, its answer and what the facilitator says (1 to 4 points); 1 to 3 closing questions`, "everything else (times, pictures, assignments, links, what goes wrong) comes from the wiki", `then again: dpek workshop session --series ${series.slug}`].join(NL));
+        return out({ id: series.slug, file, ready: false }, [`${file} is ready to fill in: keywords for the slides (at most ${S.WORDS.line} words a line, no sentences), a question with its answer, and what the facilitator says`, "everything else (times, pictures, assignments, links, what goes wrong) comes from the wiki", `then again: dpek workshop session --series ${series.slug}`].join(NL));
       }
       let raw: unknown;
       try {
@@ -560,6 +560,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         throw new DpekError(`${file} is not JSON: ${(e as Error).message}`);
       }
       const errors = S.checkText(raw, lessons);
+      const wordy = S.longCells(S.oursOf(overview.md, series.lang));
+      if (wordy.length) errors.push(...wordy.map((c) => `the overview page, "${W.SECTIONS[series.lang].ours}": '${c}' is a sentence: at most ${S.WORDS.line} words a cell`));
       if (errors.length) throw new DpekError([`fix ${file}:`, ...errors.map((e) => `  ✗ ${e}`)].join(NL));
       const slots = S.schedule(lessons, o);
       const goal = S.plain((overview.md.replace(/\r\n/g, "\n").split(/\n\s*\n/).find((b) => b.trim() && !/^\s*(#|>|\||:::|!\[|\[\[|<)/.test(b)) ?? "").trim());
