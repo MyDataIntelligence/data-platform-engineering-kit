@@ -257,7 +257,7 @@ describe("the parts without side effects", () => {
       { shot: "01-05", step: "e", status: "geblokkeerd", reason: "geen rechten; de configuratie als tekst" },
     ]);
     const r = W.reportOf(folder);
-    expect(r).toEqual({ made: 2, placed: 2, checked: 1, text: 1, blocked: 1, open: ["01-02 (geplaatst)", "01-03 (gepland)"] });
+    expect(r).toEqual({ made: 2, placed: 2, checked: 1, text: 1, blocked: 1, replayed: 0, open: ["01-02 (geplaatst)", "01-03 (gepland)"] });
     expect(W.reportLine(r, "nl")).toBe("screenshots: 2 gemaakt, 2 live geplaatst, 1 live gecontroleerd, 1 bewust als tekst, 1 geblokkeerd; open: 01-02 (geplaatst), 01-03 (gepland)");
   });
 
@@ -304,6 +304,12 @@ describe("dpek workshop", () => {
     const j = JSON.parse((await w.go(["register", "--id", "csv", "--json"])).out);
     expect(j.counts).toMatchObject({ gemaakt: 1, geblokkeerd: 1 });
     expect((await w.go(["shot", "--id", "csv", "--shot", "bad id"])).err).toContain("is not a screenshot id");
+    // real output shown again in a clean terminal: marked, and it names the run it came from
+    expect((await w.go(["shot", "--id", "csv", "--shot", "02-08", "--step", "dbt run", "--replayed"])).err).toContain("names the run its output came from");
+    expect((await w.go(["shot", "--id", "csv", "--shot", "02-08", "--step", "dbt run", "--replayed", "--evidence", "dbt run 21-12, DEV"])).out).toContain("02-08: gepland (nagespeeld)");
+    const reg = await w.go(["register", "--id", "csv"]);
+    expect(reg.out).toContain("| 02-08 | dbt run | nagespeeld: dbt run 21-12, DEV | gepland | - |");
+    expect(reg.out).toContain("(1 replayed)");
   });
 
   it("shots and cleanup: the branch's workspace, only the workshop's items; never another workspace", async () => {

@@ -2,6 +2,11 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.0.5
+
+- Workshops: a picture of an editor or terminal window is allowed where the reader must recognise it, with the same text in a code block below it. Real output shown again in a clean window (to keep user paths and connection details out of view) is registered as such: `dpek workshop shot --replayed --evidence "<the run>"`, and the report counts it. Preparation belongs under Vooraf nodig of lesson 01, not in a lesson of its own.
+- The repository is public and the release workflow runs only on a version tag.
+
 ## 1.0.4
 
 - Workshop series (`dpek workshop series`, `dpek workshop start --series <slug>` and `--guide`): an overview page with the route, numbered lessons below it that each add their row to the route, and one guide (terms, how the parts connect, management, problems). The items of a series share one prefix.

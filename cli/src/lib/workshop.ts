@@ -177,6 +177,8 @@ export interface Shot {
   status: Status;
   /** why it is text or blocked, and the best real alternative */
   reason?: string;
+  /** real output shown again in a clean window (paths and connection details out of view), not captured live */
+  replayed?: boolean;
 }
 
 const registerFile = (folder: string) => join(folder, "shots.json");
@@ -196,7 +198,7 @@ const SHOT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/;
 export const shotFile = (shot: string) => `images/${shot}.png`;
 
 /** A screenshot planned, or one updated: its step, evidence, status and reason. */
-export function setShot(folder: string, o: { shot: string; step?: string; evidence?: string; status?: string; reason?: string }): Shot {
+export function setShot(folder: string, o: { shot: string; step?: string; evidence?: string; status?: string; reason?: string; replayed?: boolean }): Shot {
   if (!SHOT_ID.test(o.shot)) throw new DpekError(`--shot '${o.shot}' is not a screenshot id: letters, digits, - . _ (e.g. 02-07)`);
   if (o.status !== undefined && !(STATUSES as readonly string[]).includes(o.status)) throw new DpekError(`--status '${o.status}': one of ${STATUSES.join(", ")}`);
   const all = readRegister(folder);
@@ -208,7 +210,9 @@ export function setShot(folder: string, o: { shot: string; step?: string; eviden
     ...(o.evidence?.trim() ? { evidence: o.evidence.trim() } : had?.evidence ? { evidence: had.evidence } : {}),
     status: (o.status as Status | undefined) ?? had?.status ?? "gepland",
     ...(o.reason?.trim() ? { reason: o.reason.trim() } : had?.reason ? { reason: had.reason } : {}),
+    ...(o.replayed || had?.replayed ? { replayed: true } : {}),
   };
+  if (next.replayed && !next.evidence) throw new DpekError(`a replayed screenshot names the run its output came from: --evidence "<source, environment, run>"`);
   if (NEEDS_REASON.includes(next.status) && !next.reason) throw new DpekError(`status ${next.status} says why: --reason "<why, and the best real alternative>"`);
   writeRegister(folder, had ? all.map((x) => (x.shot === o.shot ? next : x)) : [...all, next]);
   return next;
@@ -229,7 +233,7 @@ export function registerView(folder: string): { shots: (Shot & { now: Status })[
  * purpose and blocked, and which are still open (planned, or not yet checked live). The steps are cumulative: a
  * screenshot checked live was also made and placed.
  */
-export function reportOf(folder: string): { made: number; placed: number; checked: number; text: number; blocked: number; open: string[] } {
+export function reportOf(folder: string): { made: number; placed: number; checked: number; text: number; blocked: number; replayed: number; open: string[] } {
   const { shots } = registerView(folder);
   const n = (...st: Status[]) => shots.filter((s) => st.includes(s.now)).length;
   return {
@@ -238,14 +242,15 @@ export function reportOf(folder: string): { made: number; placed: number; checke
     checked: n("gecontroleerd"),
     text: n("tekst"),
     blocked: n("geblokkeerd"),
+    replayed: shots.filter((s) => s.replayed).length,
     open: shots.filter((s) => ["gepland", "gemaakt", "geplaatst"].includes(s.now)).map((s) => `${s.shot} (${s.now})`),
   };
 }
 
 export const reportLine = (r: ReturnType<typeof reportOf>, lang: Lang): string =>
   lang === "nl"
-    ? `screenshots: ${r.made} gemaakt, ${r.placed} live geplaatst, ${r.checked} live gecontroleerd, ${r.text} bewust als tekst, ${r.blocked} geblokkeerd; open: ${r.open.length ? r.open.join(", ") : "niets"}`
-    : `screenshots: ${r.made} made, ${r.placed} placed live, ${r.checked} checked live, ${r.text} text on purpose, ${r.blocked} blocked; open: ${r.open.length ? r.open.join(", ") : "nothing"}`;
+    ? `screenshots: ${r.made} gemaakt, ${r.placed} live geplaatst, ${r.checked} live gecontroleerd, ${r.text} bewust als tekst, ${r.blocked} geblokkeerd${r.replayed ? ` (${r.replayed} nagespeeld)` : ""}; open: ${r.open.length ? r.open.join(", ") : "niets"}`
+    : `screenshots: ${r.made} made, ${r.placed} placed live, ${r.checked} checked live, ${r.text} text on purpose, ${r.blocked} blocked${r.replayed ? ` (${r.replayed} replayed)` : ""}; open: ${r.open.length ? r.open.join(", ") : "nothing"}`;
 
 /**
  * What the live page has that the new text lost: headings (the wiki's anchors), explicit anchors and links. A page that
