@@ -39,11 +39,11 @@ export function commitId(value, what) {
  * repository), v1.0.1 (adds dpek learn lesson and a panel button; the owner chose to skip the run), v1.0.6 (demo and
  * wishes; no sign-in to the test organisation on the release PC, the owner chose to release without the run), v1.0.7
  * (principles and architecture kept up to date), v1.0.8 (OpenCode Browse screenshots and the panel), v1.0.9 (the Browse button and
- * /browse command) and v1.1.0 (personal preferences) each had a separate decision for the same reason.
+ * /browse command), v1.1.0 (personal preferences) and v1.1.1 (/presentatie, texts only) each had a separate decision for the same reason.
  * Every other tag needs a passed run.
  * The exemption still refuses a run that failed or is pending, and a merge that changed files.
  */
-const EXEMPT = ["refs/tags/v1.0.0", "refs/tags/v1.0.1", "refs/tags/v1.0.6", "refs/tags/v1.0.7", "refs/tags/v1.0.8", "refs/tags/v1.0.9", "refs/tags/v1.1.0"];
+const EXEMPT = ["refs/tags/v1.0.0", "refs/tags/v1.0.1", "refs/tags/v1.0.6", "refs/tags/v1.0.7", "refs/tags/v1.0.8", "refs/tags/v1.0.9", "refs/tags/v1.1.0", "refs/tags/v1.1.1"];
 
 export async function checkLiveSmoke(tagged, get, ref = "") {
   const approvedTag = EXEMPT.includes(ref);

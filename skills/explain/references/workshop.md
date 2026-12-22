@@ -172,7 +172,9 @@ a lesson, a renamed variable is not. Nothing to learn in it: say so and make no 
 
 ## A classroom session
 
-"Maak dia's van de workshop", "ik geef deze workshop als training": `dpek workshop session --series <slug> --start 09:30`.
+"Maak de presentatie voor de workshop", "dia's", "PowerPoint", "ik geef deze workshop als training": `dpek workshop session
+--series <slug> --start 09:30`. `dpek workshop list` has the slug. The series is on the wiki but not in that list: take it over
+first (An existing workshop: take it over), never write the slides by hand. It reads the wiki; it publishes and commits nothing.
 
 1. The lessons are live first: the slides take their text, pictures and links from the wiki (`--draft`: from the work folders).
 2. The first run makes `session.json`. Slides hold keywords in the right order, never a sentence: at most 6 words a line, no

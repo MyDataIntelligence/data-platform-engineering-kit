@@ -151,6 +151,14 @@ export const COMMANDS: CommandSpec[] = [
   { name: "gokje", skill: "explain", description: "One guess about the last change: one letter, the code is the answer", hint: "optional: which change", extra: "Gokje mode (references/gokje.md): `dpek learn gokje next --asked` first; then one guess about the last finished change. With the question tool where you have one." },
   { name: "wiki", skill: "explain", description: "Write or update a wiki page", hint: "page and subject" },
   { name: "workshop", skill: "explain", description: "A hands-on workshop for the wiki, with screenshots", hint: "subject, e.g. dbt or file ingest", extra: "Workshop mode (references/workshop.md)." },
+  {
+    name: "presentatie",
+    skill: "explain",
+    description: "A PowerPoint of a workshop or of finished stories",
+    hint: "workshop or story ids, and the time it starts",
+    extra:
+      "Presentation mode, a PowerPoint made by dpek, never by hand. A workshop or training: references/workshop.md, \"A classroom session\": `dpek workshop list` for the series, then `dpek workshop session --series <slug>`. Finished stories or the sprint review: references/demo.md, for users: `dpek demo slides`. The input or this chat says which; unclear: ask that one thing. Another subject: say that dpek has no slides for it. Making it publishes, commits and pushes nothing.",
+  },
   { name: "demo", skill: "explain", description: "Show finished stories: slides for the sprint review, Fabric links for the team", hint: "story ids or sprint, and for users or the team", extra: "Demo mode (references/demo.md)." },
   {
     name: "task",

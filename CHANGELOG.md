@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.1.1
+
+- `/presentatie`: a PowerPoint of a workshop or of finished stories. An agent now also finds it by itself when you say "maak een presentatie", "slides" or "PowerPoint"; before, it could say that dpek has no such skill and build a loose file.
+
 ## 1.1.0
 
 - DPEK notices repeated requests about style and personal guidelines across chats. After two different chats it asks whether to remember a choice. Open `/voorkeuren` or `dpek prefs profile` to see, edit or forget it.
