@@ -12,7 +12,7 @@ import { homedir } from "node:os"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js"
-import { actions, agentLine, ago, heading, changesLine, jobLine, nextStep, type Attention, type Job, evidenceLinks, runUrl, type Criterion, isAdoUrl, openerFor, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, type CheckFactsLite, fabricSummary, runRows, type FabricSummary, type Policy, type Timeline, blocker, buildsToList, chipLine, checksLine, cut, cutLeft, fileDiffArgs, filesBlock, filetypeOf, goalCount, rulesLine, jobsHead, liveJobs, repoState, reposHead, reviewOnly, HANDOVER_ASK, handoverPrompt, policyMark, subagentsAtWork, type Action, type FileChange, type Sidebar, type Tone, winArg } from "./view.ts"
+import { actions, BROWSE, agentLine, ago, heading, changesLine, jobLine, nextStep, type Attention, type Job, evidenceLinks, runUrl, type Criterion, isAdoUrl, openerFor, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, type CheckFactsLite, fabricSummary, runRows, type FabricSummary, type Policy, type Timeline, blocker, buildsToList, chipLine, checksLine, cut, cutLeft, fileDiffArgs, filesBlock, filetypeOf, goalCount, rulesLine, jobsHead, liveJobs, repoState, reposHead, reviewOnly, HANDOVER_ASK, handoverPrompt, policyMark, subagentsAtWork, type Action, type FileChange, type Sidebar, type Tone, winArg } from "./view.ts"
 
 const LIVE_MS = 3 * 60_000
 const QUIET_MS = 4_000
@@ -721,9 +721,10 @@ export default Plugin.define({
                   </box>
                 </Show>
               </Show>
-              <box flexDirection="row" gap={1} paddingTop={1}>
-                <box onMouseUp={work}><text fg={theme.text.base}>[Open paneel · /dpek]</text></box>
+              <box flexDirection="row" flexWrap="wrap" gap={1} paddingTop={1}>
+                <box onMouseUp={work}><text fg={theme.text.base}>[Paneel · /dpek]</text></box>
                 <box onMouseUp={() => openPage(props.sessionID, "btw")}><text fg={color("info")}>[/btw]</text></box>
+                <box onMouseUp={() => send(props.sessionID, BROWSE)}><text fg={theme.text.base}>[{BROWSE.label}]</text></box>
               </box>
             </Show>
           </box>

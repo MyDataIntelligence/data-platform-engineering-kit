@@ -34,7 +34,8 @@ const server = createServer(async (req, res) => {
   const question = typeof prompt === "string" ? prompt : JSON.stringify(prompt ?? "");
   calls.push(question);
   if (question === "Werk nog even door") await busy;
-  const text = question.includes("DPEK_VISUAL")
+  const text = question.includes("Use OpenCode Browse") ? (question.includes("hoe werkt de filter") ? "Browse met focus ontvangen." : "Browse zonder invoer ontvangen.")
+    : question.includes("DPEK_VISUAL")
     ? JSON.stringify({ title: "Regio controleren", options: ["Onbekend", "Uitvallijst", "Bronherstel"].map(option) })
     : question.includes("vervolgvraag") ? "Een tweede antwoord." : answer;
   const base = { id: "chatcmpl-demo", created: Math.floor(Date.now() / 1000), model: "test", usage: { prompt_tokens: 200, completion_tokens: 22, total_tokens: 222 } };
@@ -113,7 +114,7 @@ try {
   await waitFor("Test Example");
   text("Leg de wijziging kort uit");
   keys("Enter");
-  await waitFor("Open paneel · /dpek");
+  await waitFor("Paneel · /dpek");
   await waitFor("Agent klaar met eerste antwoord", (s) => s.includes(answer) && !s.includes("Agent bezig"));
   await click("▼ DPEK #123");
   assert.match(await waitFor("▶ DPEK #123"), /Mislukt · Klanttotaal/);
@@ -124,6 +125,14 @@ try {
   await click("▶ DPEK #123");
   await waitFor("± 2 gewijzigd");
   step("fold, inspect a failed job, reopen and count changed repositories");
+  await click("[Browse]");
+  await waitFor("Browse zonder invoer ontvangen.");
+  assert(calls.some((p) => p.includes("Use OpenCode Browse") && p.includes("readOnly: true") && !p.includes("$ARGUMENTS")));
+  text("/browse hoe werkt de filter");
+  keys("Enter");
+  await waitFor("Browse met focus ontvangen.");
+  assert(calls.some((p) => p.includes("Use OpenCode Browse") && p.includes("hoe werkt de filter")));
+  step("Browse button and /browse with a focus reach the main conversation");
   text("Werk nog even door");
   keys("Enter");
   await waitFor("Agent bezig", (s) => s.includes("Agent bezig") && calls.includes("Werk nog even door"));
@@ -198,7 +207,7 @@ try {
   assert.equal(calls.length, count);
   step("local chain, subset, full repository, single item and back without model calls");
   keys("Escape");
-  await waitFor("Open paneel · /dpek");
+  await waitFor("Paneel · /dpek");
   text("Bestaande tekst");
   await waitFor("Bestaande tekst");
   await click("[/btw]");

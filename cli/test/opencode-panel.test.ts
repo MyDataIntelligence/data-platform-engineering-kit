@@ -4,6 +4,7 @@ import {
   plain, routes, scopes, shortcut, views, visualPrompt, type Facts, type Lens, type Panel, type Picture, type Selection,
 } from "../../plugins/opencode2-sidebar/panel.ts";
 import { actions } from "../../plugins/opencode2-sidebar/view.ts";
+import { COMMANDS, expectedCommand } from "../src/tools/lintSkills.js";
 
 const sidebar = { repo: true, story: 123, branch: "feature/123-segment", dirty: true };
 const answer = { question: "Wat gebeurt er met een lege regio?", text: "De koppeling houdt de klant in beeld." };
@@ -22,9 +23,23 @@ describe("opencode panel, isolated side questions", () => {
     expect(shortcut("werk", menu, "1")?.command).toBe("commit");
     expect(shortcut("meer", menu, "t")).toMatchObject({ command: "leer", text: "rondleiding" });
     for (const page of ["btw", "visual"] as const) {
-      for (const key of ["1", "2", "3", "a", "n", "t", "e"]) expect(shortcut(page, menu, key)).toBeUndefined();
+      for (const key of ["1", "2", "3", "a", "n", "t", "e", "z"]) expect(shortcut(page, menu, key)).toBeUndefined();
       expect(shortcut(page, menu, "v")).toMatchObject({ command: "btw", aside: true });
     }
+  });
+
+  it("Browse starts a tool-enabled inspection in the main conversation, also outside a repository", () => {
+    for (const repo of [undefined, { repo: false }, sidebar]) {
+      const item = shortcut("werk", actions(repo), "z");
+      expect(item).toEqual({ label: "Browse", command: "browse", group: "werk", key: "z" });
+    }
+    const browse = COMMANDS.find((c) => c.name === "browse")!;
+    const prompt = expectedCommand("opencode", browse);
+    for (const part of ["OpenCode Browse", "current conversation", "readOnly: true", "snapshot", "handoff", "Do not change data", "Arguments: $ARGUMENTS"]) {
+      expect(prompt).toContain(part);
+    }
+    expect(expectedCommand("copilot", browse)).toContain("${input:args:");
+    expect(prompt).not.toContain("dpek browse ");
   });
 
   it("separates chats, branches and working folders, discards late answers and keeps ten in memory", () => {

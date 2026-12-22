@@ -321,10 +321,13 @@ export function nextStep(s: Sidebar | undefined, issue?: Attention): string {
 export const WRAP_UP =
   "Rond af zoals het is, bouw niets nieuws: commit en push, PR als draft maken of bijwerken met de open criteria als 'nog te doen', en sluit af met een overdracht van 3-5 regels."
 
+// Browsing needs the main chat's tools. Keep it independent of Git and out of tool-free /btw.
+export const BROWSE: Action = { label: "Browse", command: "browse", group: "werk", key: "z" }
+
 /** Only Werk has context-dependent numbers. The other keys keep their meaning on every page. */
 export function actions(s: Sidebar | undefined, busy = false): Action[] {
   const question: Action = { label: "Stel je eigen vraag", command: "btw", group: "btw", key: "v", aside: true }
-  if (!s?.repo) return [question]
+  if (!s?.repo) return [question, BROWSE]
   const werk: Action[] = []
   if (s.dirty || s.unpushed) werk.push({ label: s.dirty ? "Commit en push" : "Pushen", command: "commit", text: "--push", group: "werk" })
   if (!s.pr) werk.push({ label: "PR maken", command: "pr", group: "werk" })
@@ -345,6 +348,7 @@ export function actions(s: Sidebar | undefined, busy = false): Action[] {
   }
   return [
     ...werk,
+    BROWSE,
     question,
     { label: "Wat staat nog open?", command: "left", group: "btw", key: "w", aside: true },
     ...(busy ? [{ label: "Wat doet de agent?", command: "now", group: "btw" as const, key: "d", aside: true }] : []),

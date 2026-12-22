@@ -161,6 +161,21 @@ For example, ask why a row is missing, choose **Vergelijk opties**, select a pro
 **Als concept in chat** opens editable text. Enter appends it to the main input and leaves it unsent.
 **Rondleiding in chat** (`t` under **Meer**) explicitly sends `/leer rondleiding` for the longer iDiagram lesson.
 
+### Ask the agent to inspect a page
+
+Click **Browse** in the sidebar, press `z` on **Werk**, or type `/browse` in chat. This starts an inspection in the
+main conversation, where the agent can use browser tools. It also works without a Git repository. The command uses the
+question and the page you shared. Specify a different page or focus in the command, for example
+`/browse Why does the customer filter hide two rows?`. When a project link is missing the agent can look up the
+current PR with `dpek sidebar --json`. If the target is still unclear it asks which page you mean.
+
+The command asks for read-only inspection, a short explanation, the evidence and any uncertainty. It asks the agent
+to hand sign-in back to you. Browser permissions still apply. Use [OpenCode Browse](https://github.com/anomalyco/browse)
+or your client's browser tools. DPEK does not install a browser extension or grant access to your tabs. With the npm
+package `@opencode/browse` installed, `opencode-browser install --agent opencode` sets up this client only.
+Restart opencode and check `opencode-browser status`. The npm alias avoids conflicts with a system command named
+`browse`. The separate `dpek browse` CLI commands still work with remote Azure DevOps repositories.
+
 ## Get a notification when something needs you
 
 On Windows this is on from `dpek skills install` (once; off: `dpek watch --remove-at-logon`), with three levels, buttons
