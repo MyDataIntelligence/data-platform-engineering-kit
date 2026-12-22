@@ -36,11 +36,11 @@ export function commitId(value, what) {
  */
 /**
  * The releases the owner let through without a live smoke run, one decision per tag: v1.0.0 (the first release of the new
- * repository), v1.0.1 (adds dpek learn lesson and a panel button; the owner chose to skip the run) and v1.0.6 (demo and
- * wishes; no sign-in to the test organisation on the release PC, the owner chose to release without the run). Every other tag
- * needs a passed run. The exemption still refuses a run that failed or is pending, and a merge that changed files.
+ * repository), v1.0.1 (adds dpek learn lesson and a panel button; the owner chose to skip the run), v1.0.6 (demo and
+ * wishes; no sign-in to the test organisation on the release PC, the owner chose to release without the run) and v1.0.7
+ * (principles and architecture kept up to date; the same reason and choice). Every other tag needs a passed run. The exemption still refuses a run that failed or is pending, and a merge that changed files.
  */
-const EXEMPT = ["refs/tags/v1.0.0", "refs/tags/v1.0.1", "refs/tags/v1.0.6"];
+const EXEMPT = ["refs/tags/v1.0.0", "refs/tags/v1.0.1", "refs/tags/v1.0.6", "refs/tags/v1.0.7"];
 
 export async function checkLiveSmoke(tagged, get, ref = "") {
   const approvedTag = EXEMPT.includes(ref);
