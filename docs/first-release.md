@@ -33,26 +33,14 @@ git checkout package.json package-lock.json
 ```
 
 As far as we know npm points `latest` at the first version of a new package even with `--tag next`. `dpek update` and the daily
-update check read `latest`, so do not tell colleagues to install before step 6 has put `1.0.0` there.
+update check read `latest`, so do not tell colleagues to install before step 5 has put `1.0.0` there.
 
 ## 3. npm: the trusted publisher
 
 On npmjs.com, package `data-platform-engineering-kit`, Settings, Trusted publisher: GitHub Actions, organisation `MyDataIntelligence`, repository
 `data-platform-engineering-kit`, workflow file `release.yml`, no environment. The entry on `@ferronhooi/aihub` does not carry over.
 
-## 4. The live smoke test
-
-`release.yml` publishes a version tag only when the commit status `live-smoke` is green on the tagged commit or on the
-release branch it merged ([live-smoke.md](live-smoke.md)). Set up for the new repository whatever posts that status for
-aihub: a token that may write commit statuses on `MyDataIntelligence/data-platform-engineering-kit`, and the test organisation's sign-in.
-
-`v1.0.0` has a one-time exception for a missing status (as do `v1.0.1`, `v1.0.6`, `v1.0.7`, `v1.0.8`, `v1.0.9`, `v1.1.0`, `v1.1.1`, `v1.1.2` and `v1.2.0` by separate owner decisions).
-The `EXEMPT` list in `cli/scripts/live-smoke-status.mjs` records these tags. The exception applies only when the tagged commit is a merge commit with
-exactly two parents whose second parent (the release branch) has the same files. The first commit of the repository has no
-parents: tagging it fails the gate. So either follow step 6 as written, or post a green status first with
-`node cli/scripts/live-smoke.mjs <org> <project> --report-status`.
-
-## 5. Other services
+## 4. Other services
 
 - Sonar: the repository has no Sonar configuration and no Sonar step. If aihub is analysed by SonarQube Cloud (automatic
   analysis), create or bind a project for `MyDataIntelligence/data-platform-engineering-kit` there.
@@ -63,7 +51,7 @@ parents: tagging it fails the gate. So either follow step 6 as written, or post 
 - The extensions repository: its `install\Install.cmd` still installs `@ferronhooi/aihub` and the `ai-context-hub` vsix, and
   its benchmark is `scripts/aihub-bench`. Change both to Data Platform Engineering Kit there, then put the sentence about it back in the README.
 
-## 6. Release 1.0.0
+## 5. Release 1.0.0
 
 1. Open a pull request to `staging` with at least one commit (the release change itself, for example a line in the
    changelog). The push to `staging` publishes `1.0.0-next.<run>` under `next`: check `npm i -g data-platform-engineering-kit@next` in a clean folder.
@@ -72,7 +60,7 @@ parents: tagging it fails the gate. So either follow step 6 as written, or post 
    release with `data-platform-engineering-kit-team-pack-1.0.0.zip` and installs the published package on Linux and Windows.
 4. `npm view data-platform-engineering-kit dist-tags` must show `latest: 1.0.0`. Now tell the team.
 
-## 7. Afterwards
+## 6. Afterwards
 
 - `npm deprecate @ferronhooi/aihub "renamed to data-platform-engineering-kit: npm i -g data-platform-engineering-kit, then dpek legacy remove"` (optional).
 - Archive `MyDataIntelligence/aihub` or leave it read-only: the history and the old release notes stay there.

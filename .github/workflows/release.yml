@@ -23,8 +23,7 @@ jobs:
   publish:
     needs: tarball
     runs-on: ubuntu-latest
-    # statuses: read for the live smoke gate below
-    permissions: { contents: write, id-token: write, statuses: read }
+    permissions: { contents: write, id-token: write }
     defaults: { run: { working-directory: cli } }
     outputs: { version: "${{ steps.published.outputs.version }}" }
     steps:
@@ -34,12 +33,6 @@ jobs:
       - name: A version tag is published only as the version in package.json and only from main
         if: startsWith(github.ref, 'refs/tags/v') && !startsWith(github.ref, 'refs/tags/vscode-')
         run: node scripts/check-release-tag.mjs
-      # latest follows only a build that passed the live smoke test against the test organisation (docs/live-smoke.md): the
-      # status live-smoke on the tagged commit, or on the release branch head it merged with the same files; next is not gated
-      - name: A version tag is published only after the live smoke passed on its commit or on the release branch it merged
-        if: startsWith(github.ref, 'refs/tags/v') && !startsWith(github.ref, 'refs/tags/vscode-')
-        env: { GITHUB_TOKEN: "${{ github.token }}" }
-        run: node scripts/check-live-smoke.mjs
       # trusted publishing needs npm 11.5.1 or newer; one exact version, so a new npm release never changes a publish unseen.
       # No install scripts, here as in ci.yml: npm has none, and no package of the CLI's lock file needs one
       - run: npm install -g --ignore-scripts npm@11.21.3

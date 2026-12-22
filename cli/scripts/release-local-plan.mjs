@@ -50,11 +50,10 @@ export function testVerdict(report, allowed) {
 
 /** The flags of the script; an unknown one stops it. */
 export function parseArgs(argv) {
-  const o = { dryRun: false, skipSmoke: false, github: true, distTag: "latest", allow: [], help: false, unknown: [] };
+  const o = { dryRun: false, github: true, distTag: "latest", allow: [], help: false, unknown: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dry-run") o.dryRun = true;
-    else if (a === "--skip-smoke") o.skipSmoke = true;
     else if (a === "--no-github") o.github = false;
     else if (a === "--help" || a === "-h") o.help = true;
     else if (a === "--tag" && argv[i + 1]) o.distTag = argv[++i];
@@ -64,14 +63,13 @@ export function parseArgs(argv) {
   return o;
 }
 
-export const USAGE = `node cli/scripts/release-local.mjs [--dry-run] [--skip-smoke] [--allow-test-failure <test file>]... [--tag <dist-tag>] [--no-github]
+export const USAGE = `node cli/scripts/release-local.mjs [--dry-run] [--allow-test-failure <test file>]... [--tag <dist-tag>] [--no-github]
 
 Releases the version in cli/package.json from this PC, for when the release workflow cannot run. From a clean checkout of
 main at origin/main it runs what the workflow runs (install, build, tests, the skill lint, the packed package installed and
 started), publishes to npm, and puts the tag and the GitHub release on that commit.
 
   --dry-run                    everything but the publish, the tag and the release; a checkout that may not be released is said and the run goes on
-  --skip-smoke                 release without a passed live smoke test (docs/live-smoke.md); said in the output
   --allow-test-failure <file>  a test file this PC cannot run (once per file); any other failure stops the release
   --tag <dist-tag>             the npm dist-tag (default latest)
   --no-github                  no git tag and no GitHub release

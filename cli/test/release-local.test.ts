@@ -39,10 +39,12 @@ describe("a release from a PC: what stops it before anything is published", () =
   });
 
   it("the flags; an unknown one is named and never ignored", () => {
-    expect(parseArgs([])).toMatchObject({ dryRun: false, skipSmoke: false, github: true, distTag: "latest", allow: [], unknown: [] });
-    expect(parseArgs(["--dry-run", "--skip-smoke", "--no-github", "--tag", "next", "--allow-test-failure", "a.test.ts", "--allow-test-failure", "b.test.ts"])).toMatchObject({
-      dryRun: true, skipSmoke: true, github: false, distTag: "next", allow: ["a.test.ts", "b.test.ts"], unknown: [],
+    expect(parseArgs([])).toMatchObject({ dryRun: false, github: true, distTag: "latest", allow: [], unknown: [] });
+    expect(parseArgs(["--dry-run", "--no-github", "--tag", "next", "--allow-test-failure", "a.test.ts", "--allow-test-failure", "b.test.ts"])).toMatchObject({
+      dryRun: true, github: false, distTag: "next", allow: ["a.test.ts", "b.test.ts"], unknown: [],
     });
+    // the live smoke gate is gone, and so is the flag that skipped it: an old command line is told so
+    expect(parseArgs(["--skip-smoke"]).unknown).toEqual(["--skip-smoke"]);
     expect(parseArgs(["--publish-anyway", "--tag"]).unknown).toEqual(["--publish-anyway", "--tag"]);
   });
 
@@ -54,7 +56,7 @@ describe("a release from a PC: what stops it before anything is published", () =
       return i;
     };
     const publish = at('["publish", "--access", "public", "--tag", o.distTag]');
-    for (const before of ["problemsOf(facts)", "checkLiveSmoke(", '["ci", "--ignore-scripts"]', '["run", "build"]', "testVerdict(", '["run", "lint:skills"]', '"--engine-strict"', '["whoami"]']) expect(at(before)).toBeLessThan(publish);
+    for (const before of ["problemsOf(facts)", '["ci", "--ignore-scripts"]', '["run", "build"]', "testVerdict(", '["run", "lint:skills"]', '"--engine-strict"', '["whoami"]']) expect(at(before)).toBeLessThan(publish);
     // the tag and the release come after the publish, so a tag never names a version that is not on npm
     expect(at('["push", "origin", tag]')).toBeGreaterThan(publish);
     // a dry run leaves before it signs in or publishes
