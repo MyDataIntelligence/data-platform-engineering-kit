@@ -18,8 +18,8 @@ parts that must be the same every time.
    staging; it never merges a real pull request, deploys nothing beyond the workshop's items, and deletes only those,
    after your yes.
 3. `dpek workshop shots --id <slug>`: the workshop's items in that workspace, each with its portal link and a file name.
-   The agent opens them in the browser **you** are signed in with (it never signs in itself): Playwright through its
-   Chrome extension, which drives your own Chrome with your sign-in, or the browser of the client. It takes the screenshots and
+   The agent opens them in the browser **you** are signed in with (it never signs in itself): OpenCode Browse, which
+   drives your own Chrome with your sign-in, or the browser of the client. It takes the screenshots and
    covers the workspace name, the tenant and personal names. Without a browser it writes the workshop without screenshots
    and says so.
    Each screenshot is planned first in the register (`dpek workshop shot`, `dpek workshop register`): its step, where
@@ -96,8 +96,8 @@ Pipeline) has the detail. `check` says when the row is missing.
 `dpek workshop mark --id <slug> --shot <id> [--mask x,y,w,h]... [--box x,y,w,h] [--crop x,y,w,h]` works on any PNG
 (browser, editor, terminal): a solid black box over each name (the pixels are replaced, nothing is blurred), one orange
 frame round what the reader clicks, and the crop. It always starts from `<id>.orig.png`, which stays on this PC. In the
-browser the agent can also outline and black out with CSS before the capture; the Playwright MCP tool itself takes an
-element screenshot but has no mask option (a Playwright script does: `mask`, `maskColor`, `style`).
+browser the agent can also outline and black out with CSS before the capture; OpenCode Browse takes a screenshot of one
+element but covers nothing by itself: what is on the page is in the image.
 
 ## The wiki's HTML
 
@@ -146,7 +146,23 @@ The form follows Diátaxis for tutorials (https://diataxis.fr/tutorials/) and fo
   and are marked as not verified, with the workspace list as the link that always works.
 - Whether an upload with a name that is already in `.attachments` replaces it is not verified: publish a changed
   screenshot under a new file name to be sure.
-- The screenshots need a browser the agent can drive with your sign-in: Playwright through its Chrome extension (every
-  client that has the Playwright MCP server, opencode and Codex too), Claude Code's Chrome extension or its own browser,
-  or VS Code's browser tools with the signed-in tab shared with the agent. Never a browser profile with a saved session
+- The screenshots need a browser the agent can drive with your sign-in: [OpenCode Browse](https://opencode.ai/product/browse)
+  (opencode, Claude Code, Codex, VS Code with Copilot; see below), else Claude Code's Chrome extension or its own browser, or VS
+  Code's browser tools with the signed-in tab shared with the agent. Never a browser profile with a saved session
   file: that file signs in as you for whoever reads it.
+
+## The browser: OpenCode Browse
+
+Workshops and demos take their screenshots through OpenCode Browse: an extension in your own Chrome (or Edge) and a small program
+beside it. dpek does not install it. Once, on your PC:
+
+1. Add the extension OpenCode Browse from the Chrome Web Store.
+2. Run `npm i -g @opencode/browse` and then `browse install`: it adds the MCP server to the agents you choose and pairs the
+   extension. (The extension's own page offers an install script that does the same.)
+3. Restart the agent. `browse status` says what is missing.
+
+The agent works in tabs it opens itself. To let it use a tab of yours: the extension's button on that tab; the same button takes
+it back. At a sign-in the agent hands the tab to you, and goes on after your click on Continue.
+
+The extension can read and control the pages of an agent's tabs with your sign-in. On a PC of your employer: ask first whether that is
+allowed. It writes files only in the temp folder, so the agent copies a screenshot to the workshop from there.

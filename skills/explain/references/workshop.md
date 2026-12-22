@@ -93,8 +93,11 @@ not a lesson of its own: it goes under Vooraf nodig of lesson 01.
   alternative>"` when it cannot be made or masked; never a placeholder image. `dpek workshop register --id <slug>` shows
   them all, with the report line you give the user at the end (made, placed live, checked live, text, blocked, open).
 - How: `dpek workshop shots --id <slug>` lists the items with portal links. Open each in the browser the user is signed in
-  with (never sign in yourself): Playwright through its Chrome extension (the user's own Chrome), the Chrome extension of the
-  client, or VS Code's browser tools. No browser: write it without screenshots (`--status tekst`) and say so.
+  with, through OpenCode Browse (MCP server `browse`; the same tools in the shell: `browse <tool>`): `navigate` opens a tab in
+  the background and gives its id, `snapshot` gives the refs, `screenshot` the image. A sign-in page: never sign in yourself,
+  also when you have the password; `handoff` the tab and wait. Close your tabs when done. Not connected: `status` says what the
+  user must do. Not installed: never install it unasked; use the client's own Chrome extension or VS Code's browser tools. No
+  browser at all: write it without screenshots (`--status tekst`) and say so.
 - Editor or terminal: capture that one window, never the whole desktop (the client's screenshot tool; on Windows
   PowerShell with PrintWindow), with no user paths, user names or connection strings in view. Real output shown again
   in a clean window to keep those out is registered with `--replayed --evidence "<the run it came from>"`, never as a
@@ -104,11 +107,11 @@ not a lesson of its own: it goes under Vooraf nodig of lesson 01.
 
 ## Crop, frame, cover
 
-- Browser: a window 1280 px wide, the page loaded and still (no spinner, no hover menu open), then a screenshot of the
-  element the step is about (Playwright MCP `browser_take_screenshot` with `element` and `target`; `scale: "css"`), never
-  the whole page. Before it you may outline the target in the page with CSS (`outline:3px solid #e8590c;
-  outline-offset:2px`) and black out names (`background:#000;color:transparent`), and undo it after. In a Playwright
-  script: `locator.screenshot({ mask: [names], maskColor: "#000", animations: "disabled" })`.
+- Browser: 1280 px wide (`emulate` with `viewport`, only in a tab you opened), the page loaded and still (no spinner, no hover
+  menu open), then a `screenshot` of the element the step is about (`ref` or `selector`, `scale: "css"`), never the whole page.
+  Its `path` must be in a private folder inside the temp folder: save it there, then copy it to `images/`. Before it you may
+  outline the target in the page with CSS through `eval` (`outline:3px solid #e8590c; outline-offset:2px`) and black out names
+  (`background:#000;color:transparent`), and undo it after. Browse masks nothing in an image by itself.
 - Afterwards, any capture (browser, editor, terminal): `dpek workshop mark --id <slug> --shot <id> --mask x,y,w,h ...
   --box x,y,w,h --crop x,y,w,h` (pixels of the capture). `--mask` is a solid black box, gone from the pixels; `--box` is
   the one orange frame round what the reader clicks; `--crop` keeps only what the step shows. It starts from

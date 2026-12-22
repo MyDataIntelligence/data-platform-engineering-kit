@@ -12,8 +12,8 @@ The team (teamreview): live in Fabric, links in order, functional first and then
 2. Fill in `demo.json` (below). Change words, never `facts`. Take out each step of `show` that tells this audience nothing, and add
    what is missing: the report or website that changed. Run `start` again later: new facts, your words stay.
 3. Take the screenshots yourself, for real: `dpek demo shots --id <slug>` names per step the link, what to capture and the file. Open
-   each in the browser the user is signed in with (Playwright through its Chrome extension, the client's Chrome extension or its
-   browser tools; never sign in yourself), wait until it is loaded, capture that part. Then `dpek demo mark --id <slug> --shot 123-1
+   each in the browser the user is signed in with (OpenCode Browse: how is in the images part of the workshop reference;
+   not there: the client's own browser tools; never sign in yourself), wait until it is loaded, capture that part. Then `dpek demo mark --id <slug> --shot 123-1
    --mask x,y,w,h --box x,y,w,h --crop x,y,w,h`: names covered, one frame round what counts. Look at every image. Never a drawn or
    generated picture, never one image for two steps. No browser: give the user the list and ask for the images.
 4. `dpek demo check --id <slug> --for slides|live`, fix each ✗.
