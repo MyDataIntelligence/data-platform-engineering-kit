@@ -397,7 +397,7 @@ describe("dpek workshop", () => {
     const j = JSON.parse((await w.go(["shots", "--id", "csv", "--json"])).out);
     expect(j.items).toEqual([{ name: "ws_csv_load", type: "Notebook", url: "https://app.fabric.microsoft.com/groups/ws-1/synapsenotebooks/n1?experience=data-engineering", verified: true }]);
     expect(j.mask).toEqual(["DEV feature 77"]);
-    expect((await w.go(["shots", "--id", "csv"])).out).toContain("Playwright through its Chrome extension");
+    expect((await w.go(["shots", "--id", "csv"])).out).toContain("OpenCode Browse");
     expect((await w.go(["cleanup", "--id", "csv"])).out).toContain("1 item(s) of csv");
     expect(w.calls.some((c) => c[1] === "item")).toBe(false);
     await w.go(["cleanup", "--id", "csv", "--yes"]);

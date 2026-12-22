@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.0.8
+
+- Workshops and demos take their screenshots through OpenCode Browse, in your own signed-in Chrome, instead of Playwright. The agent never signs in: it hands the tab to you. Without Browse it uses the browser of the client. How to set it up once: docs/workshop.md.
+
 ## 1.0.7
 
 - `/regels` and `dpek guidelines keep`: a principle you decided, architecture included, goes into `.github/guidelines/<topic>.md` of the repository, with the next commit. A rule that is there already, or says the opposite of one, is named first. Principles only: a rule about one file is refused, and a topic keeps at most 8 (the next one is merged).
