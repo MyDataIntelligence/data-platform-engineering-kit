@@ -38,8 +38,8 @@ export function commitId(value, what) {
  * The releases the owner let through without a live smoke run, one decision per tag: v1.0.0 (the first release of the new
  * repository), v1.0.1 (adds dpek learn lesson and a panel button; the owner chose to skip the run), v1.0.6 (demo and
  * wishes; no sign-in to the test organisation on the release PC, the owner chose to release without the run), v1.0.7
- * (principles and architecture kept up to date; the same reason and choice) and v1.0.8 (screenshots through OpenCode Browse,
- * instruction texts only; the same reason and choice). Every other tag needs a passed run. The exemption still refuses a run that failed or is pending, and a merge that changed files.
+ * (principles and architecture kept up to date; the same reason and choice) and v1.0.8 (screenshots through OpenCode Browse
+ * and the opencode panel; the same reason and choice). Every other tag needs a passed run. The exemption still refuses a run that failed or is pending, and a merge that changed files.
  */
 const EXEMPT = ["refs/tags/v1.0.0", "refs/tags/v1.0.1", "refs/tags/v1.0.6", "refs/tags/v1.0.7", "refs/tags/v1.0.8"];
 

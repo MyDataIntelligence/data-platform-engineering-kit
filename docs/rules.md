@@ -37,7 +37,7 @@ Nothing is written without your answer, and a no is never asked again on this PC
 
 ## See that it works
 
-- opencode: the sidebar has a line `Regels 14 · gelezen`, or `Regels 14 · 2 te beslissen`; a click on the last one asks the question.
+- opencode: the sidebar says `Projectregels · 2 te beslissen` when something waits. The panel (`/dpek`) says how many rules there are and whether the agent read them.
 - Claude Code in a terminal: `dpek guidelines status --line` in `~/.claude/settings.json`; it reads local files only and runs each time Claude Code refreshes the line:
 
 ```json
