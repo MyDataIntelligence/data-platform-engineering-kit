@@ -5,7 +5,7 @@ import { DpekError } from "./errors.js";
 import { insightsDir } from "./insightsWeekly.js";
 import { allRows, shareable } from "./workErrors.js";
 
-export const captureHelp = "After a green retest use dpek insights remember --technical <private-json-file> outside the repo. Required strings: symptom, cause, fix, files (relative paths and symbols), why, failed (attempts and outcomes or none), prevent (specific check), proof (test and result), before, after (minimal safe code/config excerpts). Optional strings: story, tags, commit (actual fix SHA). No secrets or raw logs. Remove the temporary file. Report the receipt. Share only if asked.";
+export const captureHelp = "A preference or way of working is no solution: dpek prefs add (this repository: dpek guidelines keep). After a green retest use dpek insights remember --technical <private-json-file> outside the repo. Required strings: symptom, cause, fix, files (relative paths and symbols), why, failed (attempts and outcomes or none), prevent (specific check), proof (test and result), before, after (minimal safe code/config excerpts). Optional strings: story, tags, commit (actual fix SHA). No secrets or raw logs. Remove the temporary file. Report the receipt. Share only if asked.";
 
 export function technical(cwd:string, file:string) {
   let data:Record<string,unknown>;

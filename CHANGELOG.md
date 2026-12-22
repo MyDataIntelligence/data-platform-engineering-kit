@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.1.2
+
+- "Onthoud dit" or "voortaan zo" is kept as a personal preference (`dpek prefs add`), so it shows in `/voorkeuren`. The agent could store it as a technical solution before, where no later chat applied it. For one repository it becomes a rule there (`dpek guidelines keep`).
+
 ## 1.1.1
 
 - `/presentatie`: a PowerPoint of a workshop or of finished stories. An agent now also finds it by itself when you say "maak een presentatie", "slides" or "PowerPoint"; before, it could say that dpek has no such skill and build a loose file.
