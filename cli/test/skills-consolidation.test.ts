@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 import { COMMANDS, parseFrontMatter } from "../src/tools/lintSkills.js";
 
 /**
- * The skills went from 39 to 14 (docs/skills-consolidation.md). Nothing may get lost: every old skill name, slash command
- * and trigger phrase must still lead somewhere. The fixture is the pack of 1.15.0, before the consolidation.
+ * The skills went from 39 to 14 (docs/skills-consolidation.md), and in 1.2.0 `explain` was split again, so `wiki` is its
+ * own skill once more. Nothing may get lost: every old skill name, slash command and trigger phrase must still lead
+ * somewhere. The fixture is the pack of 1.15.0, before the consolidation.
  */
 const root = path.resolve(import.meta.dirname, "../..");
 const old = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "fixtures", "skills-1.15.json"), "utf8")) as { skills: Record<string, string>; commands: Record<string, string> };
@@ -43,7 +44,6 @@ export const MOVED: Record<string, string> = {
   "team-settings": "admin",
   "pr-explain": "explain",
   "learn": "explain",
-  "wiki": "explain",
   "feasibility": "research",
   "terraform": "research",
 };

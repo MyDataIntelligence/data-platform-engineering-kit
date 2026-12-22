@@ -1,8 +1,12 @@
-// A workshop for the team's wiki (dpek workshop, docs/workshop.md): a hands-on tutorial in one fixed form, with
+// A workshop for the team's wiki (dpek workshop, docs/workshop.md): a hands-on tutorial in one form, with
 // screenshots of what the agent built in Fabric and the measured result. A short one is one page; a bigger one is a
 // series: an overview page with the route, lessons 01..n below it and, when it helps, a guide. This file holds what has
-// no side effects: the templates, the work folders, the register of screenshots, the check of the form, the images and
-// their wiki names, the index and route rows, and the portal links.
+// no side effects: the templates and the example, the work folders, the register of screenshots, the reading and the
+// check of the form, the images and their wiki names, the index and route rows, and the portal links.
+//
+// The form of a lesson: a bold line on top (part, lesson x of y, time), where the reader comes from, what they do and
+// end with, "Vooraf nodig", steps that fold (`<details>`, the first one open) and "Verder". A page made before that
+// form has its steps as `## Stap N:` headings: it is still read, and checked as it was then.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,14 +21,20 @@ export type Kind = "single" | "lesson" | "overview" | "guide";
 /** The labels and sections of the form, per language; "step" stands for one or more "Stap N: ..." sections. */
 export const SECTIONS: Record<
   Lang,
-  { build: string; learn: string; before: string; theory: string; step: string; expected: string; check: string; caution: string; result: string; extra: string; wrong: string; clean: string; next: string; tested: string; lesson: string; guide: string; route: string; ours: string }
+  { build: string; learn: string; before: string; theory: string; step: string; expected: string; check: string; caution: string; result: string; extra: string; wrong: string; clean: string; next: string; tested: string; lesson: string; guide: string; route: string; ours: string; previous: string; done: string; after: string }
 > = {
-  nl: { build: "Wat je bouwt", learn: "Wat je leert", before: "Vooraf nodig", theory: "Begrippen", step: "Stap", expected: "Verwacht resultaat", check: "Controle", caution: "Let op", result: "Resultaat", extra: "Extra oefening", wrong: "Als het misgaat", clean: "Opruimen", next: "Verder", tested: "Laatst getest", lesson: "Les", guide: "Handleiding", route: "Je eindigt met", ours: "Werkwijze" },
-  en: { build: "What you build", learn: "What you learn", before: "Before you start", theory: "Key concepts", step: "Step", expected: "Expected result", check: "Check", caution: "Watch out", result: "Result", extra: "Extra exercise", wrong: "If it goes wrong", clean: "Clean up", next: "Next", tested: "Last tested", lesson: "Lesson", guide: "Guide", route: "You end with", ours: "Way of working" },
+  nl: { build: "Wat je bouwt", learn: "Wat je leert", before: "Vooraf nodig", theory: "Begrippen", step: "Stap", expected: "Verwacht resultaat", check: "Controle", caution: "Let op", result: "Resultaat", extra: "Extra oefening", wrong: "Als het misgaat", clean: "Opruimen", next: "Verder", tested: "Laatst getest", lesson: "Les", guide: "Handleiding", route: "Je eindigt met", ours: "Werkwijze", previous: "Vorige les", done: "Je bent klaar als", after: "Dit gebruik je daarna" },
+  en: { build: "What you build", learn: "What you learn", before: "Before you start", theory: "Key concepts", step: "Step", expected: "Expected result", check: "Check", caution: "Watch out", result: "Result", extra: "Extra exercise", wrong: "If it goes wrong", clean: "Clean up", next: "Next", tested: "Last tested", lesson: "Lesson", guide: "Guide", route: "You end with", ours: "Way of working", previous: "Previous lesson", done: "You are done when", after: "You use this next" },
 };
 
-/** The limits of the form: what a reader can follow in one sitting (docs/workshop.md says where they come from). */
-export const LIMITS = { titleChars: 60, steps: 6, actionsPerStep: 7, wordsMin: 600, wordsMax: 1200, imagesMin: 4, imagesMax: 8, imageKb: 250, imageHardMb: 19, alt: 155, wrongRows: 5, nextLinks: 3, conceptsMin: 2, conceptsMax: 5, theoryWords: 200 };
+/** How a page says on top what the reader does on it: "**In deze les:** ...". */
+export const IN_THIS: Record<Lang, string[]> = { nl: ["In deze les", "In deze opdracht", "In deze workshop"], en: ["In this lesson", "In this assignment", "In this workshop"] };
+
+/**
+ * The limits of the form: what a reader can follow in one sitting (docs/workshop.md says where they come from). The
+ * `folded` ones are for a page whose steps fold: the reader has one step open at a time, so the page holds more.
+ */
+export const LIMITS = { titleChars: 60, steps: 6, actionsPerStep: 7, wordsMin: 600, wordsMax: 1200, imagesMin: 4, imagesMax: 8, imageKb: 250, imageHardMb: 19, alt: 155, wrongRows: 5, nextLinks: 3, conceptsMin: 2, conceptsMax: 5, theoryWords: 200, foldedWordsMin: 300, foldedWordsMax: 2000, foldedImagesMin: 2, foldedImagesMax: 20, foldedWrongRows: 6 };
 
 /** The statuses of a screenshot in the register, in the order a screenshot goes through them. */
 export const STATUSES = ["gepland", "gemaakt", "geplaatst", "gecontroleerd", "tekst", "geblokkeerd"] as const;
@@ -69,6 +79,8 @@ export interface WorkshopState {
   publishedHash?: string;
   /** what the last retest ran with */
   testedWith?: { dbt?: string };
+  /** the day of the last retest that held (ISO): a lesson shows no date of its own, so it is kept here */
+  testedAt?: string;
   /** a lesson made from a change: the pull request */
   pr?: string;
 }
@@ -110,14 +122,34 @@ export function pagePath(s: WorkshopState, parent = "/Workshops"): string {
   return `${root}/${s.title}`;
 }
 
-const asset = (name: string, lang: Lang) => readFileSync(join(packRoot(), "team-pack", ".agents", "skills", "_shared", "assets", lang === "en" ? name.replace(/\.md$/, ".en.md") : name), "utf8");
+/**
+ * The templates and the examples are the assets of the workshop skill (skills/workshop/assets): one source for this CLI and
+ * for an agent that has only the skill. `name.en.md` is the English variant of `name.md`.
+ */
+const asset = (name: string, lang: Lang) => readFileSync(join(packRoot(), "skills", "workshop", "assets", lang === "en" ? name.replace(/\.md$/, ".en.md") : name), "utf8");
 
-/** The shipped template of a page kind in the team language, with the title filled in. */
-export function templateFor(lang: Lang, title: string, kind: Kind = "single", nr = ""): string {
-  if (kind === "overview") return asset("workshop-serie.md", lang).replace(/^# <[^>]*>/m, `# ${title}`);
-  if (kind === "guide") return asset("workshop-handleiding.md", lang).replace(/^# <[^>]*>/m, `# ${title}`);
-  const text = asset("workshop.md", lang);
-  return kind === "lesson" ? text.replace(/^# Workshop: <[^>]*>/m, `# ${nr} · ${title}`) : text.replace(/^# Workshop: <[^>]*>/m, `# Workshop: ${title}`);
+/**
+ * The shipped template of a page kind in the team language. A page has no title line: the wiki shows the page's name.
+ * One workshop of one page is its own overview: it has the line with time, level and date instead of the lesson's
+ * line on top, and no lesson before it.
+ */
+export function templateFor(lang: Lang, kind: Kind = "single"): string {
+  if (kind === "overview") return asset("overview.md", lang);
+  if (kind === "guide") return asset("guide.md", lang);
+  const text = asset("lesson.md", lang);
+  if (kind === "lesson") return text;
+  const S = SECTIONS[lang];
+  const meta = lang === "nl" ? "> Duur: <30-45> min · Niveau: <start|gevorderd> · Laatst getest: <datum>" : "> Time: <30-45> min · Level: <start|advanced> · Last tested: <date>";
+  return text
+    .replace(/^\*\*<[^\n]*\*\*[ \t]*$/m, meta)
+    .replace(new RegExp(`^\\*\\*${S.previous}:\\*\\*[^\\n]*\\n\\n`, "m"), "")
+    .replace(`**${IN_THIS[lang][0]}:**`, `**${IN_THIS[lang][2]}:**`);
+}
+
+/** The shipped example of a finished page in the form, in the team language: a lesson, or the overview of a series. */
+export function exampleFor(lang: Lang, kind: Kind = "single"): string | undefined {
+  if (kind === "guide") return undefined;
+  return asset(kind === "overview" ? "example-overview.md" : "example-lesson.md", lang);
 }
 
 const checkTitle = (title: string) => {
@@ -128,8 +160,11 @@ const checkTitle = (title: string) => {
   return clean;
 };
 
-/** A new work folder: page.md from the template, images/, an empty register, and its state. Refused when one is there. */
-export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang, now: number, o: { kind?: Kind; series?: WorkshopState; nr?: string; page?: string; pr?: string } = {}): WorkshopState & { folder: string; pageFile: string } {
+/**
+ * A new work folder: page.md from the template, example.md (a finished page in the form, to follow), images/, an empty
+ * register, and its state. Refused when one is there.
+ */
+export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang, now: number, o: { kind?: Kind; series?: WorkshopState; nr?: string; page?: string; pr?: string } = {}): WorkshopState & { folder: string; pageFile: string; exampleFile?: string } {
   const kind = o.kind ?? "single";
   const clean = kind === "guide" ? SECTIONS[lang].guide : checkTitle(title);
   let slug = slugOf(clean);
@@ -150,7 +185,10 @@ export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang,
   if (existsSync(join(folder, "workshop.json"))) throw new DpekError(`a workshop '${slug}' is on this PC already: ${folder} (go on with it, or another title)`);
   mkdirSync(join(folder, "images"), { recursive: true });
   const pageFile = join(folder, "page.md");
-  writeFileSync(pageFile, templateFor(lang, clean, kind, nr), "utf8");
+  writeFileSync(pageFile, templateFor(lang, kind), "utf8");
+  const example = exampleFor(lang, kind);
+  const exampleFile = example === undefined ? undefined : join(folder, "example.md");
+  if (exampleFile) writeFileSync(exampleFile, example!, "utf8");
   writeRegister(folder, []);
   const s: WorkshopState = {
     slug,
@@ -167,7 +205,7 @@ export function startWorkshop(env: NodeJS.ProcessEnv, title: string, lang: Lang,
     ...(o.pr ? { pr: o.pr } : {}),
   };
   writeState(env, s);
-  return { ...s, folder, pageFile };
+  return { ...s, folder, pageFile, ...(exampleFile ? { exampleFile } : {}) };
 }
 
 // ---- the register of screenshots ------------------------------------------------------------------------------------------
@@ -365,6 +403,236 @@ export function tableRows(text: string): string[][] {
 /** The key concepts of a lesson: the rows of the table in "Begrippen". */
 export const conceptsOf = (md: string, lang: Lang): string[][] => tableRows(sectionText(md, SECTIONS[lang].theory)).filter((c) => c.length >= 2 && c[0] && c[1]);
 
+// ---- reading a page: its top, its steps, what folds ---------------------------------------------------------------------------
+
+/** Markdown as plain text: for a slide, a note, a row of the route. */
+export const plain = (md: string): string =>
+  md
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/&gt;/g, ">")
+    .replace(/&lt;/g, "<")
+    .replace(/&amp;/g, "&")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\s*\n\s*/g, " ")
+    .trim();
+
+const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const firstSentence = (text: string) => /^(.+?[.!?])(\s|$)/.exec(text)?.[1] ?? text;
+
+/** A block that folds (`<details>` ... `</details>`): a step, an answer, more to read. */
+export interface Fold {
+  /** its summary as plain text: "Stap 1 · Maak de invoer" */
+  summary: string;
+  /** the text between the summary and the closing tag */
+  body: string;
+  /** `<details open>`: shown unfolded */
+  open: boolean;
+  /** 0: not inside another fold */
+  depth: number;
+  /** the lines of `<details>` and `</details>`, counted from 1 */
+  line: number;
+  end: number;
+}
+
+/** The folds of a text in the order they start, outside code blocks; one inside another has a depth of 1 or more. */
+export function foldsOf(md: string): Fold[] {
+  const lines = md.split("\n");
+  const out: Fold[] = [];
+  const stack: { line: number; open: boolean; depth: number; summary: string; body: number; inSummary: boolean }[] = [];
+  let fence = false;
+  lines.forEach((l, i) => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    if (fence) return;
+    // a tag named in the text (`<details>` between backticks) opens and closes nothing
+    const tags = l.replace(/`[^`]*`/g, "");
+    let rest = l;
+    const start = /<details\b([^>]*)>/i.exec(tags);
+    if (start) {
+      stack.push({ line: i, open: /\bopen\b/i.test(start[1]), depth: stack.length, summary: "", body: i + 1, inSummary: false });
+      rest = l.slice(l.indexOf(start[0]) + start[0].length);
+    }
+    const top = stack[stack.length - 1];
+    if (top && (top.inSummary || (!top.summary && /<summary\b[^>]*>/i.test(rest)))) {
+      const from = top.inSummary ? rest : rest.replace(/^[\s\S]*?<summary\b[^>]*>/i, "");
+      const closed = /<\/summary>/i.test(from);
+      top.summary = `${top.summary} ${from.replace(/<\/summary>[\s\S]*$/i, "")}`.trim();
+      top.inSummary = !closed;
+      if (closed) top.body = i + 1;
+    }
+    if (/<\/details>/i.test(tags) && stack.length) {
+      const f = stack.pop()!;
+      out.push({ summary: plain(f.summary), body: lines.slice(f.body, i).join("\n"), open: f.open, depth: f.depth, line: f.line + 1, end: i + 1 });
+    }
+  });
+  return out.sort((a, b) => a.line - b.line);
+}
+
+/** A text without its folds (those not inside another): what the reader sees before opening anything. */
+function withoutFolds(md: string): string {
+  const hidden = foldsOf(md).filter((f) => f.depth === 0);
+  return md
+    .split("\n")
+    .filter((_l, i) => !hidden.some((f) => i + 1 >= f.line && i + 1 <= f.end))
+    .join("\n");
+}
+
+/** The top of a page: what stands above its first section (`## `) and its first fold. */
+export function headOf(md: string): string {
+  const lines = md.split("\n");
+  let fence = false;
+  const end = lines.findIndex((l) => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    return !fence && (/^##\s+/.test(l) || /<details\b/i.test(l));
+  });
+  return (end < 0 ? lines : lines.slice(0, end)).join("\n");
+}
+
+/** The text after a bold label ("**In deze les:** ...", "> **Verwacht resultaat:** ..."), to the end of its paragraph. */
+function labelled(text: string, labels: string[]): string {
+  const m = new RegExp(`^\\s*>?\\s*\\*\\*(?:${labels.map(esc).join("|")})[^*\\n]*\\*\\*[ \\t]*:?[ \\t]*(.*)$`, "im").exec(text);
+  if (!m) return "";
+  const more: string[] = [];
+  for (const l of text.slice(m.index + m[0].length).split("\n").slice(1)) {
+    const t = l.replace(/^\s*>\s?/, "").trim();
+    if (!t) break;
+    more.push(t);
+  }
+  return [m[1].trim(), ...more].join(" ").trim();
+}
+
+const TIME_UNIT = /\d\s*(?:min(?:uten|utes)?|uur|uren|hours?|h)\b/i;
+
+/** The bold line on top of a lesson, without its stars: "Training 1 · Je eerste tabel · Les 2 van 3 · 15 min". */
+export function contextOf(md: string): string {
+  const line = headOf(md)
+    .split("\n")
+    .find((l) => /^\s*\*\*[^*]+\*\*\s*$/.test(l) && TIME_UNIT.test(l));
+  return line ? line.trim().slice(2, -2).trim() : "";
+}
+
+/** The line with time, level and date on top of one workshop or an overview: "Duur: 30 min · Niveau: start · ...". */
+const metaLine = (md: string) => /^>\s*(.+)$/m.exec(headOf(md))?.[1] ?? "";
+
+/** What the page says the reader does on it ("**In deze les:** ..."), and what stands at the end ("**Verwacht resultaat:** ..."). */
+export const introOf = (md: string, lang: Lang): string => labelled(headOf(md), IN_THIS[lang]);
+export const goalOf = (md: string, lang: Lang): string => labelled(headOf(md), [SECTIONS[lang].expected]);
+
+/** What a step says the reader sees now: after "Verwacht resultaat" (or the older "Controle"), to the end of the paragraph. */
+export const expectedOf = (step: string, lang: Lang): string => labelled(step, [SECTIONS[lang].expected, SECTIONS[lang].check, SECTIONS[lang].done]);
+
+/** One step of a page: a fold with "Stap N · ..." as its summary, or in a page of the older form a `## Stap N: ...` section. */
+export interface Step {
+  nr: number;
+  /** what the reader does in it, without "Stap N" */
+  title: string;
+  body: string;
+  /** false: a section with a heading (the older form) */
+  folded: boolean;
+  open: boolean;
+  line: number;
+  end: number;
+}
+
+const stepHeading = (lang: Lang) => new RegExp(`^${SECTIONS[lang].step}\\s+\\d+\\s*:`, "i");
+
+/** Whether a page has its steps as headings: the form of before the steps folded. */
+export const isHeaded = (md: string, lang: Lang): boolean => headings(md).some((h) => stepHeading(lang).test(h));
+
+/** The steps of a page, in the order they stand. */
+export function stepsOf(md: string, lang: Lang): Step[] {
+  const S = SECTIONS[lang];
+  if (isHeaded(md, lang)) {
+    const lines = md.split("\n");
+    return headings(md)
+      .filter((h) => stepHeading(lang).test(h))
+      .map((h) => {
+        const at = lines.findIndex((l) => /^##\s+/.test(l) && l.replace(/^##\s+/, "").trim() === h);
+        const next = lines.findIndex((l, i) => i > at && /^##\s+/.test(l));
+        return { nr: Number(/\d+/.exec(h)![0]), title: h.replace(/^[^:]*:\s*/, ""), body: sectionText(md, h), folded: false, open: true, line: at + 1, end: next < 0 ? lines.length : next };
+      });
+  }
+  const head = new RegExp(`^${S.step}\\s+(\\d+)\\s*[·:.–-]\\s*(.*)$`, "i");
+  return foldsOf(md)
+    .filter((f) => f.depth === 0 && head.test(f.summary))
+    .map((f) => {
+      const m = head.exec(f.summary)!;
+      return { nr: Number(m[1]), title: m[2].trim(), body: f.body, folded: true, open: f.open, line: f.line, end: f.end };
+    });
+}
+
+const WHAT_IS: Record<Lang, RegExp> = { nl: /^\s*>\s*\*\*Wat (?:is|zijn)\s+(.+?)\?\*\*\s*(.*)$/i, en: /^\s*>\s*\*\*What (?:is|are)\s+(.+?)\?\*\*\s*(.*)$/i };
+
+/**
+ * The key concepts of a lesson with what each is and where the reader meets it: the table in "Begrippen" when the page
+ * has one, else each concept explained where it is first needed ("> **Wat is een seed?** ...").
+ */
+export function keyConceptsOf(md: string, lang: Lang): { name: string; what: string; where: string }[] {
+  const rows = conceptsOf(md, lang);
+  if (rows.length) return rows.map((c) => ({ name: plain(c[0]), what: plain(c[1]), where: plain(c[2] ?? "") }));
+  const steps = stepsOf(md, lang);
+  const lines = md.split("\n");
+  const out: { name: string; what: string; where: string }[] = [];
+  let fence = false;
+  lines.forEach((l, i) => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    const m = fence ? null : WHAT_IS[lang].exec(l);
+    if (!m) return;
+    const body = [m[2]];
+    for (let j = i + 1; j < lines.length && /^\s*>/.test(lines[j]); j++) body.push(lines[j].replace(/^\s*>\s?/, ""));
+    const name = plain(m[1]).replace(/^(?:een|de|het|a|an|the)\s+/i, "");
+    const step = steps.find((s) => i + 1 >= s.line && i + 1 <= s.end);
+    if (name && !out.some((c) => c.name.toLowerCase() === name.toLowerCase()))
+      out.push({ name: name[0].toUpperCase() + name.slice(1), what: firstSentence(plain(body.join(" "))), where: step ? `${SECTIONS[lang].step} ${step.nr}` : "" });
+  });
+  return out;
+}
+
+/** A part of the page by its name: the `## ` section that starts with it, else the fold whose summary does. */
+function partOf(md: string, name: string): string {
+  const head = headings(md).find((h) => h.toLowerCase().startsWith(name.toLowerCase()));
+  if (head) return sectionText(md, head);
+  return foldsOf(md).find((f) => f.depth === 0 && f.summary.toLowerCase().startsWith(name.toLowerCase()))?.body ?? "";
+}
+
+/**
+ * The extra exercise: the task, and its answer when that folds. In a page of the older form the section holds the task
+ * and one fold (the answer); where the whole exercise folds, the answer is the fold inside it.
+ */
+export function extraOf(md: string, lang: Lang): { question: string; answer: string; folded: boolean } | undefined {
+  const part = partOf(md, SECTIONS[lang].extra);
+  if (!part.trim()) return undefined;
+  const wrapper = foldsOf(part).find((f) => f.depth === 0 && foldsOf(f.body).length > 0);
+  const scope = wrapper ? wrapper.body : part;
+  const answer = foldsOf(scope)
+    .filter((f) => f.depth === 0)
+    .pop();
+  const question = plain(withoutFolds(scope).replace(/^#{1,6}\s+.*$/gm, ""));
+  return question || answer ? { question, answer: plain(answer?.body ?? ""), folded: !!answer } : undefined;
+}
+
+/** "Als het misgaat": the rows of its table, each with what the reader sees first. */
+export const troubleOf = (md: string, lang: Lang): string[][] => tableRows(partOf(md, SECTIONS[lang].wrong)).filter((c) => c.length >= 2 && c[0]);
+
+/**
+ * The end result of a page as the text its numbers are in: the rows under "Resultaat" (the older form), else the
+ * expected result on top. A recorded command proves each number (dpek workshop record).
+ */
+export function resultFacts(md: string, lang: Lang): string[] {
+  const rows = sectionText(md, SECTIONS[lang].result)
+    .split("\n")
+    .filter((l) => /^\s*\|/.test(l) && !/^\s*\|\s*:?-/.test(l))
+    .slice(1)
+    .map((l) => l.trim().replace(/^\||\|$/g, "").split("|").slice(1).join(" "));
+  if (rows.length) return rows;
+  const goal = plain(goalOf(md, lang));
+  return goal ? [goal] : [];
+}
+
 /** The Mermaid blocks of a page: `::: mermaid ... :::` (the wiki's form) and ```mermaid fences. */
 function mermaidBlocks(md: string): { text: string; line: number }[] {
   const out: { text: string; line: number }[] = [];
@@ -446,6 +714,32 @@ const T = {
     noSolutionLink: 'solution/ heeft bestanden, maar de pagina linkt er niet naar: "[Download de uitwerking](solution.zip)" onder "Als het misgaat", met waar ze horen en welk commando je draait',
     noSolution: "geen uitwerking als download: wie niet klaar is, kan niet verder met de volgende les (bestanden in solution/, link naar solution.zip)",
     noRoute: 'geen routetabel "| Les | Duur | Je eindigt met |": publish vult hem per les',
+    // a page whose steps fold
+    olderForm: "de stappen staan als koppen (de vorm van vóór de inklapbare stappen): de pagina wordt gecontroleerd zoals toen; een nieuwe les heeft inklapbare stappen",
+    titleLine: 'de wiki toont de paginanaam al als titel: laat de regel "# ..." weg',
+    context: "de regel bovenaan zegt het deel, de les en de duur",
+    metaTop: "de regel met duur, niveau en laatst getest staat bovenaan",
+    foldsOk: (n: number) => `${n} inklapbare blok(ken) in de vorm die de wiki opent en sluit`,
+    noContext: 'geen vette regel bovenaan met de duur ("**<serie of deel> · Les 2 van 3 · 15 min**"): de route en de planning lezen de duur daar',
+    noMetaSoft: 'geen regel "> Duur: ... · Niveau: ... · Laatst getest: <datum>" bovenaan: de index leest ze daar',
+    noIntro: 'geen regel "**In deze les:** ..." bovenaan: wat je doet, in één of twee zinnen',
+    noGoal: 'geen regel "**Verwacht resultaat:** ..." bovenaan: wat er aan het eind staat, met de waarde of het aantal (de route leest het daar)',
+    noPrevious: 'geen overgang vanaf de vorige les: "**Vorige les:** In [NN · titel](pad) ..." met wat je daar maakte en nu gebruikt',
+    missingSoft: (x: string) => `sectie "## ${x}" ontbreekt`,
+    orderSoft: (a: string, b: string) => `"${a}" hoort vóór de eerste stap, en "${b}" sluit de pagina af`,
+    noFolds: 'de handelingen staan niet in inklapbare stappen: "<details open>" met "<summary><strong>Stap 1 · wat je doet</strong></summary>", elke volgende stap in "<details>"',
+    noStepsFolded: 'geen stap: "<details open>" met "<summary><strong>Stap 1 · wat je doet</strong></summary>" en daarin genummerde handelingen',
+    stepNumbers: (x: string) => `de stappen zijn genummerd ${x}: nummer ze vanaf 1, zonder gat`,
+    firstOpen: 'alleen Stap 1 hoort open te staan ("<details open>"), de andere stappen dicht ("<details>")',
+    noCaption: (n: number, x: string) => `${n} afbeelding(en) zonder bijschrift eronder ("<small><em>waar je op let</em></small>"): ${x}`,
+    answerOpen: 'het antwoord van de extra oefening staat niet ingeklapt: "<details>" met "<summary><strong>Toon het antwoord</strong></summary>"',
+    noNextLink: '"Verder" noemt het vervolg niet met een link: de volgende les ("In de volgende les gaan we aan de slag met ...: [NN · titel](pad)"), en bij de laatste les het overzicht',
+    explained: (n: number) => `${n} begrip(pen) uitgelegd op de plek waar je ze nodig hebt`,
+    unnamedFile: (f: string) => `solution/${f} wordt op de pagina niet genoemd: noem het bestand bij de stap die het gebruikt, met de inhoud als codeblok`,
+    fencePlaceholder: (x: string, line: number) => `regel ${line}: het codeblok "${x}" is nog niet ingevuld`,
+    wrongRowsMax: (n: number, max: number) => `"Als het misgaat" heeft ${n} rijen, hooguit ${max}`,
+    noPack: 'geen oefenpakket als download: wie liever met bestanden werkt of niet klaar is, kan niet verder (bestanden in solution/, de link naar solution.zip onder "Vooraf nodig")',
+    noPackLink: 'solution/ heeft bestanden, maar de pagina linkt er niet naar: "[Optioneel: download het oefenpakket](solution.zip)" onder "Vooraf nodig"',
   },
   en: {
     title: (n: number, max: number) => `title ${n} characters, at most ${max}: shorten it`,
@@ -511,6 +805,32 @@ const T = {
     noSolutionLink: 'solution/ has files, but the page does not link to them: "[Download the solution](solution.zip)" under "If it goes wrong", with where they go and which command to run',
     noSolution: "no solution to download: who is not done cannot go on with the next lesson (files in solution/, a link to solution.zip)",
     noRoute: 'no route table "| Lesson | Time | You end with |": publish fills it per lesson',
+    // a page whose steps fold
+    olderForm: "the steps are headings (the form of before the steps folded): the page is checked as it was then; a new lesson has steps that fold",
+    titleLine: 'the wiki shows the page name as the title already: leave the line "# ..." out',
+    context: "the line on top says the part, the lesson and the time",
+    metaTop: "the line with time, level and last tested is on top",
+    foldsOk: (n: number) => `${n} block(s) that fold, in the form the wiki opens and closes`,
+    noContext: 'no bold line on top with the time ("**<series or part> · Lesson 2 of 3 · 15 min**"): the route and the schedule read the time there',
+    noMetaSoft: 'no line "> Time: ... · Level: ... · Last tested: <date>" on top: the index reads them there',
+    noIntro: 'no line "**In this lesson:** ..." on top: what you do, in one or two sentences',
+    noGoal: 'no line "**Expected result:** ..." on top: what stands at the end, with the value or the count (the route reads it there)',
+    noPrevious: 'no handover from the previous lesson: "**Previous lesson:** In [NN · title](path) ..." with what you made there and use now',
+    missingSoft: (x: string) => `section "## ${x}" is missing`,
+    orderSoft: (a: string, b: string) => `"${a}" belongs before the first step, and "${b}" closes the page`,
+    noFolds: 'the actions are not in steps that fold: "<details open>" with "<summary><strong>Step 1 · what you do</strong></summary>", every next step in "<details>"',
+    noStepsFolded: 'no step: "<details open>" with "<summary><strong>Step 1 · what you do</strong></summary>" and numbered actions in it',
+    stepNumbers: (x: string) => `the steps are numbered ${x}: number them from 1, without a gap`,
+    firstOpen: 'only Step 1 should be open ("<details open>"), the other steps closed ("<details>")',
+    noCaption: (n: number, x: string) => `${n} image(s) without a caption below ("<small><em>what to look at</em></small>"): ${x}`,
+    answerOpen: 'the answer of the extra exercise is not folded: "<details>" with "<summary><strong>Show the answer</strong></summary>"',
+    noNextLink: '"Next" does not name what follows with a link: the next lesson ("In the next lesson we get to work on ...: [NN · title](path)"), and for the last lesson the overview',
+    explained: (n: number) => `${n} concept(s) explained where you need them`,
+    unnamedFile: (f: string) => `solution/${f} is not named on the page: name the file at the step that uses it, with its content as a code block`,
+    fencePlaceholder: (x: string, line: number) => `line ${line}: the code block "${x}" is not filled in`,
+    wrongRowsMax: (n: number, max: number) => `"If it goes wrong" has ${n} rows, at most ${max}`,
+    noPack: 'no practice files to download: who prefers files or is not done cannot go on (files in solution/, the link to solution.zip under "Before you start")',
+    noPackLink: 'solution/ has files, but the page does not link to them: "[Optional: download the practice files](solution.zip)" under "Before you start"',
   },
 };
 
@@ -529,7 +849,7 @@ export interface CheckResult {
  * information. What is checked follows the kind of page: a single workshop and a lesson have the whole form, the
  * overview its route table, the guide only what every page has (filled in, images, diagrams, answers, the register).
  */
-export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind = "single", slug?: string): CheckResult {
+export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind = "single", slug?: string, nr?: string): CheckResult {
   const t = T[lang];
   const S = SECTIONS[lang];
   const out: string[] = [];
@@ -540,21 +860,85 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
   };
   const warn = (line: string) => out.push(`  ! ${line}`);
   const full = kind === "single" || kind === "lesson";
+  // a page from before the steps folded has them as headings: it is checked as it was then, so it still passes
+  const headed = full && isHeaded(md, lang);
+  const folded = full && !headed;
+  const tested = new RegExp(`^>.*${S.tested}\\s*:\\s*\\S`, "mi");
 
-  // the title, and the line below it
-  const form = kind === "single" ? "# Workshop: <werkwoord + resultaat>" : kind === "lesson" ? "# NN · <werkwoord + resultaat>" : "# <titel>";
-  const titleRe = kind === "single" ? /^#\s+Workshop:\s*(.+)$/m : kind === "lesson" ? /^#\s+\d{2}\s*·\s*(.+)$/m : /^#\s+(.+)$/m;
-  const title = titleRe.exec(md)?.[1]?.trim();
-  if (!title) ok(false, "", t.noTitle(form));
-  else if ([...title].length > LIMITS.titleChars) warn(t.title([...title].length, LIMITS.titleChars));
-  else ok(true, t.titleOk, "");
-  if (kind !== "guide") ok(new RegExp(`^>.*${S.tested}\\s*:\\s*\\S`, "mi").test(md), t.meta, t.noMeta);
-  if (kind === "single" || kind === "lesson") ok(INTRO[lang].test(md), t.introOk, t.intro);
+  if (headed) {
+    // the title, and the line below it
+    out.push(`  i ${t.olderForm}`);
+    const form = kind === "single" ? "# Workshop: <werkwoord + resultaat>" : "# NN · <werkwoord + resultaat>";
+    const title = (kind === "single" ? /^#\s+Workshop:\s*(.+)$/m : /^#\s+\d{2}\s*·\s*(.+)$/m).exec(md)?.[1]?.trim();
+    if (!title) ok(false, "", t.noTitle(form));
+    else if ([...title].length > LIMITS.titleChars) warn(t.title([...title].length, LIMITS.titleChars));
+    else ok(true, t.titleOk, "");
+    ok(tested.test(md), t.meta, t.noMeta);
+    ok(INTRO[lang].test(md), t.introOk, t.intro);
+  }
+  if (kind === "overview") ok(tested.test(md), /^#\s+\S/m.test(headOf(md)) ? t.meta : t.metaTop, t.noMeta);
   if (kind === "guide" && !/\[\[_TOC_\]\]/.test(md)) warn(t.noToc);
   if (kind === "overview" && !mermaidBlocks(md).length) warn(t.noRouteDiagram);
   if (kind === "overview" && !mermaidBlocks(sectionText(md, S.ours)).length) warn(t.noOurs);
 
-  if (full) {
+  if (folded) {
+    // the top: no title line, what this page is, where the reader comes from, what they do and end with
+    const head = headOf(md);
+    if (/^#\s+\S/m.test(head)) warn(t.titleLine);
+    if (kind === "lesson") contextOf(md) ? out.push(`  ✓ ${t.context}`) : warn(t.noContext);
+    else tested.test(head) ? out.push(`  ✓ ${t.metaTop}`) : warn(t.noMetaSoft);
+    introOf(md, lang) ? out.push(`  ✓ ${t.introOk}`) : warn(t.noIntro);
+    if (!goalOf(md, lang)) warn(t.noGoal);
+    const linked = /(?<!!)\[[^\]]+\]\([^)]+\)/.test(head) || new RegExp(`\\*\\*${esc(S.previous)}`, "i").test(head);
+    if (kind === "lesson" && nr !== undefined && Number(nr) > 1 && !linked) warn(t.noPrevious);
+
+    // the sections round the steps
+    const lines = md.split("\n");
+    const heads = headings(md);
+    const lineOf = (h: string) => lines.findIndex((l) => /^##\s+/.test(l) && l.replace(/^##\s+/, "").trim() === h) + 1;
+    // lesson 00 is the preparation itself
+    if (!heads.includes(S.before) && nr !== "00") warn(t.missingSoft(S.before));
+    if (!heads.includes(S.next)) warn(t.missingSoft(S.next));
+
+    // the steps: folds, numbered from 1, the first one open, each with what the reader sees at its end
+    const steps = stepsOf(md, lang);
+    const numbered = (text: string) => {
+      let fence = false;
+      return text.split("\n").filter((l) => {
+        if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+        return !fence && /^\s{0,3}\d+[.)]\s+/.test(l);
+      }).length;
+    };
+    if (!steps.length) numbered(md) ? warn(t.noFolds) : ok(false, "", t.noStepsFolded);
+    else {
+      out.push(`  ✓ ${t.steps(steps.length)}`);
+      if (steps.length > LIMITS.steps) warn(t.tooManySteps(steps.length, LIMITS.steps));
+      if (steps.some((s, i) => s.nr !== i + 1)) warn(t.stepNumbers(steps.map((s) => s.nr).join(", ")));
+      if (!steps[0].open || steps.slice(1).some((s) => s.open)) warn(t.firstOpen);
+      const before = heads.includes(S.before) ? lineOf(S.before) : 0;
+      const next = heads.includes(S.next) ? lineOf(S.next) : Infinity;
+      if (before > steps[0].line || next < steps[steps.length - 1].end) warn(t.orderSoft(S.before, S.next));
+      for (const s of steps) {
+        const label = `${S.step} ${s.nr}`;
+        const actions = numbered(s.body);
+        if (actions > LIMITS.actionsPerStep) warn(t.actions(label, actions, LIMITS.actionsPerStep));
+        if (!expectedOf(s.body, lang)) warn(t.noExpected(label, S.expected));
+        for (const im of imagesOf(s.body)) if (/^images\//.test(im.ref) && !im.size.trim()) warn(t.noSize(im.ref));
+      }
+    }
+
+    // an image says what to look at: its caption on the line below it
+    const bare = imagesOf(md)
+      .filter((im) => !/^\s*<small\b/i.test(lines.slice(im.line).find((l) => l.trim()) ?? ""))
+      .map((im) => im.ref.split("/").pop()!);
+    if (bare.length) warn(t.noCaption(bare.length, `${bare.slice(0, 4).join(", ")}${bare.length > 4 ? ", ..." : ""}`));
+
+    const concepts = keyConceptsOf(md, lang).length;
+    if (concepts) out.push(`  i ${t.explained(concepts)}`);
+    if (extraOf(md, lang)?.folded === false) warn(t.answerOpen);
+  }
+
+  if (headed) {
     // the sections, in order; the steps between Vooraf nodig and Resultaat; an extra exercise after Resultaat
     const heads = headings(md);
     const isStep = (h: string) => new RegExp(`^${S.step}\\s+\\d+\\s*:`, "i").test(h);
@@ -602,6 +986,9 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
   let video = false;
   md.split("\n").forEach((l, i) => {
     if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    // what is in a code block is the reader's own text; only the language of the block is the template's
+    const language = /^\s*(?:```|~~~)\s*(<[^<>\n]{2,}>)/.exec(l)?.[1];
+    if (language) ok(false, "", t.fencePlaceholder(language, i + 1));
     if (fence) return;
     if (/^\s*:::\s*video\s*$/i.test(l)) video = true;
     else if (video && /^\s*:::\s*$/.test(l)) video = false;
@@ -634,12 +1021,13 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
   lines.forEach((l, i) => {
     if (/<\/details>\s*$/i.test(l) && i + 1 < lines.length && lines[i + 1].trim() !== "") ok(false, "", t.detailsEnd(i + 1));
   });
-  if (answers && !out.some((l) => l.includes("</summary>"))) out.push(`  ✓ ${t.detailsOk(answers)}`);
+  if (answers && !out.some((l) => l.includes("</summary>"))) out.push(`  ✓ ${folded ? t.foldsOk(answers) : t.detailsOk(answers)}`);
 
-  // length
+  // length: a page whose steps fold holds more, the reader has one step open at a time
   if (full) {
     const n = words(md);
-    if (n < LIMITS.wordsMin || n > LIMITS.wordsMax) warn(t.wordsOut(n, LIMITS.wordsMin, LIMITS.wordsMax));
+    const [least, most] = folded ? [LIMITS.foldedWordsMin, LIMITS.foldedWordsMax] : [LIMITS.wordsMin, LIMITS.wordsMax];
+    if (n < least || n > most) warn(t.wordsOut(n, least, most));
     else out.push(`  ✓ ${t.words(n)}`);
   }
 
@@ -679,8 +1067,11 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
     if (!known.has(id)) ok(false, "", t.notRegistered(name, id));
   }
   if (full) {
-    if (imgs.length < LIMITS.imagesMin || imgs.length > LIMITS.imagesMax) out.push(`  i ${t.imagesOut(imgs.length, LIMITS.imagesMin, LIMITS.imagesMax)}`);
+    const [least, most] = folded ? [LIMITS.foldedImagesMin, LIMITS.foldedImagesMax] : [LIMITS.imagesMin, LIMITS.imagesMax];
+    if (imgs.length < least || imgs.length > most) out.push(`  i ${t.imagesOut(imgs.length, least, most)}`);
     else if (imagesOk) out.push(`  ✓ ${t.images(imgs.length)}`);
+  }
+  if (headed) {
     if (headings(md).includes(S.result) && !imagesOf(sectionText(md, S.result)).length) ok(false, "", t.resultImage);
     if (headings(md).includes(S.result) && !/^\s*\|.*\|\s*$/m.test(sectionText(md, S.result))) ok(false, "", t.resultTable);
   }
@@ -697,7 +1088,7 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
     out.push(`  i ${t.register(STATUSES.filter((st) => counts[st]).map((st) => `${counts[st]} ${st}`).join(", "))}`);
   }
 
-  if (full) {
+  if (headed) {
     // the short sections stay short
     const rows = sectionText(md, S.wrong)
       .split("\n")
@@ -706,6 +1097,14 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
     const links = (sectionText(md, S.next).match(/\]\(/g) ?? []).length;
     if (links > LIMITS.nextLinks) warn(t.nextLinks(links));
     if (kind === "lesson" && !NEXT_LESSON[lang].test(sectionText(md, S.next))) warn(t.noNext);
+  }
+  if (folded) {
+    // the short parts stay short, and a lesson hands the reader on
+    const rows = troubleOf(md, lang).length;
+    if (rows > LIMITS.foldedWrongRows) warn(t.wrongRowsMax(rows, LIMITS.foldedWrongRows));
+    const links = (sectionText(md, S.next).match(/(?<!!)\[[^\]]*\]\(/g) ?? []).length;
+    if (links > LIMITS.nextLinks) warn(t.nextLinks(links));
+    if (kind === "lesson" && headings(md).includes(S.next) && !links) warn(t.noNextLink);
   }
 
   // the reader has no dpek: every command on the page is one the reader has (git, dbt, SQL, the portal)
@@ -722,9 +1121,11 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
     ok(false, "", (e as Error).message);
   }
   if (linked === "solution.zip" && !files.length) ok(false, "", t.noSolutionFiles);
-  else if (files.length && !linked) ok(false, "", t.noSolutionLink);
+  else if (files.length && !linked) ok(false, "", folded ? t.noPackLink : t.noSolutionLink);
   else if (linked) out.push(`  ✓ ${t.solution(files.length)}`);
-  else if (kind === "lesson") warn(t.noSolution);
+  else if (kind === "lesson") warn(folded ? t.noPack : t.noSolution);
+  // what is in the download is on the page too: the reader can copy every file from the step that uses it
+  if (folded) for (const f of files) if (!md.includes(f.split("/").pop()!)) warn(t.unnamedFile(f));
   const leak = files.find((f) => /[\w.+-]+@[\w-]+\.[\w.-]+/.test(readFileSync(join(folder, "solution", f), "latin1")));
   if (leak) warn(t.personal(`solution/${leak}`));
 
@@ -781,51 +1182,71 @@ const INDEX_HEAD: Record<Lang, string> = {
 /** A new index page: a short intro and the table, without rows. */
 export const newIndex = (lang: Lang): string => INDEX_HEAD[lang];
 
-/** "Duur: 30 min · Niveau: start · Laatst getest: 21-12-2026" -> its three values. */
+/**
+ * "Duur: 30 min · Niveau: start · Laatst getest: 21-12-2026" -> its three values. A lesson has no such line: its time
+ * is in the bold line on top ("... · Les 2 van 3 · 15 min"), its level and date are those of its series.
+ */
 export function metaOf(md: string): { time: string; level: string; tested: string } {
-  const line = /^>\s*(.+)$/m.exec(md)?.[1] ?? "";
+  const line = metaLine(md);
   const part = (re: RegExp) => re.exec(line)?.[1]?.trim() ?? "";
-  return { time: part(/(?:Duur|Time)\s*:\s*([^·|]+)/i), level: part(/(?:Niveau|Level)\s*:\s*([^·|]+)/i), tested: part(/(?:Laatst getest|Last tested)\s*:\s*([^·|]+)/i) };
+  const top = contextOf(md)
+    .split("·")
+    .map((x) => x.trim())
+    .find((x) => TIME_UNIT.test(x));
+  return { time: part(/(?:Duur|Time)\s*:\s*([^·|]+)/i) || (top ?? ""), level: part(/(?:Niveau|Level)\s*:\s*([^·|]+)/i), tested: part(/(?:Laatst getest|Last tested)\s*:\s*([^·|]+)/i) };
 }
 
-/** The first sentence of "Wat je bouwt": what the reader ends with, for the route table of a series. */
+/**
+ * What the reader ends with, for the route table of a series: the first sentence of the expected result on top of the
+ * page, else of the last step; in a page of the older form the first sentence of "Wat je bouwt".
+ */
 export function endsWith(md: string, lang: Lang): string {
-  const body = sectionText(md, SECTIONS[lang].build)
+  const built = sectionText(md, SECTIONS[lang].build)
     .split("\n")
     .filter((l) => l.trim() && !/^\s*!\[/.test(l))
     .join(" ")
     .trim();
-  const first = /^(.+?[.!?])(\s|$)/.exec(body)?.[1] ?? body;
-  return first.length > 90 ? `${first.slice(0, 87)}...` : first;
+  const steps = stepsOf(md, lang);
+  const body = built || plain(goalOf(md, lang)) || plain(expectedOf(steps[steps.length - 1]?.body ?? "", lang));
+  const first = firstSentence(body);
+  return first.length > 160 ? `${first.slice(0, 157)}...` : first;
 }
 
 const escCell = (x: string) => x.replace(/\|/g, "\\|");
+const cellsOf = (row: string) => row.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim());
 
 /**
- * A table with a row of this page: added at the end of the first table, or replaced when its link is there. A page
- * without the table gets `head` (or the index head); the text around it stays as written.
+ * A table with a row of this page: added at the end of the table, or replaced when its link is there. Cells the author
+ * wrote beyond the ones given here stay ("Dit gebruik je daarna" of a route). A series in parts has a table per part:
+ * a new row goes into the last one. A page without the table gets `head` (or the index head); the text around it stays
+ * as written.
  */
 function withRow(text: string | undefined, head: string, page: string, cells: string[]): string {
   const link = `](${page.replace(/ /g, "%20")})`;
-  const row = `| ${cells.map(escCell).join(" | ")} |`;
+  const mine = cells.map(escCell);
+  const rowOf = (all: string[]) => `| ${all.join(" | ")} |`;
   const base = text?.trim() ? text.replace(/\s+$/, "") + "\n" : head;
   const lines = base.split("\n");
   const at = lines.findIndex((l) => /^\s*\|/.test(l) && l.includes(link));
   if (at >= 0) {
-    lines[at] = row;
+    lines[at] = rowOf([...mine, ...cellsOf(lines[at]).slice(mine.length)]);
     return lines.join("\n");
   }
   // the table with this head: a page may have another one above it (the overview's "Werkwijze")
   const first = /^\s*\|\s*([^|]+?)\s*\|/m.exec(head.split("\n").find((l) => /^\s*\|/.test(l)) ?? "")?.[1] ?? "";
-  const own = lines.findIndex((l, i) => l.trim().toLowerCase().startsWith(`| ${first.toLowerCase()} |`) && /^\s*\|\s*:?-{3,}/.test(lines[i + 1] ?? ""));
-  const sep = own >= 0 ? own + 1 : -1;
-  if (sep < 0) {
+  let own = -1;
+  lines.forEach((l, i) => {
+    if (l.trim().toLowerCase().startsWith(`| ${first.toLowerCase()} |`) && /^\s*\|\s*:?-{3,}/.test(lines[i + 1] ?? "")) own = i;
+  });
+  if (own < 0) {
     const table = head.split("\n").filter((l) => /^\s*\|/.test(l)).join("\n");
-    return `${base.replace(/\s+$/, "")}\n\n${table}\n${row}\n`;
+    return `${base.replace(/\s+$/, "")}\n\n${table}\n${rowOf(mine)}\n`;
   }
-  let end = sep + 1;
+  let end = own + 2;
   while (end < lines.length && /^\s*\|/.test(lines[end])) end++;
-  lines.splice(end, 0, row);
+  // a column the author fills in ("Dit gebruik je daarna") starts empty
+  const more = Math.max(0, cellsOf(lines[own]).length - mine.length);
+  lines.splice(end, 0, rowOf([...mine, ...Array.from({ length: more }, () => "-")]));
   return lines.join("\n");
 }
 

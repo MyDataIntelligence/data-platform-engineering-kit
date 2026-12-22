@@ -62,8 +62,11 @@ export interface TeamConfig {
   cherryPick?: { groups?: Record<string, string[]> };
   /** wiki updates (dpek wiki update): `pageTemplate` is the path of the markdown template a NEW wiki page follows */
   wiki?: { pageTemplate?: string; links?: { page: string; title?: string; paths?: string[]; words?: string[]; repo?: string }[] };
-  /** classroom sessions (dpek workshop session): the team's PowerPoint (.pptx or .potx) the slides are made in */
-  workshop?: { slides?: string };
+  /**
+   * workshops (dpek workshop): `slides` is the team's PowerPoint (.pptx or .potx) the slides of a session are made in;
+   * `examples` are wiki pages in the team's own form (links or wiki paths), which the agent reads before it writes a new one
+   */
+  workshop?: { slides?: string; examples?: string[] };
   /** the wiki page with the team's wishes for dpek (dpek wish share), default /Wensen voor dpek */
   wishes?: { wikiPage?: string };
   pipelines?: { repository?: string; name?: string; required?: boolean; purpose?: string; yaml?: string; validates?: string[]; requiredTemplates?: string[] }[];

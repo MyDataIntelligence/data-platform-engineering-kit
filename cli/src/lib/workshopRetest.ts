@@ -4,7 +4,7 @@ import { spawnSync } from "./proc.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DpekError } from "./errors.js";
-import { SECTIONS, metaOf, sectionText, type Lang, type WorkshopState } from "./workshop.js";
+import { SECTIONS, metaOf, resultFacts, type Lang, type WorkshopState } from "./workshop.js";
 
 export interface Recorded {
   /** the step of the page: "2", or "result" */
@@ -65,21 +65,19 @@ export const dateOf = (now: number, lang: Lang) => {
   return lang === "nl" ? `${day}-${m}-${y}` : `${y}-${m}-${day}`;
 };
 
-/** The page with the date of the test in the line below its title. */
+/** The page with the date of the test in its line with time, level and date; a page without that line (a lesson) stays as it is. */
 export function withTested(md: string, lang: Lang, date: string): string {
   return md.replace(new RegExp(`^(>.*${SECTIONS[lang].tested}\\s*:\\s*)[^·|\\n]*?(\\s*(?:[·|].*)?)$`, "mi"), (_a, head: string, tail: string) => `${head}${date}${tail}`);
 }
 
-/** Numbers under Resultaat that no recorded command proves; empty while nothing is recorded. */
+/**
+ * Numbers of the end result that no recorded command proves: those in the expected result on top of the page, or in a
+ * page of the older form those under Resultaat. Empty while nothing is recorded.
+ */
 export function unproven(md: string, lang: Lang, steps: Recorded[]): string[] {
   if (!steps.length) return [];
   const proven = steps.flatMap((s) => s.expect).join(" \n ");
-  const rows = sectionText(md, SECTIONS[lang].result)
-    .split("\n")
-    .filter((l) => /^\s*\|/.test(l) && !/^\s*\|\s*:?-/.test(l))
-    .slice(1)
-    .map((l) => l.trim().replace(/^\||\|$/g, "").split("|").slice(1).join(" "));
-  return [...new Set(rows.flatMap((r) => r.match(/\d+(?:[.,]\d+)*/g) ?? []))].filter((n) => !holds(proven, n));
+  return [...new Set(resultFacts(md, lang).flatMap((r) => r.match(/\d+(?:[.,]\d+)*/g) ?? []))].filter((n) => !holds(proven, n));
 }
 
 // ---- which workshops are old ------------------------------------------------------------------------------------------------
@@ -100,7 +98,9 @@ export function staleness(s: WorkshopState, o: { live?: string; changed: boolean
   if (o.live === undefined) return ["the page is no longer on the wiki"];
   const why: string[] = [];
   if (s.kind !== "overview" && s.kind !== "guide") {
-    const at = testedOn(o.live);
+    // the day of the last retest on this PC; a page that shows its date (one workshop, the older form) says it itself
+    const kept = s.testedAt ? new Date(`${s.testedAt}T00:00:00`).getTime() : undefined;
+    const at = testedOn(o.live) ?? (kept !== undefined && !Number.isNaN(kept) ? kept : undefined);
     const age = at === undefined ? undefined : Math.floor((o.now - at) / 86_400_000);
     if (age === undefined) why.push("no date it was last tested");
     else if (age > o.days) why.push(`last tested ${age} days ago`);

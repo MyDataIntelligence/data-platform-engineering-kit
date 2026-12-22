@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.2.0
+
+- A workshop is written the way a team writes its own lessons: no title line, one bold line with the part, the lesson and its time, where the reader comes from and what they end with, steps that fold with only the first one open, a caption under each image, all code on the page beside an optional download, and a handover to the next lesson. `dpek workshop start` puts a finished example beside the template (`example.md`). `dpek workshop check` refuses only what would be broken, unfinished or unsafe on the wiki; where a page differs from the form it says so in a `!` line. A page from before this form is still read by publish, the slides and a retest, and passes its check as before.
+- `workshop.examples` in team.yaml names wiki pages in your team's own form (links or paths): `dpek workshop start` lists them, with the command to read each, so the agent reads how your team writes before it starts. Nothing of a team's wiki is in dpek.
+- `explain` did six jobs and is split. New skills: `wiki`, `workshop`, `interne-review` (finished stories for the team, live in Fabric), `sprint-review` (finished stories for users, as a PowerPoint) and `powerpoint`. New slash commands `/interne-review`, `/sprint-review` and `/powerpoint`; `/wiki`, `/workshop`, `/demo` and `/presentatie` keep working. The pack may hold 20 skills (15 before) and 2560 tokens of descriptions.
+- The `workshop` skill stands on its own: `skills/workshop/` holds the rules of the form, the templates and a finished lesson and overview page. Copied into the skills folder of any client it writes a workshop in the form without the dpek CLI.
+
 ## 1.1.2
 
 - "Onthoud dit" or "voortaan zo" is kept as a personal preference (`dpek prefs add`), so it shows in `/voorkeuren`. The agent could store it as a technical solution before, where no later chat applied it. For one repository it becomes a rule there (`dpek guidelines keep`).

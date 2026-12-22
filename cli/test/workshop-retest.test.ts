@@ -85,7 +85,7 @@ describe("dpek workshop record, retest, stale and start --pr", () => {
     expect((await w.go("record", "--id", "csv", "--step", "1", "--run", "dbt run")).err).toContain("what does it prove?");
     expect((await w.go("record", "--id", "csv", "--step", "1", "--run", "dbt run", "--expect", "PASS=1")).code).toBe(0);
     expect((await w.go("record", "--id", "csv", "--step", "result", "--run", "dbt show", "--expect", "1.204")).code).toBe(0);
-    expect((await w.go("check", "--id", "csv")).out).toContain("geen vastgelegd commando bewijst dit onder Resultaat: 77");
+    expect((await w.go("check", "--id", "csv")).out).toContain("geen vastgelegd commando bewijst dit getal van het eindresultaat: 77");
 
     w.ran.length = 0;
     expect((await w.go("retest", "--id", "csv")).out).toContain("step 1: dbt run");

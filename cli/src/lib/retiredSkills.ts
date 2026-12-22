@@ -38,7 +38,6 @@ export const RETIRED_SKILLS: Record<string, string> = {
   "team-settings": "admin",
   "pr-explain": "explain",
   learn: "explain",
-  wiki: "explain",
   feasibility: "research",
   terraform: "research",
 };

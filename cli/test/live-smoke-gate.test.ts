@@ -57,9 +57,10 @@ describe("scripts/check-live-smoke.mjs and live-smoke-status.mjs (the release wo
   it("only exempts the exact 1.1.0 release tag for an absent Azure run on the identical merge tree", async () => {
     expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.1.1")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.1.1 - Azure DevOps live smoke NOT run") });
     expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.1.2")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.1.2 - Azure DevOps live smoke NOT run") });
+    expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.2.0")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.2.0 - Azure DevOps live smoke NOT run") });
     const ref = "refs/tags/v1.1.0";
     expect(await checkLiveSmoke(TAG, api({}).get, ref)).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.1.0 - Azure DevOps live smoke NOT run") });
-    for (const other of ["refs/heads/v1.1.0", "refs/tags/v1.1.0-rc", "refs/tags/v1.1.3", "refs/tags/v1.2.0"]) {
+    for (const other of ["refs/heads/v1.1.0", "refs/tags/v1.1.0-rc", "refs/tags/v1.1.3", "refs/tags/v1.2.1"]) {
       expect((await checkLiveSmoke(TAG, api({}).get, other)).ok, other).toBe(false);
     }
     for (const config of [{ head: "pending" }, { tag: "pending" }, { tag: "failure", head: "success" }, { head: "failure" }, { head: "error" }, { sameTree: false }, { parents: [MAIN] }]) {

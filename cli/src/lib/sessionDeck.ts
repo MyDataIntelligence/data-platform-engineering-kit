@@ -31,8 +31,8 @@ const M = 0.7;
 const BOTTOM = 6.75;
 
 const T = {
-  nl: { theory: "Begrippen", plan: "Programma", wiki: "Opbouw van de workshop", start: "Startpagina: route en lessen", openLesson: "Les openen", doSteps: "Opdracht: stappen in volgorde", doExtra: "Extra opdracht: eerder klaar", findAnswer: "Antwoord: openklikken", findSolution: "Uitwerking: bestanden downloaden", answerRow: "Toon het antwoord", solutionRow: "Download de uitwerking", time: "Tijd", part: "Onderdeel", task: "Opdracht", open: "Stappen op de wiki", done: "Eindresultaat", early: "Extra opdracht", talk: "Bespreking", late: "Uitwerking", get: "Download op de wiki", then: "Volgende les", guide: "Handleiding", close: "Einde workshop", feedback: "Klopt er iets niet op de wiki? Meld het, dan passen we het aan.", say: "VERTEL", half: "HALVERWEGE", stuck: "WAAR HET VASTLOOPT", answer: "ANTWOORD", extra: "ANTWOORD OP DE EXTRA OPDRACHT", min: "minuten", lesson: "Les" },
-  en: { theory: "Key concepts", plan: "Programme", wiki: "Structure of the workshop", start: "Start page: route and lessons", openLesson: "Open a lesson", doSteps: "Assignment: steps in order", doExtra: "Extra assignment: done early", findAnswer: "Answer: click to open", findSolution: "Solution: download the files", answerRow: "Show the answer", solutionRow: "Download the solution", time: "Time", part: "Part", task: "Assignment", open: "Steps on the wiki", done: "End result", early: "Extra assignment", talk: "Discussion", late: "Solution", get: "Download on the wiki", then: "Next lesson", guide: "Guide", close: "End of the workshop", feedback: "Is something wrong on the wiki? Report it and we fix it.", say: "SAY", half: "HALFWAY", stuck: "WHERE IT GETS STUCK", answer: "ANSWER", extra: "ANSWER TO THE EXTRA ASSIGNMENT", min: "minutes", lesson: "Lesson" },
+  nl: { theory: "Begrippen", plan: "Programma", wiki: "Opbouw van de workshop", start: "Startpagina: route en lessen", openLesson: "Les openen", doSteps: "Opdracht: stappen in volgorde", doExtra: "Extra opdracht: eerder klaar", findAnswer: "Antwoord: openklikken", findSolution: "Uitwerking: bestanden downloaden", answerRow: "Toon het antwoord", solutionRow: "Download de uitwerking", packRow: "Download het oefenpakket", time: "Tijd", part: "Onderdeel", task: "Opdracht", open: "Stappen op de wiki", done: "Eindresultaat", early: "Extra opdracht", talk: "Bespreking", late: "Uitwerking", get: "Download op de wiki", then: "Volgende les", guide: "Handleiding", close: "Einde workshop", feedback: "Klopt er iets niet op de wiki? Meld het, dan passen we het aan.", say: "VERTEL", half: "HALVERWEGE", stuck: "WAAR HET VASTLOOPT", answer: "ANTWOORD", extra: "ANTWOORD OP DE EXTRA OPDRACHT", min: "minuten", lesson: "Les" },
+  en: { theory: "Key concepts", plan: "Programme", wiki: "Structure of the workshop", start: "Start page: route and lessons", openLesson: "Open a lesson", doSteps: "Assignment: steps in order", doExtra: "Extra assignment: done early", findAnswer: "Answer: click to open", findSolution: "Solution: download the files", answerRow: "Show the answer", solutionRow: "Download the solution", packRow: "Download the practice files", time: "Time", part: "Part", task: "Assignment", open: "Steps on the wiki", done: "End result", early: "Extra assignment", talk: "Discussion", late: "Solution", get: "Download on the wiki", then: "Next lesson", guide: "Guide", close: "End of the workshop", feedback: "Is something wrong on the wiki? Report it and we fix it.", say: "SAY", half: "HALFWAY", stuck: "WHERE IT GETS STUCK", answer: "ANSWER", extra: "ANSWER TO THE EXTRA ASSIGNMENT", min: "minutes", lesson: "Lesson" },
 } as const;
 
 const section = (head: string, lines: string[]) => (lines.filter(Boolean).length ? `${head}\n${lines.map((l) => `- ${l}`).join("\n")}` : "");
@@ -158,12 +158,15 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
   const px = wx + tree + 0.65;
   const pw = W - M - px - 0.25;
   text(wiki, `${shown.nr} · ${shown.title}`, px, TOP + 0.15, pw, 0.4, { fontSize: 17, bold: true, color: house ? C.ink : C.navy, valign: "middle" });
+  // the page as the reader sees it: where the steps fold, the download is under "Vooraf nodig", above the steps
+  const download = shown.solution ? [{ words: shown.folded ? t.packRow : t.solutionRow, key: "solution", box: true }] : [];
   const parts: { words: string; key?: string; box?: boolean }[] = [
-    { words: S.theory },
-    ...Array.from({ length: Math.min(shown.steps, 6) }, (_x, k) => ({ words: `${S.step} ${k + 1}`, ...(k === 0 ? { key: "steps" } : {}) })),
-    ...(shown.extra ? [{ words: S.extra, key: "extra" }] : []),
+    { words: shown.folded ? S.before : S.theory },
+    ...(shown.folded ? download : []),
+    ...Array.from({ length: Math.min(shown.steps, 6) }, (_x, k) => ({ words: `${shown.folded ? "▸ " : ""}${S.step} ${k + 1}`, ...(k === 0 ? { key: "steps" } : {}) })),
+    ...(shown.extra ? [{ words: `${shown.folded ? "▸ " : ""}${S.extra}`, key: "extra" }] : []),
     ...(shown.extra?.answer ? [{ words: `▸ ${t.answerRow}`, key: "answer", box: true }] : []),
-    ...(shown.solution ? [{ words: t.solutionRow, key: "solution", box: true }] : []),
+    ...(shown.folded ? [] : download),
   ];
   const each = Math.min(0.44, (high - 0.85) / parts.length);
   parts.forEach((part, k) => {

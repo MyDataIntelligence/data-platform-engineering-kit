@@ -17,8 +17,10 @@ Hard (enforced by `npm run lint:skills` in `cli/`, `cli/src/tools/lintSkills.ts`
   `description` that says what the skill does (third person) and then `Use when ...` with the trigger words, at most 1024
   characters (Agent Skills spec); the sections `## When`, `## Steps`,
   `## What the CLI fills`, `## If it fails`; a body of 200-800 tokens; links that resolve; no absolute paths or real names.
+  A page a skill hands out (`assets/`: a template, an example) may link to what is on the wiki it goes to.
 - No skill folder named like a folder repositories ignore (`build`, `dist`, `out`, `bin`, `obj`, `target`, `tmp`, ...).
-- At most 15 skills; all descriptions together at most 2400 tokens (they are in every session and every subagent).
+- At most 20 skills; all descriptions together at most 2560 tokens (they are in every session and every subagent, and
+  a client drops descriptions when its listing is full: the total is the limit that counts, not the number).
 - References are linked from `SKILL.md` only (one level deep, no link from one reference to another); a reference over 100 lines
   starts with a `## Contents` list.
 - Agent texts (`agents/*/`): the same body in every format, at most 25 lines; 620 tokens for the main agent `dpek`, 400 for a
@@ -34,6 +36,8 @@ Guidelines (sources: the Agent Skills specification, agentskills.io; Anthropic's
 docs of opencode, GitHub Copilot and Codex):
 - The description says what the skill does and when to use it, with the user's trigger words (Dutch and English); the most
   frequent one-command task first.
+- One coherent job per skill, and a name that says the job (some clients list names only): a skill that does several
+  jobs is split, and a split shortens the descriptions.
 - Progressive disclosure: the core and the one-command paths in `SKILL.md`, details in `references/<topic>.md`, linked from
   `SKILL.md` only (one level deep).
 - Only what the model does not know already; exact commands for fragile steps, the goal for free ones; one example; one term

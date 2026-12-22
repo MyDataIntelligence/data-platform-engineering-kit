@@ -1,5 +1,3 @@
-# <Guide>
-
 [[_TOC_]]
 
 ## Terms
