@@ -46,7 +46,7 @@ On npmjs.com, package `data-platform-engineering-kit`, Settings, Trusted publish
 release branch it merged ([live-smoke.md](live-smoke.md)). Set up for the new repository whatever posts that status for
 aihub: a token that may write commit statuses on `MyDataIntelligence/data-platform-engineering-kit`, and the test organisation's sign-in.
 
-`v1.0.0` has a one-time exception for a missing status (and so has `v1.0.1`, by the owner's decision; `EXEMPT` in
+`v1.0.0` has a one-time exception for a missing status (and so have `v1.0.1` and `v1.0.6`, by the owner's decision; `EXEMPT` in
 `cli/scripts/live-smoke-status.mjs` lists them). It applies only when the tagged commit is a merge commit with
 exactly two parents whose second parent (the release branch) has the same files. The first commit of the repository has no
 parents: tagging it fails the gate. So either follow step 6 as written, or post a green status first with
