@@ -157,7 +157,11 @@ try {
   await waitFor("Specificeer wat je wilt zien");
   text("Volg K017");
   keys("Enter");
-  await waitFor("focus applied", (s) => s.includes("Focus · Volg K017") && calls.at(-1)?.includes("Volg K017") && !s.includes("Werk het beeld uit"));
+  await waitFor("focus on the chosen alternative", (s) => s.includes("Focus · Volg K017") && calls.at(-1)?.includes("Volg K017") && s.includes("› B · Uitvallijst") && s.includes("Na ") && s.includes("Als concept in chat"));
+  keys("z");
+  await waitFor("chosen alternative in the draft", (s) => /Concept voor de hoofdchat[\s\S]{1,420}B · Uitvallijst/.test(s));
+  keys("Escape");
+  await waitFor("draft dismissed", (s) => !s.includes("Concept voor de hoofdchat") && s.includes("› B · Uitvallijst"));
   step("follow-up, history, three alternatives, choice B and local before/after");
   keys("y");
   await waitFor("Oplossing · Overzicht");

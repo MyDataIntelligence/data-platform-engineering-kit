@@ -28,7 +28,7 @@ function dpek(directory: string, args: string[], input?: string): Promise<string
     // dpek is the user's own npm-installed CLI, found on their PATH like in their shell (as dpek-watch.js does). On Windows it
     // is dpek.cmd, which only a shell starts: every argument quoted, so a folder with a space stays one argument.
     const win = process.platform === "win32"
-    const child = execFile("dpek", win ? args.map(winArg) : args, { cwd: directory, timeout: 90_000, windowsHide: true, shell: win, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => { // NOSONAR
+    const child = execFile("dpek", win ? args.map(winArg) : args, { cwd: directory, timeout: 90_000, windowsHide: true, shell: win, maxBuffer: 16 * 1024 * 1024 }, (error: Error | null, stdout: string, stderr: string) => { // NOSONAR
       if (!error) return done(String(stdout))
       lastFailure = `dpek ${args.slice(0, 2).join(" ")}: ${String(stderr || error.message).trim().split("\n").filter(Boolean).pop() ?? "failed"}`.slice(0, 160)
       done(undefined)
@@ -43,7 +43,7 @@ function dpek(directory: string, args: string[], input?: string): Promise<string
 /** One git command's output in the folder; a diff that differs exits 1 and still says it. */
 function gitOut(directory: string, args: string[]): Promise<string> {
   return new Promise((done) => {
-    execFile("git", args, { cwd: directory, timeout: 30_000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (_error, stdout) => done(String(stdout ?? ""))) // NOSONAR
+    execFile("git", args, { cwd: directory, timeout: 30_000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (_error: Error | null, stdout: string) => done(String(stdout ?? ""))) // NOSONAR
   })
 }
 
@@ -392,7 +392,7 @@ export default Plugin.define({
     const openUrl = (url: string | undefined, label = "de pagina") => {
       if (!url || !isAdoUrl(url)) return
       const o = openerFor(process.platform, url)
-      execFile(o.cmd, o.args, { windowsHide: true }, (e) => e && fail("de browser openen")(e.message)) // NOSONAR
+      execFile(o.cmd, o.args, { windowsHide: true }, (e: Error | null) => e && fail("de browser openen")(e.message)) // NOSONAR
       context.ui.toast.show({ message: `dpek: ${label.toLowerCase()} in je browser`, duration: 3000 })
     }
     /** A criterion: what proves it (or why it is red), and its links to open: the PR, the run, the story. */

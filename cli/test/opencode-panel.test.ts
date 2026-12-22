@@ -65,9 +65,23 @@ describe("opencode panel, isolated side questions", () => {
     expect(parseDiagram("```json\n" + json + "\n```", "options")).toEqual(diagram);
     expect(parseDiagram(json, "overview")?.options).toHaveLength(1);
     expect(parseDiagram("no JSON", "options")).toBeUndefined();
-    for (const options of [null, [], [null, 14], [proposal("A")], [proposal("A"), proposal("A")], [proposal("A"), { ...proposal("B"), risk: [] }]]) {
+    for (const options of [null, [], [null, 14], [proposal("A")], [proposal("A"), proposal("A")], [proposal("A"), proposal("B"), proposal("B")], [proposal("A"), { ...proposal("B"), risk: [] }]]) {
       expect(parseDiagram(JSON.stringify({ options }), "options")).toBeUndefined();
     }
+  });
+
+  it("keeps the selected alternative when focusing a before/after picture, even when the model sorts it differently", () => {
+    const picture: Picture = { ...newPicture(), lens: "delta", diagram, option: 1, focus: "K017", facts };
+    const prompt = visualPrompt(picture, sidebar);
+    expect(prompt).toContain("exact label");
+    expect(prompt).not.toContain("Draw one solution");
+    const changed = { ...proposal("Uitval"), after: ["K017", "Uitval"] };
+    const reply = (options: typeof diagram.options) => parseDiagram(JSON.stringify({ options }), "delta", diagram);
+    const focused = reply([changed, proposal("Herstel"), proposal("Onbekend")]);
+    expect(focused?.options[picture.option]).toEqual(changed);
+    expect(draft({ ...picture, diagram: focused })).toContain("B · Uitval");
+    expect(reply([proposal("Onbekend"), proposal("Herstel")])).toBeUndefined();
+    expect(reply([proposal("Onbekend"), proposal("Anders"), proposal("Herstel")])).toBeUndefined();
   });
 
   it("keeps scope and presentation independent for all twelve combinations", () => {

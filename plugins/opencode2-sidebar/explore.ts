@@ -107,15 +107,16 @@ export function createExplorer(context: Plugin.Context, state: () => Sidebar | u
       const pic = { ...input, error: undefined } as Picture
       const active = () => panels()[k]?.pending?.id === id
       const back = remember && picture().facts ? [...panel().back, picture()].slice(-5) : panel().back
-      update({ page: "visual", picture: { ...pic }, back, pending: { id, page: "visual", message: "Lees de geselecteerde bestanden…" } })
+      update({ page: "visual", picture: { ...pic, diagram: undefined }, back, pending: { id, page: "visual", message: "Lees de geselecteerde bestanden…" } })
       try {
         if (reload || !pic.facts) pic.facts = await readFacts(pic.selection, dir)
         if (!active()) return
         // Structural views stay completely local. Only a question, a focus or alternatives need a model.
-        const enhance = pic.origin || pic.focus || pic.lens === "options"
+        const enhance = pic.origin || pic.focus || pic.lens === "options" || pic.diagram
         if (enhance) {
-          change(k, (p) => ({ ...p, picture: { ...pic }, pending: { id, page: "visual", message: "Werk het beeld uit…" } }))
-          const model = parseDiagram(await generate(visualPrompt(pic, s)), pic.lens)
+          change(k, (p) => ({ ...p, picture: { ...pic, diagram: undefined }, pending: { id, page: "visual", message: "Werk het beeld uit…" } }))
+          const model = parseDiagram(await generate(visualPrompt(pic, s)), pic.lens, pic.diagram)
+          if (!model && (pic.diagram?.options.length ?? 0) > 1) throw new Error("De opties komen niet overeen met je eerdere vergelijking. Kies Terug voor de vorige weergave.")
           if (!model) throw new Error("Geen bruikbaar diagram ontvangen. De lokale gegevens staan hieronder.")
           pic.diagram = model
           pic.option = Math.min(pic.option, model.options.length - 1)
@@ -146,7 +147,7 @@ export function createExplorer(context: Plugin.Context, state: () => Sidebar | u
       const p = picture()
       const value = await ui.dialog.prompt({ title: "Specificeer wat je wilt zien", description: "Volg bijvoorbeeld één record of vergelijk twee eigen oplossingen. Leeg wist de focus.", value: p.focus, placeholder: "Volg K017 bij elke optie" })
       if (value === undefined || !here(k)) return
-      void draw({ ...p, focus: value.trim() || undefined, diagram: value.trim() ? p.diagram : undefined })
+      void draw({ ...p, focus: value.trim() || undefined, diagram: value.trim() || (p.diagram?.options.length ?? 0) > 1 ? p.diagram : undefined })
     }
     const scope = async (next: Selection["scope"], preset?: string) => {
       if (pending()) return
@@ -200,9 +201,11 @@ export function createExplorer(context: Plugin.Context, state: () => Sidebar | u
     }
 
     const asDraft = async (content?: Answer | Picture) => {
-      if (!content) return
+      if (!content || ("selection" in content && (pending() || content.error || !content.facts))) return
       const k = key()
-      const value = await ui.dialog.prompt({ title: "Concept voor de hoofdchat", description: "Bewerk de tekst. Enter voegt hem toe aan je bestaande invoer. Je verstuurt daarna zelf.", value: draft(content) })
+      const option = "selection" in content && content.diagram?.options[content.option]
+      const subject = "selection" in content ? (option ? `${String.fromCharCode(65 + content.option)} · ${option.label}` : caption(content)) : content.question
+      const value = await ui.dialog.prompt({ title: "Concept voor de hoofdchat", description: `${cut(subject, 92)}\nEnter voegt het concept toe aan je invoer. Je kunt het daar bewerken en zelf versturen.`, value: draft(content) })
       if (!value?.trim() || !here(k)) return
       ui.panel.close()
       // The host gives focus back to the editor after closing the dialog and panel. Only append to a normal chat prompt.
@@ -226,7 +229,7 @@ export function createExplorer(context: Plugin.Context, state: () => Sidebar | u
       history: (step: number) => update({ index: Math.max(0, Math.min(panel().history.length - 1, panel().index + step)) }),
       back: () => { if (panel().back.length && !panel().pending) update({ picture: panel().back.at(-1), back: panel().back.slice(0, -1) }) },
       clearFocus: () => draw({ ...newPicture(), selection: picture().selection }),
-      reload: () => draw({ ...picture(), diagram: undefined }, false, true),
+      reload: () => draw(picture(), !!picture().diagram, true),
     }
   }
   return { forSession, promptMode }

@@ -52,7 +52,7 @@ export function pageControls(context: Plugin.Context, x: Explorer, state: () => 
   const tools = (): Choice[] => [
     { key: "8", label: "Specificeer", run: () => void x.focus() },
     { key: "9", label: "Vraag hierover", run: () => void x.ask(undefined, undefined, pic()) },
-    { key: "z", label: "Als concept in chat", run: () => void x.asDraft(pic()) },
+    ...(!x.panel().pending && !pic().error && pic().facts ? [{ key: "z", label: "Als concept in chat", run: () => void x.asDraft(pic()) }] : []),
     ...(x.panel().back.length ? [{ key: "q", label: "Terug", run: x.back }] : []),
     ...(pic().focus || pic().origin ? [{ key: "y", label: "Zonder vraag", run: () => void x.clearFocus() }] : []),
   ]
