@@ -1,5 +1,5 @@
 // A release from this PC, for when the release workflow cannot run (docs/release-local.md). It holds the same order as
-// .github/workflows/release.yml: the checkout is main as origin has it, the live smoke gate, install, build, tests, the
+// .github/workflows/release.yml: the checkout is main as origin has it, install, build, tests, the
 // skill lint, the packed package installed and started, then the publish, the tag and the GitHub release. What it cannot
 // do is said in the docs: it runs on one operating system, and npm's sign-in is the user's own (npm login, a one-time code).
 // usage: node cli/scripts/release-local.mjs --help
@@ -8,7 +8,6 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkLiveSmoke } from "./live-smoke-status.mjs";
 import { PACKAGE, parseArgs, problemsOf, testVerdict, USAGE } from "./release-local-plan.mjs";
 
 const cli = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -63,28 +62,7 @@ if (problems.length) {
   for (const p of problems) say(`would stop: ${p}`);
 }
 
-// ---- 2. the live smoke gate ------------------------------------------------------------------------------------------------
-if (o.skipSmoke) say("WARNING: released without a passed live smoke test against Azure DevOps (--skip-smoke)");
-else {
-  const repo = out("gh", ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]);
-  const get = async (path) => {
-    const r = run("gh", ["api", `repos/${repo}/${path}`]);
-    if (r.status !== 0) throw new Error(String(r.stderr).trim().split("\n")[0] || "gh api failed");
-    return JSON.parse(r.stdout);
-  };
-  let smoke;
-  try {
-    if (!repo) throw new Error("gh could not name the repository (gh auth login)");
-    smoke = await checkLiveSmoke(head, get, `refs/tags/v${version}`);
-  } catch (e) {
-    smoke = { ok: false, line: `the live smoke status could not be read (${e.message})` };
-  }
-  if (smoke.ok) say(smoke.line);
-  else if (o.dryRun) say(`would stop: ${smoke.line} (or --skip-smoke)`);
-  else stop(`${smoke.line}\n      or release without it: --skip-smoke`);
-}
-
-// ---- 3. what the workflow runs ---------------------------------------------------------------------------------------------
+// ---- 2. what the workflow runs ---------------------------------------------------------------------------------------------
 step("install (npm ci)", "npm", ["ci", "--ignore-scripts"]);
 step("build", "npm", ["run", "build"]);
 say("\n== tests");
@@ -98,7 +76,7 @@ say(`${verdict.files} test files ran${verdict.allowedAndFailed.length ? `; faile
 for (const f of verdict.allowedButPassed) say(`note: ${f} was allowed to fail but passed: leave it out next time`);
 step("skill lint", "npm", ["run", "lint:skills"]);
 
-// ---- 4. the package as a user gets it: packed, installed into a folder of its own, started ----------------------------------
+// ---- 3. the package as a user gets it: packed, installed into a folder of its own, started ----------------------------------
 say("\n== the packed package, installed and started");
 const work = mkdtempSync(join(tmpdir(), "dpek-release-"));
 let packed = "";
@@ -133,7 +111,7 @@ try {
   rmSync(work, { recursive: true, force: true });
 }
 
-// ---- 5. publish --------------------------------------------------------------------------------------------------------------
+// ---- 4. publish --------------------------------------------------------------------------------------------------------------
 if (o.dryRun) {
   step("npm publish --dry-run", "npm", ["publish", "--access", "public", "--tag", o.distTag, "--dry-run"]);
   say(`\ndry run done: ${problems.length ? `${problems.length} thing(s) would stop a real release (above)` : "a real release would go on from here"}; nothing was published, tagged or released`);
@@ -152,7 +130,7 @@ for (let i = 0; i < 20 && !served; i++) {
 }
 say(served ? `npm serves ${PACKAGE}@${version}` : `npm accepted the publish but does not serve ${version} yet: check npm view ${PACKAGE} dist-tags in a few minutes`);
 
-// ---- 6. the tag and the GitHub release -----------------------------------------------------------------------------------------
+// ---- 5. the tag and the GitHub release -----------------------------------------------------------------------------------------
 if (!o.github) say("no tag and no GitHub release (--no-github)");
 else {
   const tag = `v${version}`;
@@ -165,4 +143,4 @@ else {
   const rel = has ? { status: 0 } : run("gh", ["release", "create", tag, "--title", `Data Platform Engineering Kit ${version}`, "--generate-notes"]);
   say(rel.status === 0 ? `GitHub release ${tag} ${has ? "was there already" : "created"}` : `the GitHub release could not be created (${String(rel.stderr).trim().split("\n").pop()}): gh release create ${tag} --generate-notes`);
 }
-say(`\nreleased: ${PACKAGE}@${version}${o.skipSmoke ? " (without a live smoke test)" : ""}. Colleagues get it with dpek update.`);
+say(`\nreleased: ${PACKAGE}@${version}. Colleagues get it with dpek update.`);

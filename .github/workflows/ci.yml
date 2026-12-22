@@ -6,8 +6,7 @@ on:
   workflow_dispatch:
 # a newer push to the same pull request or branch stops the run of the older one
 concurrency: { group: "ci-${{ github.event_name }}-${{ github.ref }}", cancel-in-progress: true }
-# read-only, whatever the repository's default for GITHUB_TOKEN: test code of a pull request cannot write through it, for
-# example post the commit status live-smoke that the release gate reads (docs/live-smoke.md)
+# read-only, whatever the repository's default for GITHUB_TOKEN: test code of a pull request cannot write through it
 permissions: { contents: read }
 jobs:
   test:

@@ -62,7 +62,6 @@ docs of opencode, GitHub Copilot and Codex):
 - CI (`test`) must be green. When GitHub Actions cannot run, run `npm test` and `npm run lint:skills` in `cli/` (and the `vscode/` checks for a change there) on the head of the pull request yourself, and say in the pull request that you did.
 - A release is made from a PC: `node cli/scripts/release-local.mjs` on a clean checkout of `main` (docs/release-local.md). It runs what the release workflow runs (install, build, tests, the skill lint, the packed package installed and started), publishes to `latest`, and puts the tag `vX.Y.Z` and the GitHub release on that commit. The version in `cli/package.json`, the changelog and `docs/releases/<version>.md` are raised in a pull request first.
 - The release workflow is the second way: a version tag pushed without a release from a PC publishes from GitHub, and it publishes nothing for a version npm already has. Only a version tag starts it (npm trusted publishing, no token): a push to `main` publishes nothing, so GitHub's minutes go to releases alone. A test version on `next` is made from a PC (`--tag next`).
-- Before a release, `node cli/scripts/live-smoke.mjs <organisation> <project> --report-status` runs on `main` against the test organisation; the release from a PC and the workflow both read its `live-smoke` status (`docs/live-smoke.md`). A release without it says so (`--skip-smoke`).
 - Feature branches: `<topic>` or `feat/<topic>`, `fix/<topic>`; one topic per pull request; delete after merge.
 - No force pushes.
 

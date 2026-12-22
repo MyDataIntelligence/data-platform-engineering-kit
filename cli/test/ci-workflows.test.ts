@@ -113,7 +113,7 @@ describe("the ci workflow (.github/workflows/ci.yml)", () => {
     expect(ci.concurrency).toEqual({ group: "ci-${{ github.event_name }}-${{ github.ref }}", "cancel-in-progress": true });
   });
 
-  it("gives its jobs a read-only token: test code of a pull request cannot post the live-smoke status the release gate reads", () => {
+  it("gives its jobs a read-only token: test code of a pull request cannot write through it", () => {
     expect(ci.permissions).toEqual({ contents: "read" });
     for (const [name, job] of Object.entries(ci.jobs)) expect(job.permissions, name).toBeUndefined();
     // a called workflow gets no more than ci.yml gives it
@@ -146,13 +146,9 @@ describe("the release workflow (.github/workflows/release.yml)", () => {
     expect(before.map((s) => s.uses)).toEqual(["actions/checkout@v4", "actions/setup-node@v4"]);
   });
 
-  it("publishes latest only after the live smoke passed (scripts/check-live-smoke.mjs), before it installs anything; only a version tag starts it", () => {
-    const gate = publish.steps[at("node scripts/check-live-smoke.mjs")];
-    expect(gate, "the live smoke gate step").toBeDefined();
-    expect(gate.if).toBe(publish.steps.find((s) => s.name === "Publish latest (version tag)")?.if);
-    expect((gate as Step & { env?: Record<string, string> }).env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
-    expect(at("node scripts/check-release-tag.mjs")).toBeLessThan(at("node scripts/check-live-smoke.mjs"));
-    expect(at("node scripts/check-live-smoke.mjs")).toBeLessThan(at("npm ci"));
+  it("only a version tag starts it, and a version that is on npm already is not published again", () => {
+    // no gate on a run against Azure DevOps: the tests, the skill lint and the packed package decide (the live smoke test is gone)
+    expect(publish.steps.some((s) => /smoke/i.test(`${s.name ?? ""} ${s.run ?? ""}`))).toBe(false);
     // only a version tag starts it: a push to main publishes nothing, so GitHub's minutes go to releases alone
     expect((workflow("release.yml") as unknown as { on: { push: { branches?: string[]; tags: string[] } } }).on.push).toEqual({ tags: ["v[0-9]*"] });
     expect(publish.steps.find((s) => s.name === "Publish next (main)")).toBeUndefined();
@@ -200,8 +196,7 @@ describe("the release workflow (.github/workflows/release.yml)", () => {
   it("writes only in the publish job: read-only by default, the GitHub release and the npm sign-in (OIDC) there alone", () => {
     const release = workflow("release.yml");
     expect(release.permissions).toEqual({ contents: "read" });
-    // statuses: read for the live smoke gate (the commit status live-smoke)
-    expect(publish.permissions).toEqual({ contents: "write", "id-token": "write", statuses: "read" });
+    expect(publish.permissions).toEqual({ contents: "write", "id-token": "write" });
     for (const name of ["tarball", "published"]) expect(release.jobs[name].permissions).toEqual({ contents: "read" });
   });
 });
