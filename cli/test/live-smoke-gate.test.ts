@@ -46,7 +46,7 @@ describe("scripts/check-live-smoke.mjs and live-smoke-status.mjs (the release wo
     expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.0.8")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.0.8 - Azure DevOps live smoke NOT run") });
     expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.0.9")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.0.9 - Azure DevOps live smoke NOT run") });
     for (const v of ["v1.0.5", "v1.0.10"]) expect((await checkLiveSmoke(TAG, api({}).get, `refs/tags/${v}`)).ok, v).toBe(false);
-    for (const other of ["refs/heads/v1.0.0", "refs/tags/v0.9.9", "refs/tags/v1.0.2", "refs/tags/v1.1.1", "refs/tags/v1.0.0-rc", "refs/tags/v1.0.9-rc"]) {
+    for (const other of ["refs/heads/v1.0.0", "refs/tags/v0.9.9", "refs/tags/v1.0.2", "refs/tags/v1.1.2", "refs/tags/v1.0.0-rc", "refs/tags/v1.0.9-rc"]) {
       expect((await checkLiveSmoke(TAG, api({}).get, other)).ok).toBe(false);
     }
     for (const config of [{ tag: "failure", head: "success" }, { head: "error" }, { tag: "failure" }, { head: "pending" }, { sameTree: false }, { parents: [MAIN] }]) {
@@ -55,9 +55,10 @@ describe("scripts/check-live-smoke.mjs and live-smoke-status.mjs (the release wo
   });
 
   it("only exempts the exact 1.1.0 release tag for an absent Azure run on the identical merge tree", async () => {
+    expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.1.1")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.1.1 - Azure DevOps live smoke NOT run") });
     const ref = "refs/tags/v1.1.0";
     expect(await checkLiveSmoke(TAG, api({}).get, ref)).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.1.0 - Azure DevOps live smoke NOT run") });
-    for (const other of ["refs/heads/v1.1.0", "refs/tags/v1.1.0-rc", "refs/tags/v1.1.1", "refs/tags/v1.2.0"]) {
+    for (const other of ["refs/heads/v1.1.0", "refs/tags/v1.1.0-rc", "refs/tags/v1.1.2", "refs/tags/v1.2.0"]) {
       expect((await checkLiveSmoke(TAG, api({}).get, other)).ok, other).toBe(false);
     }
     for (const config of [{ head: "pending" }, { tag: "pending" }, { tag: "failure", head: "success" }, { head: "failure" }, { head: "error" }, { sameTree: false }, { parents: [MAIN] }]) {
