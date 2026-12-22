@@ -200,9 +200,11 @@ describe("a Bug has no acceptance criteria", () => {
     sh(dir, ["switch", "-c", "bugfix/77-totals"]);
     const type = (t: string): Route => ({ match: /wit\/workitems\/77\?.*System\.WorkItemType/, respond: () => ({ body: { id: 77, fields: { "System.WorkItemType": t } } }) });
     const asBug = ctxFor(dir, fakeFetch([type("Bug")]).fn);
-    // round 1 advises Bug for a Bug work item; the bug's goal: reproduced first, red, then green after the fix
+    // question 1 advises building for a Bug work item, and that choice stands for a bug; the bug's goal: reproduced first,
+    // red, then green after the fix
     expect(await main(["goal", "suggest"], asBug.ctx, commands)).toBe(0);
-    expect(asBug.lines.join(NL)).toContain("What do you want to do? [one] Bug (recommended)");
+    expect(asBug.lines.join(NL)).toContain("What do you want to do? [one] Build to a PR (recommended)");
+    expect(asBug.lines.join(NL)).toContain("with for <kind>: Build to a PR = bug, ");
     asBug.lines.length = 0;
     expect(await main(["goal", "suggest", "--kind", "bug", "--with", "reproduce,pr"], asBug.ctx, commands)).toBe(0);
     const out = asBug.lines.join(NL);
@@ -212,7 +214,8 @@ describe("a Bug has no acceptance criteria", () => {
     for (const r of [[type("User Story")], []]) {
       const story = ctxFor(dir, fakeFetch(r).fn);
       expect(await main(["goal", "suggest"], story.ctx, commands)).toBe(0);
-      expect(story.lines.join(NL)).toContain("What do you want to do? [one] Story (recommended)");
+      expect(story.lines.join(NL)).toContain("What do you want to do? [one] Build to a PR (recommended)");
+      expect(story.lines.join(NL)).toContain("with for <kind>: Build to a PR = story, ");
       story.lines.length = 0;
       expect(await main(["goal", "suggest", "--kind", "story", "--with", "criteria"], story.ctx, commands)).toBe(0);
       expect(story.lines.join(NL)).toContain('--criterion "Every acceptance criterion of story #77 proven (dpek criteria record)"');

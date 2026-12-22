@@ -113,6 +113,11 @@ Say what you want ("maak een PR", "verwerk de comments") or use a slash command:
 `/story`, `/refine`, `/story-run`, `/review`, `/watch`. `dpek skills install` puts them in place (opencode `command/`, Codex `prompts/`,
 GitHub Copilot as prompt files in VS Code's user profile); `dpek skills install --into-repo` puts them in the repository instead.
 
+Before a task that is more than a small change the agent asks at most two short questions: what you want to do (just do it,
+build to a pull request, or find out) and how (one package of steps). To skip them, say "gewoon doen" or "vrij: ..." in your
+request or use `/vrij <what to do>`: the agent does it at once, without a goal and without a pull request unless you ask for
+one. "zonder vragen" asks nothing and takes the advice at each question.
+
 ## The agent keeps going until the goal is reached (hooks)
 
 `dpek hooks install` puts dpek's hooks in Claude Code (`~/.claude/settings.json`), Codex (`~/.codex/hooks.json`) and GitHub

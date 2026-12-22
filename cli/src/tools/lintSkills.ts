@@ -164,6 +164,12 @@ export const COMMANDS: CommandSpec[] = [
   { name: "interne-review", skill: "interne-review", description: "Show finished stories to the team, live in Fabric", hint: "story ids or sprint" },
   { name: "sprint-review", skill: "sprint-review", description: "The sprint review for users: finished stories as a PowerPoint, without technology", hint: "story ids or sprint" },
   {
+    name: "vrij",
+    run: "A free task: do what the input asks now, with your own tools. No questions, no intake (`dpek goal suggest`), no form, no goal, no worktree, story or report. Read what you touch first, then do what was asked and no more (no refactoring, clean-up or extra tests nobody asked for). Commit, push or a pull request only when the input asks for it (`dpek commit --type <type> --subject \"<what changed>\" [--push]`; `dpek pr create`). End with one or two lines on what you did. Empty input: ask in one line what to do.",
+    description: "Just do it: a free task at once, no questions, no goal",
+    hint: "what to do",
+  },
+  {
     name: "task",
     run: "Run `dpek task show` in the set folder and carry out the task it prints as your own, to the end (the Approach line first; a failing test is fixed, never switched off). No story is needed. An error: show it and stop.",
     description: "Carry out the free task of this set",

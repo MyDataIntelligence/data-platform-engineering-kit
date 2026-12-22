@@ -195,26 +195,60 @@ const isQuestion = (t: string) =>
     .every((s) => !ASKS_FOR_WORK.test(s) && (QUESTION_OPEN.test(s) || ASKS_ANSWER.test(s) || (/\?$/.test(s) && !LIGHT.test(s))));
 
 export interface RequestKind {
-  kind: "question" | "resume" | "small" | "light" | "task";
+  kind: "question" | "resume" | "small" | "now" | "light" | "task";
   /** the one line `dpek goal suggest` prints; a task has none (it gets the intake) */
   line?: string;
   steps?: string[];
 }
 
+/** "vrij veel tests falen": "vrij" before one of these is the adverb, not the user's sign for a free task. */
+const DEGREE = "veel|weinig|vaak|snel|traag|groot|klein|lang|kort|lastig|moeilijk|simpel|eenvoudig|complex|goed|slecht|zeker|recent|nieuw|laat|vervelend|irritant|raar|vreemd|belangrijk|urgent";
+/** The first words of a request that ask for a free task: "vrij: ...", "vrije keuze", "gewoon ...". */
+const JUST_FIRST = new RegExp(String.raw`^(vrij\b(?!\s+(${DEGREE})\b)|vrije\s+(taak|keuze)\b|free\s+(task|choice)\b|gewoon\b)`, "i");
+/** The same wish anywhere in a short request: "gewoon doen", "doe het maar gewoon", "vrije keuze", "just do it". */
+const JUST = /\bgewoon\s+((even|ff|effe|snel|maar|meteen)\s+)*doen\b|\bdoe\s+((het|dit|dat|maar|nou|even)\s+)*gewoon\b|\bvrije\s+keuze\b|\bjust\s+do\s+(it|this|that)\b/i;
+
+/**
+ * What "just do it" means, as the line the agent follows: the request itself, now, with nothing round it. The user picked
+ * "Gewoon doen" at question 1, or said so in the request ("gewoon doen", "vrij: ...", "vrije keuze", `/vrij`).
+ */
+export const justDoIt = (nl: boolean): string =>
+  nl
+    ? 'gewoon doen: geen vragen, geen formulier, geen intake en geen doel. Doe nu wat de gebruiker vroeg, met je eigen tools: lees eerst wat je raakt en doe dan wat gevraagd is, niet meer (geen refactor, opruimwerk of extra tests waar niet om gevraagd is). Geen worktree, story of rapport; commit, push of een pull request alleen als het verzoek erom vraagt (dpek commit --type <type> --subject "<wat er veranderde>" [--push]; dpek pr create). Zeg aan het eind in één of twee regels wat je deed.'
+    : 'just do it: no questions, no form, no intake and no goal. Do what the user asked now, with your own tools: read what you touch first, then do what was asked and no more (no refactoring, clean-up or extra tests nobody asked for). No worktree, story or report; commit, push or a pull request only when the request asks for it (dpek commit --type <type> --subject "<what changed>" [--push]; dpek pr create). Say at the end in one or two lines what you did.';
+
+const ASKING = "vragen|keuzemenu|intake|questions?";
+/** "direct", "zonder vragen", "sla het menu over": no question at all, every question of the intake gets its advice. */
+const NO_QUESTIONS = new RegExp(
+  String.raw`\bdirect\b|\b(zonder|without|skip|sla)\s+((het|de|een|the|a|any|verdere|extra|more|further)\s+)*(${ASKING}|menu|formulier|form)\b|\b(geen|no)\s+((verdere|extra|more|further)\s+)*(${ASKING})\b`,
+  "i",
+);
+/**
+ * The request says to ask nothing: the intake takes its own advice at every question.
+ * @example noQuestions("pak story 12 op zonder vragen") // true
+ */
+export const noQuestions = (request: string | undefined): boolean => NO_QUESTIONS.test(request ?? "");
+
 /**
  * What the user's request is, so the agent need not decide it: a question is answered, "ga verder" goes on, a small request
- * runs its commands, a light change ("even", "ff") is made with the agent's own tools; anything else is a task (the intake).
+ * runs its commands, "gewoon doen" or "vrij: ..." is done as it stands, a light change ("even", "ff") is made with the agent's
+ * own tools; anything else is a task (the intake).
  * @example requestKind("wat doet dit?", { branch: "feature/1-x" }).kind // "question"
+ * @example requestKind("vrij: zet de versie in de README", { branch: "feature/1-x" }).kind // "now"
  */
-export function requestKind(text: string | undefined, o: { branch: string; integration?: PendingTest; pr?: string }): RequestKind {
+export function requestKind(text: string | undefined, o: { branch: string; integration?: PendingTest; pr?: string; /** the team's language is Dutch: the line of a free task is too */ nl?: boolean }): RequestKind {
   const t = (text ?? "").replace(/\s+/g, " ").trim();
-  if (!t || t.length > 300) return { kind: "task" };
+  if (!t) return { kind: "task" };
+  const now: RequestKind = { kind: "now", line: justDoIt(!!o.nl) };
+  // a long request is a task, unless its first words say otherwise ("vrij: ..." and then a long dictated text)
+  if (t.length > 300) return JUST_FIRST.test(t) ? now : { kind: "task" };
   if (RESUME.test(t) || RESUME_WHERE.test(t)) return { kind: "resume", line: "go on: no new task and no intake; this chat has a task: go on with it; a new chat: dpek status and do its Next step" };
   const small = smallRequest(t, o);
   const question = isQuestion(t);
   // "pushen?", "PR maken?", "kunnen we de PR maken?" ask for the work; "hoe maak ik een PR?" and "draait de pipeline nog?" do not
   if (small && !(question && QUESTION_OPEN.test(t))) return { kind: "small", line: small.line, steps: small.steps };
   if (question) return { kind: "question", line: "question: answer it in words (read and look things up); change, start and push nothing; no intake and no goal" };
+  if (JUST_FIRST.test(t) || JUST.test(t)) return now;
   if (LIGHT.test(t) && !HEAVY.test(t)) return { kind: "light", line: 'light change: make it now with your own tools (read, edit); no intake, worktree, story, goal or report; commit or push only when the request says so: dpek commit --type <type> --subject "<what changed>" [--push]' };
   return { kind: "task" };
 }

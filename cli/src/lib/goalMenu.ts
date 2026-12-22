@@ -1,19 +1,25 @@
-// `dpek goal suggest` before the goal: the task, then one form with a tab per subject, so the user ticks what this task
-// needs. The advice says "(aanbevolen)": a question tool cannot tick options beforehand (opencode's cannot), the user ticks.
-//   1 Task:  Story | Bug | Snelle fix | Fout uitzoeken | Research | Snel zoeken | Vrije taak (Hervatten first, after earlier work)
-//   Story, Bug, Vrije taak:  Refinen · Bouwen · Testen · Pull request · Review · Afronden (the steps of the work)
+// `dpek goal suggest` before the goal: two short questions, so a user who wants to get going is not held up by a form.
+//   1 Task:      Gewoon doen | Bouwen tot een PR | Uitzoeken   (Hervatten first, after earlier work)
+//                Gewoon doen has no second question, no goal and no pull request unless the request asks for one.
+//                Which kind of building (story, bug, quick fix) or finding out (the cause of a failure, research, a look in
+//                the code) it is, the request and the work item say; a user who names another kind gets that one.
+//   2 Approach:  Standaard | Snel | Grondig | Zelf kiezen      (Uitzoeken: Standaard | Ook oplossen | Zelf kiezen)
+//                A package is a set of ticks of the form below. "Zelf kiezen" opens that form.
+// The form (--form), one tab per subject, the options the way the work goes:
+//   Story, Bug, Vrije taak:  Refinen · Bouwen · Testen · Pull request · Review · Afronden
 //   Snelle fix:              Bouwen · Testen · Pull request
 //   Fout uitzoeken:          Bronnen · Hulp · Daarna
 //   Research:                Aanpak · Afronden
-// Within a tab the options go the way the work goes. Only options that apply to the repository are shown (preflight,
-// Fabric, data before/after). Every question has a free-text answer too: it becomes a line of the goal (--extra). Then a
-// read-only check per tick, the plan per tick and the goal with a criterion per tick.
-import type { GoalSuggestion } from "./goalSuggest.js";
+// The advice says "(aanbevolen)": a question tool cannot tick options beforehand (opencode's cannot), the user ticks. Only
+// options that apply to the repository are shown (preflight, Fabric, data before/after). Every question has a free-text
+// answer too: it becomes a line of the goal (--extra). Then a read-only check per tick, the plan per tick and the goal with
+// a criterion per tick.
+import { justDoIt, type GoalSuggestion } from "./goalSuggest.js";
 import type { PendingTest } from "./prPendingTest.js";
 import ROWS from "./goalMenuOptions.json" with { type: "json" };
 
-export type TaskKind = "resume" | "story" | "bug" | "quickfix" | "diagnose" | "research" | "search" | "free";
-type WorkKind = Exclude<TaskKind, "search" | "resume">;
+export type TaskKind = "resume" | "now" | "story" | "bug" | "quickfix" | "diagnose" | "research" | "search" | "free";
+type WorkKind = Exclude<TaskKind, "search" | "resume" | "now">;
 type Show = "on" | "off" | "-";
 type Tab = "aanpak" | "bronnen" | "hulp" | "refinen" | "bouwen" | "testen" | "pr" | "review" | "daarna" | "afronden";
 type Two = { nl: string; en: string };
@@ -185,19 +191,35 @@ const KINDS: Record<TaskKind, Two & { help: Two; done: Two }> = {
   search: { nl: "Snel zoeken", en: "Quick search", help: t("iets opzoeken in de code, direct antwoord", "look something up in the code, a direct answer"), done: t("gevonden", "found") },
   free: { nl: "Vrije taak", en: "Free task", help: t("iets anders, jij kiest de stappen", "something else, you pick the steps"), done: t("af", "done") },
   resume: { nl: "Hervatten", en: "Resume", help: t("verder waar het de vorige keer bleef", "go on where it stopped last time"), done: t("verder", "resumed") },
+  now: { nl: "Gewoon doen", en: "Just do it", help: t("meteen uitvoeren: geen formulier, geen doel, geen PR tenzij je erom vraagt", "carry it out at once: no form, no goal, no PR unless you ask"), done: t("gedaan", "done") },
 };
-const KIND_ORDER: TaskKind[] = ["story", "bug", "quickfix", "diagnose", "research", "search", "free"];
+
+/** Question 1 asks three things, not every kind: just do it, build until a pull request, or find out. */
+type Group = "now" | "build" | "find";
+const GROUPS: Record<Group, Two & { help: Two }> = {
+  now: KINDS.now,
+  build: { nl: "Bouwen tot een PR", en: "Build to a PR", help: t("story, bug of fix: nog één vraag over de aanpak, eindigt met een groene PR", "a story, a bug or a fix: one more question on the approach, ends in a green PR") },
+  find: { nl: "Uitzoeken", en: "Find out", help: t("een fout, een vraag of een onderzoek: er verandert niets, je krijgt de oorzaak of een rapport", "a failure, a question or research: nothing changes, you get the cause or a report") },
+};
+const groupOf = (k: TaskKind): Group | "resume" => (k === "resume" ? "resume" : k === "now" ? "now" : k === "diagnose" || k === "research" || k === "search" ? "find" : "build");
 
 const norm = (x: string) => x.toLowerCase().replace(/\((aanbevolen|recommended)\)/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const ALIAS: Record<string, TaskKind> = {
   resume: "resume", hervatten: "resume", verder: "resume", story: "story", bug: "bug", bugfix: "bug", fix: "bug", quickfix: "quickfix", "snelle fix": "quickfix", "quick fix": "quickfix", "snel fixen": "quickfix",
   diagnose: "diagnose", "fout uitzoeken": "diagnose", "find the cause": "diagnose", research: "research", onderzoek: "research",
   search: "search", zoeken: "search", "snel zoeken": "search", "quick search": "search", free: "free", "vrije taak": "free", "free task": "free", taak: "free",
+  now: "now", "gewoon doen": "now", "just do it": "now", doen: "now",
 };
-/** The kind from its id or from the label the question tool gives back ("Fout uitzoeken (aanbevolen)"). */
-export function parseKind(v: string): TaskKind {
+const GROUP_ALIAS: Record<string, "build" | "find"> = { build: "build", bouwen: "build", "bouwen tot een pr": "build", "build to a pr": "build", find: "find", "find out": "find", uitzoeken: "find" };
+/**
+ * The kind from its id or from the label the question tool gives back ("Fout uitzoeken (aanbevolen)"). "Bouwen tot een
+ * PR" and "Uitzoeken" name a group: which kind of it, the request and the work item say.
+ */
+export function parseKind(v: string, o: { request?: string; facts?: Pick<MenuFacts, "story" | "bug"> } = {}): TaskKind {
+  const group = GROUP_ALIAS[norm(v)];
+  if (group) return group === "build" ? buildKind(o.request, o.facts ?? {}) : findKind(o.request);
   const k = ALIAS[norm(v)] ?? ALIAS[norm(v).replace(/\s+/g, "-")];
-  if (!k) throw new Error(`--kind: story, bug, quickfix, diagnose, research, search, free or resume (or their label; not "${v}")`);
+  if (!k) throw new Error(`--kind: now, story, bug, quickfix, diagnose, research, search, free or resume (or a label of the question; not "${v}")`);
   return k;
 }
 
@@ -219,6 +241,36 @@ export function guessKind(request: string | undefined, f: Pick<MenuFacts, "story
   return "story";
 }
 
+/** "Bouwen tot een PR": a quick fix, a bug or a story, as the request and the work item say. */
+export function buildKind(request: string | undefined, f: Pick<MenuFacts, "story" | "bug">): TaskKind {
+  const r = request ?? "";
+  if (QUICKFIX.test(r)) return "quickfix";
+  return f.bug || BUG.test(r) ? "bug" : "story";
+}
+
+/** "Uitzoeken": the cause of a failure, a look in the code, or research (also when the request says nothing of it). */
+export function findKind(request: string | undefined): TaskKind {
+  const r = request ?? "";
+  if (DIAGNOSE.test(r)) return "diagnose";
+  if (RESEARCH.test(r)) return "research";
+  return SEARCH.test(r) ? "search" : "research";
+}
+
+/** Words that ask for the whole route to a pull request: with them building stays the advice, also without a work item. */
+const TO_A_PR = /\b(story|stories|pr|pull[\s-]?request|e2e|end[\s-]to[\s-]end|maak\s+(het|dit|alles)\s+af|rond\s+(het|dit|alles)\s+af|afmaken|afronden|ga\s+door\s+tot)\b/i;
+
+/**
+ * The advice of question 1, and the kind taken when nothing is asked ("direct", "zonder vragen"): what the request and the
+ * work item say. Without a work item and with nothing in the request that names a kind or a pull request, that is to just
+ * do it.
+ * @example adviceKind("zet de versie in de README", {}) // "now"
+ * @example adviceKind("zet de versie in de README", { story: 12 }) // "story"
+ */
+export function adviceKind(request: string | undefined, f: Pick<MenuFacts, "story" | "bug">): TaskKind {
+  const k = guessKind(request, f);
+  return k === "story" && !f.story && !TO_A_PR.test(request ?? "") ? "now" : k;
+}
+
 export interface MenuQuestion {
   id: string;
   header: string;
@@ -229,26 +281,40 @@ export interface MenuQuestion {
 
 const REC = (nl: boolean) => (nl ? " (aanbevolen)" : " (recommended)");
 
-/** Question 1: the kind of task, the advice first; resume only after earlier work, then first. */
+/**
+ * Question 1: three choices, the advice first; resume only after earlier work, then first. Without a work item and with
+ * nothing in the request that names a kind, the advice is to just do it. The value of a choice is the kind it stands for.
+ */
 export function roundOne(f: MenuFacts, o: { nl: boolean; request?: string }): { kind: TaskKind; question: MenuQuestion } {
-  const guessed = guessKind(o.request, f);
-  const kind: TaskKind = f.earlier ? "resume" : guessed;
-  const order = [...new Set<TaskKind>([kind, guessed, ...KIND_ORDER])].filter((k) => k !== "resume" || f.earlier);
+  const kind: TaskKind = f.earlier ? "resume" : adviceKind(o.request, f);
+  const top = groupOf(kind);
+  const all: { value: TaskKind; group: Group | "resume" }[] = [
+    ...(f.earlier ? [{ value: "resume" as const, group: "resume" as const }] : []),
+    { value: "now", group: "now" },
+    { value: top === "build" ? kind : buildKind(o.request, f), group: "build" },
+    { value: top === "find" ? kind : findKind(o.request), group: "find" },
+  ];
+  const text = (g: Group | "resume") => (g === "resume" ? KINDS.resume : GROUPS[g]);
   return {
     kind,
     question: {
       id: "kind", header: o.nl ? "Taak" : "Task", question: o.nl ? "Wat wil je doen?" : "What do you want to do?", multiple: false,
-      options: order.map((k) => ({ value: k, label: `${o.nl ? KINDS[k].nl : KINDS[k].en}${k === kind ? REC(o.nl) : ""}`, description: o.nl ? KINDS[k].help.nl : KINDS[k].help.en, recommended: k === kind })),
+      options: [...all.filter((x) => x.group === top), ...all.filter((x) => x.group !== top)].map((x) => ({
+        value: x.value,
+        label: `${o.nl ? text(x.group).nl : text(x.group).en}${x.group === top ? REC(o.nl) : ""}`,
+        description: o.nl ? text(x.group).help.nl : text(x.group).help.en,
+        recommended: x.group === top,
+      })),
     },
   };
 }
 
-const tabOf = (o: Opt, kind: TaskKind): Tab => (kind !== "search" && kind !== "resume" && o.tabFor?.[kind]) || o.tab;
+const tabOf = (o: Opt, kind: TaskKind): Tab => (kind !== "search" && kind !== "resume" && kind !== "now" && o.tabFor?.[kind]) || o.tab;
 const tabRank = (tab: Tab) => TABS.findIndex((x) => x.id === tab);
 
 /** The options of a kind that apply here, in the order of the work, each advised or not. */
 export function optionsFor(kind: TaskKind, f: MenuFacts, request = ""): (Opt & { on: boolean; at: Tab })[] {
-  if (kind === "search" || kind === "resume") return [];
+  if (kind === "search" || kind === "resume" || kind === "now") return [];
   return OPTIONS.map((o, i) => ({ o, i }))
     .filter(({ o }) => (o.show[kind] ?? "-") !== "-" && (!o.applies || o.applies(f)))
     .map(({ o, i }) => ({ ...o, on: o.show[kind] === "on" || !!o.auto?.(f, request), at: tabOf(o, kind), i }))
@@ -274,6 +340,49 @@ export function laterRounds(kind: TaskKind, f: MenuFacts, nl: boolean, request =
 
 /** The advised ticks together (what "direct" takes). */
 export const recommendedWith = (kind: TaskKind, f: MenuFacts, request = "") => optionsFor(kind, f, request).filter((o) => o.on).map((o) => o.id);
+
+/** Question 2 is one choice of a package, not a form: a package is a set of ticks of the form. */
+export type PackageId = "standard" | "quick" | "thorough" | "fix";
+const PACKAGES: Record<PackageId, Two> = { standard: t("Standaard", "Standard"), quick: t("Snel", "Quick"), thorough: t("Grondig", "Thorough"), fix: t("Ook oplossen", "Fix it too") };
+const OWN = t("Zelf kiezen", "Choose myself");
+const PACKAGE_ALIAS: Record<string, PackageId | "form"> = {
+  standard: "standard", standaard: "standard", quick: "quick", snel: "quick", thorough: "thorough", grondig: "thorough", fix: "fix", oplossen: "fix", "ook oplossen": "fix", "fix it too": "fix",
+  form: "form", formulier: "form", "zelf kiezen": "form", "choose myself": "form",
+};
+
+/** The package from its id or from the label the question tool gives back ("Standaard (aanbevolen)"); "Zelf kiezen" is the form. */
+export function parsePackage(v: string): PackageId | "form" {
+  const p = PACKAGE_ALIAS[norm(v)];
+  if (!p) throw new Error(`--package: standard, quick, thorough or fix (or their label; not "${v}"); the form with every option: --form`);
+  return p;
+}
+
+/**
+ * The ticks of a package for this kind, here: only options the kind has and the repository can run. Standard is the
+ * advice; quick the shortest route to a pull request; thorough the advice with new tests, the proof per criterion and a
+ * review before the pull request; fix (finding a cause) the advice and then the fix as a bug.
+ */
+export function packageIds(kind: TaskKind, f: MenuFacts, id: PackageId, request = ""): string[] {
+  const has = new Set(optionsFor(kind, f, request).map((o) => o.id));
+  const advised = recommendedWith(kind, f, request);
+  const pick = (ids: string[]) => ids.filter((x) => has.has(x));
+  if (id === "quick") return pick(["minimal", "fast", "run-tests", "pr", "pipeline"]);
+  if (id === "thorough") return [...new Set([...advised.filter((x) => x !== "minimal" && x !== "fast"), ...pick(["thorough", "unit-tests", "integration", "fabric", "criteria", "comments"])])];
+  if (id === "fix") return [...new Set([...advised, ...pick(["fix"])])];
+  return advised;
+}
+
+/**
+ * The packages to choose from: the standard one, and each other one that ticks something else for this kind here. A free
+ * task has none: its user picks the steps themself, in the form.
+ */
+export function packagesFor(kind: TaskKind, f: MenuFacts, request = ""): { id: PackageId; ids: string[] }[] {
+  if (kind === "now" || kind === "search" || kind === "resume" || kind === "free") return [];
+  const standard = packageIds(kind, f, "standard", request);
+  const same = (a: string[]) => a.length === standard.length && a.every((x) => standard.includes(x));
+  const others: PackageId[] = groupOf(kind) === "find" ? ["fix"] : ["quick", "thorough"];
+  return [{ id: "standard" as const, ids: standard }, ...others.map((id) => ({ id, ids: packageIds(kind, f, id, request) })).filter((p) => p.ids.length && !same(p.ids))];
+}
 
 /**
  * The ticks as the question tool gives them back, ids or labels ("PR maken (aanbevolen)"), to option ids; what names no
@@ -303,22 +412,67 @@ const askHow = (nl: boolean) =>
 const line = (q: MenuQuestion, nl: boolean) =>
   `[${q.header}] ${q.question} [${q.multiple ? (nl ? "meerdere" : "several") : nl ? "één" : "one"}] ${q.options.map((o) => `${o.label}: ${o.description ?? ""}`).join(" | ")}`;
 
-/** Question 1 as the instruction the agent follows: read first, a short inventory, the one question, the command for the rest. */
+/**
+ * Question 1 as the instruction the agent follows: the one question and what to do with each answer. When the advice is to
+ * just do it the question comes at once, and that answer needs no further call; otherwise the agent reads first and sends a
+ * short inventory.
+ */
 export function formatRoundOne(r: ReturnType<typeof roundOne>, f: MenuFacts, nl: boolean, request?: string): string {
-  const direct = choiceCommand(r.kind, r.kind === "search" || r.kind === "resume" ? undefined : recommendedWith(r.kind, f, request), f.story);
+  const noForm = (k: TaskKind) => k === "search" || k === "resume" || k === "now";
+  const advice = adviceKind(request, f);
+  const direct = choiceCommand(advice, noForm(advice) ? undefined : recommendedWith(advice, f, request), f.story);
+  const label = (o: MenuQuestion["options"][number]) => o.label.replace(REC(nl), "");
+  const stands = r.question.options.filter((o) => o.value !== "now").map((o) => `${label(o)} = ${o.value}`).join(", ");
+  const pick = choiceCommand((nl ? "<soort>" : "<kind>") as TaskKind, undefined, f.story);
   return [
-    nl
-      ? "vraag 1 (Taak): lees eerst zelf de story, de bestanden die je gaat raken en een rode run (dpek pipeline since-green). Wijzig nog niets. Stuur een korte inventaris (3-6 regels: wat er moet gebeuren, per repository en per Fabric-item) en stel dan deze ene vraag."
-      : "question 1 (Task): first read the story, the files you will touch and a red run (dpek pipeline since-green) yourself. Change nothing yet. Send a short inventory (3-6 lines: what must happen, per repository and per Fabric item), then ask this one question.",
+    r.kind === "now"
+      ? nl
+        ? "vraag 1 (Taak): stel meteen deze ene vraag. Lees en wijzig nog niets."
+        : "question 1 (Task): ask this one question at once. Read and change nothing yet."
+      : nl
+        ? "vraag 1 (Taak): lees eerst zelf de story, de bestanden die je gaat raken en een rode run (dpek pipeline since-green). Wijzig nog niets. Stuur een korte inventaris (3-6 regels: wat er moet gebeuren, per repository en per Fabric-item) en stel dan deze ene vraag."
+        : "question 1 (Task): first read the story, the files you will touch and a red run (dpek pipeline since-green) yourself. Change nothing yet. Send a short inventory (3-6 lines: what must happen, per repository and per Fabric item), then ask this one question.",
     askHow(nl),
     line(r.question, nl),
-    `${nl ? "Daarna, met het antwoord (het label mag)" : "Then, with the answer (the label will do)"}: ${choiceCommand("<kind>" as TaskKind, undefined, f.story)} [--text "<${nl ? "eigen tekst van de gebruiker" : "the user's own text"}>"]${nl ? '; typte de gebruiker een eigen antwoord: --kind free --text "<dat antwoord>"' : '; the user typed an own answer: --kind free --text "<that answer>"'}`,
-    `${nl ? '"direct" in het verzoek: geen vragen, meteen' : '"direct" in the request: no questions, at once'}: ${direct}`,
+    nl
+      ? `Antwoord "${KINDS.now.nl}", of een eigen antwoord dat zegt wat er moet gebeuren: geen aanroep meer. ${justDoIt(true)}`
+      : `Answer "${KINDS.now.en}", or an answer of their own that says what must happen: no further call. ${justDoIt(false)}`,
+    nl
+      ? `Een ander antwoord: ${pick} [--text "<eigen tekst van de gebruiker>"], met voor <soort>: ${stands}. Noemt de gebruiker zelf een soort (story, bug, snelle fix, fout uitzoeken, research, snel zoeken, vrije taak): die soort.`
+      : `Another answer: ${pick} [--text "<the user's own text>"], with for <kind>: ${stands}. The user names a kind themself (story, bug, quick fix, find the cause, research, quick search, free task): that kind.`,
+    `${nl ? '"direct" of "zonder vragen" in het verzoek: geen vragen, meteen' : '"direct" or "no questions" in the request: no questions, at once'}: ${direct}`,
   ].join("\n");
 }
 
-/** The form after question 1 as the instruction: one call with a tab per subject, then the command with every tick. */
+/** Question 2 as the instruction: one choice of a package, then the command with it; "Zelf kiezen" asks for the form. */
+export function formatPackages(kind: TaskKind, f: MenuFacts, nl: boolean, request = ""): string {
+  const packs = packagesFor(kind, f, request);
+  if (!packs.length) return formatLaterRounds(kind, f, nl, request);
+  const names = (ids: string[]) => OPTIONS.filter((o) => ids.includes(o.id)).map((o) => (nl ? o.label.nl : o.label.en)).join(", ");
+  const standard = packs[0].ids;
+  const says = (p: { id: PackageId; ids: string[] }) =>
+    p.id === "standard" ? names(p.ids) : p.id === "quick" ? `${nl ? "de kortste route" : "the shortest route"}: ${names(p.ids)}` : `${nl ? "standaard, en ook" : "standard, and also"}: ${names(p.ids.filter((x) => !standard.includes(x)))}`;
+  const own = nl ? OWN.nl : OWN.en;
+  const question: MenuQuestion = {
+    id: "package", header: nl ? "Aanpak" : "Approach", question: nl ? "Hoe wil je het?" : "How do you want it?", multiple: false,
+    options: [
+      ...packs.map((p, i) => ({ value: p.id as string, label: `${nl ? PACKAGES[p.id].nl : PACKAGES[p.id].en}${i === 0 ? REC(nl) : ""}`, description: says(p), recommended: i === 0 })),
+      { value: "form", label: own, description: nl ? "het formulier met alle opties, per stap aan te vinken" : "the form with every option, to tick per step", recommended: false },
+    ],
+  };
+  const base = choiceCommand(kind, undefined, f.story);
+  return [
+    nl ? `vraag 2 (${KINDS[kind].nl}): nog één vraag, daarna het plan en het doel.` : `question 2 (${KINDS[kind].en}): one more question, then the plan and the goal.`,
+    askHow(nl),
+    line(question, nl),
+    `${nl ? "Daarna, met het antwoord (het label mag)" : "Then, with the answer (the label will do)"}: ${base} --package <${packs.map((p) => p.id).join("|")}>${nl ? ' [--extra "<eigen tekst van de gebruiker>"]...' : ' [--extra "<the user\'s own text>"]...'}`,
+    `"${own}": ${base} --form`,
+  ].join("\n");
+}
+
+/** The form (after "Zelf kiezen") as the instruction: one call with a tab per subject, then the command with every tick. A kind without a form gets its one line. */
 export function formatLaterRounds(kind: TaskKind, f: MenuFacts, nl: boolean, request = ""): string {
+  if (kind === "now") return justDoIt(nl);
   if (kind === "resume")
     return nl
       ? "hervatten: geen vragen en geen nieuwe intake. Kijk waar het bleef (dpek status; het doel: dpek goal show) en ga verder met de volgende stap tot het doel bereikt is; zeg in één regel waar je verdergaat."
@@ -413,7 +567,7 @@ const INTAKE = {
     goal: "Doel, zet dit in de chat:",
     yes: 'Zeg "ja" om te starten, of verbeter wat niet klopt.',
     close: "EINDE",
-    after: 'na "ja" (of "direct", dan zonder op antwoord te wachten): ',
+    after: 'na "ja" (of "direct" of "zonder vragen" in het verzoek, dan zonder op antwoord te wachten): ',
     workOn: "en werk door tot het doel bereikt is, zonder te vragen; een stap die niet gekozen is, doe je niet",
     workOnPlan: "daarna, na het OK op het plan, werk door tot het doel bereikt is, zonder verder te vragen; een stap die niet gekozen is, doe je niet",
   },
@@ -433,7 +587,7 @@ const INTAKE = {
     goal: "Goal, set this in the chat:",
     yes: 'Say "yes" to start, or correct what is wrong.',
     close: "END",
-    after: 'after "yes" (or "direct", then without waiting for an answer): ',
+    after: 'after "yes" (or "direct" or "no questions" in the request, then without waiting for an answer): ',
     workOn: "and work on until the goal is reached, without asking; a step that was not picked is not done",
     workOnPlan: "then, after the OK on the plan, work on until the goal is reached without asking more; a step that was not picked is not done",
   },

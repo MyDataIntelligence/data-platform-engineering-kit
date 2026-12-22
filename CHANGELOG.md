@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.2.1
+
+- The questions before a task are shorter. Question 1 has three choices instead of seven: **Gewoon doen** (the agent does it at once: no form, no goal, no pull request unless you ask), **Bouwen tot een PR** and **Uitzoeken**; **Hervatten** comes first after earlier work. Without a story on the branch "Gewoon doen" is the advice, with a story building is.
+- Question 2 is one choice of a package instead of a form with six tabs: Standaard, Snel, Grondig or "Zelf kiezen", which opens the form as it was (finding a cause: Standaard, Ook oplossen, Zelf kiezen). `dpek goal suggest` takes `--package <standard|quick|thorough|fix>` and `--form`.
+- Skip the questions in your own words: "gewoon doen", "vrij: ..." or "vrije keuze" in the request, or the new slash command `/vrij <what to do>`, and the agent does it at once. "zonder vragen" asks nothing and takes the advice, like "direct".
+- "direct" follows the new advice: for a request without a story and without words that ask for a pull request, the agent does the request and makes no pull request. Name the pull request in the request to get one.
+
 ## 1.2.0
 
 - A workshop is written the way a team writes its own lessons: no title line, one bold line with the part, the lesson and its time, where the reader comes from and what they end with, steps that fold with only the first one open, a caption under each image, all code on the page beside an optional download, and a handover to the next lesson. `dpek workshop start` puts a finished example beside the template (`example.md`). `dpek workshop check` refuses only what would be broken, unfinished or unsafe on the wiki; where a page differs from the form it says so in a `!` line. A page from before this form is still read by publish, the slides and a retest, and passes its check as before.

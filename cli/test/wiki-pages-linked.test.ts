@@ -56,7 +56,8 @@ describe("wiki links: which page belongs to which files and words", () => {
     expect(await run("wiki", "links", "match")).toContain(`wiki: this change touches "Referentie: integratietest cdp_central_repo" (tests/robot/a.robot); update it: dpek wiki update --page "${LINK}"`);
     // the goal: updating the page is a criterion, and the spec names it
     // the rounds tick the wiki by themselves; the goal names the page, and the check reads it first
-    expect(await run("goal", "suggest", "--kind", "story")).toContain("Wiki bijwerken (aanbevolen): gekoppelde pagina bijwerken, link in het doel");
+    expect(await run("goal", "suggest", "--kind", "story")).toMatch(/Standaard \(aanbevolen\): [^|]*, Wiki bijwerken \| /);
+    expect(await run("goal", "suggest", "--kind", "story", "--form")).toContain("Wiki bijwerken (aanbevolen): gekoppelde pagina bijwerken, link in het doel");
     const goal = await run("goal", "suggest", "--kind", "story", "--with", "pr,wiki");
     expect(goal).toContain(`--criterion "Wiki 'Referentie: integratietest cdp_central_repo' bijgewerkt (dpek wiki update --page '${LINK}'`);
     expect(goal).toContain(`Wiki bijwerken: dpek wiki read --page "${LINK}"`);
