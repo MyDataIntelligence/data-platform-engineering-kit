@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { actUrl, CODE_MS, ensureProtocol, LATER_MS, openEvent, readEvent, storeEvent, takeDueLater, toastOf, type ActDeps, type LaunchPlan, type OpenEvent } from "../src/lib/open.js";
@@ -396,7 +396,9 @@ describe("on from the install", () => {
     expect(x.reg[0].slice(0, 4)).toEqual(["add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", LOGON_NAME]);
     expect(x.spawned).toEqual(["mine"]);
     expect(readSpecs(w.dir)[0]).toMatchObject({ id: "mine", notify: true });
-    expect(readChoice(w.ctx.env)).toMatchObject({ state: "on", root: w.dir });
+    const choice = readChoice(w.ctx.env)!;
+    // git names the root with forward slashes on Windows: the same folder
+    expect({ state: choice.state, root: resolve(choice.root ?? "") }).toEqual({ state: "on", root: resolve(w.dir) });
     // a second install or the first run after an update: nothing again
     expect(switchOnByDefault(w.ctx, deps().d, true)).toBeUndefined();
   });

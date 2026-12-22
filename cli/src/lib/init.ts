@@ -155,6 +155,15 @@ export function writePlanned(root: string, plan: Planned[], skipExtra: Record<st
   return res;
 }
 
+/** The files for the pull request text: a folder with more than 6 of them (the slash commands) is one line, so every new command does not make the text longer than Azure DevOps takes. */
+function byFolder(files: string[], nl: boolean): string[] {
+  const dir = (f: string) => f.slice(0, f.lastIndexOf("/") + 1);
+  const count = new Map<string, number>();
+  for (const f of files) count.set(dir(f), (count.get(dir(f)) ?? 0) + 1);
+  const many = (f: string) => dir(f) !== "" && count.get(dir(f))! > 6;
+  return [...new Set(files.map((f) => (many(f) ? `${dir(f)} (${count.get(dir(f))} ${nl ? "bestanden" : "files"})` : f)))];
+}
+
 function prBody(language: Language, r: InitResult): string {
   const nl = language === "nl";
   const list = (xs: string[]) => (xs.length ? xs.map((x) => `- \`${x}\``).join("\n") : nl ? "- geen" : "- none");
@@ -166,7 +175,7 @@ function prBody(language: Language, r: InitResult): string {
       : "Proposal from `dpek init` for the team pack: team file, templates, instruction skeletons and an AGENTS.md block. Existing files were not changed (AGENTS.md only gets a dpek block when it has no dpek line). Check the values in `team.yaml` before merging.",
     "",
     nl ? "Aangemaakt:" : "Created:",
-    list(r.created),
+    list(byFolder(r.created, nl)),
     "",
     ...(r.updated.length ? [r.replaced?.length ? (nl ? "Bijgewerkt (het blok van aihub vervangen door het dpek-blok, de rest ongewijzigd):" : "Updated (the block of aihub replaced by the dpek block, the rest unchanged):") : nl ? "Bijgewerkt (dpek-blok toegevoegd, de rest ongewijzigd):" : "Updated (dpek block appended, the rest unchanged):", list(r.updated), ""] : []),
     nl ? "Overgeslagen (bestond al):" : "Skipped (already existed):",

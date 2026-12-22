@@ -19,7 +19,7 @@ import { homedir } from "node:os"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js"
-import { actions, agentLine, ago, askFor, evidenceLinks, runUrl, type Criterion, isAdoUrl, openerFor, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, type CheckFactsLite, fabricSummary, runRows, type FabricSummary, type Policy, type Timeline, blocker, buildsToList, chipLine, checksLine, cut, cutLeft, COLLEAGUE_ASK, fileDiffArgs, filesBlock, filetypeOf, goalCount, jobsHead, liveJobs, repoState, reposHead, reviewOnly, HANDOVER_ASK, handoverPrompt, policyMark, storyAside, subagentsAtWork, type Action, type FileChange, type Group, type Sidebar, type Tone, winArg } from "./view.ts"
+import { actions, agentLine, ago, askFor, evidenceLinks, runUrl, type Criterion, isAdoUrl, openerFor, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, type CheckFactsLite, fabricSummary, runRows, type FabricSummary, type Policy, type Timeline, blocker, buildsToList, chipLine, checksLine, cut, cutLeft, COLLEAGUE_ASK, fileDiffArgs, filesBlock, filetypeOf, goalCount, rulesLine, jobsHead, liveJobs, repoState, reposHead, reviewOnly, HANDOVER_ASK, handoverPrompt, policyMark, storyAside, subagentsAtWork, type Action, type FileChange, type Group, type Sidebar, type Tone, winArg } from "./view.ts"
 
 const LIVE_MS = 3 * 60_000
 const QUIET_MS = 4_000
@@ -697,6 +697,14 @@ export default Plugin.define({
                     <Line mark="✓" tone="muted" muted text={`${state()!.set!.repos.length} repos gepusht`} />
                   )
                 }
+              </Show>
+              {/* the repository's rules; a click settles what waits */}
+              <Show when={rulesLine(state())}>
+                {(r) => (
+                  <box onMouseUp={() => state()?.rules?.open && send(props.sessionID, { label: "Regels", command: "regels", group: "werk" })}>
+                    <Line mark={r().mark} tone={r().tone} muted={r().tone !== "warning"} text={r().text} />
+                  </box>
+                )}
               </Show>
               {/* the way to the buttons: the panel */}
               <box onMouseUp={() => void togglePanel()} paddingTop={1}>

@@ -25,6 +25,22 @@ notes: fix each one, or name it in your report with the reason.
 `dpek guidelines lint`: the guidance files themselves (dead links, an `applyTo` that fits nothing, rules over several
 lines); run it when the user changes them.
 
+## Keep the rules and the architecture up to date
+The repository's own rules are in `.github/guidelines/<topic>.md`; the architecture is the topic `architecture`.
+- The user states a lasting rule or choice, or asks for it: `dpek guidelines keep '<one sentence>' --topic <topic>`. Single
+  quotes, or `--text-file <file>`: a shell runs what stands between backticks. A rule a machine can check: add
+  `--check 'forbid "<regex>" in <glob>'`, then `dpek commit` stops on it.
+- Principles only: a rule holds for a whole layer or kind of file ("logic lives in lib, commands only do input and output"), never
+  for one file or folder. At most 8 per topic: a full topic is refused with its rules; propose which one to merge with
+  (`--replaces <id>,<id>`).
+- What waits for an answer: `dpek guidelines review`, ONE question with all of it, then the command it prints per answer.
+- `that rule is there already` or `the opposite of`: show the user the old rule and ask which one counts.
+- After a pull request is made or updated: give the user the summary dpek prints, in the chat, at most 5 short lines, one per
+  topic and never per line of code; add a topic you know it does not follow. One question, an option per topic. Yes: `dpek
+  guidelines check` has the places; fix them, commit and push.
+- Never keep, change or drop a rule the user did not agree to; something for this task only is no rule.
+- For whom: this repository `keep`, every repository of the team `dpek team learn`, only this user `dpek prefs add`.
+
 ## What the CLI fills
 Which rule files apply to which file, the changed lines of the branch, the target branch and the team's linters. Do not look
 for them yourself.

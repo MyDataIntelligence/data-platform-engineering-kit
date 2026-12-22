@@ -2,6 +2,14 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.0.7
+
+- `/regels` and `dpek guidelines keep`: a principle you decided, architecture included, goes into `.github/guidelines/<topic>.md` of the repository, with the next commit. A rule that is there already, or says the opposite of one, is named first. Principles only: a rule about one file is refused, and a topic keeps at most 8 (the next one is merged).
+- `dpek guidelines review`: what is worth a question, in one go: a rule that no longer fits the code (with the new text after a move), a correction you gave in several chats. Nothing changes without your answer; a no is never asked again.
+- After a pull request is made or updated: a summary of the guidelines in the chat of at most 5 lines (how many hold for the changed files, per topic what is not followed, what waits for you), and one question whether to apply them.
+- The rules are visible: a line in opencode's sidebar (how many, read by the agent or not, what waits for you), and `dpek guidelines status --line` for the status line of Claude Code.
+- `dpek init`: a folder with many files is one line in the pull request text.
+
 ## 1.0.6
 
 - `/wens` and `dpek wish`: say how dpek should be different and it works that way at once on your PC. `dpek wish build` adds an instruction to a skill or makes a slash command of your own, in every client; an update of dpek keeps it.

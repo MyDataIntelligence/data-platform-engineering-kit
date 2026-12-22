@@ -789,6 +789,7 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   const notTested = ["the whole suite (CI runs it)", ...(integration ? [integration.what] : []), ...(pr.requiredEmpty?.length ? [`template still empty: ${pr.requiredEmpty.join(", ")} (dpek pr fill)`] : [])].join("; ");
   const integrationPart = integration?.command ? `integration test: ${integration.command}` : "integration test: none set for this repository (team.yaml robot or pipelines)";
   if (o.json) return JSON.stringify({ ...pr, ...(note ? { note } : {}), branch, sha: committed.sha, ...(committed.paths ? { paths: committed.paths, added: committed.added ?? [] } : {}), ...(committed.leftOut ? { leftOut: committed.leftOut } : {}), tested, ruff: committed.ruff, notTested, ...(integration ? { integration } : {}), ...(size ? { diff: size } : {}) });
+  const rules = await (await import("./guidelinesKeep.js")).prSummary(ctx);
   const wiki = [...(await wikiNotes(ctx.env, root, files)), ...(await errorNotes(ctx, branch))];
-  return `PR !${pr.id} ${pr.action}: ${pr.url} | tested: ${tested}${committed.ruff ? `; ${committed.ruff}` : ""} | not tested: ${notTested} | ${integrationPart}${size ? ` | ${diffSizeLine(size)}` : ""}${wiki.map((l) => ` | ${l}`).join("")}`;
+  return `PR !${pr.id} ${pr.action}: ${pr.url} | tested: ${tested}${committed.ruff ? `; ${committed.ruff}` : ""} | not tested: ${notTested} | ${integrationPart}${size ? ` | ${diffSizeLine(size)}` : ""}${wiki.map((l) => ` | ${l}`).join("")}${rules.map((l) => `\n${l}`).join("")}`;
 }

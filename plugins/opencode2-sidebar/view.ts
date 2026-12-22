@@ -48,6 +48,8 @@ export interface Sidebar {
   base?: string
   /** the story's repositories when this folder is in a worktree set of more than one */
   set?: { folder: string; repos: SetRepo[] }
+  /** the repository's own rules: how many, read by an agent in this session, and what waits for the user's answer */
+  rules?: { rules: number; read: boolean; open: number }
 }
 export interface FileChange {
   path: string
@@ -211,6 +213,7 @@ export function chipLine(s: Sidebar | undefined, agent: AgentLine | undefined, s
     s?.pr && failed ? `PR !${s.pr.id} ${failed}✗` : "",
     threads ? plural(threads, "reactie", "reacties") : "",
     subagents && !agent?.text.includes("subagent") ? plural(subagents, "subagent", "subagents") : "",
+    s?.rules?.open ? `${plural(s.rules.open, "regel", "regels")} te beslissen` : "",
   ].filter(Boolean)
   // opencode's own counters share the line: drop parts from the end rather than cut one in half
   while (parts.length > 1 && parts.join(" · ").length > CHIP_MAX) parts.pop()
@@ -221,6 +224,15 @@ export const CHIP_MAX = 44
 
 /** The PR's builds worth a line: red and running ones; green ones are only counted in the head. */
 export const buildsToList = (c: Sidebar["checks"]) => builds(c).filter((p) => !GREEN.test(p.status))
+
+/** The repository's rules in one line: what waits for you, else whether the agent read them. */
+export function rulesLine(s: Sidebar | undefined): AgentLine | undefined {
+  const r = s?.rules
+  if (!r) return undefined
+  if (r.open) return { mark: "?", text: `Regels ${r.rules} · ${r.open} te beslissen`, tone: "warning" }
+  if (!r.rules) return { mark: "○", text: "nog geen regels · /regels", tone: "muted" }
+  return r.read ? { mark: "✓", text: `Regels ${r.rules} · gelezen`, tone: "success" } : { mark: "○", text: `Regels ${r.rules} · nog niet gelezen`, tone: "muted" }
+}
 
 /** The jobs worth a line in the sidebar: the ones that run or wait. */
 export const liveJobs = (s: Sidebar | undefined) => (s?.jobs ?? []).filter((j) => /running|queued|waiting|blocked/.test(j.state))
@@ -277,6 +289,7 @@ export function actions(s: Sidebar | undefined, busy = false): Action[] {
     if (threadsOf(s)) werk.push({ label: "Reacties", command: "review", group: "werk" })
     if (builds(s.checks).some((p) => RUNNING.test(p.status))) werk.push({ label: "Volgen", command: "watch", group: "werk" })
   }
+  if (s.rules?.open) werk.push({ label: "Regels", command: "regels", group: "werk" })
   // tests and the links: there whenever they can be
   if (s.files?.length || s.dirty || s.unpushed) werk.push({ label: "Testen", command: "test", group: "werk" })
   if (s.pr?.url && isAdoUrl(s.pr.url)) {
