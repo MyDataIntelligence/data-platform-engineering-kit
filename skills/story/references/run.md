@@ -4,11 +4,12 @@ The story exists and the user wants a finished, green pull request.
 
 Intake first, once, also for a loose request ("ga E2E door tot de integratietest slaagt", "rond dit af"): read the story,
 the repositories and a red run yourself (`dpek story show --id 123`, `dpek pipeline since-green --run <id>`), then
-`dpek goal suggest --id 123`: question 1 (the task), then one form, a tab per subject, the advice marked "(aanbevolen)";
-the user ticks (question tool; none: a numbered list). Pass the ticks back as they come (labels will do), own text with
-`--extra`. Then the checks (read only) and the message with the plan per step and the `/goal` line, every `<...>` filled in.
-After "ja": its `dpek goal set` line, then work on without asking. The goal leads: an unticked step is skipped. "direct": no
-questions, the advice at once.
+`dpek goal suggest --id 123`: question 1 (the task: just do it, build to a PR, find out), then question 2 (the approach:
+one package, or "Zelf kiezen" for the form with every step), the advice marked "(aanbevolen)"; the user picks (question
+tool; none: a numbered list). Pass each answer back the way its output says (labels will do), own text with `--extra`.
+Then the checks (read only) and the message with the plan per step and the `/goal` line, every `<...>` filled in. After
+"ja": its `dpek goal set` line, then work on without asking. The goal leads: a step that was not picked is skipped.
+"direct" or "zonder vragen": nothing is asked, the advice at once.
 
 Resuming? `dpek status` once (the last step on this branch). Only the story id: `dpek story recall --id N`.
 

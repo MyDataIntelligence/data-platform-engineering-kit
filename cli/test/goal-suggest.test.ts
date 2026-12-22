@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { commands, main } from "../src/router.js";
-import { formatGoalSuggestion, requestKind, smallRequest, suggestGoal } from "../src/lib/goalSuggest.js";
+import { formatGoalSuggestion, noQuestions, requestKind, smallRequest, suggestGoal } from "../src/lib/goalSuggest.js";
 import { helpFor } from "../src/lib/help.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
 
@@ -27,13 +27,29 @@ describe("goal suggest: the goal an end-to-end run starts with", () => {
     expect(await main(["goal", "suggest"], ctx, commands)).toBe(0);
     expect(errs).toEqual([]);
     const out = lines.join("\n");
-    // question 1: read first, a short inventory, then one question (the task), the advice first
+    // question 1: read first, a short inventory, then one question (the task), three choices, the advice first
     expect(out.startsWith("vraag 1 (Taak): lees eerst zelf")).toBe(true);
-    expect(out).toContain("[Taak] Wat wil je doen? [één] Story (aanbevolen): implementeren tot een groene PR | Bug: fixen, met een PR | Snelle fix: kleinste fix, tests groen, PR met groene pipeline | Fout uitzoeken");
-    expect(out).toContain("dpek goal suggest --id 77 --kind <kind>");
-    // then one form, grouped the way the work goes; the integration pipeline of team.yaml is offered and ticked for a story
+    expect(out).toContain("[Taak] Wat wil je doen? [één] Bouwen tot een PR (aanbevolen): story, bug of fix: nog één vraag over de aanpak, eindigt met een groene PR | Gewoon doen: meteen uitvoeren: geen formulier, geen doel, geen PR tenzij je erom vraagt | Uitzoeken: ");
+    expect(out).toContain("dpek goal suggest --id 77 --kind <soort>");
+    expect(out).toContain("met voor <soort>: Bouwen tot een PR = story, Uitzoeken = research.");
+    // question 2: one choice of a package (the label of question 1 will do as the kind); the integration pipeline of
+    // team.yaml is in the standard package of a story
     lines.length = 0;
-    expect(await main(["goal", "suggest", "--kind", "story"], ctx, commands)).toBe(0);
+    expect(await main(["goal", "suggest", "--kind", "Bouwen tot een PR (aanbevolen)"], ctx, commands)).toBe(0);
+    const two = lines.join("\n");
+    expect(two.startsWith("vraag 2 (Story): nog één vraag, daarna het plan en het doel.")).toBe(true);
+    expect(two).toContain("[Aanpak] Hoe wil je het? [één] Standaard (aanbevolen): Plan eerst, Tests draaien, Integratietest, PR maken, Pipeline groen, Reacties verwerken | Snel: de kortste route: ");
+    expect(two).toContain("dpek goal suggest --id 77 --kind story --package <standard|quick|thorough>");
+    // a package is enough for the plan and the goal
+    lines.length = 0;
+    expect(await main(["goal", "suggest", "--kind", "story", "--package", "Snel", "--extra", "de naam van de kolom blijft gelijk"], ctx, commands)).toBe(0);
+    expect(lines.join("\n")).toContain("\n/goal Story #77 af (feature/77-load). Klaar als: 1) minimale diff; 2) tests groen; 3) PR met testbewijs; 4) PR-pipeline groen; 5) de naam van de kolom blijft gelijk; check: dpek goal check\n");
+    // "Zelf kiezen": the form, grouped the way the work goes (--form, or the label as the package)
+    lines.length = 0;
+    expect(await main(["goal", "suggest", "--kind", "story", "--package", "Zelf kiezen"], ctx, commands)).toBe(0);
+    expect(lines.join("\n").startsWith("het formulier (Story): 6 vragen")).toBe(true);
+    lines.length = 0;
+    expect(await main(["goal", "suggest", "--kind", "story", "--form"], ctx, commands)).toBe(0);
     const rounds = lines.join("\n");
     expect(rounds).toContain("[Refinen] Refinen: wat moet er gebeuren? [meerdere] Plan eerst (aanbevolen): eerst het uitvoeringsplan, pas na jouw OK beginnen | Story refinen: ");
     expect(rounds).toContain("Integratietest (aanbevolen): Robot- of integratiepipeline draaien tot groen");
@@ -48,7 +64,59 @@ describe("goal suggest: the goal an end-to-end run starts with", () => {
     expect(msg).toContain("\n/goal Story #77 af (feature/77-load). Klaar als: 1) tests groen; 2) integratietest groen; 3) PR met testbewijs; 4) PR-pipeline groen; 5) reacties verwerkt; check: dpek goal check\n");
     expect(out2).toContain('--criterion "Pipeline integration_test groen voor deze branch en/of de PR');
     expect(msg).toContain("**Plan per stap**");
-    expect(out2).toContain('na "ja" (of "direct", dan zonder op antwoord te wachten): dpek goal set --id 77');
+    expect(out2).toContain('na "ja" (of "direct" of "zonder vragen" in het verzoek, dan zonder op antwoord te wachten): dpek goal set --id 77');
+  });
+
+  it("just do it: the top choice without a work item, one line with --kind now, no question at all with the user's own words", async () => {
+    const { dir } = makeRepo();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "team"]);
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch([]).fn);
+    const run = async (...args: string[]) => {
+      lines.length = 0;
+      expect(await main(["goal", "suggest", ...args], ctx, commands), args.join(" ")).toBe(0);
+      return lines.join("\n");
+    };
+    // no story on this branch and nothing in the request that names a kind: the question at once, just doing it first
+    const one = await run("--text", "zet de versie in de README");
+    expect(one.startsWith("vraag 1 (Taak): stel meteen deze ene vraag.")).toBe(true);
+    expect(one).toContain("[Taak] Wat wil je doen? [één] Gewoon doen (aanbevolen): meteen uitvoeren: geen formulier, geen doel, geen PR tenzij je erom vraagt | Bouwen tot een PR: ");
+    // the answer needs no further call; with one, the same one line (the id or the label)
+    expect(one).toContain('Antwoord "Gewoon doen", of een eigen antwoord dat zegt wat er moet gebeuren: geen aanroep meer. gewoon doen: geen vragen');
+    for (const kind of ["now", "Gewoon doen (aanbevolen)"]) {
+      const out = await run("--kind", kind);
+      expect(out, kind).toMatch(/^gewoon doen: geen vragen, geen formulier, geen intake en geen doel\./);
+      expect(out, kind).not.toMatch(/\n|BERICHT|\/goal /);
+    }
+    // the user's own words skip the menu: "vrij: ...", "gewoon doen"
+    for (const text of ["vrij: zet de versie in de README", "zet de versie in de README, gewoon doen", "vrije keuze: zet de versie in de README"]) {
+      const out = await run("--text", text);
+      expect(out, text).toMatch(/^gewoon doen: /);
+      expect(lines, text).toHaveLength(1);
+    }
+    expect(JSON.parse(await run("--text", "vrij: zet de versie in de README", "--json"))).toMatchObject({ kind: "now", request: "vrij: zet de versie in de README" });
+    // "zonder vragen" and "direct" ask nothing and take the advice: here that is to just do it
+    expect(await run("--text", "zet de versie in de README zonder vragen")).toMatch(/^gewoon doen: /);
+    expect(await run("--text", "zet de versie in de README, direct")).toMatch(/^gewoon doen: /);
+    // a bug to fix is built to a pull request, also without questions
+    expect(await run("--text", "de load faalt op een lege datum, fix het zonder vragen")).toContain("- Taak: Bug\n");
+    // a free task picks its steps itself: the form, no package
+    expect(await run("--kind", "Vrije taak")).toMatch(/^het formulier \(Vrije taak\): /);
+    expect(errs).toEqual([]);
+  });
+
+  it("'zonder vragen' with a story: nothing is asked, the advice is the story built to a pull request", async () => {
+    const { dir } = makeRepo();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "team"]);
+    sh(dir, ["switch", "-c", "feature/77-load"]);
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["goal", "suggest", "--text", "bouw de export zonder vragen"], ctx, commands)).toBe(0);
+    const out = lines.join("\n");
+    expect(out).toContain("- Taak: Story\n");
+    expect(out).toContain("\n/goal Story #77 af (feature/77-load). Klaar als: 1) tests groen; 2) integratietest groen; 3) PR met testbewijs; 4) PR-pipeline groen; 5) reacties verwerkt; check: dpek goal check\n");
   });
 
   it("a PR that exists already is updated, not made again: the intake and the goal say so", () => {
@@ -143,6 +211,24 @@ describe("goal suggest tells a question, a light change and 'ga verder' from a t
     // the research skill's "is het mogelijk om" and "kan een pipeline ...": a question, nothing is started
     ["kan een pipeline een notebook starten?", "question"],
     ["Is het mogelijk om de PR te maken?", "question"],
+    // the user's own sign for a free task: no menu, no goal, no pull request unless asked
+    ["vrij: zet de versie in de README", "now"],
+    ["vrij pas de README aan", "now"],
+    ["Vrije keuze, pas de README aan", "now"],
+    ["vrije taak: ruim de imports op", "now"],
+    ["gewoon doen", "now"],
+    ["ok, gewoon doen", "now"],
+    ["zet de versie in de README, gewoon doen", "now"],
+    ["doe het maar gewoon", "now"],
+    ["gewoon de README aanpassen", "now"],
+    ["kun je dit gewoon even doen", "now"],
+    ["just do it: bump the version", "now"],
+    ["vrij: fix de falende integratietest", "now"],
+    // "vrij" as an adverb is no such sign; a question and a small request stay what they are
+    ["vrij veel tests falen, fix ze", "task"],
+    ["de vrije dagen ontbreken in de export, voeg ze toe", "task"],
+    ["vrij: wat doet dit?", "question"],
+    ["vrij: commit en push", "small"],
     ["zet ff een komma", "light"],
     ["fix even de typo in de README", "light"],
     ["ff de variabelenaam aanpassen in app.py", "light"],
@@ -197,10 +283,26 @@ describe("goal suggest tells a question, a light change and 'ga verder' from a t
     expect(requestKind(text, o).kind).toBe(kind);
   });
 
-  it("dpek goal suggest --text: one line for a question, a light change and 'ga verder', never the intake", async () => {
+  it("a long request is a task, unless its first words ask for a free task", () => {
+    const long = "pas de README aan en ".repeat(20);
+    expect(long.length).toBeGreaterThan(300);
+    expect(requestKind(long, o).kind).toBe("task");
+    expect(requestKind(`vrij: ${long}`, o).kind).toBe("now");
+    expect(requestKind(`${long} gewoon doen`, o).kind).toBe("task");
+    // the line of a free task is in the team's language
+    expect(requestKind("gewoon doen", { ...o, nl: true }).line).toMatch(/^gewoon doen: geen vragen/);
+    expect(requestKind("gewoon doen", o).line).toMatch(/^just do it: no questions/);
+  });
+
+  it("'direct', 'zonder vragen' or 'sla het menu over' in the request: nothing is asked", () => {
+    for (const yes of ["pak story 12 op zonder vragen", "bouw de export, direct", "geen vragen, begin maar", "sla het keuzemenu over en bouw de export", "zonder het formulier graag", "skip the questions", "build it, no questions", "without the intake"]) expect(noQuestions(yes), yes).toBe(true);
+    for (const no of ["bouw de export", "er is geen menu in de app, voeg er een toe", "hoeveel vragen zijn er nog?", "", undefined]) expect(noQuestions(no), String(no)).toBe(false);
+  });
+
+  it("dpek goal suggest --text: one line for a question, a light change, a free task and 'ga verder', never the intake", async () => {
     const { dir } = makeRepo();
     const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
-    for (const [text, head] of [["wat doet dit?", "question: "], ["zet ff een komma", "light change: "], ["ga verder", "go on: "]]) {
+    for (const [text, head] of [["wat doet dit?", "question: "], ["zet ff een komma", "light change: "], ["ga verder", "go on: "], ["vrij: zet de versie in de README", "just do it: "]]) {
       lines.length = 0;
       expect(await main(["goal", "suggest", "--text", text], ctx, commands)).toBe(0);
       expect(lines, text).toHaveLength(1);
@@ -216,11 +318,14 @@ describe("goal suggest tells a question, a light change and 'ga verder' from a t
     const { dir } = makeRepo();
     const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
     expect(await main(["goal", "suggest", "--text", "implementeer de export"], ctx, commands)).toBe(0);
-    expect(lines.join("\n").startsWith("question 1 (Task): first read")).toBe(true);
+    const out = lines.join("\n");
+    expect(out.startsWith("question 1 (Task): ask this one question at once.")).toBe(true);
+    expect(out).toContain("[Task] What do you want to do? [one] Just do it (recommended): ");
+    expect(out).toContain("with for <kind>: Build to a PR = story, Find out = research.");
   });
 
   it("dpek goal suggest --help names every kind of line it prints", async () => {
     const help = (await helpFor("goal", "suggest")) ?? "";
-    for (const head of ["'question:'", "'go on:'", "'light change:'", "'small request: do it now'", "the intake"]) expect(help).toContain(head);
+    for (const head of ["'question:'", "'go on:'", "'just do it:'", "'light change:'", "'small request: do it now'", "the intake", "--package", "--form", "'zonder vragen'"]) expect(help).toContain(head);
   });
 });

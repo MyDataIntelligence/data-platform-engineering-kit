@@ -7,7 +7,7 @@ import { openTodos } from "../lib/todo.js";
 import { criterionLines, goalStory, isSelfReferential, isTaskId, missingHint, opencodeGoal, openJobs, parseGoalId, readGoal, recordCommand, storyCheck, taskCheck, writeGoal, type Goal, type GoalCriterion } from "../lib/goal.js";
 
 const USAGE =
-  'usage: dpek goal suggest [--id <story>] [--text "<the request>"] [--kind <k> [--with <ids or labels>] [--extra <text>]...] [--json] | set --text "<goal>" [--id <story>|task-<slug>] [--criterion "<c>"]... [--criteria-file f] | show | check | done | pause | resume | clear [--id …] [--json] | criterion --n <k> --result pass|fail [--evidence e] [--reason r]';
+  'usage: dpek goal suggest [--id <story>] [--text "<the request>"] [--kind <k> [--package <p>] [--form] [--with <ids or labels>] [--extra <text>]...] [--json] | set --text "<goal>" [--id <story>|task-<slug>] [--criterion "<c>"]... [--criteria-file f] | show | check | done | pause | resume | clear [--id …] [--json] | criterion --n <k> --result pass|fail [--evidence e] [--reason r]';
 
 /** Criteria from a file: its list lines ("- …", "1. …", "- [ ] …"), else its non-empty lines. */
 function criteriaOf(text: string): string[] {
@@ -25,11 +25,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   const p = parse(
     rest,
-    { id: { type: "string" }, kind: { type: "string" }, with: { type: "string" }, extra: { type: "string", multiple: true }, text: { type: "string" }, criterion: { type: "string", multiple: true }, "criteria-file": { type: "string" }, n: { type: "string" }, result: { type: "string" }, evidence: { type: "string" }, reason: { type: "string" }, json: { type: "boolean" } },
+    { id: { type: "string" }, kind: { type: "string" }, with: { type: "string" }, package: { type: "string" }, form: { type: "boolean" }, extra: { type: "string", multiple: true }, text: { type: "string" }, criterion: { type: "string", multiple: true }, "criteria-file": { type: "string" }, n: { type: "string" }, result: { type: "string" }, evidence: { type: "string" }, reason: { type: "string" }, json: { type: "boolean" } },
     true,
   );
   const v = p.values;
-  if (sub === "suggest") return void ctx.out(await suggest(ctx, v.id, !!v.json, v.text ?? (p.positionals.join(" ") || undefined), { kind: v.kind, with: v.with, extra: v.extra }));
+  if (sub === "suggest") return void ctx.out(await suggest(ctx, v.id, !!v.json, v.text ?? (p.positionals.join(" ") || undefined), { kind: v.kind, with: v.with, package: v.package, form: !!v.form, extra: v.extra }));
   if (!sub || !["set", "show", "check", "done", "pause", "resume", "clear", "criterion"].includes(sub)) throw new DpekError(USAGE);
   const text = sub === "set" ? (v.text ?? p.positionals.join(" ")).trim() : undefined;
   let id: ReturnType<typeof goalStory>;
@@ -164,7 +164,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
  * `dpek goal suggest`: the goal to start an end-to-end run with (the team's done: PR to the target with the template filled,
  * the integration test green, functional tests in the PR), with the `/goal` line for the chat and the `dpek goal set` line.
  */
-async function suggest(ctx: Ctx, id: string | undefined, json: boolean, text?: string, menu: { kind?: string; with?: string; extra?: string[] } = {}): Promise<string> {
+async function suggest(ctx: Ctx, id: string | undefined, json: boolean, text?: string, menu: { kind?: string; with?: string; package?: string; form?: boolean; extra?: string[] } = {}): Promise<string> {
   const { basename } = await import("node:path");
   const { currentBranch, git, workItemFromBranch } = await import("../lib/git.js");
   const { loadTeam } = await import("../lib/team.js");
@@ -198,16 +198,16 @@ async function suggest(ctx: Ctx, id: string | undefined, json: boolean, text?: s
   const integration = pendingFunctionalTest(root, team, { files, branch, storyId: story, nl });
   // a request that only names concrete, reversible actions ("kun je committen en pushen en de integratietest starten?"): the
   // commands, no intake message and no "ja" (the user had to answer "ja" to an intake for a commit and a push). A question,
-  // "ga verder" or a light change gets its own one line instead of the intake
-  const { requestKind } = await import("../lib/goalSuggest.js");
+  // "ga verder", a free task ("gewoon doen", "vrij: ...") or a light change gets its own one line instead of the intake
+  const { requestKind, noQuestions } = await import("../lib/goalSuggest.js");
   const { lastUserAsk } = await import("../lib/todo.js");
   const request = text?.trim() || lastUserAsk(ctx)?.text;
-  const kind = requestKind(request, { branch, integration, pr });
+  const kind = requestKind(request, { branch, integration, pr, nl });
   if (kind.kind === "small" && !menu.kind) return json ? JSON.stringify({ story: story ?? null, branch, target, pr: pr ?? null, small: true, request, steps: kind.steps }) : kind.line!;
   // --id without --text asks for that story's goal (the story run): the chat's last question does not change that
   if (kind.line && !menu.kind && (text?.trim() || !id)) return json ? JSON.stringify({ story: story ?? null, branch, target, pr: pr ?? null, kind: kind.kind, request, line: kind.line }) : kind.line;
-  // the intake (lib/goalMenu.ts): the task, then one form with a tab per subject; then the checks, the plan and the goal.
-  // --json without --kind keeps the one goal below (tools read it)
+  // the intake (lib/goalMenu.ts): the task, then the approach (a package, or the form with a tab per subject); then the
+  // checks, the plan and the goal. --json without --kind keeps the one goal below (tools read it)
   if (!json || menu.kind) {
     const m = await import("../lib/goalMenu.js");
     const { storyIsBug } = await import("../lib/goalBug.js");
@@ -230,12 +230,25 @@ async function suggest(ctx: Ctx, id: string | undefined, json: boolean, text?: s
     const facts = { story, branch, target, pr, wiki, integration, earlier, bug: story ? await storyIsBug(ctx, root, story) : false, ...m.repoFacts(all, { preflight: hasPreflight(team), dataChecks: !!(team as { dataChecks?: unknown }).dataChecks, robot: !!(team as { robot?: unknown }).robot }) };
     // "minimaal", "grondig", "snel" or a pipeline link in the request: that option is advised
     const said = request ?? "";
-    const direct = /\bdirect\b/i.test(request ?? "");
-    const kindOf = menu.kind ? m.parseKind(menu.kind) : direct ? m.guessKind(request, facts) : undefined;
+    // "direct" or "zonder vragen" in the request: nothing is asked, every question gets its advice
+    const direct = noQuestions(request);
+    const kindOf = menu.kind ? m.parseKind(menu.kind, { request, facts }) : direct ? m.adviceKind(request, facts) : undefined;
     if (!kindOf) return m.formatRoundOne(m.roundOne(facts, { nl, request }), facts, nl, request);
-    // the ticks as ids or as the labels the question tool gives back; text that names no option is the user's own: it joins --extra
-    const picked = menu.with !== undefined ? m.resolveWith(menu.with.split(",")) : direct ? { ids: m.recommendedWith(kindOf, facts, said), extra: [] } : undefined;
-    if (kindOf === "search" || kindOf === "resume" || !picked) return m.formatLaterRounds(kindOf, facts, nl, said);
+    // a kind without a second question: its one line (just do it, a look in the code, resuming)
+    if (kindOf === "now" || kindOf === "search" || kindOf === "resume") return m.formatLaterRounds(kindOf, facts, nl, said);
+    // the ticks: the form's, as ids or as the labels the question tool gives back (text that names no option is the user's
+    // own: it joins --extra); else those of the package of question 2; "direct": the advice
+    const pack = menu.package !== undefined ? m.parsePackage(menu.package) : undefined;
+    const picked =
+      menu.with !== undefined
+        ? m.resolveWith(menu.with.split(","))
+        : pack && pack !== "form"
+          ? { ids: m.packageIds(kindOf, facts, pack, said), extra: [] }
+          : direct && !menu.form && !pack
+            ? { ids: m.recommendedWith(kindOf, facts, said), extra: [] }
+            : undefined;
+    // nothing picked yet: question 2 (one choice of a package), or the form when the user wants to tick every step
+    if (!picked) return menu.form || pack === "form" ? m.formatLaterRounds(kindOf, facts, nl, said) : m.formatPackages(kindOf, facts, nl, said);
     const choice = { kind: kindOf, with: picked.ids, extra: [...picked.extra, ...(menu.extra ?? [])] };
     const g = m.goalFromChoice(facts, choice, nl);
     return json ? JSON.stringify({ story: story ?? null, branch, target, pr: pr ?? null, ...choice, ...g }) : m.formatChoiceIntake(g, choice, nl);
