@@ -39,6 +39,7 @@ export function isJournaled(name: string, args: string[]): boolean {
   if (name === "test") return args.includes("--run");
   if (name === "preflight") return sub !== "steps";
   if (name === "prefs") return sub === "share";
+  if (name === "wish") return false; // about dpek, not about the work on this branch
   if (name === "refine") return ["write", "approve"].includes(sub ?? "");
   if (name === "errors") return ["learn", "approve", "publish"].includes(sub ?? "");
   if (name === "worktree") return sub !== "list";

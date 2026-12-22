@@ -15,7 +15,7 @@ import { failed, jsonOf, runner } from "./workshop.js";
 const NL = "\n";
 
 export const DEMO_USAGE = [
-  'dpek demo start (--story <id>[,<id>] | --sprint current|<name>) [--title "<title>"] [--id <slug>] [--env DEV|ACC|PRD | --workspace <name|id>] [--all] [--lang nl|en] [--json]   reads the stories, their criteria and pull requests and the Fabric items they changed into one file to fill in (demo.json); a sprint: its finished stories, --all: every story. Again with the same demo: new facts and links, the words you wrote stay',
+  'dpek demo start (--story <id>[,<id>] | --sprint current|<name> [--team <team>]) [--title "<title>"] [--id <slug>] [--env DEV|ACC|PRD | --workspace <name|id>] [--all] [--lang nl|en] [--json]   reads the stories, their criteria and pull requests and the Fabric items they changed into one file to fill in (demo.json); a sprint: its finished stories, --all: every story. Again with the same demo: new facts and links, the words you wrote stay',
   "    the links go to --workspace, else to the workspace of --env (team.yaml fabric.environments), else to the one of the current feature branch",
   "dpek demo list [--json]                                                       the demos on this PC",
   "dpek demo items --id <slug> [--json]                                          everything in the workspace of the demo, each with its portal link",
@@ -166,6 +166,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     {
       story: { type: "string" },
       sprint: { type: "string" },
+      team: { type: "string" },
       title: { type: "string" },
       id: { type: "string" },
       env: { type: "string" },
@@ -194,7 +195,17 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     let title = str(v, "title");
     let sprintName: string | undefined;
     if (sprint) {
-      const r = await dpek(ctx, ["boards", "sprint", "items", ...(sprint.toLowerCase() === "current" ? [] : ["--sprint", sprint]), "--json"]);
+      // the team of the stories board on this PC, else the project's default team
+      const { storiesOf } = await import("../lib/stories/core.js");
+      const saved = () => {
+        try {
+          return storiesOf(ctx, {}, false).settings.team;
+        } catch {
+          return undefined; // no organisation known here: the sprint command says what to do
+        }
+      };
+      const team = str(v, "team") ?? saved();
+      const r = await dpek(ctx, ["boards", "sprint", "items", ...(team ? ["--team", team] : []), ...(sprint.toLowerCase() === "current" ? [] : ["--sprint", sprint]), "--json"]);
       if (r.code !== 0) throw failed(r, "the items of the sprint");
       const j = jsonOf<{ sprint: string; items: { id: number; type: string }[] }>(r, "the items of the sprint");
       sprintName = j.sprint;

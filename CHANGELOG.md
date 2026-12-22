@@ -4,6 +4,10 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 ## 1.0.6
 
+- `/wens` and `dpek wish`: say how dpek should be different and it works that way at once on your PC. `dpek wish build` adds an instruction to a skill or makes a slash command of your own, in every client; an update of dpek keeps it.
+- `dpek wish share` and `dpek wish team`: one list of wishes on the team's wiki (team.yaml `wishes.wikiPage`), with how many people ask for each.
+- `dpek wish export`: one markdown file with your wishes, or the ones chosen from the team's list, to have them put into dpek for good; it also lists what dpek saw by itself, as proposals. `dpek wish done` then takes the local version away.
+- `dpek wish mode on`: developer mode, off by default. A remark about dpek gets the question "only now, from now on for me, or in the kit for everyone".
 - `dpek demo` and `/demo`: show finished stories. `dpek demo start --story 123` or `--sprint current` reads the story (its Nu | Straks table, what it brings), the criteria, the pull requests and the Fabric items they changed, each with its portal link.
 - `dpek demo slides`: the sprint review, for users. Per story now and later, 1 to 3 real screenshots, and what it means for you, in the team's own PowerPoint. A technical word, a code name, a number without a source, or "available" while the pull request is still open is refused. What only the team notices is one line on one slide.
 - `dpek demo live`: the team review, live in Fabric. The links to open in order (the Fabric item, the outcome of its last run, the build, the folder in the repository, a website), what you tell and point at, the choice behind it and the question for the team, in the chat and as a page to keep open beside Fabric, with the screenshots in reserve.

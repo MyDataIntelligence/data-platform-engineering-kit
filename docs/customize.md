@@ -7,6 +7,7 @@ Where each kind of change goes:
 | Other branch names, templates, states, release groups, pipelines | team knowledge | `team.yaml` and the templates in your team repository ([team.yaml](team-yaml.md)); open a pull request there |
 | Your own rules the agent must follow (coding guidelines, naming, review checklist) | repo guideline files | list them under `guidelines:` in `team.yaml` |
 | An extra workflow only your team uses | team-specific skill | `.agents/skills/<name>/SKILL.md` in your repository |
+| A skill that does it your way, or a command of your own, on this PC | your own layer | `/wens`, `dpek wish build` ([wishes](wish.md)); an update keeps it |
 | A better generic behaviour | the generic pack | pull request to the dpek repository (or your fork, see [self-hosting](self-hosting.md)) |
 
 ## Guidelines
@@ -30,7 +31,7 @@ mean to replace the generic one. Keep team knowledge in these files, never in th
 ## Editing installed skills
 
 You may edit the installed copies. `dpek skills diff` shows your edits against the bundled pack, `dpek skills update`
-never overwrites an edited file and lists it. If an edit is useful for everybody, turn it into a pull request.
+never overwrites an edited file and lists it. If an edit is useful for everybody, turn it into a pull request. An edited file no longer follows new versions; `dpek wish build` adds to a skill without that.
 
 ## See what a command does
 
