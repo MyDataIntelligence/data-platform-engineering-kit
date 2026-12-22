@@ -95,7 +95,7 @@ describe("the facts of a session come from the wiki pages", () => {
       },
     });
     expect(l.missing).toEqual(["images/02-01.png"]);
-    expect(() => read("# 02 · X\n> Niveau: start · Laatst getest: x\n")).toThrow("no time in the line below its title");
+    expect(() => read("# 02 · X\n> Niveau: start · Laatst getest: x\n")).toThrow("no time on top of its page");
   });
 
   it("minutes and diagrams: a range counts as its longest, an hour as 60; only one row of boxes becomes a diagram", () => {

@@ -3,7 +3,9 @@
 // facilitator says. Here: reading the pages, the schedule, the check, and the schedule and the invitation as Markdown;
 // lib/sessionDeck.ts makes the PowerPoint. No network here, so the tests run it as it is.
 import { DpekError } from "./errors.js";
-import { SECTIONS, SOLUTION_LINK, conceptsOf, tableRows, imagesOf, metaOf, sectionText, type Lang } from "./workshop.js";
+import { SECTIONS, SOLUTION_LINK, expectedOf, extraOf, goalOf, imagesOf, introOf, isHeaded, keyConceptsOf, metaOf, plain, sectionText, stepsOf, tableRows, troubleOf, type Lang } from "./workshop.js";
+
+export { plain };
 
 export interface PageIn {
   nr: string;
@@ -26,8 +28,10 @@ export interface Lesson {
   title: string;
   url?: string;
   minutes: number;
-  /** "Wat je bouwt", as text */
+  /** what the reader does on the page ("In deze les"; in a page of the older form "Wat je bouwt"), as text */
   builds: string;
+  /** the steps fold; false: a page of the older form, with a step per heading */
+  folded: boolean;
   /** what the reader sees at the end of the last step */
   doneWhen: string;
   /** the end result, else the first screenshot of a step */
@@ -64,22 +68,6 @@ export interface SessionText {
 /** The most words of one line on a slide, and of a question. */
 export const WORDS = { line: 6, question: 9 };
 
-/** Markdown as plain text: for a slide, a note or an invitation. */
-export const plain = (md: string): string =>
-  md
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<br\s*\/?>/gi, " ")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(/^\s*>\s?/gm, "")
-    .replace(/\*\*|__|`/g, "")
-    .replace(/&gt;/g, ">")
-    .replace(/&lt;/g, "<")
-    .replace(/&amp;/g, "&")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\s*\n\s*/g, " ")
-    .trim();
-
 /** "30 min", "30-45 min" (the longest), "1 uur", "1,5 uur", "1 hour": minutes; undefined when there is no time in it. */
 export function minutesOf(time: string): number | undefined {
   const all = [...time.matchAll(/(\d+(?:[.,]\d+)?)/g)].map((m) => Number(m[1].replace(",", ".")));
@@ -113,23 +101,21 @@ export function diagramOf(md: string): string[] | undefined {
   return nodes.length >= 2 && nodes.length <= 6 ? nodes : undefined;
 }
 
-const cells = (row: string) =>
-  row
-    .trim()
-    .replace(/^\||\|$/g, "")
-    .split(/(?<!\\)\|/)
-    .map((c) => plain(c.replace(/\\\|/g, "|")));
-
-/** The facts of one lesson, from its page on the wiki. */
+/**
+ * The facts of one lesson, from its page on the wiki. A page whose steps fold and a page of the older form (a step per
+ * heading, with "Wat je bouwt" and "Begrippen") give the same facts.
+ */
 export function readLesson(p: PageIn, lang: Lang): Lesson {
   const S = SECTIONS[lang];
   const md = p.md.replace(/\r\n/g, "\n");
   const time = metaOf(md).time;
   const minutes = minutesOf(time);
-  if (!minutes) throw new DpekError(`lesson ${p.nr} · ${p.title}: no time in the line below its title${time ? ` ('${time}')` : ""}: a schedule needs it, e.g. ${lang === "nl" ? '"> Duur: 30 min"' : '"> Time: 30 min"'}`);
-  const stepHeads = [...md.matchAll(new RegExp(`^##\\s+(${S.step}\\s+\\d+\\s*:.*)$`, "gim"))].map((m) => m[1].trim());
-  const last = stepHeads.length ? sectionText(md, stepHeads[stepHeads.length - 1]) : "";
-  const label = new RegExp(`^\\s*>?\\s*\\*\\*(?:${S.expected}|${S.check})\\s*:\\*\\*\\s*([\\s\\S]*)`, "im").exec(last)?.[1] ?? "";
+  if (!minutes) throw new DpekError(`lesson ${p.nr} · ${p.title}: no time on top of its page${time ? ` ('${time}')` : ""}: a schedule needs it, e.g. ${lang === "nl" ? '"**<serie> · Les 2 van 4 · 30 min**"' : '"**<series> · Lesson 2 of 4 · 30 min**"'}`);
+  const headed = isHeaded(md, lang);
+  const steps = stepsOf(md, lang);
+  const last = steps[steps.length - 1]?.body ?? "";
+  // what the reader sees at the end: of the last step, else the expected result on top of the page
+  const label = headed ? (new RegExp(`^\\s*>?\\s*\\*\\*(?:${S.expected}|${S.check})\\s*:\\*\\*\\s*([\\s\\S]*)`, "im").exec(last)?.[1] ?? "") : expectedOf(last, lang) || goalOf(md, lang);
   const missing: string[] = [];
   const pictures = (section: string): Picture[] =>
     imagesOf(section).flatMap((im) => {
@@ -141,30 +127,31 @@ export function readLesson(p: PageIn, lang: Lang): Lesson {
   const hard = /^###\s+(.+)\n([\s\S]*)$/m.exec(theory);
   const code = /```[^\n]*\n([\s\S]*?)\n\s*```/;
   const build = sectionText(md, S.build);
-  const extra = sectionText(md, S.extra);
-  const answer = /<details[^>]*>([\s\S]*?)<\/details>/i.exec(extra)?.[1]?.replace(/<summary[^>]*>[\s\S]*?<\/summary>/i, "") ?? "";
-  const question = plain(extra.replace(/<details[\s\S]*?<\/details>/gi, ""));
+  const extra = extraOf(md, lang);
   // the line that has the download; its link is the page, for a wiki attachment has no address of its own to rely on
   const how = md.split("\n").find((l) => SOLUTION_LINK.test(l));
-  const rows = sectionText(md, S.wrong).split("\n").filter((l) => /^\s*\|/.test(l) && !/^\s*\|\s*:?-/.test(l)).slice(1);
+  // the end result first: in a page of the older form it is shown on top, where the steps fold it is the last picture of the steps
+  const seen = [build, sectionText(md, S.result), ...steps.map((x) => x.body)].flatMap(pictures);
   return {
     nr: p.nr,
     title: p.title,
     ...(p.url ? { url: p.url } : {}),
     minutes,
-    builds: plain(build.replace(/(?::::|```)[\s\S]*?\n\s*(?::::|```)/g, "")),
+    builds: plain(build.replace(/(?::::|```)[\s\S]*?\n\s*(?::::|```)/g, "")) || plain(introOf(md, lang)),
+    folded: !headed,
     doneWhen: plain(label).replace(/^\p{Ll}/u, (c) => c.toUpperCase()),
-    picture: [build, sectionText(md, S.result), ...stepHeads.map((h) => sectionText(md, h))].flatMap(pictures)[0],
+    picture: headed ? seen[0] : seen[seen.length - 1],
     theory: {
       idea: plain((theory.split(/^\s*\||^###/m)[0] ?? "").trim()),
-      concepts: conceptsOf(md, lang).map((c) => ({ name: plain(c[0]), what: plain(c[1]), where: plain(c[2] ?? "") })),
+      concepts: keyConceptsOf(md, lang),
       ...(hard ? { hard: { title: plain(hard[1]), text: plain(hard[2].replace(code, "")), code: code.exec(hard[2])?.[1] ?? "" } } : {}),
     },
-    ...(question ? { extra: { question, answer: plain(answer) } } : {}),
+    ...(extra?.question ? { extra: { question: extra.question, answer: extra.answer } } : {}),
     ...(how ? { solution: { ...(p.url ? { url: p.url } : {}), how: plain(how) } } : {}),
-    trouble: rows.map(cells).filter((c) => c.length >= 3).map(([message, cause, fix]) => ({ message, cause, fix })),
+    // "Melding | Oorzaak | Oplossing", or where the steps fold "Melding | Controle"
+    trouble: troubleOf(md, lang).map((c) => c.map((x) => plain(x))).map((c) => (c.length >= 3 ? { message: c[0], cause: c[1], fix: c[2] } : { message: c[0], cause: "", fix: c[1] })),
     before: sectionText(md, S.before).split("\n").filter((l) => /^\s*[-*]\s+/.test(l)).map((l) => plain(l.replace(/^\s*[-*]\s+/, ""))),
-    steps: stepHeads.length,
+    steps: steps.length,
     missing: [...new Set(missing)],
     text: md,
   };
@@ -355,7 +342,7 @@ export function notesOf(s: Session, nr: string): { say: string[]; question: stri
     halfway: nl
       ? [`Na ${Math.round(l.minutes / 2)} minuten: wie heeft stap ${mid} af?`, `Minder dan de helft? Doe stap ${mid} samen op het scherm.`]
       : [`After ${Math.round(l.minutes / 2)} minutes: who has finished step ${mid}?`, `Less than half? Do step ${mid} together on the screen.`],
-    trouble: l.trouble.map((t) => `${t.message}: ${t.cause}. ${t.fix}.`.replace(/\.\./g, ".")),
+    trouble: l.trouble.map((t) => `${t.message}: ${[t.cause, t.fix].filter(Boolean).join(". ")}.`.replace(/\.\./g, ".").replace(/([?!])\.$/, "$1")),
     extra: l.extra?.answer ?? "",
   };
 }

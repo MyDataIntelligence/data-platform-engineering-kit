@@ -1,10 +1,16 @@
 # Skills: from 39 to 15 (coverage map)
 
 The pack had 39 skills. Many were one command, and many referred to each other (`commit` was named in 14 skills), so one task
-loaded three skills: three turns, each with the whole context. Now there are 15:
+loaded three skills: three turns, each with the whole context. Then there were 15:
 
 `start-here`, `story`, `code`, `pr`, `review`, `pipeline`, `test`, `fabric`, `dbt`, `repos`, `orchestrate`, `admin`,
 `explain`, `research`, `worktrees`.
+
+Since 1.2.0 there are 20: `explain` did six jobs under one name and was split into `explain`, `wiki`, `workshop`,
+`interne-review`, `sprint-review` and `powerpoint` (the table "1.2.0: explain split" below). No client names a maximum
+number of skills; what they ask is one coherent job per skill, a name that says it (Codex lists names only by default)
+and short descriptions (Claude Code and Codex drop descriptions when the listing is full). The limits are 20 skills and
+2560 tokens for all descriptions together.
 
 **Rule: nothing gets lost.** Every section, rule and trigger of an old skill has a place below:
 
@@ -20,7 +26,28 @@ Each skill starts with the one-command path ("maak een PR" is `dpek pr create --
 costs one `dpek` call. Old skill folders disappear from a colleague's PC on the next `dpek skills install`; it removes
 pack files that are gone, unless the user changed them.
 Checks: `cli/test/skills-consolidation.test.ts` (each old name and slash command leads to a skill that exists, and every
-old trigger phrase is in a description) and `npm run lint:skills` (at most 15 skills, at most 800 tokens per body).
+old trigger phrase is in a description) and `npm run lint:skills` (at most 20 skills, at most 800 tokens per body).
+
+## 1.2.0: explain split
+
+| Was in `explain` | Now |
+|---|---|
+| A change, the repository, a pull request, check, gokje, tour | explain (unchanged) |
+| `### The wiki (/wiki)`, wiki selection and version in "What the CLI fills", the wiki conflict in "If it fails" | wiki |
+| `references/wiki.md`, "Pages from source files" | wiki/source-pages |
+| `references/workshop.md`: the form of a page | workshop/form (rewritten: steps that fold) |
+| `references/workshop.md`: steps, images, publish, take over, a lesson from a pull request, test again | workshop/build |
+| `references/workshop.md`: a classroom session | workshop/session |
+| The workshop templates of the team pack (`workshop*.md`) | `skills/workshop/assets/` (lesson, overview, guide, and a finished example of each of the first two) |
+| `references/demo.md`: the team, live in Fabric | interne-review, interne-review/fields |
+| `references/demo.md`: users, the slides | sprint-review, sprint-review/fields |
+| `/presentatie`: which PowerPoint, the team's template, keywords on a slide | powerpoint |
+| `desc:explain`: 'update de wiki', 'schrijf de wikipagina', 'documenteer dit in de wiki', '/wiki' | desc:wiki |
+| `desc:explain`: 'maak een workshop' | desc:workshop |
+| `desc:explain`: 'maak een presentatie', 'PowerPoint', '/presentatie' | desc:powerpoint |
+| `desc:explain`: 'maak de sprint review' | desc:sprint-review |
+| `desc:explain`: 'teamreview', '/demo' | desc:interne-review |
+| `/wiki`, `/workshop`, `/presentatie`, `/demo` | the same names, each naming its new skill; new: `/powerpoint`, `/interne-review`, `/sprint-review` |
 
 ## Overview
 

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { COMMANDS, commandFileName, expectedCommand, lintSkills, parseFrontMatter } from "./lintSkills.js";
+import { COMMANDS, MAX_SKILLS, commandFileName, expectedCommand, lintSkills, parseFrontMatter } from "./lintSkills.js";
 
 const repoSkills = path.resolve(import.meta.dirname, "../../../skills");
 
@@ -83,14 +83,25 @@ describe("lintSkills", () => {
   });
   it("flags more skills than the limit, and descriptions over their budget together", () => {
     const dir = pack("s1", good().replace("name: demo", "name: s1"));
-    for (let i = 2; i <= 16; i++) {
+    for (let i = 2; i <= MAX_SKILLS + 1; i++) {
       fs.mkdirSync(path.join(dir, `s${i}`));
       fs.writeFileSync(path.join(dir, `s${i}`, "SKILL.md"), good().replace("name: demo", `name: s${i}`));
     }
-    expect(lint(dir).join("\n")).toMatch(/16 skills, max 15/);
+    expect(MAX_SKILLS).toBe(20);
+    expect(lint(dir).join("\n")).toMatch(/21 skills, max 20/);
     expect(lint(dir).join("\n")).not.toMatch(/descriptions are/);
     const long = good().replace('description: "Use when testing"', `description: "Use when ${"testing ".repeat(1300)}"`);
     expect(lint(pack("demo", long)).join("\n")).toMatch(/descriptions are ~\d+ tokens together, max \d+/);
+  });
+  it("a page a skill hands out (assets/) may link to what is on the wiki; its names and paths are still checked", () => {
+    const dir = pack("demo", good("[template](assets/page.md)"));
+    fs.mkdirSync(path.join(dir, "demo", "assets"));
+    fs.writeFileSync(path.join(dir, "demo", "assets", "page.md"), "[next](/Workshops/x/02%20Y) [files](solution.zip) [<title>](<path>)\n");
+    expect(lint(dir)).toEqual([]);
+    fs.writeFileSync(path.join(dir, "demo", "assets", "page.md"), "IQBS C:\\Users\\x\n");
+    const e = lint(dir).join("\n");
+    expect(e).toMatch(/forbidden name "iqbs"/);
+    expect(e).toMatch(/absolute path/);
   });
   it("flags broken links, absolute paths and forbidden names", () => {
     const e = lint(pack("demo", good("[a](nope.md) C:\\Users\\x IQBS"))).join("\n");

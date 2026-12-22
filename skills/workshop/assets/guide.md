@@ -1,5 +1,3 @@
-# <Handleiding>
-
 [[_TOC_]]
 
 ## Begrippen

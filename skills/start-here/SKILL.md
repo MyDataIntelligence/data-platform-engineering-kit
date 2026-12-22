@@ -23,7 +23,8 @@ A direct command needs no routing: "maak een PR" -> `dpek pr create --summary-te
 | worktree set, "repo X on branch Y" | worktrees |
 | several parts at once | orchestrate |
 | policies, groups, PR admin, boards, test plans, team.yaml, a template | admin |
-| "leg de PR/wijziging uit", wiki, sprint review | explain |
+| "leg PR uit" | explain |
+| wiki, workshop, sprint review | by name |
 | "kan dit?", Terraform | research |
 
 ## Where was I (new chat, compaction, "ga verder")

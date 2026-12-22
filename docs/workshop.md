@@ -4,15 +4,28 @@ The reader of a workshop has no dpek: the page uses only the Fabric portal, git,
 `dpek` command on it. dpek is the author's tool.
 
 `/workshop` (any chat) makes a hands-on workshop for the team's Azure DevOps wiki: one thing of the platform learned by
-doing it, such as a dbt model or a file ingest, in one fixed form, with screenshots of what was really built and the
-measured result. The agent writes it with the `explain` skill (its reference `workshop.md`); `dpek workshop` does the
-parts that must be the same every time.
+doing it, such as a dbt model or a file ingest, in one form, with screenshots of what was really built and the
+measured result. The agent writes it with the `workshop` skill; `dpek workshop` does the parts that must be the same
+every time.
+
+## The skill, with or without dpek
+
+`skills/workshop/` holds everything an agent needs to write a workshop in the form: the rules (`references/form.md`),
+the templates and a finished lesson and overview page to follow (`assets/`, Dutch and English), and how dpek builds,
+checks and publishes one (`references/build.md`, `references/session.md`). The folder stands on its own: copied into the
+skills folder of any client, it works without the dpek CLI too. The agent then writes the pages as Markdown files and
+checks the form by hand. dpek reads its templates and examples from that same folder, so there is one source.
+
+The form comes from how a team writes its lessons: steps that fold, a caption under each image, code on the page beside
+the download, and a handover from one lesson to the next.
 
 ## How it goes
 
 1. `dpek workshop start --title "<verb + result>"`: a work folder in `<config home>/workshops/<slug>` (never in the
-   repository) with `page.md` from the template in the team language, `images/`, and the prefix `ws_<slug>_` that every
-   Fabric item of this workshop gets.
+   repository) with `page.md` from the template in the team language, `example.md` (a finished page in the form, to
+   follow), `images/`, and the prefix `ws_<slug>_` that every Fabric item of this workshop gets. With
+   `workshop.examples` in team.yaml (wiki pages in the team's own form, as links or paths) the answer names them with the
+   `dpek wiki read` command for each: the agent reads them before it writes. Nothing of a team's wiki is in dpek.
 2. The agent builds it in the workspace of your feature branch, only there, with synthetic practice data, and measures
    the result with dpek. It pushes only to that feature branch (when the workshop teaches a push), never to main or
    staging; it never merges a real pull request, deploys nothing beyond the workshop's items, and deletes only those,
@@ -24,7 +37,9 @@ parts that must be the same every time.
    and says so.
    Each screenshot is planned first in the register (`dpek workshop shot`, `dpek workshop register`): its step, where
    it comes from, and its status (gepland, gemaakt, geplaatst, gecontroleerd, or tekst / geblokkeerd with a reason).
-4. `dpek workshop check --id <slug>`: the form. A ✗ line stops the publish; so does an image that is not in the register.
+4. `dpek workshop check --id <slug>`: the form. A ✗ line stops the publish: what would be broken, unfinished or unsafe
+   on the wiki, such as a part of the template that is not filled in or an image that is not in the register. A ! line
+   is where the page differs from the form; it does not stop the publish, and the agent fixes it or says why it stays.
 5. `dpek workshop publish --id <slug> [--parent /Workshops] [--wiki W]`: the diff, and the names the images will get.
    `--publish` uploads the images to the wiki's `.attachments`, writes the page `/Workshops/<title>`, and adds or updates
    its row in the index page `/Workshops` (made when it is not there). Each write goes through `dpek wiki update` and
@@ -38,17 +53,21 @@ parts that must be the same every time.
 ## One workshop or a series
 
 A topic that does not fit in 6 steps becomes a series: `dpek workshop series --title "<series>"` makes the overview page
-`/Workshops/<series>` with a route table (Les, Duur, Je eindigt met). Each lesson, `dpek workshop start --series <slug>
---title "<lesson>"`, is `/Workshops/<series>/NN <lesson>`; a lesson's publish adds its row to the route, and waits until
-the series page is live. `dpek workshop start --series <slug> --guide` adds the reference page `Handleiding` (terms, how
+`/Workshops/<series>` with a route table (Les, Duur, Je eindigt met, Dit gebruik je daarna). Each lesson, `dpek workshop
+start --series <slug> --title "<lesson>"`, is `/Workshops/<series>/NN <lesson>` (`--nr 00` for a lesson that is only the
+preparation); a lesson's publish adds its row to the route, and waits until the series page is live. The row gets the
+lesson's time (from the bold line on top of the lesson) and what the reader ends with (its expected result on top). The
+last column is the author's: what the reader takes along to the next lesson; a later publish keeps it. A series in parts
+has a table per part, and a new lesson lands in the last one. `dpek workshop start --series <slug> --guide` adds the reference page `Handleiding` (terms, how
 the parts connect, management, problems). All items of a series share one prefix, so `cleanup` removes them together.
 
 ## Testing again
 
 `dpek workshop record --id <slug> --step <N|result> --run "<command>" --expect "<count or status>"` runs a command of the
 workshop and keeps it with what its output must hold (1.204, 1,204 and 1204 are the same number). `dpek workshop retest --id
-<slug>` lists them; `--yes` runs them again in your folder, stops at the first that fails, and puts today in "Laatst getest"
-only when all hold. The commands run in your own shell: read the list first. `dpek workshop stale [--days 90]` names the
+<slug>` lists them; `--yes` runs them again in your folder, stops at the first that fails, and keeps today as the day it was
+tested only when all hold: in "Laatst getest" of a page that has that line (one workshop of one page), else with the work
+folder. A lesson shows no date of its own; the page of its series does. The commands run in your own shell: read the list first. `dpek workshop stale [--days 90]` names the
 published pages that need a look. All of it is in the work folder of the author (`steps.json`), so on the author's PC.
 
 ## A lesson from a pull request
@@ -67,6 +86,8 @@ facilitator says per lesson; the next run checks it and makes:
   solution, each at its place on the page, with links); the way of working as one row of boxes; then three slides a lesson:
   key concepts, the assignment (steps in order, a real screenshot, end result, extra assignment, link) and the discussion
   (question, solution, next lesson); and the end of the workshop. The answers and where it gets stuck are in the notes.
+  The key concepts are the ones a lesson explains where they are needed ("> **Wat is een seed?** ..."), the assignment
+  is its steps with the last screenshot of the steps.
 - **The run sheet**: the times, from the time of each lesson, with explanation, discussion, a break after 75 minutes and slack.
 - **The invitation**: what to check beforehand, from Vooraf nodig. dpek sends nothing.
 
@@ -80,9 +101,11 @@ work folder or else from the wiki; a lesson without one is named.
 "Title Only" layout, and its title slide for the first and the last. A light main colour (yellow) is used for areas with dark
 letters, never for letters. It must be widescreen (16:9).
 
-**The solution of a lesson**: the files as they are after it, in `solution/` of its work folder, and the link
-`[Download de uitwerking](solution.zip)` on the page. `publish` uploads them as one zip whose name follows the files. A file
-with a sign-in (`profiles.yml`, `.env`, a key) is refused. The slide links to the lesson page, where the download is.
+**The practice files of a lesson**: the files as they are after it, in `solution/` of its work folder, and the link
+`[Optioneel: download het oefenpakket](solution.zip)` under "Vooraf nodig". `publish` uploads them as one zip whose name
+follows the files. A file with a sign-in (`profiles.yml`, `.env`, a key) is refused, and `check` says when a file of the
+download is not named on the page: everything in it is on the page too, as a code block. The slide links to the lesson
+page, where the download is.
 
 ## About the team's way
 
@@ -114,31 +137,48 @@ heading (the wiki's anchor), an `<a id>` anchor or a link of the live page; `--a
 
 ## The form
 
-| Section | Holds |
+A page has no title line: the wiki shows the page's name. A lesson, from top to bottom:
+
+| Part | Holds |
 | --- | --- |
-| `# Workshop: <verb + result>` | at most 60 characters; below it `> Duur · Niveau · Laatst getest` |
-| Op deze pagina ga je ... | one sentence below the meta line: what you do on this page |
-| Wat je bouwt | 2-3 sentences and a screenshot of the end result |
-| Wat je leert | 3-5 things, each a verb you can check |
-| Vooraf nodig | rights, tools, a branch with its own workspace; each checked with one command |
-| Begrippen | the idea, 2 to 5 key concepts in a table (Begrip, Wat het is, In deze les), and one hard part explained when there is one; at most 200 words |
-| Stap 1..6 | at most 7 actions each, one per line, the UI label in bold; `> **Let op:**` for a trap; each step ends with `> **Verwacht resultaat:**` |
-| Resultaat | the measured values as a table (a table sample, an SQL query), then a screenshot of them: a green pipeline alone proves nothing |
-| Extra oefening | one task, the answer in `<details>` with a blank line after `</summary>` and after `</details>` |
-| Als het misgaat | a table message, cause, fix: at most 5 rows |
-| Opruimen | what the reader removes and how, in the portal or with git, dbt or SQL; what stays for the next lesson |
-| Verder | in a series first "In de volgende les gaan we aan de slag met ..." with the link; at most 3 links |
+| `**<series or part> · Les 2 van 4 · 25 min**` | one bold line: where the reader is and how long it takes |
+| `**Vorige les:**` | a link to it and what the reader made there and uses now; not in the first lesson |
+| `**In deze les:**` | what the reader does, in one or two sentences |
+| `**Verwacht resultaat:**` | what stands at the end, with the value or the count from the checked run |
+| `## Vooraf nodig` | what is used again or needed, each one checkable, and the optional download |
+| `Stap 1` .. `Stap 6` | each a fold: `<details open>` for the first, `<details>` for the others, with `<summary><strong>Stap N · <assignment></strong></summary>`; at most 7 actions, the UI label in bold; a concept explained where it is first needed (`> **Wat is een seed?**`); `> **Let op:**` for a trap; ends with `> **Verwacht resultaat:**` |
+| `Extra oefening (optioneel)` | a fold with one task, its answer in a fold inside it |
+| `Als het misgaat` | a fold with a table Melding, Controle: at most 6 rows |
+| `## Verder` | what the reader has now, the next lesson with its link and what is used again, at most 3 links |
 
-600 to 1200 words and 4 to 8 images are said when a page is outside them, never refused. An image is a PNG in `images/`,
-about 1000 px wide and under 250 KB, with alt text of at most 155 characters that says what you see, shown at
-`=480x` (a detail) or `=800x` (a full screen). A command and its output are text in a code block; a picture of an editor or terminal window (that window only, no user paths or connection strings) only where the reader must recognise it, with the same text below it. Real output shown again in a clean window is registered as replayed (`dpek workshop shot --replayed`) with the run it came from. Image
-and text side by side only when checked at 1280 px and 360-390 px. Mermaid in `::: mermaid` with `graph LR|TD` (the wiki
-does not show `flowchart`). A handmade diagram keeps its editable source next to the PNG. A generated illustration only
-on a series overview, as an idea, never as proof, with no text, numbers, logos or screens in it.
+One workshop of one page has the line `> Duur · Niveau · Laatst getest` instead of the first two, and "In deze workshop".
+The overview page of a series has that line too, then: what it is and why we use it, what you will do, what you need,
+where you start (with a Mermaid row of the results), the route, the way of working, extras.
 
-The form follows Diátaxis for tutorials (https://diataxis.fr/tutorials/) and for reference (the guide), Google's guidance on images
+Under each image stands its caption, `<small><em>...</em></small>`: what to look at, and what has another name in the
+example than with the reader. A command and its output are text in a code block with its language; a field table follows
+a block that needs one. A link says in a few words what is there.
+
+300 to 2000 words and 2 to 20 images are said when a page is outside them, never refused: the reader has one step open
+at a time. An image is a PNG in `images/`, about 1000 px wide and under 250 KB, with alt text of at most 155 characters
+that says what you see, shown at `=480x` (a detail) or `=800x` (a full screen). A picture of an editor or terminal window
+(that window only, no user paths or connection strings) only where the reader must recognise it, with the same text
+below it. Real output shown again in a clean window is registered as replayed (`dpek workshop shot --replayed`) with the
+run it came from. Image and text side by side only when checked at 1280 px and 360-390 px. Mermaid in `::: mermaid` with
+`graph LR|TD` (the wiki does not show `flowchart`). A handmade diagram keeps its editable source next to the PNG. A
+generated illustration only on a series overview, as an idea, never as proof, with no text, numbers, logos or screens in it.
+
+The rules in full, and how to cut a repository into lessons: `skills/workshop/references/form.md`. The form follows
+Diátaxis for tutorials (https://diataxis.fr/tutorials/) and for reference (the guide), Google's guidance on images
 (https://developers.google.com/style/images) and GitHub's on screenshots
 (https://docs.github.com/en/contributing/writing-for-github-docs/creating-screenshots).
+
+### A page of before the steps folded
+
+Until 1.1.2 a step was a `## Stap N:` heading, between fixed sections (Wat je bouwt, Wat je leert, Vooraf nodig, Begrippen,
+the steps, Resultaat, Extra oefening, Als het misgaat, Opruimen, Verder) under a title line. Such a page is still read
+by publish, the slides and a retest, and `check` checks it as it did then, so it passes as before. A new page is written
+in the form above.
 
 ## Limits
 

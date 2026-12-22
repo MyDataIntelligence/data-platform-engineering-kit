@@ -1,5 +1,6 @@
-// dpek workshop: a hands-on workshop for the team's wiki, in one fixed form (docs/workshop.md). The agent writes the page
-// from the template, builds what it describes in the branch's Fabric workspace under a prefix, takes the screenshots in the
+// dpek workshop: a hands-on workshop for the team's wiki, in one form (docs/workshop.md). The agent writes the page
+// from the template, with a finished page in that form beside it (example.md, and the team's own pages that team.yaml
+// workshop.examples names), builds what it describes in the branch's Fabric workspace under a prefix, takes the screenshots in the
 // user's own signed-in browser, keeps the register of screenshots, checks the form and publishes. A bigger one is a series:
 // an overview page with the route, lessons below it and a guide. Everything that reaches Fabric or the wiki goes through
 // dpek's own fabric and wiki commands, with their guards (the workspace rules, the page the user confirmed).
@@ -19,7 +20,7 @@ import * as W from "../lib/workshop.js";
 const NL = "\n";
 
 export const WORKSHOP_USAGE = [
-  'dpek workshop start --title "<what the reader builds>" [--page <existing wiki page>] [--lang nl|en] [--json]   one workshop of one page: a work folder outside the repository with page.md from the template, images/, the register and the prefix of its Fabric items',
+  'dpek workshop start --title "<what the reader builds>" [--page <existing wiki page>] [--lang nl|en] [--json]   one workshop of one page: a work folder outside the repository with page.md from the template, example.md (a finished page in the form), images/, the register and the prefix of its Fabric items; it names the example pages of the team (team.yaml workshop.examples)',
   'dpek workshop series --title "<the series>" [--page <existing wiki page>] [--lang nl|en] [--json]          a series: its overview page (the route); lessons and a guide go below it',
   "    --page takes over a page that is on the wiki already (its path stays, so old links work): then dpek workshop pull first",
   'dpek workshop start --series <slug> --title "<lesson>" [--nr NN] [--page <existing wiki page>] [--json] | start --series <slug> --guide [--page <existing wiki page>] [--json]   a lesson of a series (next number when --nr is left out), or its guide',
@@ -29,11 +30,11 @@ export const WORKSHOP_USAGE = [
   "dpek workshop mark --id <slug> --shot <id> [--mask x,y,w,h]... [--box x,y,w,h] [--crop x,y,w,h] [--json]   on images/<id>.png: a solid black box over each name (gone from the pixels, never blurred), one orange frame round what the reader clicks, and the crop; pixels of the original, which stays as <id>.orig.png on this PC so a mark can be redone",
   "dpek workshop register --id <slug> [--json]                                   the register: each screenshot with its step, evidence and status, and the count per status",
   "dpek workshop shots --id <slug> [--json]                                      the Fabric items of the workshop in the branch's workspace, each with its portal link, for the screenshots",
-  "dpek workshop check --id <slug> [--json]                                      the form of the page: sections in order, steps with an expected result, filled in, images present and in the register, Mermaid and answers the wiki shows, nothing personal",
+  "dpek workshop check --id <slug> [--json]                                      the form of the page: what it says on top, steps that fold with an expected result, an image with its caption, filled in, images present and in the register, Mermaid and folds the wiki shows, nothing personal. A ✗ line stops the publish; a ! line is where the page differs from the form",
   "dpek workshop pull --id <slug> [--parent /Workshops] [--wiki W] [--json]      the live page into page.md (the old one kept as page.md.bak): work from what is on the wiki now",
   "dpek workshop publish --id <slug> [--parent /Workshops] [--wiki W] [--publish] [--overwrite] [--allow-removed] [--confirmed] [--json]   uploads the images, points the page at them, shows the diff; --publish writes it, with its row in the index or in the route of its series. A live page changed since the last publish or pull stops it (--overwrite); so does a heading, anchor or link of the live page the new text drops (--allow-removed)",
   'dpek workshop record --id <slug> --step <N|result> --run "<command>" --expect "<count or status>"... [--json]   runs a command of the workshop and keeps it with what its output must hold; not kept when it does not hold now',
-  "dpek workshop retest --id <slug> [--yes] [--json]                             the recorded commands; --yes runs them again in this folder, compares, and only when all hold puts today in 'Laatst getest' of page.md",
+  "dpek workshop retest --id <slug> [--yes] [--json]                             the recorded commands; --yes runs them again in this folder, compares, and only when all hold keeps today as the day it was tested (in 'Laatst getest' of page.md when the page has that line; a lesson shows no date)",
   "dpek workshop stale [--days 90] [--wiki W] [--json]                           the published workshops that need a look: tested long ago, with another dbt version, changed on the wiki outside dpek, or gone",
   "dpek workshop session --series <slug> [--start 09:30] [--pause 15] [--slack 15] [--template <.pptx|.potx>] [--draft] [--wiki W] [--json]   a classroom session from the lessons on the wiki: a PowerPoint with the facilitator's notes under the slides, a run sheet with times, and the invitation. The first run makes session.json (a question per lesson and what to say); filled in, the same command makes the files. The slides are in the team's own PowerPoint when team.yaml workshop.slides or --template names it. --draft reads the work folders instead of the wiki",
   "dpek workshop cleanup --id <slug> [--yes] [--json]                           the Fabric items of the workshop (of a series: of the whole series); --yes deletes them (dpek fabric item delete, its guards apply)",
@@ -73,6 +74,17 @@ export const failed = (s: Sub, what: string) => new DpekError(`${what}: ${(s.err
 const notFound = (s: Sub) => s.code !== 0 && /404|not found/i.test(s.err + s.out);
 
 type Item = { id: string; displayName: string; type: string };
+
+/** The wiki pages the team names as examples of its form (team.yaml workshop.examples): links or wiki paths, at most 8. */
+async function teamExamples(ctx: Ctx): Promise<string[]> {
+  try {
+    const { loadTeamNear } = await import("../lib/team.js");
+    const named = loadTeamNear(ctx.cwd).workshop?.examples;
+    return (Array.isArray(named) ? named : []).filter((x): x is string => typeof x === "string" && !!x.trim() && !/["\r\n]/.test(x)).map((x) => x.trim()).slice(0, 8);
+  } catch {
+    return [];
+  }
+}
 
 /** The branch's Fabric workspace, as dpek fabric finds it (team.yaml prefixes, the integration branch when none is linked). */
 async function branchWorkspace(ctx: Ctx): Promise<{ id: string; name: string }> {
@@ -163,9 +175,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const s = W.startWorkshop(ctx.env, String(v.title ?? ""), series?.lang ?? lang(), now, { kind, series, nr: typeof v.nr === "string" ? v.nr : undefined, page: typeof v.page === "string" ? v.page : undefined, pr });
     if (facts) writeFileSync(join(s.folder, "change.json"), facts + NL, "utf8");
     const what = { single: "workshop", overview: "series", lesson: `lesson ${s.nr} of ${s.seriesTitle}`, guide: `guide of ${s.seriesTitle}` }[kind];
-    return out(s, [
+    // the team's own pages in the form (team.yaml workshop.examples): the agent reads them before it writes
+    const examples = kind === "guide" ? [] : await teamExamples(ctx);
+    return out({ ...s, examples }, [
       `${what} ${s.slug}: ${s.pageFile}`,
-      s.page ? `  takes over ${s.page}: dpek workshop pull --id ${s.slug} first, then work from the live text` : `  will be published as ${W.pagePath(s)}`,
+      s.page ? `  takes over ${s.page}: dpek workshop pull --id ${s.slug} first, then work from the live text` : `  will be published as ${W.pagePath(s)} (the page has no title line: the wiki shows its name)`,
+      ...(s.exampleFile ? [`  the form: ${s.exampleFile} is a finished ${kind === "overview" ? "overview page" : "lesson"} in it: follow its build-up, never its content`] : []),
+      ...(examples.length ? ["  the team's own pages in the form (team.yaml workshop.examples): read them before you write", ...examples.map((x, i) => `    dpek wiki read --page "${x}" --out "${join(s.folder, "examples", `${String(i + 1).padStart(2, "0")}.md`)}"`)] : []),
       `  images: ${join(s.folder, "images")} as <id>.png, each in the register first (dpek workshop shot --id ${s.slug} --shot <id> --step "<step>")`,
       `  Fabric items you make for it start with ${s.prefix}, in the branch's workspace`,
       ...(pr ? [`  the change: ${join(s.folder, "change.json")}: teach the one thing a colleague does differently now, not the diff`] : []),
@@ -218,10 +234,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "check") {
     const s = id();
     const md = readFileSync(join(s.folder, "page.md"), "utf8");
-    const r = W.checkWorkshop(md, s.lang, s.folder, W.kindOf(s), s.slug);
+    const r = W.checkWorkshop(md, s.lang, s.folder, W.kindOf(s), s.slug, s.nr);
     const loose = R.unproven(md, s.lang, R.readSteps(s.folder));
-    if (loose.length) r.lines.push(`  ! ${s.lang === "nl" ? `geen vastgelegd commando bewijst dit onder Resultaat: ${loose.join(", ")}` : `no recorded command proves this under Result: ${loose.join(", ")}`} (dpek workshop record)`);
-    out({ id: s.slug, errors: r.errors, lines: r.lines }, [`${s.slug}: ${r.errors ? `${r.errors} thing(s) to fix before it can be published` : "ready to publish"}`, ...r.lines].join(NL));
+    if (loose.length) r.lines.push(`  ! ${s.lang === "nl" ? `geen vastgelegd commando bewijst dit getal van het eindresultaat: ${loose.join(", ")}` : `no recorded command proves this number of the end result: ${loose.join(", ")}`} (dpek workshop record)`);
+    const remarks = r.lines.filter((l) => /^\s*!/.test(l)).length;
+    out({ id: s.slug, errors: r.errors, remarks, lines: r.lines }, [`${s.slug}: ${r.errors ? `${r.errors} thing(s) to fix before it can be published` : remarks ? `can be published; ${remarks} ! line(s) differ from the form: fix them, or say in one line why one stays` : "ready to publish"}`, ...r.lines].join(NL));
     if (r.errors) throw new DpekError(`fix the ✗ lines in ${join(s.folder, "page.md")} and check again`);
     return;
   }
@@ -272,7 +289,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const s = id();
     const kind = W.kindOf(s);
     const md = readFileSync(join(s.folder, "page.md"), "utf8");
-    const check = W.checkWorkshop(md, s.lang, s.folder, kind, s.slug);
+    const check = W.checkWorkshop(md, s.lang, s.folder, kind, s.slug, s.nr);
     if (check.errors) {
       ctx.out([`${s.slug}: not published, ${check.errors} thing(s) to fix first`, ...check.lines].join(NL));
       throw new DpekError(`fix the ✗ lines in ${join(s.folder, "page.md")}; dpek workshop check --id ${s.slug}`);
@@ -439,10 +456,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     }
     const pageFile = join(s.folder, "page.md");
     const date = R.dateOf(now, s.lang);
-    writeFileSync(pageFile, R.withTested(readFileSync(pageFile, "utf8"), s.lang, date), "utf8");
+    const before = readFileSync(pageFile, "utf8");
+    const dated = R.withTested(before, s.lang, date);
+    if (dated !== before) writeFileSync(pageFile, dated, "utf8");
     const dbt = steps.some((x) => /\bdbt\b/.test(x.run)) ? R.dbtVersion(runner.exec("dbt --version", ctx.cwd, ctx.env)) : undefined;
-    W.writeState(ctx.env, { ...s, testedWith: dbt ? { dbt } : {} });
-    return out({ id: s.slug, ran: true, passed: true, date, dbt, results }, [`${s.slug}: all ${results.length} command(s) hold`, ...lines, `  page.md now says tested ${date}: dpek workshop publish --id ${s.slug} --publish`].join(NL));
+    const { folder: _folder, ...state } = s;
+    W.writeState(ctx.env, { ...state, testedWith: dbt ? { dbt } : {}, testedAt: new Date(now).toISOString().slice(0, 10) });
+    // a lesson shows no date of its own: the day is kept with the work folder, and the series page has the date of the series
+    const where = R.testedOn(dated) !== undefined ? `  page.md now says tested ${date}: dpek workshop publish --id ${s.slug} --publish` : `  tested ${date}: kept with the work folder (the page shows no date of its own; "${W.SECTIONS[s.lang].tested}" is on the page of the series)`;
+    return out({ id: s.slug, ran: true, passed: true, date, dbt, results }, [`${s.slug}: all ${results.length} command(s) hold`, ...lines, where].join(NL));
   }
 
   if (sub === "stale") {
@@ -566,9 +588,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       const end = S.clock(o.start + total);
       const notes = [
         ...lessons.flatMap((l) => l.missing.map((m) => `lesson ${l.nr}: no picture for ${m}: it is not on this PC or the wiki, or not a PNG`)),
-        ...lessons.filter((l, i) => !l.solution && i < lessons.length - 1).map((l) => `lesson ${l.nr} has no solution to download: who is not done in time cannot go on`),
+        ...lessons.filter((l, i) => !l.solution && i < lessons.length - 1).map((l) => `lesson ${l.nr} has no files to download: who is not done in time cannot go on`),
         ...lessons.filter((l) => !l.picture).map((l) => `lesson ${l.nr} has no screenshot of the environment: the slides show none`),
-        ...lessons.filter((l) => !l.theory.concepts.length).map((l) => `lesson ${l.nr} has no "${W.SECTIONS[series.lang].theory}": its theory slide is left out`),
+        ...lessons.filter((l) => !l.theory.concepts.length).map((l) => `lesson ${l.nr} explains no key concept (${series.lang === "nl" ? '"> **Wat is ...?** ..." bij de stap waar je het nodig hebt' : '"> **What is ...?** ..." at the step where it is needed'}): its theory slide is left out`),
         ...lessons.filter((l) => !l.extra).map((l) => `lesson ${l.nr} has no extra exercise for who is done early`),
         ...(session.flow ? [] : [`the overview page has no "${W.SECTIONS[series.lang].ours}" with a Mermaid row: the session shows the tool, not how the team uses it`]),
         ...(total > 240 ? [`${Math.round(total / 6) / 10} hours is long for one session: two sessions, or fewer lessons`] : []),

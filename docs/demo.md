@@ -1,6 +1,8 @@
 # Show finished work
 
-`/demo` (any chat) makes the review of finished stories. The facts are read once; there are two results.
+Finished stories are shown to two audiences, each with a skill of its own: the team (`/interne-review`, or `/demo`: the
+`interne-review` skill) and users (`/sprint-review`: the `sprint-review` skill). The facts are read once, by `dpek demo`;
+there are two results. The rules of the PowerPoint itself are in the `powerpoint` skill (`/powerpoint`, `/presentatie`).
 
 | | Sprint review | Team review |
 | --- | --- | --- |
