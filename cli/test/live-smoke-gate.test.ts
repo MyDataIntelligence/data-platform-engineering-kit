@@ -40,16 +40,17 @@ describe("scripts/check-live-smoke.mjs and live-smoke-status.mjs (the release wo
     // the owner exempted v1.0.1 as well; the line names the tag it lets through
     expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.0.1")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.0.1 - Azure DevOps live smoke NOT run") });
     expect((await checkLiveSmoke(TAG, api({ head: "failure" }).get, "refs/tags/v1.0.1")).ok).toBe(false);
-    // and v1.0.6 to v1.0.8; the versions around it still need a passed run
+    // and v1.0.6 to v1.0.9; the versions around them still need a passed run
     expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.0.6")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.0.6 - Azure DevOps live smoke NOT run") });
     expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.0.7")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.0.7 - Azure DevOps live smoke NOT run") });
     expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.0.8")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.0.8 - Azure DevOps live smoke NOT run") });
-    for (const v of ["v1.0.5", "v1.0.9"]) expect((await checkLiveSmoke(TAG, api({}).get, `refs/tags/${v}`)).ok, v).toBe(false);
-    for (const other of ["refs/heads/v1.0.0", "refs/tags/v0.9.9", "refs/tags/v1.0.2", "refs/tags/v1.1.0", "refs/tags/v1.0.0-rc", "refs/tags/v1.0.10"]) {
+    expect(await checkLiveSmoke(TAG, api({}).get, "refs/tags/v1.0.9")).toMatchObject({ ok: true, line: expect.stringContaining("WARNING: v1.0.9 - Azure DevOps live smoke NOT run") });
+    for (const v of ["v1.0.5", "v1.0.10"]) expect((await checkLiveSmoke(TAG, api({}).get, `refs/tags/${v}`)).ok, v).toBe(false);
+    for (const other of ["refs/heads/v1.0.0", "refs/tags/v0.9.9", "refs/tags/v1.0.2", "refs/tags/v1.1.0", "refs/tags/v1.0.0-rc", "refs/tags/v1.0.9-rc"]) {
       expect((await checkLiveSmoke(TAG, api({}).get, other)).ok).toBe(false);
     }
     for (const config of [{ tag: "failure", head: "success" }, { head: "error" }, { tag: "failure" }, { head: "pending" }, { sameTree: false }, { parents: [MAIN] }]) {
-      expect((await checkLiveSmoke(TAG, api(config).get, ref)).ok).toBe(false);
+      for (const tag of [ref, "refs/tags/v1.0.9"]) expect((await checkLiveSmoke(TAG, api(config).get, tag)).ok, tag).toBe(false);
     }
   });
 

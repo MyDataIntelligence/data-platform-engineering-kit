@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.0.9
+
+- Click **Browse** in the opencode sidebar or type `/browse` to have the agent inspect a shared page and explain how it works. Add a URL or question to focus the inspection. The command uses OpenCode Browse or the client's browser tools. You handle sign-in.
+
 ## 1.0.8
 
 - opencode, `/dpek`: the panel is grouped into the work, side questions, pictures and the rest. `v` asks your own question while the agent works, and you can go on asking, compare options and put one as an editable draft in the chat; you send it yourself. The sidebar keeps the most important question or failure visible when folded, and counts changed files and unpushed commits apart.
