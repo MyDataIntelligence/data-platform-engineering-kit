@@ -2,6 +2,12 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.1.0
+
+- DPEK notices repeated requests about style and personal guidelines across chats. After two different chats it asks whether to remember a choice. Open `/voorkeuren` or `dpek prefs profile` to see, edit or forget it.
+- Give each CLI or slash command its own defaults. Try `dpek prefs add "Use a table." --for pipeline` to keep tables for pipeline while other commands follow your general style. Team rules, templates and the current request take priority.
+- OpenCode 2 and VS Code show pending suggestions and active preferences. Choose to save, use once or dismiss. The local profile works across repositories. Automatic learning of recognised styles is optional.
+
 ## 1.0.9
 
 - Click **Browse** in the opencode sidebar or type `/browse` to have the agent inspect a shared page and explain how it works. Add a URL or question to focus the inspection. The command uses OpenCode Browse or the client's browser tools. You handle sign-in.

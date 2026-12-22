@@ -925,8 +925,8 @@ export default Plugin.define({
                   </Show>
                   <Show when={state()?.preferences}>
                     {(p) => (
-                      <box id="prefs" flexDirection="column">
-                        <Fold open={view.preferencesOpen} onToggle={() => toggle("preferencesOpen")} active={isCur("prefs")}>
+                      <box flexDirection="column">
+                        <Fold id="prefs" open={view.preferencesOpen} onToggle={() => toggle("preferencesOpen")} active={isCur("prefs")}>
                           {preferenceHead(p())}
                         </Fold>
                         <Show when={view.preferencesOpen}>
