@@ -126,6 +126,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   } catch {
     /* no set */
   }
-  const out = { repo: true, branch: r.branch, story: r.story ?? null, next: r.next, dirty: r.dirty, unpushed: r.unpushed, goal: goal ?? null, jobs, pr: id ? { id, url } : null, ...(checks ? { checks } : {}), ...(threads ? { threads } : {}), ...(set ? { set } : {}), files, ...(base ? { base } : {}), ...(fabric ? { fabric } : {}) };
+  // the repository's rules: how many, read by an agent or not, and what waits for an answer (local files)
+  let rules: { rules: number; read: boolean; open: number } | undefined;
+  try {
+    rules = (await import("../lib/guidelinesKeep.js")).guidelinesStatus(ctx, root);
+  } catch {
+    /* an unreadable guidance file: no row */
+  }
+  const out = { repo: true, branch: r.branch, story: r.story ?? null, next: r.next, dirty: r.dirty, unpushed: r.unpushed, goal: goal ?? null, jobs, pr: id ? { id, url } : null, ...(checks ? { checks } : {}), ...(threads ? { threads } : {}), ...(set ? { set } : {}), files, ...(base ? { base } : {}), ...(fabric ? { fabric } : {}), ...(rules ? { rules } : {}) };
   ctx.out(JSON.stringify(out));
 }

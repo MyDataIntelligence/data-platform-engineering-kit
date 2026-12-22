@@ -145,6 +145,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (hint) ctx.out(hint);
     const offer = v.json || v["dry-run"] ? "" : afterPrOffer(ctx);
     if (offer) ctx.out(offer);
+    if (!v.json && !v["dry-run"]) for (const l of await (await import("../lib/guidelinesKeep.js")).prSummary(ctx)) ctx.out(l);
     return;
   }
   if (sub === "update") {
@@ -192,7 +193,24 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         criteria: v.criteria as boolean | undefined,
       }),
     );
+    // the summary is about this branch: not after an update of another pull request
+    const given = String((v.pr as string | undefined) ?? parsed.positionals[0] ?? "");
+    if (!v.json && (!given || (await ownPr(ctx)) === Number(/(\d+)\D*$/.exec(given)?.[1]))) for (const l of await (await import("../lib/guidelinesKeep.js")).prSummary(ctx)) ctx.out(l);
     return;
   }
   throw new DpekError("usage: dpek pr create|update [flags] (see README)");
+}
+
+/** The pull request this branch made, from dpek's own journal (local). */
+async function ownPr(ctx: Ctx): Promise<number | undefined> {
+  try {
+    const { repoRoot, currentBranch } = await import("../lib/git.js");
+    const { readJournal } = await import("../lib/journal.js");
+    const root = repoRoot(ctx.cwd);
+    const branch = currentBranch(root);
+    const made = readJournal(root).filter((e) => e.branch === branch && e.status === "ok" && /^dpek (pr create|commit .*--pr)/.test(e.command)).pop();
+    return Number(/pullrequest\/(\d+)/i.exec(made?.result ?? "")?.[1]) || undefined;
+  } catch {
+    return undefined;
+  }
 }

@@ -401,13 +401,13 @@ const short = (s: string): string => {
 };
 
 const CHECK = /<!--\s*check:\s*(forbid|require|name)\s+"((?:\\.|[^"\\])*)"\s+in\s+(\S+)(?:\s+except\s+(\S+))?\s*-->/i;
-const checkOf = (l: string): RuleCheck | undefined => {
+export const checkOf = (l: string): RuleCheck | undefined => {
   const m = CHECK.exec(l);
   return m ? { mode: m[1].toLowerCase() as RuleCheck["mode"], pattern: m[2].replace(/\\"/g, '"'), in: m[3].split(","), except: (m[4] ?? "").split(",").filter(Boolean) } : undefined;
 };
 
 /** The `## Rules` section of a guideline (heading to the next heading of that level or higher), or undefined. */
-function rulesSection(lines: string[]): [number, number] | undefined {
+export function rulesSection(lines: string[]): [number, number] | undefined {
   const start = lines.findIndex((l) => /^#{1,3}\s+rules\s*$/i.test(l.trim()));
   if (start < 0) return undefined;
   const level = /^(#+)/.exec(lines[start].trim())![1].length;
@@ -960,7 +960,8 @@ function runLinters(root: string, team: TeamConfig, files: string[], keep: (f: F
   return { findings, skipped };
 }
 
-export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boolean; full?: boolean }): Promise<{ text: string; code: number; mergeBase: string; switchedOff: SwitchedOff[] }> {
+/** `linters: false`: only the rules and their machine checks, for a caller that must stay quick (the summary after a pull request). */
+export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boolean; full?: boolean; linters?: boolean }): Promise<{ text: string; code: number; mergeBase: string; switchedOff: SwitchedOff[] }> {
   const root = repoRoot(ctx.cwd);
   const branch = (() => {
     try {
@@ -984,7 +985,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const team = loadTeam(root);
   // the guidelines first: Ruff's logger then comes from their code rules instead of a second search (two git processes)
   const collected = files.length ? collectGuidelines(root, files, team) : undefined;
-  const { findings, skipped } = runLinters(root, team, files, onChanged, () => collected?.codeRules.logger.module);
+  const { findings, skipped } = o.linters === false ? { findings: [], skipped: [] } : runLinters(root, team, files, onChanged, () => collected?.codeRules.logger.module);
   const rules = collected?.rules ?? [];
   const codeRules = collected?.codeRules ?? codeRulesSettings(team);
   const added = diff.files.filter((f) => f.status === "A").map((f) => f.path);
@@ -1093,6 +1094,16 @@ export function movedLines(patch: string): Map<string, Set<number>> {
 }
 
 const RULES_SESSION_MS = 8 * 60 * 60 * 1000;
+
+/** An agent got the rules for its files in this worktree within the session (`dpek guidelines show`). */
+export function rulesShown(root: string, now: number): boolean {
+  try {
+    const seen = JSON.parse(readFileSync(dpekDir(root, "guidelines-shown.json"), "utf8")) as Record<string, { at: number }>;
+    return Object.entries(seen).some(([k, v]) => k.startsWith(`${root}\u0000`) && k.includes("\u0000show\u0000") && now - v.at < RULES_SESSION_MS);
+  } catch {
+    return false;
+  }
+}
 
 /** True when this worktree printed the same text under `slot` within the session; else it records it as printed now. */
 function shownBefore(root: string, slot: string, text: string, now: number, full: boolean): boolean {

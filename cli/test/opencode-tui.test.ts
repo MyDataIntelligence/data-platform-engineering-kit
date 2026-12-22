@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actions, agentLine, ago, askFor, evidenceLinks, runUrl, isAdoUrl, openerFor, storyUrl, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, fabricSummary, runRows, fence, winArg, reviewOnly, buildsToList, jobsHead, liveJobs, fileDiffArgs, filetypeOf, blocker, chipLine, checksLine, cutLeft, filesBlock, goalCount, handoverPrompt, repoState, reposHead, storyAside, subagentsAtWork, WRAP_UP, type Sidebar } from "../../plugins/opencode2-sidebar/view.ts";
+import { actions, agentLine, ago, askFor, evidenceLinks, runUrl, isAdoUrl, openerFor, storyUrl, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, fabricSummary, runRows, fence, winArg, reviewOnly, buildsToList, jobsHead, liveJobs, fileDiffArgs, filetypeOf, blocker, chipLine, checksLine, cutLeft, filesBlock, goalCount, rulesLine, handoverPrompt, repoState, reposHead, storyAside, subagentsAtWork, WRAP_UP, type Sidebar } from "../../plugins/opencode2-sidebar/view.ts";
 
 const base: Sidebar = {
   repo: true,
@@ -25,6 +25,18 @@ describe("dpek in opencode's TUI: calm, each fact once, colour only on the mark"
     expect(agentLine({ status: "idle", questions: 0, permissions: 0, subagents: 2, now }).text).toBe("wacht op 2 subagents");
     expect(agentLine({ status: "idle", questions: 0, permissions: 0, idleSince: now - 65 * 60_000, now }).text).toBe("klaar · 1u 5m");
     expect(ago(59_000)).toBe("");
+  });
+
+  it("the repository's rules: what waits for you, else whether the agent read them", () => {
+    const withRules = (rules: number, read: boolean, open: number): Sidebar => ({ ...base, rules: { rules, read, open } });
+    expect(rulesLine(withRules(14, true, 2))).toEqual({ mark: "?", text: "Regels 14 · 2 te beslissen", tone: "warning" });
+    expect(rulesLine(withRules(14, true, 0))?.text).toBe("Regels 14 · gelezen");
+    expect(rulesLine(withRules(14, false, 0))?.text).toBe("Regels 14 · nog niet gelezen");
+    expect(rulesLine(withRules(0, false, 0))?.text).toContain("/regels");
+    expect(rulesLine(base)).toBeUndefined();
+    expect(chipLine(withRules(14, true, 1), undefined, 0)).toBe("dpek · doel 1/2 · 1 regel te beslissen");
+    expect(labels(withRules(14, true, 1))).toContain("werk:2 Regels");
+    expect(labels(withRules(14, true, 0)).join()).not.toContain("Regels");
   });
 
   it("the subagents at work under a session, any depth, with their task and since when", () => {

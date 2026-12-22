@@ -106,7 +106,9 @@ describe("dpek pr create", () => {
         "",
       ].join("\n"),
     );
-    expect(lines).toHaveLength(1);
+    // one line for the pull request, then the guidelines summary for the chat; nothing of it in the description
+    expect(lines[1]).toMatch(/^guidelines for this pull request: /);
+    expect(calls.filter((c) => c.body?.description).some((c) => c.body.description.includes("guidelines for this pull request"))).toBe(false);
     expect(lines[0]).toContain("https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/42");
     expect(lines[0]).toContain("n.v.t.: Screenshots (optioneel)");
   });

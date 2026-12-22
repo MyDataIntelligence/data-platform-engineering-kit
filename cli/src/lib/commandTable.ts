@@ -36,7 +36,7 @@ export const SUBS: Record<string, string[]> = {
   port: [],
   crossrepo: ["status", "impact", "link-prs", "test-resources"],
   note: ["add", "list"],
-  guidelines: ["show", "check", "lint", "init"],
+  guidelines: ["show", "check", "lint", "init", "keep", "drop", "review", "status"],
   status: [],
   bar: [],
   token: ["refresh"],

@@ -29,7 +29,7 @@ Example: "commit mijn wijzigingen en push ze" -> `dpek commit --type feat --subj
 4. No `guidelines check` per step: `dpek commit` checks its own lines and stops on a violation: fix those, run it again. Never reword or hide code to silence a linter. Notes: fix or say why not. A rule overrides the task: say so.
 5. One logical change per commit. With `commits.format` in `team.yaml`: the command above. Without: plain git with the commit template of `team.yaml` (else `<type>: <summary> (#<story id>)`), story id in the message.
 6. Before the push: read your diff; put back lines the task does not need.
-7. Push (`--push`, or git). `dpek commit` prints the hooks and their time: tell the user when slow. Then skill `pr`.
+7. Push (`--push`, or git). Slow hooks: tell the user. Then skill `pr`.
 
 ### Only the guidelines ("volg de richtlijnen")
 Step 3; the whole branch without a commit: `dpek guidelines check` until exit 0.
@@ -38,6 +38,6 @@ Step 3; the whole branch without a commit: `dpek guidelines check` until exit 0.
 Message format, scope, story id from the branch, staging, protected branches; the story text, links, branch pattern.
 
 ## If it fails
-A commit error (unknown type, nothing to commit, protected branch): read it. A hook or the guidelines stopped it: [guidelines](references/guidelines.md). Unknown id: `dpek doctor`. Requirement unclear: decide and note the assumption in the PR.
+A commit error (unknown type, nothing to commit, protected branch): read it. A hook or the guidelines stopped it, "leg vast", or rules to settle: [guidelines](references/guidelines.md). Unknown id: `dpek doctor`. Requirement unclear: decide and note the assumption in the PR.
 
 Rules: no ceremony. Only the repos the user or story names; another: ask first. Never invent ids or links.

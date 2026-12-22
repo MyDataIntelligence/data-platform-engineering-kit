@@ -98,6 +98,12 @@ export const COMMANDS: CommandSpec[] = [
     description: "Make dpek work your way at once, for you or for everyone; empty: all wishes as one file",
     hint: "what should be different; empty: the file with all wishes",
   },
+  {
+    name: "regels",
+    run: "The repository's own rules, architecture included: principles only, for a whole layer or kind of file, never one file or folder, at most 8 per topic. Empty input: `dpek guidelines review`; put everything it lists to the user in ONE question (question tool, their language: vastleggen, aanpassen, nee), also a lasting choice they made in this chat that it does not list, then run the command it gives per answer. A rule in the input: `dpek guidelines keep '<their rule as one sentence>' --topic <architecture|python|testing|...>`; text with quotes or backticks through `--text-file`. `architectuur`: read the folders and entry points, propose 5 to 8 principles that the code really follows (what lives where, what may not call what), each as an option, and keep only the ones they choose with `--topic architecture`. A full topic: propose which rule it merges with (`--replaces <id>,<id>`). Never keep, change or drop a rule without their answer. For every repository of the team: `dpek team learn`; only for this user: `dpek prefs add`. End with one line: what is kept, and that it goes with the next commit.",
+    description: "Keep, change or check the rules and architecture of this repository",
+    hint: "a rule, architectuur, or empty: what waits for an answer",
+  },
   { name: "refine", skill: "story", description: "Refine a story", hint: "story id", extra: "\"vragen\", \"met vragen\", \"stel vragen\" or \"interactief\" in the input: refine with questions (references/vragen.md), round 0 first: `dpek story refine-facts --id <story id> --json`. \"direct\": no questions. Otherwise the full proposal and one yes." },
   { name: "review", skill: "review", description: "Process review comments", hint: "optional PR id" },
   { name: "watch", skill: "pr", description: "Follow a PR and its pipeline", hint: "optional PR id or link" },

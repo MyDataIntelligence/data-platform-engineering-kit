@@ -6,6 +6,7 @@ Where each kind of change goes:
 |---|---|---|
 | Other branch names, templates, states, release groups, pipelines | team knowledge | `team.yaml` and the templates in your team repository ([team.yaml](team-yaml.md)); open a pull request there |
 | Your own rules the agent must follow (coding guidelines, naming, review checklist) | repo guideline files | list them under `guidelines:` in `team.yaml` |
+| A rule or architecture choice of one repository | that repository's guidelines | `/regels`, `dpek guidelines keep` ([rules](rules.md)) |
 | An extra workflow only your team uses | team-specific skill | `.agents/skills/<name>/SKILL.md` in your repository |
 | A skill that does it your way, or a command of your own, on this PC | your own layer | `/wens`, `dpek wish build` ([wishes](wish.md)); an update keeps it |
 | A better generic behaviour | the generic pack | pull request to the dpek repository (or your fork, see [self-hosting](self-hosting.md)) |
