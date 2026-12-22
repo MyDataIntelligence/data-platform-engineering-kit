@@ -1,6 +1,6 @@
 ---
 name: explain
-description: "Explains a change, a pull request or the repository, and writes wiki pages. Use when the user wants to understand a change or a repository: 'leg deze wijziging uit', 'leg deze PR uit', 'wat doet deze branch', 'wat is er veranderd', 'leer me deze repo', 'explain this change', 'walk me through it', '/leer'; a check before approving ('check of ik het snap', 'toets me', '/check'); a pull request explained: 'leg PR 42 uit', 'explain this PR', 'waar gaat deze PR over', 'samenvatting van de PR', '/explain'; a wiki page written or updated: 'update de wiki', 'schrijf de wikipagina', 'documenteer dit in de wiki', '/wiki', 'maak een workshop'."
+description: "Explains changes and repositories, writes wiki pages, presents finished work. Use when the user wants to understand a change: 'leg deze wijziging uit', 'leg deze PR uit', 'wat doet deze branch', 'wat is er veranderd', 'leer me deze repo', 'explain this change', 'walk me through it', '/leer'; a check ('check of ik het snap', 'toets me', '/check'); a PR: 'leg PR 42 uit', 'explain this PR', 'waar gaat deze PR over', 'samenvatting van de PR', '/explain'; a wiki page: 'update de wiki', 'schrijf de wikipagina', 'documenteer dit in de wiki', '/wiki', 'maak een workshop'; a demo: 'maak de sprint review', 'teamreview', '/demo'."
 ---
 # Explain: a change, a PR, the repository, the wiki
 
@@ -23,10 +23,10 @@ The user wants to understand what a branch, a PR or the repository does and why,
 0. The page: `dpek wiki links match` (topic: `--text`); none: find it, ask "de juiste?" once, then `dpek wiki links add --page <link> --paths <folders> --words <topic>`.
 1. Write the full new page to a file, in the team language, from the code and story. For an update start from the current text: `dpek wiki update --page Team/Home --body-file page.md` prints it as a diff first.
 2. Show the diff (a few lines). Asked for the wiki: publish in the same turn with `--publish`, no second question; else after a yes. `--page` takes the page's browser link (it names the wiki); several wikis: `--wiki <name>`, never guess.
-Pages from source files: [wiki](references/wiki.md); /workshop: [workshop](references/workshop.md).
+Pages from source files: [wiki](references/wiki.md); /workshop: [workshop](references/workshop.md); /demo: [demo](references/demo.md).
 
 ## What the CLI fills
-Files, hunks, changed names, who uses them, tests and dbt lineage, from git in about a second (a text search, not a call graph); title, story, description, files, pipeline results, threads, reviewers and merge state of a PR; wiki selection, page lookup, page version, the diff, a new page. Do not ask the user for any of them.
+Files, hunks, changed names, who uses them, tests and dbt lineage (a text search, not a call graph); title, story, description, files, pipeline results, threads, reviewers and merge state of a PR; wiki selection, page lookup, page version, the diff, a new page. Do not ask the user for any of them.
 
 ## If it fails
 No target branch: `--range origin/main..HEAD`. PR not found locally: `git fetch origin`, retry. Not signed in or not found: `dpek doctor`. A fact the CLI does not give is unknown: say so. A wiki version conflict: someone edited the page; run again without `--publish` and merge by hand.

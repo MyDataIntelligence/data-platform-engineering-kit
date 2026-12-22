@@ -130,6 +130,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: "gokje", skill: "explain", description: "One guess about the last change: one letter, the code is the answer", hint: "optional: which change", extra: "Gokje mode (references/gokje.md): `dpek learn gokje next --asked` first; then one guess about the last finished change. With the question tool where you have one." },
   { name: "wiki", skill: "explain", description: "Write or update a wiki page", hint: "page and subject" },
   { name: "workshop", skill: "explain", description: "A hands-on workshop for the wiki, with screenshots", hint: "subject, e.g. dbt or file ingest", extra: "Workshop mode (references/workshop.md)." },
+  { name: "demo", skill: "explain", description: "Show finished stories: slides for the sprint review, Fabric links for the team", hint: "story ids or sprint, and for users or the team", extra: "Demo mode (references/demo.md)." },
   {
     name: "task",
     run: "Run `dpek task show` in the set folder and carry out the task it prints as your own, to the end (the Approach line first; a failing test is fixed, never switched off). No story is needed. An error: show it and stop.",
