@@ -42,7 +42,7 @@ export const SUBS: Record<string, string[]> = {
   token: ["refresh"],
   goal: ["suggest", "set", "show", "check", "done", "pause", "resume", "clear", "criterion"],
   wait: [],
-  hook: ["stop", "start", "watch"],
+  hook: ["stop", "start", "prompt", "watch"],
   hooks: ["install", "remove", "status"],
   sidebar: [],
   session: ["status", "answer"],
@@ -86,7 +86,7 @@ export const SUBS: Record<string, string[]> = {
   todo: ["add", "list", "show", "done", "wait", "drop", "take", "next", "start", "clear"],
   insights: ["show", "weekly", "inbox", "remember", "recall", "prevent", "improve", "effect"],
   report: [],
-  prefs: ["list", "accept", "reject", "add", "edit", "remove", "share"],
+  prefs: ["profile", "mode", "learn", "list", "accept", "once", "reject", "add", "edit", "remove", "reset", "share"],
   wish: ["add", "build", "list", "share", "team", "export", "done", "drop", "mode"],
   sonar: ["check", "issues", "learn", "setup"],
   refine: ["ask", "write", "show", "list", "context", "comment", "verdict", "answer", "request", "send", "take-back", "approve", "reopen", "session"],
@@ -183,7 +183,7 @@ export const USAGES: Record<string, Load> = {
     "dpek goal suggest [--id <story>] [--text '<the request>'] [--kind <k> [--with <ids or labels>] [--extra <text>]...] [--json]   (a question gets 'question:', 'ga verder' 'go on:', a light change ('even', 'ff', a typo) 'light change:', a request that only names commit, push, start a test or the PR 'small request: do it now', anything bigger the intake (the task; --kind: the form; --with: plan and goal; 'direct': at once); --id without --text: the intake of that story; --json of the first three: { kind, request, line }) | set --text '<goal>' [--id <story>|task-<slug>] [--criterion '<c>']... [--criteria-file f] | show|check|done|pause|resume|clear [--id <story>|task-<slug>] [--json] | criterion --n <k> --result pass|fail [--evidence e]   (no --id: the goal of this folder, or a free task task-<slug>; check: every criterion with its state and the command to record an open one, all passed = reached)",
   // the rule of the 100 s first: it is what an agent needs when the help is cut
   hook: async () =>
-    "dpek hook stop|start|watch --client claude|codex|copilot|opencode [--command '<shell command>'] [--delay <seconds>]   (run by the hooks of an agent client, not by hand: stop keeps the turn going while the goal is not reached; start gives a new chat where the work stands; watch waits for the pipeline after a push and wakes the chat. DPEK_HOOKS=off: none of them)",
+    "dpek hook stop|start|prompt|watch --client claude|codex|copilot|opencode [--command '<shell command>'] [--delay <seconds>]   (run by the hooks of an agent client, not by hand: stop keeps the turn going while the goal is not reached; start gives a new chat where the work stands; prompt learns local style preferences; watch waits for the pipeline after a push and wakes the chat. DPEK_HOOKS=off: none of them)",
   sidebar: async () => "dpek sidebar [--json] [--live]   (what opencode's dpek sidebar shows, from local files: the branch and its next step, the goal and its criteria, the open jobs, the PR of this branch; --live adds the PR's checks)",
   hooks: async () =>
     "dpek hooks install|remove|status [--client claude,codex,copilot] [--project] [--dry-run]   (dpek's hooks in Claude Code, Codex and Copilot: user settings, or the repository with --project; the user's own hooks stay; opencode needs none, its dpek plugins do the same)",
@@ -319,7 +319,7 @@ export const EXAMPLES: Record<string, string> = {
   handoff: "dpek handoff --new-chat",
   insights: "dpek insights --days 7 --share",
   report: "dpek report --days 3",
-  prefs: "dpek prefs accept 3",
+  prefs: "dpek prefs profile --for pipeline",
   wish: 'dpek wish add "bigger letters on the slides" --about demo',
   sonar: "dpek sonar check",
   resume: "dpek resume --id 4711",

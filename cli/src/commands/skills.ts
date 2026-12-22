@@ -1,3 +1,4 @@
+import { trace } from "../lib/trace.js";
 import { parseArgs } from "node:util";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
@@ -84,6 +85,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     for (const line of installNotes(ctx, clients)) ctx.out(line);
     // notifications on from the install, once (Windows; a choice of the user, on or off, stays): notifySetup.ts
     if (opts.global) {
+      ctx.out("Personal preferences on this PC are available through dpek prefs profile. Use dpek prefs mode off to stop learning from chats.");
       const on = (await import("../lib/notifySetup.js")).switchOnByDefault(ctx, {}, true);
       if (on) ctx.out(on);
     }
@@ -98,6 +100,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const r = updateClients(clients, ctx.env);
     if (!r.length) throw new DpekError("no client has dpek skills yet; run 'dpek skills install'");
     report(r, ctx.out);
+  }
+  if (opts.global && !trace.dryRun && (sub === "install" || sub === "update")) {
+    const { readPrefs, activeRules, syncAgentFiles, withPrefs } = await import("../lib/prefs.js");
+    if (activeRules(readPrefs(ctx.env)).length) withPrefs(ctx.env, (p) => syncAgentFiles(ctx.env, p));
   }
 }
 /** Lines printed after `dpek skills install`: the old Hub still wins in the agents, and how each client auto-approves commands. */

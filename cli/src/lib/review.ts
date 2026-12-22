@@ -1,3 +1,4 @@
+import { presentation } from "./personalOutput.js";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { parse, stringify } from "yaml";
@@ -125,13 +126,15 @@ export async function reviewShow(ctx: Ctx, o: ShowOpts): Promise<string> {
   const threads = await getThreads(client, id, it?.sourceRefCommit?.commitId ?? pr.lastMergeSourceCommit?.commitId, true);
   const wi = pr.workItemRefs?.[0]?.id ?? workItemFromBranch(shortBranch(pr.sourceRefName));
   if (o.json) return JSON.stringify({ pr: id, title: pr.title, status: pr.status, author: pr.createdBy?.displayName, source: shortBranch(pr.sourceRefName), target: shortBranch(pr.targetRefName), story: wi, description: pr.description ?? "", changes, threads, ...(cicd.length ? { fabricCicd: cicd } : {}), ...(tfRisk.length ? { highRisk: tfRisk } : {}) });
-  return formatShow(id, pr, wi, changes, threads, maxFiles, cicd, tfRisk);
+  return formatShow(id, pr, wi, changes, threads, maxFiles, cicd, tfRisk, presentation(ctx, "review"));
 }
 
-function formatShow(id: number, pr: PrFull, wi: string | number | undefined, changes: FileChange[], threads: ThreadView[], maxFiles: number, cicd: CustomLine[] = [], tfRisk: { file: string; flags: string[] }[] = []): string {
+function formatShow(id: number, pr: PrFull, wi: string | number | undefined, changes: FileChange[], threads: ThreadView[], maxFiles: number, cicd: CustomLine[] = [], tfRisk: { file: string; flags: string[] }[] = [], style?: ReturnType<typeof presentation>): string {
   const l: string[] = [];
   l.push(`!${id} ${pr.title} (${pr.status}${pr.isDraft ? ", draft" : ""}) by ${pr.createdBy?.displayName ?? "?"}`);
   l.push(`${shortBranch(pr.sourceRefName)} -> ${shortBranch(pr.targetRefName)}${wi ? `, story AB#${wi}` : ""}`);
+  // Only the two lines we built. Leave risk warnings, descriptions, thread content and diffs intact.
+  if (style?.format) l.splice(0, 2, style.table(["Review", "Details"], [["PR", l[0]], ["Branch", l[1]]], l.join("\n")));
   // the description is what its author wrote: data, hidden parts out (lib/untrusted.ts)
   if (pr.description?.trim()) l.push("", ...untrustedBlock("Description", pr.createdBy?.displayName, pr.description));
   if (tfRisk.length) {

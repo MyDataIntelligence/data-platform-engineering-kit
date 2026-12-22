@@ -79,11 +79,18 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key ===
 
 const tail = `<span class="grow"></span>${chip({ tone: "muted", icon: "refresh", title: "Refresh the status", id: "refresh", square: true }).replace("style-neutral", "style-plain")}${chip({ tone: "muted", icon: "ellipsis", title: "More: all actions, open the PR, log, settings", id: "menu", square: true }).replace("style-neutral", "style-plain")}`;
 
-export function renderError(err: BarError): string {
+function preferencesChip(p: BarModel["preferences"]): string {
+  const pending = p && p.mode !== "off" ? p.proposed.length : 0;
+  const label = pending ? (pending === 1 ? "1 voorstel" : pending + " voorstellen") : undefined;
+  return chip({ tone: pending ? "warn" : "muted", icon: "person", label, square: !pending, id: "preferences",
+    title: ["Persoonlijke voorkeuren", label, p && p.active.length + " actief", p?.mode === "off" ? "leren uit" : ""].filter(Boolean).join(" · ") });
+}
+
+export function renderError(err: BarError, preferences?: BarModel["preferences"]): string {
   const fix = err.kind === "missing" || err.kind === "old";
   // not a repository is nothing to warn about
   const calm = err.kind === "no-repo";
-  return `<div class="bar-row">${reposetChip()}${sep}<span class="bar-chip style-${calm ? "neutral wide" : "gold"}" title="${esc(err.message)}"><i class="codicon codicon-${calm ? "info" : "warning"}"></i><span class="lbl">${esc(short(err.message, 90))}</span></span>${fix ? chip({ tone: "run", icon: "copy", label: "Install command", title: "Copy: npm i -g data-platform-engineering-kit", id: "installHelp" }) : ""}${tail}</div>`;
+  return `<div class="bar-row">${reposetChip()}${sep}${fix ? "" : preferencesChip(preferences)}<span class="bar-chip style-${calm ? "neutral wide" : "gold"}" title="${esc(err.message)}"><i class="codicon codicon-${calm ? "info" : "warning"}"></i><span class="lbl">${esc(short(err.message, 90))}</span></span>${fix ? chip({ tone: "run", icon: "copy", label: "Install command", title: "Copy: npm i -g data-platform-engineering-kit", id: "installHelp" }) : ""}${tail}</div>`;
 }
 
 /** The whole strip. */
@@ -117,6 +124,7 @@ export function renderBody(m: BarModel, _now: number = Date.now()): string {
     if (m.openThreads) out.push(chip({ tone: "warn", icon: "comment-discussion", label: String(m.openThreads), title: `${m.openThreads} open review thread(s)`, id: "threads" }));
   }
   if (m.fabric) out.push(chip({ tone: fabricTone(m.fabric), icon: "database", label: fabricLabel(m.fabric), title: `Fabric workspace ${m.fabric.workspace}`, id: "fabric" }));
+  if (m.preferences) out.push(preferencesChip(m.preferences));
   if (m.events.length) out.push(chip({ tone: "muted", icon: "bell", badge: m.events.length, title: m.events.slice(0, 3).map((e) => e.message).join("\n"), id: "events", square: true }));
   if (m.warnings.length) out.push(chip({ tone: "warn", icon: "warning", title: m.warnings.join("\n"), id: "warnings", square: true }));
   return `<div class="bar-row">${out.join("")}${tail}</div>`;

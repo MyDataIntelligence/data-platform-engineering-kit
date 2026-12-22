@@ -1,3 +1,4 @@
+import { panelPrefs } from "../lib/prefs.js";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { weeklyOn, weeklyTick } from "../lib/insightsWeekly.js";
@@ -46,9 +47,10 @@ async function readBar(argv: string[], ctx: Ctx): Promise<void> {
   const v = parse(argv, { json: { type: "boolean" }, fabric: { type: "boolean" }, events: { type: "string" } }).values;
   // the weekly report of dpek insights, only when the user turned it on (one file check when it is off): its line is one of the events below
   if (weeklyOn(ctx.env)) weeklyTick(ctx);
+  const preferences = panelPrefs(ctx.env);
   const status = await read(["status"], ctx);
   if (!status.ok) {
-    ctx.out(JSON.stringify({ status: { error: status.error } }));
+    ctx.out(JSON.stringify({ status: { error: status.error }, preferences }));
     return;
   }
   const s = status.json as { signedIn?: boolean; branch?: string; pr?: { id: number; status: string } | null };
@@ -69,6 +71,7 @@ async function readBar(argv: string[], ctx: Ctx): Promise<void> {
   ctx.out(
     JSON.stringify({
       status: s,
+      preferences,
       checks,
       fabric: fab,
       watching: watch.ok ? (watch.json as { mine?: boolean }[]).some((w) => w.mine) : null,

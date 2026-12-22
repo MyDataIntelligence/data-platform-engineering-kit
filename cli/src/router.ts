@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Ctx } from "./lib/context.js";
+import { withPresentation } from "./lib/personalOutput.js";
 import { findSet } from "./lib/setInfo.js";
 import { DpekError, WAIT_AGAIN_EXIT } from "./lib/errors.js";
 import { prPositional } from "./lib/cliargs.js";
@@ -184,7 +185,7 @@ async function runWithAutopilot(name: string, args: string[], ctx: Ctx, fn: Comm
   let current = args;
   for (let round = 0; ; round++) {
     try {
-      return await fn(current, ctx);
+      return await withPresentation(ctx, name, current, () => fn(current, ctx));
     } catch (e) {
       if (round >= 2 || !(e instanceof DpekError)) throw e;
       const { autopilotOn } = await import("./lib/goal.js");
@@ -248,9 +249,13 @@ async function suggestNewChat(name: string, args: string[], ctx: Ctx): Promise<v
 }
 
 /** A correction the user gave in two chats: one line, once, to make it a standing rule (lib/prefs.ts). Never a failure. */
-async function preferenceNotice(ctx: Ctx): Promise<void> {
+async function preferenceNotice(ctx: Ctx, name: string, args: string[]): Promise<void> {
+  if (ctx.poll || args.includes("--json") || ["prefs", "hook", "bar", "sidebar", "token", "stories", "browse"].includes(name)) return;
+  if (["log", "logs", "export", "template", "diff"].includes(args[0])) return;
   try {
-    for (const l of (await import("./lib/prefs.js")).prefsNotice(ctx.env, (ctx.now ?? Date.now)())) ctx.out(l);
+    // Leave piped command output alone. Human-readable guidelines include this question inline.
+    const print = name === "guidelines" ? ctx.out : ctx.err;
+    for (const l of (await import("./lib/prefs.js")).prefsNotice(ctx.env)) print(l);
   } catch {
     /* a convenience */
   }
@@ -388,7 +393,7 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
     // "zonder dpek" in this chat: one line that this command should be one the user asked for, and no other notice
     const off = dryRun ? undefined : (await import("./lib/chatMode.js")).offNote(ctx, name, args);
     if (off) ctx.err(off);
-    if (!dryRun && !off && name !== "prefs" && name !== "hook" && !args.includes("--json")) await preferenceNotice(ctx);
+    if (!dryRun && !off) await preferenceNotice(ctx, name, args);
     if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "speed" && name !== "preflight" && name !== "chats") dryNote(`dry-run: ${planned} planned write(s), nothing was changed`);
     return 0;
   } catch (e) {
@@ -423,7 +428,7 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
     }
     else ctx.err(`dpek: unexpected error: ${(e as Error).message}`);
     // a failed command is a natural point too: the proposal does not wait for the next command that works
-    if (!dryRun && name !== "prefs" && name !== "hook" && !args.includes("--json")) await preferenceNotice(ctx);
+    if (!dryRun && !ctx.poll && !json && !(await import("./lib/chatMode.js")).callerMode(ctx)) await preferenceNotice(ctx, name, args);
     // 3: one team setting is unclear (MissingTeamSetting); the agent asks the user and runs the `dpek team set` it names
     return (e as { exitCode?: number }).exitCode ?? 1;
   } finally {

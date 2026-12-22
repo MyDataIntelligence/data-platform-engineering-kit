@@ -197,5 +197,5 @@ export async function libraryDiff(c: AdoClient, ctx: Ctx, v: Flags, a: string, b
   };
   const rows = names.map((n) => ({ name: n, [ga.name]: view(ga, n), [gb.name]: view(gb, n), same: view(ga, n) === view(gb, n) && view(ga, n) !== REDACTED }));
   const diff = rows.filter((r) => !(r.same || (r[ga.name] === REDACTED && r[gb.name] === REDACTED)));
-  emit(ctx, v, { a: ga.name, b: gb.name, differences: diff }, diff.length ? table([["variable", ga.name, gb.name], ...diff.map((r) => [r.name, String(r[ga.name] ?? "(missing)"), String(r[gb.name] ?? "(missing)")])]) : `'${ga.name}' and '${gb.name}' have the same variables (secrets compared by name only)`);
+  emit(ctx, v, { a: ga.name, b: gb.name, differences: diff }, diff.length ? table([["variable", ga.name, gb.name], ...diff.map((r) => [r.name, String(r[ga.name] ?? "(missing)"), String(r[gb.name] ?? "(missing)")])], 1) : `'${ga.name}' and '${gb.name}' have the same variables (secrets compared by name only)`);
 }

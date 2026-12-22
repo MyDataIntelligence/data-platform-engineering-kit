@@ -19,6 +19,24 @@ const base: StepInput = {
 };
 const withPr = { pr: { id: 5, draft: false } };
 
+it("separates the resume sections without changing JSON or the unformatted agent context", async () => {
+  const { dir } = makeRepo();
+  const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+  const show = async (json = false) => {
+    lines.length = 0;
+    expect(await main(["status", "--resume", ...(json ? ["--json"] : [])], ctx)).toBe(0);
+    return lines.join("\n");
+  };
+  const before = await show(true);
+  const plain = await show();
+  expect(await main(["prefs", "add", "Reply in Dutch. Use a numbered list.", "--for", "status"], ctx)).toBe(0);
+  const after = await show();
+  expect(after.split("\n").map((l) => l.split(":")[0])).toEqual(["1. Vorige keer", "2. Plan gedaan", "3. Volgende stap", "4. Branch"]);
+  expect(await show(true)).toBe(before);
+  ctx.poll = true;
+  expect(await show()).toBe(plain);
+});
+
 describe("nextStep follows the story-run flow", () => {
   it.each<[string, Partial<StepInput>, RegExp]>([
     ["no story", { story: null }, /no story id in the branch name/],

@@ -1,3 +1,4 @@
+import { presentation } from "./personalOutput.js";
 import { spawnSync } from "./proc.js";
 import type { AdoClient } from "./ado.js";
 import { getWorkItemTitle } from "./ado.js";
@@ -190,7 +191,7 @@ export function renderStandup(a: Activity, lang: Lang): string[] {
   ].filter(Boolean);
   if (parts.length) lines.push(`${t.prs}: ${parts.join("; ")}`);
   if (a.reviews.length) lines.push(`${t.reviews}: ${a.reviews.slice(0, 4).map((r) => `${t.on} !${r.pr.id} (${r.comments} ${t.comments})`).join(", ")}${a.reviews.length > 4 ? ` +${a.reviews.length - 4}` : ""}`);
-  if (a.builds.total) lines.push(`${t.runs}: ${a.builds.total} ${t.builds} (${a.builds.succeeded} ${t.ok}, ${a.builds.failed} ${t.bad}${a.builds.other ? `, ${a.builds.other} ${t.other}` : ""})`);
+  if (a.builds.total) lines.push(`${t.runs}: ${a.builds.total} ${a.builds.total === 1 ? t.build : t.builds} (${a.builds.succeeded} ${t.ok}, ${a.builds.failed} ${t.bad}${a.builds.other ? `, ${a.builds.other} ${t.other}` : ""})`);
   if (a.stories.length) lines.push(`${t.stories}: ${a.stories.slice(0, 4).map((s) => `AB#${s.id}${s.title ? ` ${short(s.title, 30)}` : ""} ${s.from ? `${s.from} -> ` : ""}${s.to}`).join("; ")}${a.stories.length > 4 ? ` +${a.stories.length - 4}` : ""}`);
   return lines.length ? lines : [`${t.nothing} ${a.since.slice(0, 16).replace("T", " ")}.`];
 }
@@ -201,7 +202,10 @@ export async function standup(ctx: Ctx, o: { since?: string; json?: boolean }): 
   const sinceMs = sinceFrom(o.since, now);
   const me = await whoAmI(client);
   const activity = await gatherActivity(client, me, repoNames(ctx, client, root), sinceMs);
-  return o.json ? JSON.stringify(activity) : renderStandup(activity, teamLang(root)).join("\n");
+  if (o.json) return JSON.stringify(activity);
+  const style = presentation(ctx, "standup");
+  const lang = String(loadTeam(root).language || style.language || "en").startsWith("nl") ? "nl" : "en";
+  return style.summary(renderStandup(activity, lang), lang);
 }
 
 // ---- handoff -----------------------------------------------------------------------------------------
@@ -286,10 +290,12 @@ export async function gatherHandoff(ctx: Ctx, client0: AdoClient, me: Me, root: 
 }
 
 /** The handoff as a short markdown note; empty parts are left out. */
-export function renderHandoff(h: Handoff, lang: Lang, to?: string): string {
+export function renderHandoff(h: Handoff, lang: Lang, to?: string, style?: ReturnType<typeof presentation>): string {
   const t = TXT[lang];
   const out: string[] = [`# ${t.handoff} ${h.me}${to ? ` ${t.to} ${to}` : ""} (${h.date})`, ""];
-  const section = (title: string, lines: string[]) => lines.length && out.push(`## ${title}`, ...lines.map((l) => `- ${l}`), "");
+  const section = (title: string, lines: string[]) => {
+    if (lines.length) out.push(`## ${title}`, style?.format ? style.summary(lines, lang) : lines.map((l) => `- ${l}`).join("\n"), "");
+  };
   section(t.open, [...h.prs.map((p) => `!${p.pr.id} ${p.pr.title}${p.pr.repo ? ` (${p.pr.repo})` : ""}: ${p.draft ? t.draft : t.ready}; ${p.votes.length ? p.votes.join(", ") : t.noVotes}; ${p.openThreads} ${t.threads}${p.build ? `; ${t.build} ${p.build}` : ""}`), ...(h.morePrs ? [`${t.more}: ${h.morePrs}`] : [])]);
   section(t.stor, h.stories.map((s) => `AB#${s.id} ${s.title}: ${s.state}`));
   section(t.branches, h.branches.map((b) => `${b.branch}: ${b.note.startsWith("ahead") ? `${b.note.slice(6)} ${t.ahead}` : t.unpushed}`));
@@ -312,7 +318,9 @@ export async function handoff(ctx: Ctx, o: { to?: string; json?: boolean; clipbo
   const now = (ctx.now ?? Date.now)();
   const me = await whoAmI(client);
   const h = await gatherHandoff(ctx, client, me, root, repoNames(ctx, client, root), now);
-  const text = renderHandoff(h, teamLang(root), o.to);
+  const style = o.wiki || o.clipboard || o.json ? undefined : presentation(ctx, "handoff");
+  const lang = style?.language && !loadTeam(root).language ? (style.language === "nl" ? "nl" : "en") : teamLang(root);
+  const text = renderHandoff(h, lang, o.to, style);
   const notes: string[] = [];
   if (o.clipboard) notes.push(clipboard(text) ? "(copied to the clipboard)" : "(no clipboard tool found; nothing copied)");
   if (o.wiki) {

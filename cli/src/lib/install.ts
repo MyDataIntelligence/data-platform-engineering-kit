@@ -161,7 +161,12 @@ export function skillEntries(version = cliVersion()): Entry[] {
 
 export function commandEntries(source: "opencode" | "copilot", version = cliVersion()): Entry[] {
   const src = join(packRoot(), "commands", source);
-  return listFiles(src).map((rel) => ({ rel, content: stamp(rel, readPackFile(join(src, rel)), version) }));
+  // A client may expand a slash command without giving the model its name. Provide the scope, never any personal data.
+  return listFiles(src).map((rel) => {
+    const command = rel.replace(/(?:\.prompt)?\.md$/, "");
+    const content = stamp(rel, readPackFile(join(src, rel)), version);
+    return { rel, content: content.replace(`<!-- dpek ${version} -->`, (mark) => `${mark}\nCommand /${command}. Use active personal defaults only where the task leaves a choice.`) };
+  });
 }
 
 /**
@@ -171,7 +176,17 @@ export function commandEntries(source: "opencode" | "copilot", version = cliVers
 export function pluginEntries(version = cliVersion(), source: "opencode" | "opencode2" = "opencode"): Entry[] {
   const src = join(packRoot(), "plugins", source);
   if (!existsSync(src)) throw new DpekError(`the bundled plugins are missing from this installation (plugins/${source}); reinstall with 'npm i -g ${cliPackageName()}'`);
-  return listFiles(src).map((rel) => ({ rel, content: stamp(rel, readPackFile(join(src, rel)), version) }));
+  const entries = listFiles(src).filter((rel) => !rel.endsWith(".d.mts")).map((rel) => ({ rel, content: stamp(rel, readPackFile(join(src, rel)), version) }));
+  if (source === "opencode") {
+    // 1.x calls every named export in a top-level .js file. Only expose the 1.x adapter there.
+    const shared = join(packRoot(), "plugins", "opencode2", "lib");
+    for (const name of ["observations.mjs", "preferences.mjs", "command-scopes.mjs", "agent-rules.mjs", "file-lock.js"]) {
+      entries.push({ rel: "lib/" + name, content: stamp(name, readPackFile(join(shared, name)), version) });
+    }
+    const rel = "dpek-preferences.js";
+    entries.push({ rel, content: stamp(rel, 'export { DpekPreferences } from "./lib/observations.mjs";\n', version) });
+  }
+  return entries;
 }
 
 /** opencode loads `{plugin,plugins}/*.{ts,js}` from its config folder (the folder above `skills`). */

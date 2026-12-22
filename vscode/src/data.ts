@@ -25,6 +25,7 @@ export function fabricStickyError(message: string): boolean {
 }
 
 interface BarJson {
+  preferences?: BarModel["preferences"];
   status: StatusJson & { error?: string };
   checks: (PrChecksJson & { error?: string }) | null;
   fabric: { failures: unknown; logs?: unknown } | { error: string; kind: string } | null;
@@ -50,6 +51,8 @@ const toEvents = (rows: EventRow[]): BarEvent[] => (Array.isArray(rows) ? rows :
 /** Reads the whole bar. Each call is one dpek JSON read; the Fabric ones are cached longer. */
 export class BarLoader {
   private cache: TtlCache<unknown>;
+  /** A local preference can still be managed when git or Azure DevOps is unavailable. */
+  preferences?: BarModel["preferences"];
   private combined: boolean | "auto";
   private lastBranch: string | undefined;
   constructor(
@@ -83,6 +86,7 @@ export class BarLoader {
     const wantFabric = typeof this.opts.fabric === "function" ? this.opts.fabric() : this.opts.fabric;
     const askFabric = wantFabric && known === undefined;
     const bar = await readJson<BarJson>(this.run, ["bar", ...(askFabric ? ["--fabric"] : [])], cwd);
+    this.preferences = bar.preferences;
     if (bar.status?.error) throw new CliError("failed", bar.status.error);
     const status = bar.status;
     repositoryOnly(status);
@@ -95,7 +99,7 @@ export class BarLoader {
     }
     this.lastBranch = branch;
     const checks = bar.checks && !bar.checks.error ? bar.checks : undefined;
-    return buildModel({ status, checks, fabric, watching: !!bar.watching, events: toEvents(bar.events), now: (this.opts.now ?? Date.now)() });
+    return buildModel({ status, checks, fabric, preferences: bar.preferences, watching: !!bar.watching, events: toEvents(bar.events), now: (this.opts.now ?? Date.now)() });
   }
 
   private async loadSeparately(): Promise<BarModel> {

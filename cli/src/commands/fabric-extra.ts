@@ -446,7 +446,7 @@ export async function variablesCmd(s: Setup): Promise<void> {
     s,
     { library: lib.displayName, activeValueSet: active || undefined, valueSets, variables: rows },
     rows.length
-      ? [`${rows.length} variable(s) in ${lib.displayName} (${where(t)})${active ? `; active value set: ${active}` : ""}`, toTable([head, ...rows.map((x) => [x.name, x.type, show(x.value), ...valueSets.map((v) => (v in x.overrides ? show(x.overrides[v]) : "-"))])])].join("\n")
+      ? [`${rows.length} variable(s) in ${lib.displayName} (${where(t)})${active ? `; active value set: ${active}` : ""}`, toTable([head, ...rows.map((x) => [x.name, x.type, show(x.value), ...valueSets.map((v) => (v in x.overrides ? show(x.overrides[v]) : "-"))])], 3)].join("\n")
       : `${lib.displayName} has no variables`,
   );
 }

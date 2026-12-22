@@ -1,3 +1,4 @@
+import { personalTable } from "./personalOutput.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { DpekError } from "./errors.js";
@@ -76,7 +77,7 @@ export function extractStack(lines: string[], max = 15): string[] {
   return i < 0 ? [] : lines.slice(i, i + max);
 }
 
-export const toTable = (rows: string[][]): string => rows.map((r) => r.join(" | ")).join("\n");
+export const toTable = (rows: string[][], fixedColumns?: number): string => personalTable(rows, rows.map((r) => r.join(" | ")).join("\n"), fixedColumns);
 
 // ---- logs -----------------------------------------------------------------------
 

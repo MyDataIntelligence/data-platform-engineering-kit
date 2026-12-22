@@ -253,3 +253,17 @@ describe("dpek pr list --builds", () => {
     expect(plain.every((p: { build?: string }) => p.build === undefined)).toBe(true);
   });
 });
+
+it("keeps votes and repository when showing a personal list of pull requests", async () => {
+  const { ctx, lines } = ctxFor(repoWithTeam(), fakeFetch(world().routes).fn);
+  expect(await main(["prefs", "add", "Graag een genummerde lijst voor pr."], ctx)).toBe(0);
+  lines.length = 0;
+  expect(await main(["pr", "list"], ctx)).toBe(0);
+  expect(lines.join("\n")).toMatch(/1\. PR: !7 .*7 CSV export .*test-repo.*Bob.*Dora/);
+  expect(lines.join("\n")).toContain("2. PR: !9");
+  expect(await main(["prefs", "add", "Reply in Dutch."], ctx)).toBe(0);
+  lines.length = 0;
+  expect(await main(["pr", "list"], ctx)).toBe(0);
+  expect(lines.join("\n")).toContain("Titel: 7 CSV export");
+  expect(lines.join("\n")).toContain("Stemmen:");
+});

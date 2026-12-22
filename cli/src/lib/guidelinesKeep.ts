@@ -358,7 +358,7 @@ function findItems(ctx: Ctx, root: string, team: TeamConfig, change: { paths: st
   const items = staleRules(root, rules, change.moves);
   // what the user said in several chats, at least once in this repository, and is no rule here yet
   for (const p of readPrefs(ctx.env).rules) {
-    if (p.status !== "proposed" || !p.said.some((s) => s.folder && sameRepo(root, s.folder)) || rules.some((r) => sameRule(prefKey(r.text), p.key))) continue;
+    if (p.status !== "proposed" || p.scope || p.field || p.personal || !p.said.some((s) => s.folder && sameRepo(root, s.folder)) || rules.some((r) => sameRule(prefKey(r.text), p.key))) continue;
     items.push({ id: hash("said", p.key), kind: "said", what: `said in ${new Set(p.said.map((s) => s.session)).size} chats: "${p.text}"` });
   }
   const { answered } = readState(root);

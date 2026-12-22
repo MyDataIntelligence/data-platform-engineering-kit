@@ -512,3 +512,14 @@ describe("pipeline logs: the terminal gets about 8 KB, --out <file> gets everyth
 });
 
 void B;
+
+it("keeps the failed step in a personal table and the original JSON for scripts", async () => {
+  const { ctx, lines } = ctxWith(routes([[build(12, "completed", "failed")]]).routes);
+  expect(await main(["prefs", "add", "Use a table.", "--for", "pipeline"], ctx)).toBe(0);
+  lines.length = 0;
+  expect(await main(["pipeline", "status", "--pr", "5"], ctx)).toBe(0);
+  expect(lines.join("\n")).toContain("| test-project-ci | 20260101.12 | 12 | failed | Test / Run tests |");
+  lines.length = 0;
+  expect(await main(["pipeline", "status", "--pr", "5", "--json"], ctx)).toBe(0);
+  expect(JSON.parse(lines.join("\n"))).toEqual([{ id: 12, name: "test-project-ci", number: "20260101.12", state: "failed" }]);
+});

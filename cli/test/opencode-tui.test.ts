@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actions, agentLine, ago, askFor, evidenceLinks, runUrl, isAdoUrl, openerFor, storyUrl, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, fabricSummary, runRows, fence, winArg, reviewOnly, buildsToList, jobsHead, liveJobs, fileDiffArgs, filetypeOf, blocker, changesLine, heading, jobLine, nextStep, chipLine, checksLine, cutLeft, filesBlock, goalCount, rulesLine, handoverPrompt, repoState, reposHead, storyAside, subagentsAtWork, WRAP_UP, type Sidebar } from "../../plugins/opencode2-sidebar/view.ts";
+import { preferenceHead, preferenceRows, actions, agentLine, ago, askFor, evidenceLinks, runUrl, isAdoUrl, openerFor, storyUrl, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, fabricSummary, runRows, fence, winArg, reviewOnly, buildsToList, jobsHead, liveJobs, fileDiffArgs, filetypeOf, blocker, changesLine, heading, jobLine, nextStep, chipLine, checksLine, cutLeft, filesBlock, goalCount, rulesLine, handoverPrompt, repoState, reposHead, storyAside, subagentsAtWork, WRAP_UP, type Sidebar } from "../../plugins/opencode2-sidebar/view.ts";
 
 const base: Sidebar = {
   repo: true,
@@ -247,4 +247,22 @@ describe("dpek in opencode's TUI: calm, each fact once, colour only on the mark"
     expect(evidenceLinks("PR !42", undefined)).toEqual([]);
     expect(runUrl(pr, 5)).toBe("https://dev.azure.com/org/Proj/_build/results?buildId=5");
   });
+});
+
+it("a proposal opens a local decision, behind work blockers and also outside a repository", () => {
+  const preferences: NonNullable<Sidebar["preferences"]> = {
+    mode: "ask", after: 2, seen: 1,
+    active: [{ id: 1, nl: "Gebruik een tabel.", chats: 0, scope: "pipeline" }],
+    proposed: [{ id: 2, nl: "Gebruik opsommingstekens.", scope: "pipeline", chats: 2, replaces: 1 }],
+  };
+  expect(preferenceHead(preferences)).toBe("Voorkeuren · 1 voorstel · 1 actief");
+  const [proposal, rule] = preferenceRows(preferences);
+  expect(proposal.why).toContain("pipeline · voorstel · 2 gesprekken · vervangt #1");
+  expect(proposal.choices.map((a) => a.action)).toEqual(["accept", "once", "reject"]);
+  expect(rule.choices.map((a) => a.action)).toEqual(["edit", "remove"]);
+  const proposalIssue = blocker({ repo: false, preferences });
+  expect(proposalIssue).toMatchObject({ kind: "preference", text: expect.stringContaining("Voortaan zo?") });
+  expect(nextStep({ repo: false, preferences }, proposalIssue)).toBe("Kies voorkeur");
+  expect(blocker({ ...withPr, preferences })?.tone).toBe("error");
+  expect(blocker({ repo: true, preferences: { ...preferences, mode: "off" } })).toBeUndefined();
 });

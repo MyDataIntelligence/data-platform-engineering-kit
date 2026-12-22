@@ -1,5 +1,6 @@
 import { targetHere } from "./baseBranch.js";
 import type { Ctx } from "./context.js";
+import type { presentation } from "./personalOutput.js";
 import { knownPrTarget } from "./prTarget.js";
 import { currentBranch, repoRoot, workItemFromBranch } from "./git.js";
 import { hasWorkToCommit, unpushedCount } from "./gitx.js";
@@ -67,10 +68,10 @@ export interface Resume {
 }
 
 /** Local only, no network: after a compaction or in a new chat the agent needs this in one fast call. */
-export function resume(ctx: Ctx): Resume {
+export function resume(ctx: Ctx, style?: ReturnType<typeof presentation>): Resume {
   const root = repoRoot(ctx.cwd);
   const team = loadTeam(root);
-  const nl = (team.language ?? "en") === "nl";
+  const nl = (team.language ?? style?.language ?? "en") === "nl";
   const L = nl ? LABELS.nl : LABELS.en;
   const branch = currentBranch(root);
   const story = workItemFromBranch(branch);
@@ -117,11 +118,18 @@ export function resume(ctx: Ctx): Resume {
     target = undefined; // no clear target is no reason to fail a resume
   }
   if (target === branch) target = undefined;
-  const lines = [
-    `${L.last}: ${lastText} · Plan ${L.done}: ${done.length ? done.join(", ") : "-"}; ${L.rest}: ${rest.length ? rest.join(", ") : "-"} · ${L.next}: ${next}`,
-    `${branch}${story ? ` (story ${story})` : ""}${dirty ? ", uncommitted" : ""}${unpushed ? `, ${unpushed} unpushed` : ""}${target ? ` · target: ${target}${pr ? ` (PR !${pr.pr})` : ""}` : ""}`,
+  const parts = [
+    `${L.last}: ${lastText}`,
+    `Plan ${L.done}: ${done.length ? done.join(", ") : "-"}; ${L.rest}: ${rest.length ? rest.join(", ") : "-"}`,
+    `${L.next}: ${next}`,
   ];
+  const lines = style?.format ? parts : [parts.join(" · ")];
+  const ownNl = style?.language === "nl" && nl;
+  const pending = dirty ? (ownNl ? ", lokale wijzigingen" : ", uncommitted") : "";
+  const ahead = unpushed ? `, ${unpushed} ${ownNl ? "niet gepusht" : "unpushed"}` : "";
+  lines.push(`${style?.format ? "Branch: " : ""}${branch}${story ? ` (story ${story})` : ""}${pending}${ahead}${target ? ` · target: ${target}${pr ? ` (PR !${pr.pr})` : ""}` : ""}`);
   if (note) lines.push(`${L.note}: ${note.slice(0, 200)}`);
   if (set) lines.push(`${L.set}: story-${set.story}: ${reposWithBranch(set)} (--all-repos)`);
-  return { branch, story, ...(target ? { target } : {}), last, done, rest, next, dirty, unpushed, note, text: lines.join("\n") };
+  const text = style?.format ? style.summary(lines, nl ? "nl" : "en") : lines.join("\n");
+  return { branch, story, ...(target ? { target } : {}), last, done, rest, next, dirty, unpushed, note, text };
 }

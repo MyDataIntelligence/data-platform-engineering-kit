@@ -13,7 +13,7 @@ const NEGATIVE = /\b(geen|niet|nooit|never|no|don'?t|do not|without|zonder)\b/i;
 
 /** The user's latest rule against comments (prefs.json, any chat), unless rejected or taken back by a newer one. */
 export function noCommentsRule(env: NodeJS.ProcessEnv): string | undefined {
-  const rules = readPrefs(env).rules.filter((r) => r.status !== "rejected" && !r.contradictedBy);
+  const rules = readPrefs(env).rules.filter((r) => r.status !== "rejected" && !r.contradictedBy && (!r.scope || r.scope === "commit") && (!r.learned || r.status === "accepted"));
   return rules.reverse().find((r) => ABOUT_COMMENTS.test(r.text) && NEGATIVE.test(r.text))?.text;
 }
 

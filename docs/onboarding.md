@@ -123,6 +123,9 @@ Copilot (`~/.copilot/hooks/dpek.json`); `--project` writes them into the reposit
   the open criteria and how to record each. After six blocks in a row without a criterion passing, the turn may end.
 - **Start:** a new chat, a resumed one or one after compaction starts with where the branch stands and the open criteria
   (local files only, no network).
+- **Personal preferences** on a user installation. Repeated feedback in separate chats can trigger a suggestion.
+  Inspect it with `dpek prefs profile` or stop learning with `dpek prefs mode off`. A project hook installation skips
+  prompt observation. See [what is saved and how to change it](preferences.md).
 - **Watch** (Claude Code): after `dpek pr create`, `dpek commit --push` or `dpek pipeline run`, a background wait for the
   branch's pipeline (at most 90 minutes) wakes the chat with the outcome.
 

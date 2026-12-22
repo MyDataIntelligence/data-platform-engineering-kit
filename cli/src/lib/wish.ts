@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { configHome } from "./configHome.js";
 import { DpekError } from "./errors.js";
 import { improve } from "./improve.js";
-import { acceptRule, activeRules, prefKey, readPrefs, sameRule, syncAgentFiles, writePrefs } from "./prefs.js";
+import { acceptRule, activeRules, prefKey, readPrefs, sameRule, syncAgentFiles, writePrefs, withPrefs, releaseReplaced } from "./prefs.js";
 import type { Build } from "./own.js";
 import { shareable } from "./workErrors.js";
 
@@ -169,7 +169,7 @@ export interface Signal {
 const MAX_SIGNALS = 10;
 /** What this PC recorded already (dpek prefs, dpek insights improve); no signal is worth a failed export. */
 export function signals(env: NodeJS.ProcessEnv, lang: Lang, now: number): Signal[] {
-  const said = readPrefs(env).rules.filter((r) => r.status === "proposed").map((r) => ({ title: r.text, why: T[lang].chats(new Set(r.said.map((s) => s.session)).size) }));
+  const said = readPrefs(env).rules.filter((r) => r.status === "proposed" && !r.learned && !r.field && !r.scope).map((r) => ({ title: r.text, why: T[lang].chats(new Set(r.said.map((s) => s.session)).size) }));
   let seen: Signal[] = [];
   try {
     seen = improve(env, now).items.filter((i) => i.state === "open").map((i) => ({ title: i.title, why: `${i.summary}. ${i.advice}` }));
@@ -225,25 +225,28 @@ export const nothingOpen = (lang: Lang) => T[lang].none;
 
 /** A wish that holds from now on: a personal rule for every agent on this PC, until the kit does it by itself. */
 export function ruleNow(env: NodeJS.ProcessEnv, text: string, at: string): number {
-  const p = readPrefs(env);
-  const key = prefKey(text);
-  let r = p.rules.find((x) => x.key === key);
-  if (!r) p.rules.push((r = { id: p.nextId++, text, key, status: "seen", said: [] }));
-  r.told = true;
-  acceptRule(p, r, at);
-  writePrefs(env, p);
-  syncAgentFiles(env, p);
-  return r.id;
+  return withPrefs(env, (p) => {
+    const key = prefKey(text);
+    let r = p.rules.find((x) => x.key === key && !x.scope);
+    if (!r) p.rules.push((r = { id: p.nextId++, text, key, status: "seen", said: [] }));
+    r.told = true;
+    acceptRule(p, r, at);
+    writePrefs(env, p);
+    syncAgentFiles(env, p);
+    return r.id;
+  });
 }
 /** Takes the rule away again; false when the user removed or changed it already. */
 export function dropRule(env: NodeJS.ProcessEnv, id: number): boolean {
-  const p = readPrefs(env);
-  if (!p.rules.some((r) => r.id === id)) return false;
-  p.rules = p.rules.filter((r) => r.id !== id);
-  for (const x of p.rules) if (x.contradictedBy === id) delete x.contradictedBy;
-  writePrefs(env, p);
-  syncAgentFiles(env, p);
-  return true;
+  return withPrefs(env, (p) => {
+    const r = p.rules.find((r) => r.id === id);
+    if (!r) return false;
+    releaseReplaced(p, r);
+    p.rules = p.rules.filter((r) => r.id !== id);
+    writePrefs(env, p);
+    syncAgentFiles(env, p);
+    return true;
+  });
 }
 
 const MODE = "dpek developer mode: ";

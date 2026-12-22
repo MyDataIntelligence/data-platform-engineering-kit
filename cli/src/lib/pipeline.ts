@@ -1,3 +1,4 @@
+import { presentation } from "./personalOutput.js";
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -276,6 +277,11 @@ export async function pipelineStatus(ctx: Ctx, o: SelectOpts & { json?: boolean 
   const out = [label];
   // the failed steps of the failing runs ADO_PARALLEL at a time; the lines keep the order of the runs
   const steps = await pool(latest, ADO_PARALLEL, async (b) => (isBad(b) ? (await failedSteps(client, b.id)).slice(0, 3) : []));
+  const style = presentation(ctx, "pipeline");
+  if (style.format) {
+    const rows = latest.map((b, i) => [defName(b), String(b.buildNumber ?? b.id), String(b.id), stateOf(b), steps[i].map((l) => [l.stage, l.step].filter(Boolean).join(" / ")).join(", ") || "-"]);
+    return label + "\n" + style.table(["Pipeline", "Build", "Run", "Status", "Failed"], rows, "");
+  }
   latest.forEach((b, i) => {
     out.push(`  ${line(b)}`);
     for (const l of steps[i]) out.push(`    failed: ${l.stage ? `${l.stage} / ` : ""}${l.step}`);
@@ -394,6 +400,10 @@ export async function pipelineRuns(ctx: Ctx, o: SelectOpts & { json?: boolean })
   const rows = builds.slice(0, o.top ?? 10);
   if (o.json) return JSON.stringify(rows.map((b) => ({ id: b.id, result: stateOf(b), branch: b.sourceBranch && shortBranch(b.sourceBranch), time: b.queueTime, reason: b.reason, pipeline: defName(b) })));
   if (!rows.length) return `${label}: no pipeline runs found`;
+  const style = presentation(ctx, "pipeline");
+  if (style.format) return `${label}: ${rows.length} run(s)\n` + style.table(
+    ["Run", "Status", "Branch", "Time", "Reason", "Pipeline"],
+    rows.map((b) => [String(b.id), stateOf(b), shortBranch(b.sourceBranch ?? ""), stamp(b.queueTime), b.reason ?? "", defName(b)]), "");
   return [
     `${label}: ${rows.length} run(s)`,
     ...rows.map((b) => `${String(b.id).padEnd(7)} ${stateOf(b).padEnd(18)} ${(b.sourceBranch ?? "").replace(/^refs\/(heads\/)?/, "").padEnd(28)} ${stamp(b.queueTime)}  ${b.reason ?? ""}  ${defName(b)}`),

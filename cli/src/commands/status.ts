@@ -1,3 +1,4 @@
+import { presentation } from "../lib/personalOutput.js";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { resume } from "../lib/resume.js";
@@ -13,7 +14,7 @@ import { idleChatsLine } from "../lib/idleChats.js";
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const v = parse(argv, { json: { type: "boolean" }, resume: { type: "boolean" } }).values;
   if (v.resume) {
-    const r = resume(ctx);
+    const r = resume(ctx, v.json || ctx.poll ? undefined : presentation(ctx, "status"));
     ctx.out(v.json ? JSON.stringify({ branch: r.branch, story: r.story, last: r.last, done: r.done, rest: r.rest, next: r.next, dirty: r.dirty, unpushed: r.unpushed, note: r.note }) : r.text);
     return;
   }
@@ -43,7 +44,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   // branches whose pull request is completed go by themselves: at most once a day per repository, only when signed in;
   // not for --json, which the editor's bar polls in the background (its process budget, and no deletes nobody reads about)
   const cleaned = s.signedIn && !v.json ? await (await import("../lib/branchCleanup.js")).autoBranchCleanup(ctx) : "";
-  ctx.out(v.json ? JSON.stringify(others.length ? { ...s, otherChats: others } : s) : formatStatus(s));
+  ctx.out(v.json ? JSON.stringify(others.length ? { ...s, otherChats: others } : s) : presentation(ctx, "status").summary(formatStatus(s).split("\n")));
   if (cleaned) ctx.out(cleaned);
   // fixes of merged pull requests to the team list and the wiki: only when one waits, at most once an hour
   if (s.signedIn && !v.json) for (const l of await (await import("../lib/errorsWiki.js")).maybePublish(ctx)) ctx.out(l);
