@@ -4,6 +4,8 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 ## 1.0.8
 
+- opencode, `/dpek`: the panel is grouped into the work, side questions, pictures and the rest. `v` asks your own question while the agent works, and you can go on asking, compare options and put one as an editable draft in the chat; you send it yourself. The sidebar keeps the most important question or failure visible when folded, and counts changed files and unpushed commits apart.
+- opencode, `/dpek`, `l`: a picture of the solution, one part, a repository or several repositories: an overview, before and after, or alternatives. `dpek learn visual` gives the local facts below it.
 - Workshops and demos take their screenshots through OpenCode Browse, in your own signed-in Chrome, instead of Playwright. The agent never signs in: it hands the tab to you. Without Browse it uses the browser of the client. How to set it up once: docs/workshop.md.
 
 ## 1.0.7
