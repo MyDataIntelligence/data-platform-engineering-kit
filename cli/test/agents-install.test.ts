@@ -274,6 +274,8 @@ describe("dpek skills install: optional agents", () => {
       for (const n of ["dpek", "dpek-runner", "dpek-researcher"]) {
         const file = existsSync(join(p, `${n}.md`)) ? join(p, `${n}.md`) : existsSync(join(p, `${n}.agent.md`)) ? join(p, `${n}.agent.md`) : join(p, `${n}.toml`);
         expect(readFileSync(file, "utf8"), file).toContain("Never use the old `hub` CLI or `hub call`");
+        // "onthoud dit" is a preference; the only "remember" the agent knew was the one for technical solutions
+        if (/[\\/]dpek(\.agent)?\.(md|toml)$/.test(file)) expect(readFileSync(file, "utf8"), file).toContain("\"Onthoud\"/\"voortaan\": `dpek prefs add '<rule>'` (this repo: `dpek guidelines keep`), never `insights`.");
       }
   });
 
