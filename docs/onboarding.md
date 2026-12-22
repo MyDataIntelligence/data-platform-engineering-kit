@@ -130,30 +130,36 @@ opencode needs no hooks: its dpek plugins do the same (a follow-up while the goa
 context of a new chat and the pipeline after a push). Codex asks once to trust the new hooks (`/hooks`). Off for one shell:
 `DPEK_HOOKS=off`; off for good: `dpek hooks remove`; what is on: `dpek hooks status`.
 
-In opencode 2.0 dpek is also in the screen (`plugins/dpek/` in opencode's config folder), calm: colour only on the mark.
+### The DPEK panel in opencode 2
 
-- **Sidebar**: the agent (● bezig, ⏸ wacht op jou, ✓ klaar, and since when), its subagents with their task, the goal with
-  its open and red criteria, the PR in marks, the jobs, what is not pushed. A click on "dpek" folds it to one line;
-  `ctrl+x b` closes the whole sidebar.
-- **Under the prompt**: one muted line with what is not ok, also when the sidebar is closed. A click opens the panel.
-- **Banner above the prompt**: only when something needs you (a red pipeline, open comments), with one button: Fixen,
-  Verwerken, Pushen.
-- **Panel**: `/dpek` opens it, esc closes it, f makes it full screen. Three rows of buttons:
-  - Werk (1 2 3, only what applies): Pushen, PR maken or bijwerken, Fixen, Reacties, Volgen: a slash command to the chat.
-  - Gesprek: a Afronden (as it is: commit, push, draft PR, a handover); n Nieuw gesprek (an empty conversation that
-    starts with the handover; the goal and the sidebar carry on); o VS Code (this folder, or the story's set, with this
-    conversation in its terminal).
-  - btw: w Hoeveel nog, d Wat doet hij, x Waarom rood, s Story, h Hoe werkt het, u Collega (also on the clipboard),
-    v Vraag: answers in a window, like opencode's `/btw`; the conversation stays as it is.
-  - Visualiseer: l Wijziging sends `/leer rondleiding` to the chat: the agent makes a lesson of this branch's change with
-    `dpek learn lesson` (a guided tour, before and now side by side) and names the file to open in iDiagram.
-  - Keys: ↑ ↓ (or k j) walk the rows, Enter opens (a file's diff, a build's run, a fold), space ticks a comment. A red
-    build opens its run: the stages and the failed step's errors, 1 Fixen, 2 Opnieuw (after a yes). Fabric (a repository
-    with Fabric items): the branch's workspace and its newest failure, read when you unfold it.
-  - Above the buttons: the story's repositories in a worktree set (› this conversation's, ± changed, ↑ not pushed) and
-    the changed files (± not committed); both folded until a click; a click on a file shows its diff (old and new side by side where there is room, s switches, ← → the next file), g Diff opens opencode's diff viewer.
-    Drag the panel's edge to make it narrower or wider. The buttons stay at the bottom; below 80 columns the panel is
-    compact. `? meer` shows the second row of btw questions (their letters work either way).
+Open `/dpek` in a conversation. Click a tab or press its key. `esc` closes the panel, `f` toggles full screen, `r` refreshes
+the work or the current picture. Scroll with the mouse, arrow keys or Page Up and Page Down.
+
+| Key | Tab | Use it for |
+|---|---|---|
+| `0` | Werk | Check the next step, criteria and evidence, tasks, files, PR builds, comments and Fabric. The numbered actions here send commands to the main chat. |
+| `b` | Tussendoor | Ask a free question (`v`), follow up, revisit an answer, visualise it or compare options. |
+| `l` | Visualiseer | Choose the solution, one item, a repository or several repositories, then the overview, before/after or a comparison. |
+| `m` or `?` | Meer | Finish as-is (`a`), start a new conversation with a handover (`n`), check your understanding (`c`), explain to a colleague (`u`), open VS Code (`o`), view project rules and personal preferences. |
+
+The sidebar keeps the most important question or problem visible when folded. Click it for details. A failed build opens
+its run before you choose a repair or confirm a rerun. Idle is neutral, pending input is amber, failures are red and work
+in progress uses the theme's information colour. `±` counts edits and `↑` counts unpushed commits. Click the DPEK heading
+to fold it, or `ctrl+x b` to hide the whole sidebar. The line under the prompt still opens the panel.
+
+In **Werk**, ↑ ↓ (or `k` `j`) move the selection, Enter opens a row and Space selects a comment. A file opens its diff
+(`s` switches layout, ← → change files). `g` opens opencode's diff viewer. Fabric data loads when you expand its section.
+
+In **Tussendoor**, `v` asks your own question even while the main agent is busy. `w` asks what is left, `d` what the agent
+is doing, `x` why a build failed, `s` what the story asks and `h` how the solution works. DPEK uses the current session's
+model without tools and keeps up to ten replies in memory per conversation and working folder. `7` clears those replies
+and pictures. Native `/btw` remains available separately with `8`. Its replies stay in opencode's own dialog.
+
+For example, ask why a row is missing, choose **Vergelijk opties**, select a proposal with ← → and press `6` for
+**Voor en na**. `8` in this tab lets you specify a record or another focus. `9` asks about that picture. The
+[local evidence and its limits](learn.md#local-pictures-in-opencode) appear below the proposal.
+**Als concept in chat** opens editable text. Enter appends it to the main input and leaves it unsent.
+**Rondleiding in chat** (`t` under **Meer**) explicitly sends `/leer rondleiding` for the longer iDiagram lesson.
 
 ## Get a notification when something needs you
 

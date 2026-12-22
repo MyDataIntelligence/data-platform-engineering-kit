@@ -14,6 +14,37 @@ Facts come from git and the working files in about a second; Azure DevOps is ask
 
 `/leer [PR, branch or repository]` loads the skill: facts first, then `explanation.json`, validated, then the lesson with the pictures. The schema is the port of the old EXPLANATION.json (`references/schema.md` in the skill): one sentence, before and after, Mermaid diagrams, design choices with alternatives, tell-a-colleague, risks, quiz, concepts and the reason per changed piece. Pictures first: before/after, flow, architecture (callers), lineage (dbt).
 
+## Local pictures in opencode
+
+The [DPEK panel](onboarding.md#the-dpek-panel-in-opencode-2) and agents in other clients can use the same local facts.
+Run the command inside the checkout. Without `--json` it prints a short text diagram.
+
+```sh
+dpek learn visual --json
+dpek learn visual --scope item --file models/segment.sql --json
+dpek learn visual --scope repo --json
+dpek learn visual --scope chain --repo input --repo models --json
+```
+
+- **Oplossing** limits the picture to changes in the current repository. **Onderdeel** selects a repository-relative
+  file or a Fabric item folder. **Hele repo** includes the folder and test counts. **Meerdere repo’s** requires at
+  least two distinct members of the current worktree set. `--repo` can also pick one member for an item or a repo.
+  The panel sends the same selection as JSON via `--stdin` so that paths never pass through a shell.
+- **Overzicht** and **Voor en na** compare the local worktree, including uncommitted changes, with the merge base of
+  the target branch or HEAD when the target is unavailable. The output names the base. The CLI recognises literal
+  dbt references, notebook reads and writes, pipeline names and some code definitions. Only qualified dbt references
+  to a matching project and model count as cross-repository links. Dynamic names may be missed.
+- Each repository scan reads up to 400 source files and 4 MiB, at most 256 KiB per file, and describes at most
+  24 changed files. `limited` signals partial coverage. A partial clone skips older blob contents to avoid a fetch.
+  File names and structural identifiers are evidence. The CLI does not execute the code or query data.
+- **Opties vergelijken**, an answer from **Tussendoor** or a free focus asks the configured model for a proposal.
+  It receives the question and selected structural facts alongside conversation context. Check proposals against the
+  local facts below them. A real record's values require independent evidence. Choosing an option applies nothing.
+
+For an end-to-end check on Linux, install the npm tarball under a temporary prefix. With `tmux`, `git` and opencode 2
+on PATH, run `node cli/scripts/opencode-panel-smoke.mjs <prefix>/bin/dpek`. It uses disposable homes, three local
+repositories and a loopback model to exercise a busy conversation, side questions, history, pictures and drafts.
+
 ## Slice 2: your lessons, the lesson page and the tour
 
 | Command | Does |

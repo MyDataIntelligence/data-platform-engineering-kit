@@ -1,47 +1,42 @@
 /** @jsxImportSource @opentui/solid */
-// dpek in opencode 2.0's TUI, four places, one read of `dpek sidebar --json` (local files) shared by all. Calm: colour only
-// on the mark, each fact once, no seconds ticking.
-//   sidebar   the agent (busy, waiting for you, done, and since when) and its subagents at work, the goal (the open and red
-//             criteria), the PR in marks, the jobs, what is not pushed. A click on the head folds it to one line.
-//   prompt    one muted line under the prompt, only what is not ok; there also when the sidebar is closed; a click opens the panel.
-//   banner    one line above the prompt, only when something needs you (a red pipeline, open comments); a click runs its button.
-//   panel     /dpek (again, esc closes it, f full screen): the same with room, the story's repositories (a worktree
-//             set), the changed files (a click shows one file's diff, "+N meer" unfolds the list, g opens opencode's diff
-//             viewer), and buttons. Werk (1 2 3, only what applies) sends
-//             dpek's slash commands; Gesprek: a Afronden as it is, n a new conversation that starts with a handover, o VS Code;
-//             btw (w d x / s h u v): questions aside like opencode's /btw, the conversation stays as it is.
-// It reads again after a turn, after a dpek command and on /dpek-refresh; the PR's checks and comments (Azure DevOps) at most
-// every three minutes while a PR is open. One process per read, never two at once. Off: DPEK_HOOKS=off, or remove the folder.
+// Sidebar, footer and panel share a single sidebar read per refresh. Live PR details at most every three minutes
+// or on manual refresh. Pictures read local facts only on demand. No model or extra work while a tab is hidden.
+import { createExplorer } from "./explore.ts"
+import { pageControls } from "./pages.tsx"
+import type { Page } from "./panel.ts"
 import { Plugin } from "@opencode/plugin/tui"
+import type { ScrollBoxRenderable } from "@opentui/core"
 import { execFile } from "./hidden-process.js"
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js"
-import { actions, agentLine, ago, askFor, evidenceLinks, runUrl, type Criterion, isAdoUrl, openerFor, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, type CheckFactsLite, fabricSummary, runRows, type FabricSummary, type Policy, type Timeline, blocker, buildsToList, chipLine, checksLine, cut, cutLeft, COLLEAGUE_ASK, fileDiffArgs, filesBlock, filetypeOf, goalCount, rulesLine, jobsHead, liveJobs, repoState, reposHead, reviewOnly, HANDOVER_ASK, handoverPrompt, policyMark, storyAside, subagentsAtWork, type Action, type FileChange, type Group, type Sidebar, type Tone, winArg } from "./view.ts"
+import { actions, agentLine, ago, heading, changesLine, jobLine, nextStep, type Attention, type Job, evidenceLinks, runUrl, type Criterion, isAdoUrl, openerFor, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, type CheckFactsLite, fabricSummary, runRows, type FabricSummary, type Policy, type Timeline, blocker, buildsToList, chipLine, checksLine, cut, cutLeft, fileDiffArgs, filesBlock, filetypeOf, goalCount, rulesLine, jobsHead, liveJobs, repoState, reposHead, reviewOnly, HANDOVER_ASK, handoverPrompt, policyMark, subagentsAtWork, type Action, type FileChange, type Sidebar, type Tone, winArg } from "./view.ts"
 
 const LIVE_MS = 3 * 60_000
 const QUIET_MS = 4_000
 const PANEL = "dpek"
 const MARK: Record<string, string> = { pass: "✓", fail: "✗", open: "○" }
-const JOB: Record<string, string> = { running: "●", queued: "○", waiting: "⏸", failed: "✗", stale: "?", blocked: "⏸" }
-const JOB_TONE: Record<string, Tone> = { running: "base", queued: "muted", waiting: "warning", failed: "error", stale: "muted", blocked: "warning" }
 
 /** The last reason a dpek command gave nothing (shown once by the sidebar, so an empty sidebar is never a silent mystery). */
 let lastFailure = ""
 
 /** One dpek command's output; undefined when dpek is not there or fails. */
-function dpek(directory: string, args: string[]): Promise<string | undefined> {
+function dpek(directory: string, args: string[], input?: string): Promise<string | undefined> {
   return new Promise((done) => {
     // dpek is the user's own npm-installed CLI, found on their PATH like in their shell (as dpek-watch.js does). On Windows it
     // is dpek.cmd, which only a shell starts: every argument quoted, so a folder with a space stays one argument.
     const win = process.platform === "win32"
-    execFile("dpek", win ? args.map(winArg) : args, { cwd: directory, timeout: 90_000, windowsHide: true, shell: win, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => { // NOSONAR
+    const child = execFile("dpek", win ? args.map(winArg) : args, { cwd: directory, timeout: 90_000, windowsHide: true, shell: win, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => { // NOSONAR
       if (!error) return done(String(stdout))
       lastFailure = `dpek ${args.slice(0, 2).join(" ")}: ${String(stderr || error.message).trim().split("\n").filter(Boolean).pop() ?? "failed"}`.slice(0, 160)
       done(undefined)
     })
+    if (input !== undefined) {
+      child.stdin?.on("error", () => {})
+      child.stdin?.end(input)
+    }
   })
 }
 
@@ -88,9 +83,9 @@ export default Plugin.define({
     const [now, setNow] = createSignal(Date.now())
     // what is folded: the sidebar section (open by default), the panel's Repos and Bestanden (closed by default)
     const [view, updateView] = context.storage.store("view", {
-      initial: { folded: false, reposOpen: false, filesOpen: false, threadsOpen: false, jobsOpen: false, btwMore: false, fabricOpen: false },
+      initial: { folded: false, reposOpen: false, filesOpen: false, threadsOpen: false, jobsOpen: false, fabricOpen: false },
     })
-    const toggle = (key: "folded" | "reposOpen" | "filesOpen" | "threadsOpen" | "jobsOpen" | "btwMore" | "fabricOpen") => void updateView((d) => void (d[key] = !d[key])).catch(() => {})
+    const toggle = (key: "folded" | "reposOpen" | "filesOpen" | "threadsOpen" | "jobsOpen" | "fabricOpen") => void updateView((d) => void (d[key] = !d[key])).catch(() => {})
     let busy = false
     let again = false
     const lastLiveOf: Record<string, number> = {}
@@ -117,7 +112,11 @@ export default Plugin.define({
       }
       // a read without --live keeps the checks and comments of the last live one
       const was = states()[dir]
-      if (next) setState(dir, live ? next : { ...next, checks: was?.checks, threads: was?.threads, fabric: was?.fabric ?? next.fabric })
+      if (next) {
+        const same = was?.branch === next.branch && was?.pr?.id === next.pr?.id
+        if (!same && !live) lastLiveOf[dir] = 0
+        setState(dir, live || !same ? next : { ...next, checks: was?.checks, threads: was?.threads, fabric: was?.fabric ?? next.fabric })
+      }
       lastReadOf[dir] = Date.now()
       busy = false
       if (again) {
@@ -132,8 +131,7 @@ export default Plugin.define({
       timer = setTimeout(() => void refresh(), QUIET_MS)
     }
 
-    void refresh()
-    // another tab, maybe another folder: read that one
+    // Initial tab or a new working directory. One read for all four surfaces.
     createEffect(() => {
       const dir = curDir()
       if (!states()[dir]) void refresh()
@@ -226,40 +224,14 @@ export default Plugin.define({
     }
 
     const color = (t: Tone) =>
-      t === "error" ? theme.text.feedback.error.base : t === "warning" ? theme.text.feedback.warning.base : t === "success" ? theme.text.feedback.success.base : t === "muted" ? theme.text.muted : theme.text.base
+      t === "info" ? (theme.text.feedback.info?.base ?? theme.text.base) : t === "error" ? theme.text.feedback.error.base : t === "warning" ? theme.text.feedback.warning.base : t === "success" ? theme.text.feedback.success.base : t === "muted" ? theme.text.muted : theme.text.base
     const fail = (what: string) => (e: unknown) => context.ui.toast.show({ variant: "error", message: `dpek: ${what} lukte niet (${String(e)})` })
-    /** A side question: the answer in a window, the conversation untouched (as opencode's /btw). */
-    const aside = async (sessionID: string, a: Action) => {
-      if (a.command === "btw") return void context.keymap.dispatch("session.aside")
-      if (a.command === "check") return void runCheck(sessionID)
-      if (a.command === "how" || a.command === "left" || a.command === "now" || a.command === "red") {
-        let extra = ""
-        if (a.command === "now") extra = subagentsOf(sessionID).map((x) => `${x.agent}: ${x.task}`).join("\n")
-        if (a.command === "red") {
-          context.ui.toast.show({ message: "dpek: foutregels van de pipeline ophalen…", duration: 4000 })
-          extra = (await dpek(curDir(), ["pipeline", "logs", "--failed"])) ?? ""
-          if (!extra.trim()) return fail("de foutregels ophalen")("dpek pipeline logs --failed gaf niets")
-        }
-        const q = askFor(a.command, state(), extra)
-        const r = (await context.client.session.generate({ sessionID, prompt: q.prompt }).catch(fail(q.title.toLowerCase()))) as { text: string } | undefined
-        if (r) void context.ui.dialog.alert({ title: q.title, message: r.text.trim() })
-        return
-      }
-      if (a.command === "explain-colleague") {
-        context.ui.toast.show({ message: "dpek: uitleg voor een collega schrijven…", duration: 4000 })
-        const r = (await context.client.session.generate({ sessionID, prompt: COLLEAGUE_ASK }).catch(fail("de uitleg"))) as { text: string } | undefined
-        if (!r) return
-        const text = r.text.trim()
-        // to the clipboard through the terminal (OSC 52), so it can be pasted at once
-        process.stdout.write(`\x1b]52;c;${Buffer.from(text, "utf8").toString("base64")}\x07`)
-        return void context.ui.dialog.alert({ title: "Uitleg voor een collega (op je klembord)", message: text })
-      }
-      const story = Number(a.text)
-      context.ui.toast.show({ message: `dpek: story #${story} ophalen en uitleggen…`, duration: 4000 })
-      const text = await dpek(curDir(), ["workitem", "get", "--id", String(story), "--full"])
-      if (!text) return fail(`story #${story} ophalen`)("dpek workitem get gaf niets")
-      const answer = await context.client.session.generate({ sessionID, prompt: storyAside(story, text, state()) }).catch(fail("uitleggen"))
-      if (answer) void context.ui.dialog.alert({ title: `Story #${story}`, message: answer.text.trim() })
+    const explorer = createExplorer(context, state, curDir, dpek, (id) => subagentsOf(id).map((a) => `${a.agent} · ${a.task}`).join("\n"))
+    const openPage = (sessionID: string, page: Page = "werk") => {
+      const x = explorer.forSession(sessionID)
+      if (context.ui.panel.current()?.name !== PANEL) context.ui.panel.open(PANEL)
+      if (page === "visual") x.visual()
+      else x.page(page)
     }
     /**
      * The check before approve, beside the conversation: predict (only the title and the files), look (a picture with a
@@ -355,9 +327,9 @@ export default Plugin.define({
           mode: "global",
           priority: 100,
           commands: [
-            { id: "dpek.diff.next", title: "dpek: volgend bestand", bind: "right", run: () => go(1) },
-            { id: "dpek.diff.previous", title: "dpek: vorig bestand", bind: "left", run: () => go(-1) },
-            { id: "dpek.diff.split", title: "dpek: naast of onder elkaar", bind: "s", run: () => setSplit((x) => !x) },
+            { id: "dpek.diff.next", title: "dpek: volgend bestand", bind: "right", run: () => void go(1) },
+            { id: "dpek.diff.previous", title: "dpek: vorig bestand", bind: "left", run: () => void go(-1) },
+            { id: "dpek.diff.split", title: "dpek: naast of onder elkaar", bind: "s", run: () => void setSplit((x) => !x) },
           ],
         }))
         return (
@@ -461,12 +433,35 @@ export default Plugin.define({
     const send = (sessionID: string, a: Action) => {
       if (a.command === "vscode") return void vscode(sessionID)
       if (a.command === "open-url") return openUrl(a.text, a.label)
-      if (a.aside) return void aside(sessionID, a)
+      if (a.command === "check") return void runCheck(sessionID)
+      if (a.aside) return void explorer.forSession(sessionID).ask(a)
       if (a.command === "handover") return void handover(sessionID)
       if (a.command === "wrap-up") return void context.client.session.prompt({ sessionID, text: a.text ?? "" }).catch(fail("afronden"))
       void context.client.session.command({ sessionID, name: a.command, text: a.text ?? "" }).catch(fail(`/${a.command}`))
     }
     const togglePanel = () => (context.ui.panel.current()?.name === PANEL ? context.ui.panel.close() : context.ui.panel.open(PANEL))
+    const preferences = async () => {
+      const prefs = state()?.preferences
+      if (!prefs) return
+      const dir = curDir()
+      const rows = [...prefs.proposed, ...prefs.active]
+      if (!rows.length) return void context.ui.dialog.alert({ title: "Voorkeuren", message: "Nog geen persoonlijke voorkeuren. Gebruik dpek prefs add om er een toe te voegen." })
+      const choice = await context.ui.dialog.select({
+        title: "Persoonlijke voorkeuren",
+        options: rows.map((r) => ({ title: cut(r.nl, 120), value: r, category: prefs.proposed.includes(r) ? "Voorstellen" : "Actief" })),
+      })
+      if (!choice || dir !== curDir()) return
+      const proposed = prefs.proposed.some((p) => p.id === choice.id)
+      const action = await context.ui.dialog.select({
+        title: choice.nl,
+        options: proposed ? [{ title: "Voorkeur opslaan", value: "accept" }, { title: "Voorstel afwijzen", value: "reject" }] : [{ title: "Voorkeur verwijderen", value: "remove" }],
+      })
+      if (!action || dir !== curDir()) return
+      const result = await dpek(dir, ["prefs", action, String(choice.id)])
+      if (!result) return fail("voorkeur opslaan")(lastFailure)
+      context.ui.toast.show({ message: "Voorkeuren bijgewerkt" })
+      void refresh()
+    }
 
     context.keymap.layer(() => ({
       mode: "global",
@@ -505,16 +500,17 @@ export default Plugin.define({
       </For>
     )
 
-    /** The criteria: all in the wide panel (passed ones muted), only the open and red ones in the sidebar and narrow panel. */
-    const Criteria = (props: { width: number; all: boolean }) => (
-      <For each={(state()?.goal?.criteria ?? []).filter((c) => props.all || c.result !== "pass")}>
+    /** All criteria remain accessible in the panel. Passed ones are muted. */
+    const Criteria = (props: { width: number; active: (id: string) => boolean }) => (
+      <For each={state()?.goal?.criteria ?? []}>
         {(c) => (
-          <box onMouseUp={() => showCriterion(c)}>
+          <box id={`criterion:${c.n}`} onMouseUp={() => showCriterion(c)}>
             <Line
               indent={1}
               mark={MARK[c.result] ?? "○"}
               tone={c.result === "pass" ? "success" : c.result === "fail" ? "error" : "muted"}
               muted={c.result === "pass"}
+              bold={props.active(`criterion:${c.n}`)}
               text={cut(`${c.n} ${c.text}`, props.width - 3)}
             />
           </box>
@@ -522,12 +518,17 @@ export default Plugin.define({
       </For>
     )
 
-    const JobLine = (props: { job: NonNullable<Sidebar["jobs"]>[number]; width: number }) => (
-      <text fg={theme.text.base}>
-        {" "}
-        <span style={{ fg: color(JOB_TONE[props.job.state] ?? "muted") }}>{JOB[props.job.state] ?? "○"}</span> {cut(props.job.id, 14)}
-        <span style={{ fg: theme.text.muted }}> {cut(props.job.task, props.width - Math.min(props.job.id.length, 14) - 5)}</span>
-      </text>
+    const showJob = (job: Job) => {
+      const details = [job.reason, job.last].filter((v, i, all) => !!v && all.indexOf(v) === i)
+      void context.ui.dialog.alert({
+        title: `Taak ${job.id} · ${jobLine(job).text}`,
+        message: details.join("\n\n") || (job.state === "stale" ? "De taak geeft al langere tijd geen voortgang door." : "Geen extra informatie over deze taak."),
+      })
+    }
+    const JobLine = (props: { job: Job; width: number; active?: boolean }) => (
+      <box id={`job:${props.job.id}`} onMouseUp={() => showJob(props.job)}>
+        <Line mark={jobLine(props.job).mark} tone={jobLine(props.job).tone} text={cut(jobLine(props.job).text, props.width - 3)} bold={props.active} />
+      </box>
     )
 
     /** The PR head: its number in bold, the builds and comments in marks; the repo's name only where asked. */
@@ -543,8 +544,8 @@ export default Plugin.define({
       </box>
     )
     /** A folding head: ▶ or ▼, a muted label, then whatever follows. */
-    const Fold = (props: { open: boolean; onToggle: () => void; children: JSX.Element; active?: boolean }) => (
-      <box onMouseUp={props.onToggle}>
+    const Fold = (props: { id: string; open: boolean; onToggle: () => void; children: JSX.Element; active?: boolean }) => (
+      <box id={props.id} onMouseUp={props.onToggle}>
         <text fg={props.active ? theme.text.base : theme.text.muted}>
           <span style={{ fg: props.active ? color("warning") : theme.text.muted }}>{props.open ? "▼" : "▶"}</span> {props.active ? <b>{props.children}</b> : props.children}
         </text>
@@ -563,18 +564,21 @@ export default Plugin.define({
       }
     }
 
-    /** A build of the PR: its run as stages and steps, the failed step's error lines; 1 Fixen, 2 Opnieuw (after a yes). */
+    /** A build of the PR: its run as stages and steps, the failed step's error lines; 1 Herstellen, 2 Opnieuw (after a yes). */
     const showRun = async (sessionID: string, p: Policy) => {
       const pr = state()?.pr?.id
-      if (!p.buildId) return void context.ui.toast.show({ message: `dpek: van ${p.name} is nog geen run bekend` })
+      const dir = curDir()
+      if (!p.buildId) return void context.ui.dialog.alert({ title: p.name, message: `Status · ${p.status}\nEr is nog geen runnummer bekend. Ververs de PR om het opnieuw te proberen.` })
       context.ui.toast.show({ message: `dpek: run ${p.buildId} ophalen…`, duration: 3000 })
       const got = await dpekJson(["pipeline", "timeline", "--run", String(p.buildId), "--failed"])
+      const route = context.ui.router.current()
+      if (route.type !== "session" || route.sessionID !== sessionID || curDir() !== dir || state()?.pr?.id !== pr) return
       const rows = runRows(got.json as Timeline | undefined, Math.max(40, cols() - 20))
-      const fix = () => (context.ui.dialog.clear(), send(sessionID, { label: "Fixen", command: "fix", text: `run ${p.buildId}`, group: "werk" }))
+      const fix = () => (context.ui.dialog.clear(), send(sessionID, { label: "Herstellen", command: "fix", text: `run ${p.buildId}`, group: "werk" }))
       const again = async () => {
         const yes = await context.ui.dialog.confirm({ title: "Build opnieuw starten?", message: `${p.name} op PR !${pr} opnieuw starten. Dat kost buildminuten.` })
-        if (!yes || !pr) return
-        const said = await dpek(curDir(), ["pr", "requeue", "--pr", String(pr), "--policy", "build"])
+        if (!yes || !pr || dir !== curDir() || state()?.pr?.id !== pr) return
+        const said = await dpek(dir, ["pr", "requeue", "--pr", String(pr), "--policy", "build"])
         context.ui.toast.show({ variant: said ? "success" : "error", message: said ? cut(said.trim().split("\n")[0], 100) : "dpek: opnieuw starten lukte niet" })
         lastLiveOf[curDir()] = 0
         void refresh()
@@ -584,7 +588,7 @@ export default Plugin.define({
           mode: "global",
           priority: 100,
           commands: [
-            { id: "dpek.run.fix", title: "dpek: fixen", bind: "1", run: fix },
+            { id: "dpek.run.fix", title: "dpek: herstellen", bind: "1", run: fix },
             { id: "dpek.run.again", title: "dpek: opnieuw", bind: "2", run: () => void again() },
             { id: "dpek.run.browser", title: "dpek: run in de browser", bind: "3", run: () => openUrl(runUrl(state()?.pr?.url, p.buildId!), "de pipeline-run") },
           ],
@@ -612,7 +616,7 @@ export default Plugin.define({
             <box flexDirection="row" gap={1} paddingTop={1}>
               <box onMouseUp={fix}>
                 <text fg={theme.text.base}>
-                  <b>[1 Fixen]</b>
+                  <b>[1 Herstellen]</b>
                 </text>
               </box>
               <box onMouseUp={() => void again()}>
@@ -637,113 +641,123 @@ export default Plugin.define({
       setFabricOf((all) => ({ ...all, [dir]: fabricSummary(got.json, got.error) }))
     }
 
-    // 1 the sidebar: calm, each fact once; a click on the head folds it to one line
+    const inspect = (sessionID: string, issue?: Attention) => {
+      if (issue?.kind === "waiting") return context.ui.panel.close()
+      if (issue?.kind === "build") return void showRun(sessionID, issue.build)
+      if (issue?.kind === "criterion") return showCriterion(issue.criterion)
+      if (issue?.kind === "job") return showJob(issue.job)
+      if (issue?.kind === "threads" && !view.threadsOpen) toggle("threadsOpen")
+      if ((issue?.kind === "push" || (!issue && changesLine(state()))) && !view.filesOpen) toggle("filesOpen")
+      openPage(sessionID, !issue && state()?.rules?.open ? "meer" : "werk")
+    }
+
+    // The highest-priority line remains clickable when folded. No "done" inference from a quiet chat.
     context.ui.slot({
       append: "sidebar.content",
-      render: (props) => (
-        <Show
-          when={state()?.repo}
-          fallback={
-            <Show when={state()}>
-              <box flexDirection="column" paddingTop={1}>
-                <text fg={theme.text.base}>
-                  ▼ <b>dpek</b>
-                </text>
-                <Line mark={agentOf(props.sessionID).mark} tone={agentOf(props.sessionID).tone} text={cut(agentOf(props.sessionID).text, 32)} />
-                <Subagents sessionID={props.sessionID} width={34} />
-                <text fg={theme.text.muted}>geen repo hier: volgt de repo zodra de agent daar dpek draait</text>
-              </box>
-            </Show>
-          }
-        >
+      render: (props) => {
+        const agent = createMemo(() => agentOf(props.sessionID))
+        const issue = createMemo(() => blocker(state(), agent()))
+        const primary = () => issue() ?? agent()
+        const jobs = () => liveJobs(state()).filter((j) => {
+          const top = issue()
+          return top?.kind !== "job" || top.job.id !== j.id
+        })
+        const work = () => openPage(props.sessionID)
+        const more = () => openPage(props.sessionID, "meer")
+        const repos = () => reposHead(state()?.set)
+        const changes = () => repos()?.open ? repos()!.text : changesLine(state())
+        return (
           <box flexDirection="column" paddingTop={1}>
             <box onMouseUp={() => toggle("folded")}>
-              <text fg={theme.text.base}>
-                {view.folded ? "▶" : "▼"} <b>dpek</b>
-                <span style={{ fg: theme.text.muted }}>
-                  {" "}
-                  {view.folded
-                    ? cut([`${agentOf(props.sessionID).mark} ${agentOf(props.sessionID).text}`, goalCount(state()) ? `doel ${goalCount(state())}` : ""].filter(Boolean).join(" · "), 28)
-                    : cut(state()?.branch, 28)}
-                </span>
-              </text>
+              <text fg={theme.text.base}>{view.folded ? "▶" : "▼"} <b>{cut(heading(state()), 32)}</b></text>
+            </box>
+            <box onMouseUp={() => inspect(props.sessionID, issue())}>
+              <Line mark={primary().mark} tone={primary().tone} text={cut(primary().text, 32)} muted={primary().tone === "muted"} bold={!!issue()} />
             </box>
             <Show when={!view.folded}>
-              <Line mark={agentOf(props.sessionID).mark} tone={agentOf(props.sessionID).tone} text={cut(agentOf(props.sessionID).text, 32)} />
+              <Show when={issue() && issue()?.kind !== "waiting" && agent().tone === "info"}>
+                <Line mark={agent().mark} tone={agent().tone} text={cut(agent().text, 32)} />
+              </Show>
               <Subagents sessionID={props.sessionID} width={34} />
-              <Show when={goalCount(state())}>
-                <Label text={`Doel ${goalCount(state())}`} />
-                <Criteria width={34} all={false} />
-              </Show>
-              <Show when={state()?.pr}>
-                <PrHead />
-              </Show>
-              <Show when={liveJobs(state()).length}>
-                <Label text="Jobs" />
-                <For each={liveJobs(state())}>{(j) => <JobLine job={j} width={34} />}</For>
-              </Show>
-              <Show
-                when={reposHead(state()?.set)}
-                fallback={
-                  <Show when={state()?.unpushed}>
-                    <Line mark="↑" tone="warning" text={`${state()?.unpushed} niet gepusht`} />
-                  </Show>
-                }
-              >
-                {(h) =>
-                  h().open ? (
-                    <Line mark="↑" tone="warning" text={`${h().open} van ${state()!.set!.repos.length} repos niet gepusht`} />
-                  ) : (
-                    <Line mark="✓" tone="muted" muted text={`${state()!.set!.repos.length} repos gepusht`} />
-                  )
-                }
-              </Show>
-              {/* the repository's rules; a click settles what waits */}
-              <Show when={rulesLine(state())}>
-                {(r) => (
-                  <box onMouseUp={() => state()?.rules?.open && send(props.sessionID, { label: "Regels", command: "regels", group: "werk" })}>
-                    <Line mark={r().mark} tone={r().tone} muted={r().tone !== "warning"} text={r().text} />
+              <Show when={state()?.repo} fallback={<text fg={theme.text.muted}>{state() ? "Geen Git-repo in deze map" : "Projectgegevens laden…"}</text>}>
+                <Show when={state()?.pr}>
+                  <box onMouseUp={work}>
+                    <text fg={theme.text.base}><b>PR !{state()?.pr?.id}</b> <span style={{ fg: theme.text.muted }}>{cut(checksLine(state()?.checks), 24)}</span></text>
                   </box>
-                )}
+                </Show>
+                <Show when={goalCount(state())}>
+                  <box onMouseUp={work}>
+                    <Line mark="›" tone="muted" text={`Criteria ${goalCount(state())}`} />
+                  </box>
+                </Show>
+                <Show when={jobs().length}>
+                  <box onMouseUp={() => { if (!view.jobsOpen) toggle("jobsOpen"); work() }}>
+                    <text fg={theme.text.muted}>{cut(`Taken ${jobsHead(state())}`, 34)}</text>
+                  </box>
+                  <For each={jobs().slice(0, 2)}>{(j) => <JobLine job={j} width={34} />}</For>
+                </Show>
+                <Show when={changes() && (issue()?.kind !== "push" || state()?.dirty || repos())}>
+                  <box onMouseUp={() => {
+                    if (repos() && !view.reposOpen) toggle("reposOpen")
+                    if (!repos() && !view.filesOpen) toggle("filesOpen")
+                    work()
+                  }}>
+                    <text fg={theme.text.muted}>{cut(changes(), 34)}</text>
+                  </box>
+                </Show>
+                <Show when={state()?.rules?.open}>
+                  <box onMouseUp={more}>
+                    <Line mark="?" tone="warning" text={`Projectregels · ${state()?.rules?.open} te beslissen`} />
+                  </box>
+                </Show>
+                <Show when={state()?.preferences?.proposed.length}>
+                  <box onMouseUp={more}>
+                    <Line mark="?" tone="warning" text={`Voorkeuren · ${state()?.preferences?.proposed.length} te beslissen`} />
+                  </box>
+                </Show>
+                <Show when={nextStep(state(), issue()) !== "Open paneel"}>
+                  <box onMouseUp={() => inspect(props.sessionID, issue())}>
+                    <Line mark="→" tone="info" text={nextStep(state(), issue())} />
+                  </box>
+                </Show>
               </Show>
-              {/* the way to the buttons: the panel */}
-              <box onMouseUp={() => void togglePanel()} paddingTop={1}>
-                <text fg={theme.text.muted}>[opties · /dpek]</text>
+              <box flexDirection="row" gap={1} paddingTop={1}>
+                <box onMouseUp={work}><text fg={theme.text.base}>[Open paneel · /dpek]</text></box>
+                <box onMouseUp={() => openPage(props.sessionID, "btw")}><text fg={color("info")}>[/btw]</text></box>
               </box>
             </Show>
           </box>
-        </Show>
-      ),
+        )
+      },
     })
 
-    // 2 under the prompt: one muted line that never wraps, only what is not ok; a click opens or closes the panel
+    // The footer is also present when opencode hides its own sidebar.
     context.ui.slot({
       append: "prompt.footer.status",
-      render: (props) => (
-        <Show when={props.sessionID && state()?.repo}>
-          <box onMouseUp={() => void togglePanel()}>
-            <text fg={theme.text.muted} wrapMode="none">
-              {chipLine(state(), agentOf(props.sessionID!), subagentsOf(props.sessionID!).length, cols())}
-            </text>
-          </box>
-        </Show>
-      ),
+      render: (props) => {
+        createEffect(() => { if (props.sessionID) explorer.promptMode(props.sessionID, props.mode) })
+        return (
+          <Show when={props.sessionID && state()?.repo}>
+            <box onMouseUp={() => void togglePanel()}>
+              <text fg={theme.text.muted} wrapMode="none">
+                {chipLine(state(), agentOf(props.sessionID!), subagentsOf(props.sessionID!).length, cols())}
+              </text>
+            </box>
+          </Show>
+        )
+      },
     })
 
-    // 3 above the prompt: only when something needs you; a click runs its button
+    // A native question already occupies the composer. Other problems open details before an action.
     context.ui.slot({
       append: "session.composer.top",
       render: (props) => {
-        const b = createMemo(() => blocker(state()))
+        const issue = createMemo(() => blocker(state(), agentOf(props.sessionID)))
         return (
-          <Show when={b()}>
-            <box flexDirection="row" gap={2} onMouseUp={() => b()?.action && send(props.sessionID, b()!.action!)}>
-              <Line mark={b()!.mark} tone={b()!.tone} text={b()!.text} />
-              <Show when={b()?.action}>
-                <text fg={theme.text.base}>
-                  <b>[{b()!.action!.label}]</b>
-                </text>
-              </Show>
+          <Show when={issue() && issue()?.kind !== "waiting"}>
+            <box flexDirection="row" flexWrap="wrap" gap={1} onMouseUp={() => inspect(props.sessionID, issue())}>
+              <Line mark={issue()!.mark} tone={issue()!.tone} text={cut(issue()!.text, Math.max(22, cols() - 42))} />
+              <text fg={theme.text.base}><b>[{nextStep(state(), issue())}]</b></text>
             </box>
           </Show>
         )
@@ -755,12 +769,19 @@ export default Plugin.define({
     context.ui.slot({
       append: "session.panel",
       render: (props) => {
-        createEffect(() => props.name === PANEL && void refresh())
+        createEffect(() => {
+          if (props.name === PANEL && Date.now() - (lastReadOf[curDir()] ?? Date.now()) >= MIN_GAP_MS) void refresh()
+        })
+        const x = explorer.forSession(props.sessionID)
+        const page = () => x.panel().page
+        const work = () => page() === "werk"
         const width = () => Math.max(30, props.width - 4)
         const compact = () => props.width < 80
         // the numbers stay next to the names, also on a wide screen
         const pathWidth = () => Math.min(36, Math.max(16, width() - 18))
         const [allFiles, setAllFiles] = createSignal(false)
+        let scroll: ScrollBoxRenderable | undefined
+        const scrolling = (box: ScrollBoxRenderable) => { scroll = box }
         // the comments chosen to process (a click on a comment), by thread id
         const [chosen, setChosen] = createSignal<number[]>([])
         const pick = (id?: number) => id && setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]))
@@ -769,12 +790,13 @@ export default Plugin.define({
           send(props.sessionID, a)
           if (!a.aside && !a.local) context.keymap.dispatch("pane.focus.left")
         }
-        const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "n", "o", "c", "w", "d", "x", "s", "h", "u", "v", "l"]
+        const keys = [..."0123456789abcedhilmnopqstuvwxyz-"]
         // the keyboard: ↑ ↓ (or k j) walk the rows, Enter opens or folds, space ticks a comment
         type Stop = { id: string; enter: () => void; space?: () => void }
         const stops = createMemo<Stop[]>(() => {
           const st = state()
           const out: Stop[] = []
+          for (const c of st?.goal?.criteria ?? []) out.push({ id: `criterion:${c.n}`, enter: () => showCriterion(c) })
           if (reposHead(st?.set)) out.push({ id: "repos", enter: () => toggle("reposOpen") })
           const fb = filesBlock(st?.files, allFiles())
           if (fb) {
@@ -791,11 +813,18 @@ export default Plugin.define({
           }
           if (compact() && (st?.jobs ?? []).length) out.push({ id: "jobs", enter: () => toggle("jobsOpen") })
           if (st?.fabric) out.push({ id: "fabric", enter: () => openFabric() })
+          if (!compact() || view.jobsOpen) for (const j of liveJobs(st)) out.push({ id: `job:${j.id}`, enter: () => showJob(j) })
           return out
         })
         const [at, setAt] = createSignal(-1)
         const isCur = (id: string) => stops()[at()]?.id === id
-        const move = (step: number) => setAt((i) => Math.max(0, Math.min(stops().length - 1, (i < 0 ? -1 : i) + step)))
+        const move = (step: number) => {
+          if (!work() || !stops().length) return scroll?.scrollBy(step)
+          const target = Math.max(0, Math.min(stops().length - 1, at() + step))
+          if (target === at()) return scroll?.scrollBy(step)
+          setAt(target)
+          scroll?.scrollChildIntoView?.(stops()[target].id, { inset: 1 })
+        }
         const openFabric = () => {
           const opening = !view.fabricOpen
           toggle("fabricOpen")
@@ -803,70 +832,70 @@ export default Plugin.define({
         }
         const acts = () => actions(state(), busyOf(props.sessionID))
         const agent = () => agentOf(props.sessionID)
-        // keys while the panel has the input: a button by its key, ? more questions, esc closes, r reads again, f full screen;
-        // above the host's own list keys, so ↑ ↓ walk the panel's rows
+        const { Navigation, Questions, Visual, Work, More, invoke } = pageControls(context, x, state, acts, press)
+        const changeOption = (step: number): void | false => {
+          if (page() !== "visual" || !x.picture().diagram) return false
+          const n = x.picture().diagram!.options.length
+          if (n < 2) return false
+          x.choose((x.picture().option + step + n) % n)
+        }
+        const issue = () => blocker(state(), agent())
         context.keymap.layer(() => ({
           priority: 10,
+          enabled: () => props.name === PANEL && props.focused,
           commands: [
             { id: "dpek.panel.close", title: "dpek: paneel sluiten", bind: "escape", run: () => props.close() },
-            { id: "dpek.panel.refresh", title: "dpek: verversen", bind: "r", run: () => void ((lastLiveOf[curDir()] = 0), refresh()) },
+            { id: "dpek.panel.refresh", title: "dpek: verversen", bind: "r", run: () => {
+              if (page() === "visual") return void x.reload()
+              lastLiveOf[curDir()] = 0
+              void refresh()
+            } },
             { id: "dpek.panel.fullscreen", title: "dpek: volledig scherm", bind: "f", run: () => props.toggleFullscreen() },
-            { id: "dpek.panel.more", title: "dpek: meer vragen", bind: "?", run: () => toggle("btwMore") },
-            ...keys.map((k) => ({
-              id: `dpek.panel.key.${k}`,
-              title: `dpek: knop ${k}`,
-              bind: k,
-              run: () => {
-                const a = acts().find((x) => x.key === k)
-                if (a) press(a)
-              },
-            })),
+            { id: "dpek.panel.more", title: "dpek: meer", bind: "?", run: () => x.page("meer") },
+            ...keys.map((k) => ({ id: `dpek.panel.key.${k}`, title: `dpek: knop ${k}`, bind: k, run: () => page() === "meer" && k === "1" ? void preferences() : invoke(k) })),
             { id: "dpek.panel.diff", title: "dpek: diff", bind: "g", run: () => context.keymap.dispatch("diff.open") },
             { id: "dpek.panel.down", title: "dpek: volgende regel", bind: "down,j", run: () => move(1) },
             { id: "dpek.panel.up", title: "dpek: vorige regel", bind: "up,k", run: () => move(-1) },
-            { id: "dpek.panel.open", title: "dpek: openen", bind: "return", run: () => stops()[at()]?.enter() },
-            { id: "dpek.panel.tick", title: "dpek: aanvinken", bind: "space", run: () => (stops()[at()]?.space ?? stops()[at()]?.enter)?.() },
+            { id: "dpek.panel.pageup", title: "dpek: pagina omhoog", bind: "pageup", run: () => scroll?.scrollBy(-0.9, "viewport") },
+            { id: "dpek.panel.pagedown", title: "dpek: pagina omlaag", bind: "pagedown", run: () => scroll?.scrollBy(0.9, "viewport") },
+            { id: "dpek.panel.left", title: "dpek: vorige optie", bind: "left", run: () => changeOption(-1) },
+            { id: "dpek.panel.right", title: "dpek: volgende optie", bind: "right", run: () => changeOption(1) },
+            { id: "dpek.panel.open", title: "dpek: openen", bind: "return", run: () => {
+              if (work()) (stops()[at()]?.enter ?? (() => inspect(props.sessionID, issue())))()
+            } },
+            { id: "dpek.panel.tick", title: "dpek: aanvinken", bind: "space", run: () => { if (work()) (stops()[at()]?.space ?? stops()[at()]?.enter)?.() } },
           ],
         }))
-        const Button = (b: { a: Action; bold: boolean }) => (
-          <box onMouseUp={() => press(b.a)} paddingRight={1}>
-            <text fg={theme.text.base}>{b.bold ? <b>[{b.a.key} {b.a.label}]</b> : `[${b.a.key} ${b.a.label}]`}</text>
-          </box>
-        )
-        const Row = (r: { label: string; group: Group; bold?: boolean; more?: boolean }) => (
-          <Show when={acts().some((a) => a.group === r.group) || r.more}>
-            <box flexDirection="row" flexWrap="wrap">
-              <text fg={theme.text.muted}>{r.label.length < 9 ? r.label.padEnd(9) : `${r.label} `}</text>
-              <For each={acts().filter((a) => a.group === r.group)}>{(a) => <Button a={a} bold={!!r.bold} />}</For>
-              <Show when={r.more}>
-                <box onMouseUp={() => toggle("btwMore")}>
-                  <text fg={theme.text.muted}>[? {view.btwMore ? "minder" : "meer"}]</text>
-                </box>
-              </Show>
-            </box>
-          </Show>
-        )
         return (
           <Show when={props.name === PANEL}>
             <box flexDirection="column" paddingLeft={1} paddingRight={1} height="100%">
-              <scrollbox flexGrow={1}>
-                <box flexDirection="column" gap={compact() ? 0 : 1}>
-                  {/* the title with the agent's state: one line less than a line of its own */}
+              <box flexDirection="column" flexShrink={0} paddingBottom={1}>
+                <text fg={theme.text.base}><b>{cut(heading(state()), width())}</b></text>
+                <Navigation />
+              </box>
+              <Show when={work()}>
+                <scrollbox ref={scrolling} flexGrow={1}>
+                  <box flexDirection="column" gap={compact() ? 0 : 1}>
                   <box flexDirection="column">
-                    <text fg={theme.text.base}>
-                      <b>dpek</b> <span style={{ fg: color(agent().tone) }}>{agent().mark}</span> {cut(agent().text, 24)}
-                      <span style={{ fg: theme.text.muted }}>
-                        {" · "}
-                        {cut(state()?.branch, Math.max(10, width() - 40))}
-                        {state()?.story ? ` · #${state()?.story}` : ""}
-                      </span>
-                    </text>
+                    <Line mark={agent().mark} tone={agent().tone} text={agent().text} muted={agent().tone === "muted"} />
                     <Subagents sessionID={props.sessionID} width={width()} />
+                    <Show when={issue() && issue()?.kind !== "waiting"}>
+                      <box onMouseUp={() => inspect(props.sessionID, issue())}>
+                        <Line mark={issue()!.mark} tone={issue()!.tone} text={issue()!.text} bold />
+                        <text fg={color("info")}>→ {nextStep(state(), issue())}</text>
+                      </box>
+                    </Show>
+                    <Show when={state()?.branch}>
+                      <text fg={theme.text.muted}>{cut([state()?.branch, changesLine(state())].filter(Boolean).join(" · "), width())}</text>
+                    </Show>
+                    <Show when={state() && !state()?.repo}>
+                      <text fg={theme.text.muted}>Geen Git-repo in deze map. Je kunt wel een vraag stellen.</text>
+                    </Show>
                   </box>
                   <Show when={goalCount(state())}>
                     <box flexDirection="column">
-                      <Label text={`Doel ${goalCount(state())}`} rest={state()?.goal?.text ? `· ${cut(state()?.goal?.text, width() - 12)}` : ""} />
-                      <Criteria width={width()} all={!compact()} />
+                      <Label text={`Criteria ${goalCount(state())}`} rest={state()?.storyTitle && state()?.goal?.text && state()?.storyTitle !== state()?.goal?.text ? `· ${cut(state()?.goal?.text, width() - 16)}` : ""} />
+                      <Criteria width={width()} active={isCur} />
                     </box>
                   </Show>
                   {/* the details: Repos and Bestanden, folded, right under each other */}
@@ -875,8 +904,8 @@ export default Plugin.define({
                       <Show when={reposHead(state()?.set)}>
                         {(h) => (
                           <box flexDirection="column">
-                            <Fold open={view.reposOpen} onToggle={() => toggle("reposOpen")} active={isCur("repos")}>
-                              Repos {state()!.set!.repos.length} · <span style={{ fg: h().open ? color("warning") : theme.text.muted }}>{h().text}</span>
+                            <Fold id="repos" open={view.reposOpen} onToggle={() => toggle("reposOpen")} active={isCur("repos")}>
+                              Repo’s {state()!.set!.repos.length} · <span style={{ fg: h().open ? color("warning") : theme.text.muted }}>{h().text}</span>
                             </Fold>
                             <For each={view.reposOpen ? state()!.set!.repos : []}>
                               {(r) => (
@@ -898,9 +927,9 @@ export default Plugin.define({
                         {(f) => (
                           <box flexDirection="column">
                             <box flexDirection="row" gap={2}>
-                              <Fold open={view.filesOpen} onToggle={() => toggle("filesOpen")} active={isCur("files")}>
-                                Bestanden {f().head}
-                                {f().uncommitted ? <span style={{ fg: color("warning") }}> · {f().uncommitted} niet gecommit</span> : ""}
+                              <Fold id="files" open={view.filesOpen} onToggle={() => toggle("filesOpen")} active={isCur("files")}>
+                                Bestanden {(state()?.fileCount ?? 0) > 30 ? `30 van ${state()?.fileCount}` : f().head}
+                                {f().uncommitted ? <span style={{ fg: color("warning") }}> · {state()?.uncommitted ?? f().uncommitted} niet gecommit</span> : ""}
                               </Fold>
                               <box onMouseUp={() => context.keymap.dispatch("diff.open")}>
                                 <text fg={theme.text.base}>[g Diff]</text>
@@ -908,7 +937,7 @@ export default Plugin.define({
                             </box>
                             <For each={view.filesOpen ? f().rows : []}>
                               {(x) => (
-                                <box onMouseUp={() => showDiff(filesBlock(state()?.files, true)!.rows, filesBlock(state()?.files, true)!.rows.indexOf(x))}>
+                                <box id={`file:${x.path}`} onMouseUp={() => showDiff(filesBlock(state()?.files, true)!.rows, filesBlock(state()?.files, true)!.rows.indexOf(x))}>
                                   <text fg={theme.text.base}>
                                     {isCur(`file:${x.path}`) ? " ›" : "  "}
                                     <span style={{ fg: color("warning") }}>{x.uncommitted ? "±" : " "}</span>{" "}
@@ -936,18 +965,18 @@ export default Plugin.define({
                       <PrHead repo={!compact()} />
                       <For each={buildsToList(state()?.checks)}>
                         {(p) => (
-                          <box onMouseUp={() => void showRun(props.sessionID, p)}>
+                          <box id={`build:${p.name}`} onMouseUp={() => void showRun(props.sessionID, p)}>
                             <Line indent={1} mark={policyMark(p).mark} tone={policyMark(p).tone} text={cut(p.name, width() - 12)} bold={isCur(`build:${p.name}`)} />
                           </box>
                         )}
                       </For>
                       <Show when={(state()?.threads ?? []).length}>
-                        <Fold open={view.threadsOpen} onToggle={() => toggle("threadsOpen")} active={isCur("threads")}>
+                        <Fold id="threads" open={view.threadsOpen} onToggle={() => toggle("threadsOpen")} active={isCur("threads")}>
                           {(state()?.threads ?? []).length === 1 ? "1 reactie" : `${(state()?.threads ?? []).length} reacties`}
                         </Fold>
                         <For each={view.threadsOpen ? (state()?.threads ?? []) : []}>
                           {(t) => (
-                            <box onMouseUp={() => pick(t.id)}>
+                            <box id={`thread:${t.id ?? t.text}`} onMouseUp={() => pick(t.id)}>
                             <text fg={theme.text.base}>
                               {isCur(`thread:${t.id ?? t.text}`) ? " ›" : "  "}
                               <span style={{ fg: t.id && chosen().includes(t.id) ? color("warning") : theme.text.muted }}>{t.id && chosen().includes(t.id) ? "●" : "○"}</span>{" "}
@@ -983,7 +1012,7 @@ export default Plugin.define({
                   {/* Fabric: the branch's workspace, read when unfolded */}
                   <Show when={state()?.fabric}>
                     <box flexDirection="column">
-                      <Fold open={view.fabricOpen} onToggle={openFabric} active={isCur("fabric")}>
+                      <Fold id="fabric" open={view.fabricOpen} onToggle={openFabric} active={isCur("fabric")}>
                         Fabric
                         {(() => {
                           const f = fabricOf()[curDir()]
@@ -1003,9 +1032,9 @@ export default Plugin.define({
                               </Show>
                               <box flexDirection="row" gap={1}>
                                 <text>{"   "}</text>
-                                <box onMouseUp={() => press({ label: "Fixen", command: "fix", text: `Fabric ${f.failed!.item}, job ${f.failed!.job}, workspace ${f.workspace}`, group: "werk" })}>
+                                <box onMouseUp={() => press({ label: "Herstellen", command: "fix", text: `Fabric ${f.failed!.item}, job ${f.failed!.job}, workspace ${f.workspace}`, group: "werk" })}>
                                   <text fg={theme.text.base}>
-                                    <b>[Fixen]</b>
+                                    <b>[Herstellen]</b>
                                   </text>
                                 </box>
                                 <box
@@ -1029,26 +1058,46 @@ export default Plugin.define({
                   {/* jobs: a list where there is room, a folded count when narrow */}
                   <Show when={(state()?.jobs ?? []).length}>
                     <box flexDirection="column">
-                      <Show when={compact()} fallback={<Label text="Jobs" />}>
-                        <Fold open={view.jobsOpen} onToggle={() => toggle("jobsOpen")} active={isCur("jobs")}>
-                          Jobs {jobsHead(state())}
+                      <Show when={compact()} fallback={<Label text={`Taken ${jobsHead(state())}`} />}>
+                        <Fold id="jobs" open={view.jobsOpen} onToggle={() => toggle("jobsOpen")} active={isCur("jobs")}>
+                          Taken {jobsHead(state())}
                         </Fold>
                       </Show>
-                      <For each={!compact() || view.jobsOpen ? (state()?.jobs ?? []) : []}>{(j) => <JobLine job={j} width={width()} />}</For>
+                      <For each={!compact() || view.jobsOpen ? (state()?.jobs ?? []) : []}>{(j) => <JobLine job={j} width={width()} active={isCur(`job:${j.id}`)} />}</For>
                     </box>
                   </Show>
-                </box>
-              </scrollbox>
-              {/* pinned at the bottom: the buttons and the keys, never pushed out of sight by an unfolded block */}
-              <box flexDirection="column" paddingTop={1} flexShrink={0}>
-                <Row label="Werk" group="werk" bold />
-                <Row label="Gesprek" group="gesprek" />
-                <Row label="btw" group="btw" more />
-                <Show when={view.btwMore}>
-                  <Row label="" group="btw2" />
-                </Show>
-                <Row label="Visualiseer" group="toon" />
-                <text fg={theme.text.muted}>↑↓ kiezen · ⏎ open · esc sluit · f volledig · r ververs</text>
+                  </box>
+                </scrollbox>
+                <box flexDirection="column" paddingTop={1} flexShrink={0}><Work /></box>
+              </Show>
+              <Show when={page() === "btw"}>
+                <scrollbox ref={scrolling} flexGrow={1}><Questions /></scrollbox>
+              </Show>
+              <Show when={page() === "visual"}>
+                <scrollbox ref={scrolling} flexGrow={1}><Visual /></scrollbox>
+              </Show>
+              <Show when={page() === "meer"}>
+                <scrollbox ref={scrolling} flexGrow={1}>
+                  <box flexDirection="column" gap={1}>
+                    <More />
+                    <Show when={rulesLine(state())}>
+                      {(r) => <Line mark={r().mark} tone={r().tone} text={r().text} muted={r().tone !== "warning"} />}
+                    </Show>
+                    <Show when={state()?.preferences}>
+                      {(prefs) => (
+                        <box onMouseUp={() => void preferences()}>
+                          <text fg={theme.text.base}>[1 Voorkeuren] {prefs().active.length} actief
+                            <span style={{ fg: color("warning") }}>{prefs().proposed.length ? ` · ${prefs().proposed.length} te beslissen` : ""}</span>
+                          </text>
+                        </box>
+                      )}
+                    </Show>
+                  </box>
+                </scrollbox>
+              </Show>
+              <box flexShrink={0} flexDirection="row" flexWrap="wrap" gap={1} paddingTop={1}>
+                <box onMouseUp={() => invoke("v")}><text fg={color("info")}>[v Vraag · /btw]</text></box>
+                <text fg={theme.text.muted}>{work() && !compact() ? "↑↓ kies · ⏎ open · " : "↑↓ scroll · "}f volledig · r ververs · esc sluit</text>
               </box>
             </box>
           </Show>

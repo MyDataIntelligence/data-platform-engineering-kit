@@ -15,6 +15,7 @@ const o_kind = (k: string | undefined) => k;
 export const LEARN_USAGE = [
   "dpek learn change [--pr N|url] [--branch B] [--range base..head] [--json [--full]]   facts of a change: files, changed names, who uses them, tests, dbt lineage; long: the hunks in the file named by fullFacts, --full prints them",
   "dpek learn repo [--json]                                                    facts of the repository: folders, languages, entry points, tests, pipelines, dbt graph",
+  "dpek learn visual [--scope solution|item|repo|chain] [--file path] [--repo name ...] [--stdin] [--json]   local diagram and before/after facts, including uncommitted changes. Repeat --repo for a worktree set. --stdin reads {scope,file,repos} as JSON",
   "dpek learn validate --file explanation.json [--facts facts.json] [--json]   check a written explanation against the schema (docs/learn-schema.md)",
   "dpek learn save --file explanation.json [--facts facts.json] [--json]       validate and keep it in your personal store (~/.config/dpek/learn); nothing goes into the repository",
   "dpek learn list [--all] [--json] | show --id ID [--json] | forget --id ID    your saved lessons (this repository, or --all)",
@@ -40,6 +41,10 @@ export const LEARN_USAGE = [
 /** dpek learn change|repo|validate|save|list|show|forget|concepts|quiz */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest0] = argv;
+  if (sub === "visual") {
+    const { runVisual } = await import("../lib/learnVisual.js");
+    return runVisual(rest0, ctx);
+  }
   const rest = rest0;
   const parsed = parse(rest, {
     kind: { type: "string" },

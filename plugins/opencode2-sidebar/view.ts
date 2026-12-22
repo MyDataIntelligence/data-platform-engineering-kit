@@ -30,13 +30,18 @@ export interface Thread {
 /** `dpek sidebar --json [--live]` */
 export interface Sidebar {
   repo: boolean
+  preferences?: { active: Preference[]; proposed: Preference[] }
   branch?: string
   story?: number | null
+  storyTitle?: string
+  uncommitted?: number
+  fileCount?: number
   next?: string
   dirty?: boolean
   unpushed?: number
   goal?: { text: string; state: string; criteria: Criterion[] } | null
-  jobs?: { id: string; state: string; task: string; last?: string }[]
+  jobs?: Job[]
+  jobCounts?: Record<string, number>
   pr?: { id: number; url?: string } | null
   checks?: { status?: string; openThreads?: number; canComplete?: boolean; policies?: Policy[] }
   threads?: Thread[]
@@ -51,6 +56,8 @@ export interface Sidebar {
   /** the repository's own rules: how many, read by an agent in this session, and what waits for the user's answer */
   rules?: { rules: number; read: boolean; open: number }
 }
+export interface Preference { id: number; nl: string }
+export interface Job { id: string; state: string; task: string; last?: string; reason?: string }
 export interface FileChange {
   path: string
   add: number
@@ -67,7 +74,7 @@ export interface SetRepo {
   pr?: number
 }
 
-export type Tone = "base" | "muted" | "success" | "warning" | "error"
+export type Tone = "info" | "base" | "muted" | "success" | "warning" | "error"
 
 export const cut = (s: string | undefined, n: number) => {
   const t = (s ?? "").replace(/\s+/g, " ").trim()
@@ -102,14 +109,25 @@ export interface AgentLine {
   tone: Tone
 }
 
-/** Where the agent is: waiting for you (and for how long), busy, waiting for its subagents, or done. ● is work, ▶/▼ only fold. */
+/** Idle says nothing about the success of the work. */
 export function agentLine(f: AgentFacts): AgentLine {
   const join = (...p: string[]) => p.filter(Boolean).join(" · ")
   const asks = [f.questions ? (f.questions > 1 ? `${f.questions} vragen` : "vraag") : "", f.permissions ? (f.permissions > 1 ? `${f.permissions} toestemmingen` : "toestemming") : ""].filter(Boolean).join(" + ")
-  if (asks) return { mark: "⏸", text: join(`wacht op jou ${since(f.now, f.waitingSince)}`.trim(), asks), tone: "warning" }
-  if (f.status !== "running" && f.subagents) return { mark: "●", text: `wacht op ${plural(f.subagents, "subagent", "subagents")}`, tone: "base" }
-  if (f.status === "running") return { mark: "●", text: join("bezig", since(f.now, f.busySince)), tone: "base" }
-  return { mark: "✓", text: join("klaar", since(f.now, f.idleSince)), tone: "success" }
+  if (asks) return { mark: "⏸", text: join("Wacht op jou", asks, since(f.now, f.waitingSince)), tone: "warning" }
+  if (f.status !== "running" && f.subagents) return { mark: "●", text: `${plural(f.subagents, "subagent", "subagents")} bezig`, tone: "info" }
+  if (f.status === "running") return { mark: "●", text: join("Agent bezig", since(f.now, f.busySince)), tone: "info" }
+  return { mark: "○", text: "Agent inactief", tone: "muted" }
+}
+
+export function heading(s: Sidebar | undefined): string {
+  const slug = s?.branch?.split("/").pop()?.replace(/^\d+[-_]?/, "").replace(/[-_]/g, " ")
+  const title = s?.storyTitle || s?.goal?.text?.replace(/^story\s+#?\d+\s*[-:·]?\s*/i, "") || slug
+  return [s?.story ? `DPEK #${s.story}` : "DPEK", s?.repo ? title : ""].filter(Boolean).join(" · ")
+}
+
+export function changesLine(s: Sidebar | undefined): string {
+  const n = s?.uncommitted ?? s?.files?.filter((x) => x.uncommitted).length
+  return [n ? `± ${n} gewijzigd` : s?.dirty ? "± gewijzigd" : "", s?.unpushed ? `↑ ${s.unpushed} te pushen` : ""].filter(Boolean).join(" · ")
 }
 
 interface SessionLike {
@@ -169,7 +187,7 @@ const threadsOf = (s: Sidebar) => s.checks?.openThreads ?? s.threads?.length ?? 
 export function policyMark(p: Policy): { mark: string; tone: Tone } {
   if (RED.test(p.status)) return { mark: "✗", tone: "error" }
   if (GREEN.test(p.status)) return { mark: "✓", tone: "success" }
-  if (RUNNING.test(p.status)) return { mark: "●", tone: "base" }
+  if (RUNNING.test(p.status)) return { mark: "●", tone: "info" }
   return { mark: "○", tone: "muted" }
 }
 
@@ -194,9 +212,9 @@ export const goalCount = (s: Sidebar | undefined) => {
  * a short form (mark, goal, PR); what the banner says already (a red build, open comments) is left out.
  */
 export function chipLine(s: Sidebar | undefined, agent: AgentLine | undefined, subagents: number, width = 120): string {
-  const banner = blocker(s)
-  const failed = banner?.action?.command === "fix" ? 0 : red(s?.checks).length
-  const threads = !s || banner?.action?.command === "review" ? 0 : threadsOf(s)
+  const banner = blocker(s, agent)
+  const failed = banner?.kind === "build" ? 0 : red(s?.checks).length
+  const threads = !s || banner?.kind === "threads" ? 0 : threadsOf(s)
   if (width < 80) {
     const since = agent?.text.match(/\b(\d+u \d+m|\d+m)\b/)?.[1]
     return [
@@ -206,10 +224,10 @@ export function chipLine(s: Sidebar | undefined, agent: AgentLine | undefined, s
       .filter(Boolean)
       .join(" · ")
   }
-  const head = ["dpek", agent ? `${agent.mark} ${agent.text}` : ""].filter(Boolean).join(" ")
+  const head = ["dpek", agent && agent.tone !== "muted" ? `${agent.mark} ${agent.text.replace(/^Agent /, "")}` : ""].filter(Boolean).join(" ")
   const parts = [
     head,
-    goalCount(s) ? `doel ${goalCount(s)}` : "",
+    goalCount(s) ? `criteria ${goalCount(s)}` : "",
     s?.pr && failed ? `PR !${s.pr.id} ${failed}✗` : "",
     threads ? plural(threads, "reactie", "reacties") : "",
     subagents && !agent?.text.includes("subagent") ? plural(subagents, "subagent", "subagents") : "",
@@ -234,87 +252,113 @@ export function rulesLine(s: Sidebar | undefined): AgentLine | undefined {
   return r.read ? { mark: "✓", text: `Regels ${r.rules} · gelezen`, tone: "success" } : { mark: "○", text: `Regels ${r.rules} · nog niet gelezen`, tone: "muted" }
 }
 
-/** The jobs worth a line in the sidebar: the ones that run or wait. */
-export const liveJobs = (s: Sidebar | undefined) => (s?.jobs ?? []).filter((j) => /running|queued|waiting|blocked/.test(j.state))
-
-/** Folded Jobs: "2 · 1 wacht". */
-export function jobsHead(s: Sidebar | undefined): string {
-  const jobs = s?.jobs ?? []
-  const waiting = jobs.filter((j) => /waiting|blocked/.test(j.state)).length
-  const failed = jobs.filter((j) => j.state === "failed").length
-  return [String(jobs.length), waiting ? `${waiting} wacht` : "", failed ? `${failed} mislukt` : ""].filter(Boolean).join(" · ")
+export const liveJobs = (s: Sidebar | undefined) => (s?.jobs ?? []).filter((j) => j.state !== "done")
+export function jobLine(j: Job): AgentLine {
+  const line = (mark: string, tone: Tone, status: string) => ({ mark, tone, text: `${status} · ${j.task || j.id}` })
+  if (j.state === "failed") return line("✗", "error", "Mislukt")
+  if (j.state === "stale") return line("!", "warning", "Geen voortgang")
+  if (j.state === "blocked") return line("⏸", "warning", "Geblokkeerd")
+  if (j.state === "waiting") return line("⏸", "warning", "Wacht op jou")
+  if (j.state === "running") return line("●", "info", "Bezig")
+  return line("○", "muted", "In de wachtrij")
 }
 
-export type Group = "werk" | "gesprek" | "btw" | "btw2" | "toon"
-/** A button of the panel: dpek's slash command to the conversation, or a side question (/btw). */
+export function jobsHead(s: Sidebar | undefined): string {
+  const counts = s?.jobCounts ?? liveJobs(s).reduce<Record<string, number>>((acc, j) => ({ ...acc, [j.state]: (acc[j.state] || 0) + 1 }), {})
+  const waiting = (counts.waiting || 0) + (counts.blocked || 0)
+  return [String(Object.values(counts).reduce((a, n) => a + n, 0)), waiting ? `${waiting} wacht` : "", counts.failed ? `${counts.failed} mislukt` : "", counts.stale ? `${counts.stale} stil` : ""].filter(Boolean).join(" · ")
+}
+
+export type Group = "werk" | "gesprek" | "btw" | "leren" | "openen" | "instellen"
 export interface Action {
   label: string
   command: string
   text?: string
   group: Group
-  /** a fixed letter for gesprek and btw; werk gets 1, 2, 3 in its order */
   key?: string
-  /** a side question (opencode's /btw): the answer opens in a window and never joins the conversation */
   aside?: boolean
-  /** done by the plugin itself (open VS Code), nothing goes to the conversation */
   local?: boolean
 }
 
-/** One line above the prompt, only when something needs you, the most urgent first; a click runs its button. */
-export function blocker(s: Sidebar | undefined): { mark: string; text: string; tone: Tone; action?: Action } | undefined {
+export type Attention = AgentLine & (
+  { kind: "waiting" | "threads" | "push" } |
+  { kind: "build"; build: Policy } |
+  { kind: "job"; job: Job } |
+  { kind: "criterion"; criterion: Criterion }
+)
+
+/** One shared order for the folded headline, banner and next step. A click inspects before it acts. */
+export function blocker(s: Sidebar | undefined, agent?: AgentLine): Attention | undefined {
+  if (agent?.mark === "⏸") return { ...agent, kind: "waiting" }
   if (!s?.repo) return undefined
-  const failed = red(s.checks)
-  if (failed.length) return { mark: "✗", text: `Pipeline rood: ${cut(failed.map((p) => p.name).join(", "), 50)}`, tone: "error", action: { label: "Fixen", command: "fix", group: "werk" } }
+  const jobs = liveJobs(s)
+  const wait = jobs.find((j) => j.state === "waiting")
+  if (wait) return { ...jobLine(wait), kind: "job", job: wait }
+  const build = red(s.checks)[0]
+  if (build) return { kind: "build", build, mark: "✗", text: `Pipeline mislukt · ${cut(build.name, 50)}`, tone: "error" }
+  const job = ["failed", "blocked", "stale"].map((state) => jobs.find((j) => j.state === state)).find(Boolean)
+  if (job) return { ...jobLine(job), kind: "job", job }
+  const criterion = s.goal?.criteria.find((c) => c.result === "fail")
+  if (criterion) return { kind: "criterion", criterion, mark: "✗", text: `Criterium ${criterion.n} faalt · ${cut(criterion.text, 40)}`, tone: "error" }
   const threads = threadsOf(s)
-  if (s.pr && threads) return { mark: "⏸", text: `${plural(threads, "reactie", "reacties")} open`, tone: "warning", action: { label: "Verwerken", command: "review", group: "werk" } }
-  const failing = (s.goal?.criteria ?? []).filter((c) => c.result === "fail")
-  if (failing.length) return { mark: "✗", text: `Criterium ${failing[0].n} faalt: ${cut(failing[0].text, 40)}`, tone: "error" }
-  if (s.pr && s.unpushed) return { mark: "↑", text: `${plural(s.unpushed, "commit", "commits")} niet gepusht`, tone: "warning", action: { label: "Pushen", command: "commit", text: "--push", group: "werk" } }
+  if (s.pr && threads) return { kind: "threads", mark: "?", text: `${plural(threads, "reactie", "reacties")} open`, tone: "warning" }
+  if (s.pr && s.unpushed) return { kind: "push", mark: "↑", text: `${plural(s.unpushed, "commit", "commits")} niet gepusht`, tone: "warning" }
   return undefined
+}
+
+export function nextStep(s: Sidebar | undefined, issue?: Attention): string {
+  if (issue) return { waiting: "Beantwoord in de chat", build: issue.kind === "build" && issue.build.buildId ? `Bekijk run ${issue.build.buildId}` : "Bekijk pipeline", job: "Bekijk taak", criterion: "Bekijk criterium", threads: "Lees reacties", push: "Bekijk wijzigingen" }[issue.kind]
+  if (s?.rules?.open) return "Bekijk projectregels"
+  if (s?.dirty || s?.unpushed) return "Bekijk wijzigingen"
+  if (builds(s?.checks).some((b) => RUNNING.test(b.status))) return "Volg pipeline"
+  if (s?.goal?.criteria.some((c) => c.result === "open")) return "Bekijk open criteria"
+  if (s?.pr) return s.checks?.canComplete ? "PR controleren" : "Bekijk PR"
+  if (s?.files?.length) return "PR voorbereiden"
+  return "Open paneel"
 }
 
 /** What "Afronden" sends (it shows in the conversation): keep what there is, build nothing new. */
 export const WRAP_UP =
   "Rond af zoals het is, bouw niets nieuws: commit en push, PR als draft maken of bijwerken met de open criteria als 'nog te doen', en sluit af met een overdracht van 3-5 regels."
 
-/** The buttons of the panel: werk only what applies here (1, 2, 3…), gesprek, btw and visualiseer with fixed letters. */
+/** Only Werk has context-dependent numbers. The other keys keep their meaning on every page. */
 export function actions(s: Sidebar | undefined, busy = false): Action[] {
-  if (!s?.repo) return []
+  const question: Action = { label: "Stel je eigen vraag", command: "btw", group: "btw", key: "v", aside: true }
+  if (!s?.repo) return [question]
   const werk: Action[] = []
-  if (s.dirty || s.unpushed) werk.push({ label: "Pushen", command: "commit", text: "--push", group: "werk" })
+  if (s.dirty || s.unpushed) werk.push({ label: s.dirty ? "Commit en push" : "Pushen", command: "commit", text: "--push", group: "werk" })
   if (!s.pr) werk.push({ label: "PR maken", command: "pr", group: "werk" })
   else {
     werk.push({ label: "PR bijwerken", command: "pr-update", group: "werk" })
-    if (red(s.checks).length) werk.push({ label: "Fixen", command: "fix", group: "werk" })
-    if (threadsOf(s)) werk.push({ label: "Reacties", command: "review", group: "werk" })
+    if (red(s.checks).length) werk.push({ label: "Herstellen", command: "fix", group: "werk" })
+    if (threadsOf(s)) werk.push({ label: "Reacties verwerken", command: "review", group: "werk" })
     if (builds(s.checks).some((p) => RUNNING.test(p.status))) werk.push({ label: "Volgen", command: "watch", group: "werk" })
   }
-  if (s.rules?.open) werk.push({ label: "Regels", command: "regels", group: "werk" })
-  // tests and the links: there whenever they can be
+  if (s.rules?.open) werk.push({ label: "Projectregels", command: "regels", group: "werk" })
   if (s.files?.length || s.dirty || s.unpushed) werk.push({ label: "Testen", command: "test", group: "werk" })
-  if (s.pr?.url && isAdoUrl(s.pr.url)) {
-    werk.push({ label: "PR openen", command: "open-url", text: s.pr.url, group: "werk", local: true })
-    const story = s.story ? storyUrl(s.pr.url, s.story) : undefined
-    if (story) werk.push({ label: "Story openen", command: "open-url", text: story, group: "werk", local: true })
-  }
   werk.forEach((a, i) => (a.key = String(i + 1)))
+  const links: Action[] = []
+  if (s.pr?.url && isAdoUrl(s.pr.url)) {
+    links.push({ label: "PR openen", command: "open-url", text: s.pr.url, group: "openen", local: true, key: "p" })
+    const story = s.story ? storyUrl(s.pr.url, s.story) : undefined
+    if (story) links.push({ label: "Story openen", command: "open-url", text: story, group: "openen", local: true, key: "i" })
+  }
   return [
     ...werk,
+    question,
+    { label: "Wat staat nog open?", command: "left", group: "btw", key: "w", aside: true },
+    ...(busy ? [{ label: "Wat doet de agent?", command: "now", group: "btw" as const, key: "d", aside: true }] : []),
+    ...(red(s.checks).length ? [{ label: "Waarom mislukt dit?", command: "red", group: "btw" as const, key: "x", aside: true }] : []),
+    ...(s.story ? [{ label: "Wat vraagt de story?", command: "story-explain", text: String(s.story), group: "btw" as const, key: "s", aside: true }] : []),
+    { label: "Hoe werkt het?", command: "how", group: "btw", key: "h", aside: true },
     { label: "Afronden", command: "wrap-up", text: WRAP_UP, group: "gesprek", key: "a" },
-    { label: "Nieuw gesprek", command: "handover", group: "gesprek", key: "n" },
-    { label: "VS Code", command: "vscode", group: "gesprek", key: "o", local: true },
-    // btw, row 1: the check before approve first, then the state of the work now (d while it works, x while a build is red)
-    { label: "Check", command: "check", group: "btw", key: "c", aside: true },
-    { label: "Hoeveel nog", command: "left", group: "btw", key: "w", aside: true },
-    ...(busy ? [{ label: "Wat doet hij", command: "now", group: "btw" as const, key: "d", aside: true }] : []),
-    ...(red(s.checks).length ? [{ label: "Waarom rood", command: "red", group: "btw" as const, key: "x", aside: true }] : []),
-    // btw, row 2: explanation
-    ...(s.story ? [{ label: "Story", command: "story-explain", text: String(s.story), group: "btw2" as const, key: "s", aside: true }] : []),
-    { label: "Hoe werkt het", command: "how", group: "btw2", key: "h", aside: true },
-    { label: "Collega", command: "explain-colleague", group: "btw2", key: "u", aside: true },
-    { label: "Vraag", command: "btw", group: "btw2", key: "v", aside: true },
-    // visualiseer: the agent makes something to look at; it goes to the conversation, as the werk buttons do (not aside)
-    { label: "Wijziging", command: "leer", text: "rondleiding", group: "toon", key: "l" },
+    { label: "Nieuw gesprek met overdracht", command: "handover", group: "gesprek", key: "n" },
+    { label: "Check je begrip", command: "check", group: "leren", key: "c", aside: true },
+    { label: "Voor een collega", command: "explain-colleague", group: "leren", key: "u", aside: true },
+    { label: "Rondleiding in chat", command: "leer", text: "rondleiding", group: "leren", key: "t" },
+    { label: "VS Code", command: "vscode", group: "openen", key: "o", local: true },
+    ...links,
+    { label: "Projectregels", command: "regels", group: "instellen", key: "e" },
   ]
 }
 /** The side question that explains the story: its text as data, the goal of this branch, a plain answer without tools. */
@@ -377,11 +421,14 @@ export function askFor(kind: "how" | "left" | "now" | "red", s: Sidebar | undefi
   }
 }
 
-/** The Repos head and count: how many are not pushed (changed or ahead). */
+/** Count worktrees with edits and commits still to push independently. */
 export function reposHead(set: Sidebar["set"]): { text: string; open: number } | undefined {
   if (!set || set.repos.length < 2) return undefined
+  const changed = set.repos.filter((r) => r.dirty).length
+  const ahead = set.repos.reduce((n, r) => n + r.ahead, 0)
   const open = set.repos.filter((r) => r.dirty || r.ahead).length
-  return { text: open ? `${open} niet gepusht` : "alles gepusht", open }
+  const text = [changed ? `± ${changed} gewijzigd` : "", ahead ? `↑ ${ahead} te pushen` : ""].filter(Boolean).join(" · ")
+  return { text: text || "geen lokale wijzigingen", open }
 }
 
 /** One repository row: its state marks and PR, e.g. "± ↑1" and "!42". */
