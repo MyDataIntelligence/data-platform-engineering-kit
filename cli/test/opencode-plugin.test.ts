@@ -142,6 +142,7 @@ describe("the opencode 2.0 plugin: the same run state from 2.0's events, only fo
     const tui = readFileSync(join(h, ".config", "opencode", "plugins", "dpek", "tui.tsx"), "utf8");
     expect(tui).toMatch(/^\/\/ dpek \S+\n\/\*\* @jsxImportSource @opentui\/solid \*\//);
     expect(existsSync(join(h, ".config", "opencode", "plugins", "dpek", "view.ts"))).toBe(true);
+    for (const module of ["panel.ts", "pages.tsx", "explore.ts"]) expect(existsSync(join(h, ".config", "opencode", "plugins", "dpek", module))).toBe(true);
     // opencode not on the PATH of this shell: what was installed for 2.x stays (agents and the TUI plugin)
     ctx.env.DPEK_OPENCODE_VERSION = "";
     lines.length = 0;

@@ -494,7 +494,12 @@ export function clearDone(b: Board, by?: string): number {
 // ---- the board as text ---------------------------------------------------------------------------------------------
 
 export const BOARD_ROWS = 12;
-const ORDER: Record<string, number> = { waiting: 0, failed: 1, running: 2, stale: 2, queued: 3, done: 4 };
+const ORDER: Record<string, number> = { waiting: 0, failed: 1, stale: 2, running: 3, queued: 4, done: 5 };
+
+/** Sort before limiting either the board or the sidebar, so a stopped job cannot disappear behind queued work. */
+export function boardOrder(a: Job & { shown: string }, b: Job & { shown: string }): number {
+  return ORDER[a.shown] - ORDER[b.shown] || (a.shown === "done" ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt) : num(a.id) - num(b.id));
+}
 
 export interface BoardView {
   board: string;
@@ -539,7 +544,7 @@ export function boardText(v: BoardView): string {
   const t = v.timing;
   const timing = t?.wallSeconds !== undefined ? ` (${t.wallSeconds}s, at most ${t.mostAtOnce} at once)` : "";
   const head = `board ${v.board}: ${c.done ?? 0} of ${total} done${parts.length ? `, ${parts.join(", ")}` : ""}${timing}`;
-  const sorted = [...v.jobs].sort((a, b) => ORDER[a.shown] - ORDER[b.shown] || (a.shown === "done" ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt) : num(a.id) - num(b.id)));
+  const sorted = [...v.jobs].sort(boardOrder);
   const rows = sorted.slice(0, BOARD_ROWS);
   const w = { s: Math.max(...rows.map((r) => r.shown.length)), id: Math.max(...rows.map((r) => r.id.length)), a: Math.max(...rows.map((r) => (r.agent ?? "-").length)) };
   const lines = rows.map((r) => {

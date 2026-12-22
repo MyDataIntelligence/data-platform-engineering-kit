@@ -40,14 +40,17 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     /* no goal here */
   }
   // the board of this story: the jobs that are not done
-  let jobs: { id: string; state: string; task: string; last?: string }[] = [];
+  let jobs: { id: string; state: string; task: string; last?: string; reason?: string }[] = [];
+  let jobCounts: Record<string, number> = {};
   try {
     const j = await import("../lib/jobs.js");
     const view = j.view(j.boardFor(ctx, r.story ? { id: String(r.story) } : {}), (ctx.now ?? Date.now)());
+    jobCounts = Object.fromEntries(Object.entries(view.counts).filter(([state]) => state !== "done"));
     jobs = view.jobs
       .filter((x) => x.shown !== "done")
+      .sort(j.boardOrder)
       .slice(0, 8)
-      .map((x) => ({ id: x.id, state: x.shown, task: j.shortTitle(x.task ?? ""), ...((x as { last?: string }).last ? { last: (x as { last?: string }).last } : {}) }));
+      .map((x) => ({ id: x.id, state: x.shown, task: j.shortTitle(x.task ?? ""), last: x.last?.slice(0, 500), reason: (x.question?.text || x.reason)?.slice(0, 500) }));
   } catch {
     /* no board */
   }
@@ -71,6 +74,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   // the changed files of this branch: committed since the target branch, and what is not committed yet (local git only)
   let files: { path: string; add: number; del: number; uncommitted: boolean }[] = [];
+  let uncommitted = 0;
+  let fileCount = 0;
   let base = "";
   try {
     const { git } = await import("../lib/git.js");
@@ -88,7 +93,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (base) take(git(root, ["diff", "--numstat", base, "HEAD"], { allowFail: true }), false);
     take(git(root, ["diff", "--numstat", "HEAD"], { allowFail: true }), true);
     for (const f of git(root, ["ls-files", "--others", "--exclude-standard"], { allowFail: true }).split("\n").filter(Boolean)) if (!rows.has(f)) rows.set(f, { path: f, add: 0, del: 0, uncommitted: true });
-    files = [...rows.values()].sort((a, b) => b.add + b.del - (a.add + a.del)).slice(0, 30);
+    fileCount = rows.size;
+    uncommitted = [...rows.values()].filter((f) => f.uncommitted).length;
+    files = [...rows.values()].sort((a, b) => Number(b.uncommitted) - Number(a.uncommitted) || b.add + b.del - (a.add + a.del)).slice(0, 30);
   } catch {
     /* no git */
   }
@@ -103,9 +110,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   // the story's other repositories, when this folder is in a worktree set of more than one (local git only)
   let set: { folder: string; repos: { name: string; branch: string; here: boolean; dirty: boolean; ahead: number; pr?: number }[] } | undefined;
+  let storyTitle: string | undefined;
   try {
     const { findSet } = await import("../lib/setInfo.js");
     const found = findSet(ctx.cwd, ctx.env);
+    if (found && found.story === r.story) storyTitle = found.storyTitle;
     if (found && found.repos.length > 1) {
       const { git } = await import("../lib/git.js");
       const { resolve, sep } = await import("node:path");
@@ -134,5 +143,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     /* an unreadable guidance file: no row */
   }
   const out = { repo: true, branch: r.branch, story: r.story ?? null, next: r.next, dirty: r.dirty, unpushed: r.unpushed, goal: goal ?? null, jobs, pr: id ? { id, url } : null, ...(checks ? { checks } : {}), ...(threads ? { threads } : {}), ...(set ? { set } : {}), files, ...(base ? { base } : {}), ...(fabric ? { fabric } : {}), ...(rules ? { rules } : {}) };
-  ctx.out(JSON.stringify(out));
+  const { activeRules, readPrefs } = await import("../lib/prefs.js");
+  const prefs = readPrefs(ctx.env);
+  const preference = (r: { id: number; text: string }) => ({ id: r.id, nl: r.text });
+  const preferences = { active: activeRules(prefs).map(preference), proposed: prefs.rules.filter((r) => r.status === "proposed").map(preference) };
+  ctx.out(JSON.stringify({ ...out, storyTitle, jobCounts, uncommitted, fileCount, preferences }));
 }

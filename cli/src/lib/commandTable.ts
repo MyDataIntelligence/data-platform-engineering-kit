@@ -75,7 +75,7 @@ export const SUBS: Record<string, string[]> = {
   research: ["template", "save"],
   workshop: ["start", "series", "list", "shot", "mark", "register", "shots", "check", "pull", "publish", "record", "retest", "stale", "session", "cleanup"],
   demo: ["start", "list", "items", "shots", "mark", "check", "slides", "live"],
-  learn: ["change", "repo", "validate", "save", "list", "show", "forget", "concepts", "quiz", "diagram", "level", "after-pr", "flow", "glossary", "week", "onboarding", "item", "check", "lesson", "due", "answer", "gokje"],
+  learn: ["change", "repo", "validate", "save", "list", "show", "forget", "concepts", "quiz", "diagram", "visual", "level", "after-pr", "flow", "glossary", "week", "onboarding", "item", "check", "lesson", "due", "answer", "gokje"],
   standup: [],
   handoff: [],
   resume: [],
