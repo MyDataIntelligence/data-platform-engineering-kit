@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
+import { profile } from "../src/lib/prefs.js";
 import { ctxFor, fakeFetch, tmp } from "./helpers.js";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -76,8 +77,27 @@ describe("the opencode plugin: the run state says when opencode waits for the us
     const f = join(h, ".config", "opencode", "plugin", "dpek-run-state.js");
     expect(existsSync(f)).toBe(true);
     expect(readFileSync(f, "utf8")).toMatch(/^\/\/ dpek \S+\n/);
+    const adapter = join(dirname(f), "dpek-preferences.js");
+    const { DpekPreferences } = await import(pathToFileURL(adapter).href);
+    const hooks = await DpekPreferences({ directory: ctx.cwd }, {}, ctx.env, ["opencode", "run", "Keep answers short."]);
+    const say = async (sessionID: string, text = "Ik heb graag korte antwoorden.", extra = {}) => {
+      await hooks["chat.message"]({ sessionID }, { message: { role: "user" }, parts: [{ type: "text", text, ...extra }] });
+    };
+    await hooks.event({ event: { type: "session.created", properties: { info: { id: "child", parentID: "one" } } } });
+    await say("child");
+    await say("synthetic", undefined, { synthetic: true });
+    await say("ignored", undefined, { ignored: true });
+    await say("quote", '"Antwoord in het Nederlands."');
+    await say("off", "Zonder dpek. Graag kort.");
+    await say("off");
+    await say("one");
+    await say("one");
+    expect(profile(ctx.env)).toMatchObject({ seen: 1, active: [], observed: [{ chats: 1, value: "short" }] });
+    await say("two", '"Keep answers short."');
+    expect(profile(ctx.env).proposed).toMatchObject([{ value: "short", chats: 2 }]);
     expect(await main(["skills", "uninstall", "--client", "opencode"], ctx)).toBe(0);
     expect(existsSync(f)).toBe(false);
+    expect(existsSync(adapter)).toBe(false);
   });
 });
 

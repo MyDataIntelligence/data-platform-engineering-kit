@@ -11,7 +11,8 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as vscode from "vscode";
 import { ACTIONS, actionById, actionsFor, isOpencodeTerminalName, pickTarget, type ChatSetting, type ChatTarget } from "./actions";
-import { checkCli, CLI_VERSION_KEY, cliVersionStillKnown, CliError, INSTALL_COMMAND, makeRunner, type CachedCliVersion, type Runner } from "./cli";
+import { preferenceMenu, type Preferences } from "./preferences";
+import { readJson, checkCli, CLI_VERSION_KEY, cliVersionStillKnown, CliError, INSTALL_COMMAND, makeRunner, type CachedCliVersion, type Runner } from "./cli";
 import { chatOpenArgs, copilotAgentInstalled } from "./agents";
 import { BarLoader } from "./data";
 import { renderBody, renderError, renderPage } from "./html";
@@ -498,7 +499,7 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
   private bodyHtml(): string {
     const r = this.last;
     if (!r) return `<div class="muted">Reading status...</div>`;
-    return r.ok ? renderBody(r.model) : renderError(r.error);
+    return r.ok ? renderBody(r.model) : renderError(r.error, this.loader?.preferences);
   }
 
   private renderView() {
@@ -517,6 +518,7 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
 
   /** Chips open a native pick list: details and secondary actions stay out of the bar. */
   private async showPopup(chip: string) {
+    if (chip === "preferences") return void vscode.commands.executeCommand("dpek.preferences");
     if (chip === "refresh") return void this.refresh();
     if (chip === "reposet") return void vscode.commands.executeCommand("dpek.reposet.open");
     if (chip === "installHelp") return void vscode.commands.executeCommand("dpek.installHelp");
@@ -707,6 +709,19 @@ export function activate(ctx: vscode.ExtensionContext) {
 function activateRest(ctx: vscode.ExtensionContext, bar: Bar, phase: (name: string) => void): BarApi {
   ctx.subscriptions.push(
     bar,
+    vscode.commands.registerCommand("dpek.preferences", async () => {
+      try {
+        // One fresh read on demand. The button itself comes from the regular, cached bar response.
+        const p = await readJson<Preferences>(bar.runnerNow(), ["prefs", "profile"], bar.cwdNow() ?? homedir());
+        const { title, items } = preferenceMenu(p);
+        const row = await vscode.window.showQuickPick(items, { title, placeHolder: "Kies een voorkeur of wijzig de leermodus", matchOnDescription: true });
+        if (!row) return;
+        const choice = row.next ? await vscode.window.showQuickPick(row.next, { title: [row.label.replace(/^\$\([\w-]+\) /, ""), row.description].filter(Boolean).join(" · "), placeHolder: "Je keuze komt in de chat. Je verstuurt die zelf." }) : row;
+        if (choice?.prompt) await bar.sendText(choice.prompt);
+      } catch (e) {
+        void vscode.window.showErrorMessage("Voorkeuren openen mislukt. " + (e as Error).message);
+      }
+    }),
     vscode.commands.registerCommand("dpek.refresh", () => bar.refresh()),
     vscode.commands.registerCommand("dpek.showBar", () => vscode.commands.executeCommand("dpek.bar.focus")),
     vscode.commands.registerCommand("dpek.openLog", () => bar.showLog()),

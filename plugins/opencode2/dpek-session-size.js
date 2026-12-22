@@ -34,9 +34,12 @@
 //   that moved to another folder, whose events every folder's plugin sees, gets each of them once.
 // - <config home>/plugin-errors.log: the first error per event type that a handler of a dpek plugin threw (once per server
 //   start; the event is skipped and the loop goes on), so a part that does nothing after an opencode change shows why.
+import { negative, prefKey } from "./lib/preferences.mjs";
+import { configHome, dpekOff, dpekSwitch, modeFile, notePrefs, notTheUser, read } from "./lib/observations.mjs";
+export { configHome, dpekOff, dpekSwitch, modeFile, notePrefs, prefsFile } from "./lib/observations.mjs";
+export { prefKey } from "./lib/preferences.mjs";
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 /** The folder as one key: the same on every spelling of a Windows path (the CLI computes the same key). */
@@ -45,9 +48,6 @@ export function folderKey(directory) {
   if (process.platform === "win32" || /^[a-z]:\//i.test(d)) d = d.toLowerCase();
   return createHash("sha1").update(d).digest("hex").slice(0, 16);
 }
-
-/** The dpek config folder, as the CLI finds it (DPEK_CONFIG_HOME, else XDG_CONFIG_HOME/dpek, else ~/.config/dpek). */
-export const configHome = (env = process.env) => env.DPEK_CONFIG_HOME || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "dpek");
 
 export const sizeFile = (directory, env = process.env) => join(configHome(env), "sessions", `${folderKey(directory)}.json`);
 /** The budget of the chat in a folder (`dpek budget`, read by the bar): it moves with the chat ("Moved to"). */
@@ -79,33 +79,6 @@ export const ASK_MAX = 2000;
 /** A follow-up a plugin sent as a message (the to-do list, a goal, a retry) is not the user speaking. */
 /** "Hoe staat het?", "status?": a question about the work, not work. */
 export const STATUS_QUESTION = /^(hoe staat het( ermee)?|hoe ver( ben je| is het)?|status|how far( are you)?|how is it going|where are we)[\s?.!]*$/i;
-const notTheUser = (text) => /^(dpek: |The goal is not reached yet|Still not reached and no progress|The last attempt stopped on an error)/.test(text);
-
-/** The user switched dpek off for this chat (cli/src/lib/chatMode.ts reads the same file). */
-export const modeFile = (sessionID, env = process.env) => join(configHome(env), "sessions", `mode-${String(sessionID).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
-const OFF_WORDS =
-  /\b(?:zonder|negeer|ignore|without)\s+(?:(?:anders|even|ff|effe|maar|nu|now|dan|gewoon|just|de|het|the)\s+){0,3}dpek\b|(?:^|[,;:]\s*|\b(?:aub|graag|even|ff|dus|en|please|and)\s+)(?:geen|no)\s+(?:dpek[- ]?)?proce(?:s|ss)\b|\b(?:geen|no)\s+dpek\b|\bgewoon\s+(?:even|ff|effe)\s+snel\b|\bdpek\s+(?:uit|off)\b/i;
-const ON_WORDS = /\b(?:met|with)\s+dpek\b|\bdpek\s+(?:(?:mag|kan|weer|maar|back)\s+){0,3}(?:aan|on)\b|\bgebruik\s+(?:weer\s+)?dpek\b|\buse\s+dpek\s+again\b/i;
-
-/**
- * What a message of the user says about dpek for the rest of the chat: off ("zonder dpek", "negeer dpek", "gewoon even
- * snel", "geen proces", "dpek uit") or on again ("met dpek", "dpek weer aan"). Only the user's own lines: the first lines
- * of a message, sentence by sentence; the last one that says something wins. Undefined: nothing about it.
- */
-export function dpekSwitch(text) {
-  let out;
-  for (const sentence of String(text || "").split(/\r?\n/).slice(0, 8).join("\n").split(/(?<=[.!?])\s+|\n/)) {
-    const t = sentence.trim();
-    if (t.length < 6 || t.length > 300) continue;
-    if (OFF_WORDS.test(t)) out = { dpek: "off", words: t };
-    else if (ON_WORDS.test(t)) out = { dpek: "on", words: t };
-  }
-  return out;
-}
-export function dpekOff(sessionID, env = process.env) {
-  const m = sessionID ? read(modeFile(sessionID, env)) : undefined;
-  return m && m.dpek === "off" ? m : undefined;
-}
 /** After a summary: the one line that keeps the user's choice (the summary may have lost it). */
 export const offAgain = (mode) =>
   `dpek: off for this chat (the user said: ${JSON.stringify(String(mode.words || "").slice(0, 200))}; it still holds after the summary). No dpek process: no to-do list, worktree, guidelines step, story or pull request steps, research report. Own tools and git/az; a skill only as reference; a dpek command only when the user asks for it. The refusals stay: PRD, own force push, a protected branch, the workspaces never to touch.`;
@@ -208,57 +181,7 @@ export function takenBack(said, text) {
   });
 }
 
-export const prefsFile = (env = process.env) => join(configHome(env), "prefs.json");
 const NEGATION = new Set(["geen", "niet", "nooit", "never", "no", "not", "dont", "don't", "zonder", "without"]);
-const FILLER = new Set(["aub", "alsjeblieft", "alstublieft", "please", "pls", "svp", "graag", "kun", "kan", "je", "jij", "u", "wil", "even", "maar", "nou", "toch", "ook", "dus", "de", "het", "een", "the", "a", "an", "do", "you", "can", "meer", "more", "wel", "always", "altijd", "just", "gewoon", "hier", "here", "voortaan", "from", "now", "on"]);
-/** The comparison key of a rule: the same as prefKey in cli/src/lib/prefs.ts (a test holds them equal). */
-export function prefKey(text) {
-  return String(text)
-    .toLowerCase()
-    .replace(/n't\b/g, " not")
-    .replace(/[^\p{L}\p{N}\s-]+/gu, " ")
-    .split(/\s+/)
-    .filter((w) => w && !FILLER.has(w))
-    .map((w) => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w))
-    .join(" ");
-}
-const negative = (key) => key.split(" ").some((w) => NEGATION.has(w));
-function sameRule(a, b) {
-  if (a === b) return true;
-  if (negative(a) !== negative(b)) return false;
-  const x = new Set(a.split(" ").filter((w) => w && !NEGATION.has(w)));
-  const y = new Set(b.split(" ").filter((w) => w && !NEGATION.has(w)));
-  if (!x.size || !y.size) return false;
-  let n = 0;
-  for (const w of x) if (y.has(w)) n++;
-  return n / (x.size + y.size - n) >= 0.75;
-}
-
-/** Notes the corrections of one chat in prefs.json (cli/src/lib/prefs.ts notePrefs); a second chat makes a proposal. */
-export function notePrefs(lines, sessionID, folder, env = process.env, at = new Date().toISOString()) {
-  const file = prefsFile(env);
-  const p = read(file) || { schema: 1, nextId: 1, rules: [] };
-  if (!Array.isArray(p.rules)) return;
-  let changed = false;
-  for (const text of lines) {
-    const key = prefKey(text);
-    if (!key) continue;
-    let r = p.rules.find((x) => sameRule(x.key, key));
-    if (!r) {
-      r = { id: Number(p.nextId) || p.rules.length + 1, text, key, status: "seen", said: [] };
-      p.nextId = r.id + 1;
-      p.rules.push(r);
-      changed = true;
-    }
-    if (r.said.some((s) => s.session === sessionID)) continue;
-    r.said = [...r.said, { at, session: sessionID, folder }].slice(-5);
-    r.text = text;
-    if (r.status === "seen" && new Set(r.said.map((s) => s.session)).size >= 2) r.status = "proposed";
-    changed = true;
-  }
-  if (changed) write(file, p);
-}
-
 /** How many of the kept lines go back into the chat after a summary: the last ones. */
 export const SAID_REPLAY = 8;
 const STANDING = /\b(altijd|always|voortaan|from now on|nooit|never|niet meer|no more|geen|doel is|moet (naar|in))\b/i;
@@ -392,14 +315,6 @@ export const suggestion = (contextTokens) =>
 const same = (a, b) => typeof a === "string" && typeof b === "string" && a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
-function read(file) {
-  try {
-    return JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, ""));
-  } catch {
-    return undefined;
-  }
-}
-
 function write(file, size) {
   try {
     mkdirSync(join(file, ".."), { recursive: true });
@@ -527,8 +442,8 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
           if (typeof t === "string") at[l] = t;
         }
         write(f, { sessionID: id, said: said.slice(-SAID_MAX), at });
-        if (fresh.length) notePrefs(fresh, id, resolve(String(hereOf(id))), env, iso);
       }
+      if (!notTheUser(text)) notePrefs([text], id, resolve(String(hereOf(id))), env, new Date(now()).toISOString(), (l) => agentsOwnWords(l, spoke.get(id) || []));
       return;
     }
     if (type === "session.text.ended") {

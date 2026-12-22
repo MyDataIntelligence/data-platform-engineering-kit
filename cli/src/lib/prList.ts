@@ -1,3 +1,4 @@
+import { presentation } from "./personalOutput.js";
 import { getPr, type AdoClient } from "./ado.js";
 import { getThreads } from "./comments.js";
 import { repoClient, type Ctx } from "./context.js";
@@ -133,6 +134,15 @@ export async function prList(ctx: Ctx, o: PrListOpts): Promise<string> {
   }
   if (o.json) return JSON.stringify(items);
   if (!items.length) return `no ${status === "all" ? "" : `${status} `}pull requests found`;
+  const style = presentation(ctx, "pr");
+  if (style.format) {
+    const rows = items.map((p) => [
+      `!${p.id}`, p.status + (p.draft ? ", draft" : ""), p.title, `${p.repo}: ${p.source} -> ${p.target}`, p.author,
+      p.reviewers.filter((r) => r.vote !== 0).map((r) => `${r.name}: ${r.voteName}`).join(", ") || "-",
+      ...(o.builds ? [p.build ?? "-"] : []),
+    ]);
+    return `${items.length} pull request${items.length === 1 ? "" : "s"}\n` + style.table(["PR", "Status", "Title", "Branch", "Author", "Votes", ...(o.builds ? ["Build"] : [])], rows, "");
+  }
   return [
     `${items.length} pull request(s)`,
     ...items.map((p) => {

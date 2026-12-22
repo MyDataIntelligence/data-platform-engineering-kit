@@ -378,3 +378,16 @@ fabric:
     expect(b.errs[0]).toContain("did not complete");
   });
 });
+
+it("applies the personal layout to workspace lists, escaping table cells and leaving JSON alone", async () => {
+  const { dir } = makeRepo();
+  const { ctx, lines } = ctxFor(dir, fakeFetch([{ match: /\/v1\/workspaces$/, respond: () => ({ body: { value: [{ id: "x", displayName: "dev | test" }] } }) }]).fn);
+  ctx.env.DPEK_FABRIC_TOKEN = "test";
+  expect(await main(["prefs", "add", "Use a table.", "--for", "fabric"], ctx)).toBe(0);
+  lines.length = 0;
+  expect(await main(["fabric", "workspaces"], ctx)).toBe(0);
+  expect(lines.join("\n")).toContain("| x | dev \\| test | - | - |");
+  lines.length = 0;
+  expect(await main(["fabric", "workspaces", "--json"], ctx)).toBe(0);
+  expect(JSON.stringify(JSON.parse(lines.join("\n")))).toContain("dev | test");
+});

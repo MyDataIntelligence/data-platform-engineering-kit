@@ -4,6 +4,7 @@ Where each kind of change goes:
 
 | You want | Change | Where |
 |---|---|---|
+| Your own defaults for replies, formatting and coding, optionally for one command | personal preferences on this PC | `/voorkeuren`, `dpek prefs profile` ([preferences](preferences.md)) |
 | Other branch names, templates, states, release groups, pipelines | team knowledge | `team.yaml` and the templates in your team repository ([team.yaml](team-yaml.md)); open a pull request there |
 | Your own rules the agent must follow (coding guidelines, naming, review checklist) | repo guideline files | list them under `guidelines:` in `team.yaml` |
 | A rule or architecture choice of one repository | that repository's guidelines | `/regels`, `dpek guidelines keep` ([rules](rules.md)) |

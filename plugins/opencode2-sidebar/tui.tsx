@@ -8,11 +8,12 @@ import { Plugin } from "@opencode/plugin/tui"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { execFile } from "./hidden-process.js"
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js"
-import { actions, BROWSE, agentLine, ago, heading, changesLine, jobLine, nextStep, type Attention, type Job, evidenceLinks, runUrl, type Criterion, isAdoUrl, openerFor, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, type CheckFactsLite, fabricSummary, runRows, type FabricSummary, type Policy, type Timeline, blocker, buildsToList, chipLine, checksLine, cut, cutLeft, fileDiffArgs, filesBlock, filetypeOf, goalCount, rulesLine, jobsHead, liveJobs, repoState, reposHead, reviewOnly, HANDOVER_ASK, handoverPrompt, policyMark, subagentsAtWork, type Action, type FileChange, type Sidebar, type Tone, winArg } from "./view.ts"
+import { preferenceHead, preferenceRows, actions, BROWSE, agentLine, ago, heading, changesLine, jobLine, nextStep, type Attention, type Job, evidenceLinks, runUrl, type Criterion, isAdoUrl, openerFor, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, type CheckFactsLite, fabricSummary, runRows, type FabricSummary, type Policy, type Timeline, blocker, buildsToList, chipLine, checksLine, cut, cutLeft, fileDiffArgs, filesBlock, filetypeOf, goalCount, rulesLine, jobsHead, liveJobs, repoState, reposHead, reviewOnly, HANDOVER_ASK, handoverPrompt, policyMark, subagentsAtWork, type Action, type FileChange, type Sidebar, type Tone, winArg } from "./view.ts"
 
 const LIVE_MS = 3 * 60_000
 const QUIET_MS = 4_000
@@ -83,9 +84,11 @@ export default Plugin.define({
     const [now, setNow] = createSignal(Date.now())
     // what is folded: the sidebar section (open by default), the panel's Repos and Bestanden (closed by default)
     const [view, updateView] = context.storage.store("view", {
-      initial: { folded: false, reposOpen: false, filesOpen: false, threadsOpen: false, jobsOpen: false, fabricOpen: false },
+      initial: { preferencesOpen: false, folded: false, reposOpen: false, filesOpen: false, threadsOpen: false, jobsOpen: false, fabricOpen: false },
     })
-    const toggle = (key: "folded" | "reposOpen" | "filesOpen" | "threadsOpen" | "jobsOpen" | "fabricOpen") => void updateView((d) => void (d[key] = !d[key])).catch(() => {})
+    const toggle = (key: "preferencesOpen" | "folded" | "reposOpen" | "filesOpen" | "threadsOpen" | "jobsOpen" | "fabricOpen") => void updateView((d) => void (d[key] = !d[key])).catch(() => {})
+    let preferenceRevision = 0
+    const readStarted: Record<string, number> = {}
     let busy = false
     let again = false
     const lastLiveOf: Record<string, number> = {}
@@ -100,6 +103,8 @@ export default Plugin.define({
       if (busy) return void (again = true)
       busy = true
       const dir = curDir()
+      readStarted[dir] = Date.now()
+      const revision = preferenceRevision
       // the first read is live too: --live goes to Azure DevOps only when the branch has a PR
       const live = Date.now() - (lastLiveOf[dir] ?? 0) > LIVE_MS
       let next = await readSidebar(dir, live)
@@ -112,6 +117,7 @@ export default Plugin.define({
       }
       // a read without --live keeps the checks and comments of the last live one
       const was = states()[dir]
+      if (next && revision !== preferenceRevision) next.preferences = was?.preferences
       if (next) {
         const same = was?.branch === next.branch && was?.pr?.id === next.pr?.id
         if (!same && !live) lastLiveOf[dir] = 0
@@ -174,7 +180,14 @@ export default Plugin.define({
       const sid = event?.data?.sessionID
       if (sid) void followHandoff(sid)
     })
-    const stopTurn = data.on("session.execution.succeeded", () => soon())
+    const stopTurn = data.on("session.execution.succeeded", () => {
+      const dir = curDir()
+      if (Date.now() - (lastReadOf[dir] ?? 0) >= MIN_GAP_MS) return soon()
+      // A quick reply with no tools can still create a proposal. Reuse the debounced read only if the file changed.
+      void stat(join(configHome(), "prefs.json")).then((f) => {
+        if (dir === curDir() && f.mtimeMs >= (readStarted[dir] ?? 0)) soon(true)
+      }).catch(() => {})
+    })
     const stopTool = data.on("session.tool.called", (event: { data?: { sessionID?: string; input?: Record<string, unknown> } }) => {
       const input = event?.data?.input
       if (!/\bdpek\b/.test(String(input?.command ?? ""))) return
@@ -430,6 +443,34 @@ export default Plugin.define({
         )
       })
     }
+    const openPreferences = (sessionID: string) => {
+      if (!view.preferencesOpen) toggle("preferencesOpen")
+      openPage(sessionID)
+    }
+    const [savingPreference, saving] = createSignal(false)
+    const preference = async (id: number, action: string) => {
+      if (savingPreference() || !Number.isSafeInteger(id) || !["accept", "once", "reject", "edit", "remove"].includes(action)) return
+      const dir = curDir()
+      const row = preferenceRows(state()?.preferences).find((r) => r.id === id)
+      if (!row?.choices.some((b) => b.action === action)) return
+      saving(true)
+      try {
+        const input = action === "edit" ? (await context.ui.dialog.prompt({ title: "Voorkeur wijzigen", description: row.nl, placeholder: "Nieuwe voorkeur" }))?.trim() : undefined
+        if (dir !== curDir() || (action === "edit" && !input)) return
+        const result = await dpek(dir, ["prefs", action, String(id), ...(input ? ["--stdin"] : []), "--json"], input)
+        if (!result) throw new Error(lastFailure)
+        const prefs = JSON.parse(result) as NonNullable<Sidebar["preferences"]> & { restored?: number[] }
+        preferenceRevision++
+        for (const [folder, state] of Object.entries(states())) if (state) setState(folder, { ...state, preferences: prefs })
+        const message = action === "accept" ? "Persoonlijke voorkeur opgeslagen" : action === "once" ? "Alleen deze keer" : action === "reject" ? "Wordt niet meer voorgesteld" : action === "edit" ? "Voorkeur gewijzigd" : "Voorkeur vergeten"
+        const restored = prefs.restored?.map((n) => prefs.active.find((r) => r.id === n)?.nl).filter(Boolean).join(" ")
+        context.ui.toast.show({ variant: "info", message: restored ? message + ". Weer actief · " + restored : message, duration: restored ? 5000 : 3000 })
+      } catch (e) {
+        fail("voorkeur opslaan")(e)
+      } finally {
+        saving(false)
+      }
+    }
     const send = (sessionID: string, a: Action) => {
       if (a.command === "vscode") return void vscode(sessionID)
       if (a.command === "open-url") return openUrl(a.text, a.label)
@@ -440,29 +481,6 @@ export default Plugin.define({
       void context.client.session.command({ sessionID, name: a.command, text: a.text ?? "" }).catch(fail(`/${a.command}`))
     }
     const togglePanel = () => (context.ui.panel.current()?.name === PANEL ? context.ui.panel.close() : context.ui.panel.open(PANEL))
-    const preferences = async () => {
-      const prefs = state()?.preferences
-      if (!prefs) return
-      const dir = curDir()
-      const rows = [...prefs.proposed, ...prefs.active]
-      if (!rows.length) return void context.ui.dialog.alert({ title: "Voorkeuren", message: "Nog geen persoonlijke voorkeuren. Gebruik dpek prefs add om er een toe te voegen." })
-      const choice = await context.ui.dialog.select({
-        title: "Persoonlijke voorkeuren",
-        options: rows.map((r) => ({ title: cut(r.nl, 120), value: r, category: prefs.proposed.includes(r) ? "Voorstellen" : "Actief" })),
-      })
-      if (!choice || dir !== curDir()) return
-      const proposed = prefs.proposed.some((p) => p.id === choice.id)
-      const action = await context.ui.dialog.select({
-        title: choice.nl,
-        options: proposed ? [{ title: "Voorkeur opslaan", value: "accept" }, { title: "Voorstel afwijzen", value: "reject" }] : [{ title: "Voorkeur verwijderen", value: "remove" }],
-      })
-      if (!action || dir !== curDir()) return
-      const result = await dpek(dir, ["prefs", action, String(choice.id)])
-      if (!result) return fail("voorkeur opslaan")(lastFailure)
-      context.ui.toast.show({ message: "Voorkeuren bijgewerkt" })
-      void refresh()
-    }
-
     context.keymap.layer(() => ({
       mode: "global",
       commands: [
@@ -643,6 +661,7 @@ export default Plugin.define({
 
     const inspect = (sessionID: string, issue?: Attention) => {
       if (issue?.kind === "waiting") return context.ui.panel.close()
+      if (issue?.kind === "preference") return openPreferences(sessionID)
       if (issue?.kind === "build") return void showRun(sessionID, issue.build)
       if (issue?.kind === "criterion") return showCriterion(issue.criterion)
       if (issue?.kind === "job") return showJob(issue.job)
@@ -710,16 +729,16 @@ export default Plugin.define({
                     <Line mark="?" tone="warning" text={`Projectregels · ${state()?.rules?.open} te beslissen`} />
                   </box>
                 </Show>
-                <Show when={state()?.preferences?.proposed.length}>
-                  <box onMouseUp={more}>
-                    <Line mark="?" tone="warning" text={`Voorkeuren · ${state()?.preferences?.proposed.length} te beslissen`} />
-                  </box>
-                </Show>
                 <Show when={nextStep(state(), issue()) !== "Open paneel"}>
                   <box onMouseUp={() => inspect(props.sessionID, issue())}>
                     <Line mark="→" tone="info" text={nextStep(state(), issue())} />
                   </box>
                 </Show>
+              </Show>
+              <Show when={state()?.preferences && issue()?.kind !== "preference"}>
+                <box onMouseUp={() => openPreferences(props.sessionID)}>
+                  <text fg={state()?.preferences?.proposed.length ? theme.text.base : theme.text.muted}>{cut(preferenceHead(state()?.preferences), 34)}</text>
+                </box>
               </Show>
               <box flexDirection="row" flexWrap="wrap" gap={1} paddingTop={1}>
                 <box onMouseUp={work}><text fg={theme.text.base}>[Paneel · /dpek]</text></box>
@@ -798,6 +817,11 @@ export default Plugin.define({
           const st = state()
           const out: Stop[] = []
           for (const c of st?.goal?.criteria ?? []) out.push({ id: `criterion:${c.n}`, enter: () => showCriterion(c) })
+          if (st?.preferences) {
+            out.push({ id: "prefs", enter: () => toggle("preferencesOpen") })
+            if (view.preferencesOpen) for (const r of preferenceRows(st.preferences))
+              for (const b of r.choices) out.push({ id: b.key, enter: () => void preference(r.id, b.action) })
+          }
           if (reposHead(st?.set)) out.push({ id: "repos", enter: () => toggle("reposOpen") })
           const fb = filesBlock(st?.files, allFiles())
           if (fb) {
@@ -853,7 +877,7 @@ export default Plugin.define({
             } },
             { id: "dpek.panel.fullscreen", title: "dpek: volledig scherm", bind: "f", run: () => props.toggleFullscreen() },
             { id: "dpek.panel.more", title: "dpek: meer", bind: "?", run: () => x.page("meer") },
-            ...keys.map((k) => ({ id: `dpek.panel.key.${k}`, title: `dpek: knop ${k}`, bind: k, run: () => page() === "meer" && k === "1" ? void preferences() : invoke(k) })),
+            ...keys.map((k) => ({ id: `dpek.panel.key.${k}`, title: `dpek: knop ${k}`, bind: k, run: () => page() === "meer" && k === "1" ? openPreferences(props.sessionID) : invoke(k) })),
             { id: "dpek.panel.diff", title: "dpek: diff", bind: "g", run: () => context.keymap.dispatch("diff.open") },
             { id: "dpek.panel.down", title: "dpek: volgende regel", bind: "down,j", run: () => move(1) },
             { id: "dpek.panel.up", title: "dpek: vorige regel", bind: "up,k", run: () => move(-1) },
@@ -880,7 +904,7 @@ export default Plugin.define({
                   <box flexDirection="column">
                     <Line mark={agent().mark} tone={agent().tone} text={agent().text} muted={agent().tone === "muted"} />
                     <Subagents sessionID={props.sessionID} width={width()} />
-                    <Show when={issue() && issue()?.kind !== "waiting"}>
+                    <Show when={issue() && issue()?.kind !== "waiting" && !(view.preferencesOpen && issue()?.kind === "preference")}>
                       <box onMouseUp={() => inspect(props.sessionID, issue())}>
                         <Line mark={issue()!.mark} tone={issue()!.tone} text={issue()!.text} bold />
                         <text fg={color("info")}>→ {nextStep(state(), issue())}</text>
@@ -898,6 +922,39 @@ export default Plugin.define({
                       <Label text={`Criteria ${goalCount(state())}`} rest={state()?.storyTitle && state()?.goal?.text && state()?.storyTitle !== state()?.goal?.text ? `· ${cut(state()?.goal?.text, width() - 16)}` : ""} />
                       <Criteria width={width()} active={isCur} />
                     </box>
+                  </Show>
+                  <Show when={state()?.preferences}>
+                    {(p) => (
+                      <box id="prefs" flexDirection="column">
+                        <Fold open={view.preferencesOpen} onToggle={() => toggle("preferencesOpen")} active={isCur("prefs")}>
+                          {preferenceHead(p())}
+                        </Fold>
+                        <Show when={view.preferencesOpen}>
+                          <text fg={theme.text.muted}>Alleen op deze pc · {p().mode === "auto" ? `stijl automatisch na ${p().after} gesprekken` : p().mode === "ask" ? "eerst vragen" : "leren uit"}</text>
+                          <For each={preferenceRows(p())}>
+                            {(r) => (
+                              <box flexDirection="column" paddingTop={1}>
+                                <text fg={r.ask ? theme.text.base : r.watching ? theme.text.muted : color("success")}><b>{r.ask ? "?" : r.watching ? "·" : "✓"} {r.nl}</b>{r.ask ? " Voortaan zo?" : ""}</text>
+                                <text fg={theme.text.muted}>#{r.id} · {r.why}</text>
+                                <box flexDirection="row" flexWrap="wrap" gap={1}>
+                                  <For each={r.choices}>
+                                    {(b) => (
+                                      <box id={b.key} onMouseUp={() => void preference(r.id, b.action)}>
+                                        <text fg={savingPreference() ? theme.text.muted : isCur(b.key) ? color("warning") : theme.text.base}>
+                                          {isCur(b.key) ? "›" : ""}[{b.label}]
+                                        </text>
+                                      </box>
+                                    )}
+                                  </For>
+                                </box>
+                              </box>
+                            )}
+                          </For>
+                          <Show when={p().seen > (p().observed?.length ?? 0)}><text fg={theme.text.muted}>Overige signalen · dpek prefs list --all</text></Show>
+                          <text fg={theme.text.muted}>/voorkeuren · toevoegen of leren instellen</text>
+                        </Show>
+                      </box>
+                    )}
                   </Show>
                   {/* the details: Repos and Bestanden, folded, right under each other */}
                   <Show when={reposHead(state()?.set) || filesBlock(state()?.files)}>
@@ -1086,7 +1143,7 @@ export default Plugin.define({
                     </Show>
                     <Show when={state()?.preferences}>
                       {(prefs) => (
-                        <box onMouseUp={() => void preferences()}>
+                        <box onMouseUp={() => openPreferences(props.sessionID)}>
                           <text fg={theme.text.base}>[1 Voorkeuren] {prefs().active.length} actief
                             <span style={{ fg: color("warning") }}>{prefs().proposed.length ? ` · ${prefs().proposed.length} te beslissen` : ""}</span>
                           </text>

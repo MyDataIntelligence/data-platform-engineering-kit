@@ -133,3 +133,16 @@ describe("dpek handoff", () => {
     expect(renderHandoff({ ...h, watches: [] }, "en", "Bo")).toBe("# Handoff Ik to Bo (2026-11-18)\n\nNothing open.\n");
   });
 });
+
+it("personal standup layout respects team language and keeps JSON intact", async () => {
+  const { ctx, lines } = setup("language: nl\n");
+  expect(await main(["prefs", "add", "Reply in English."], ctx)).toBe(0);
+  expect(await main(["prefs", "add", "Use a table.", "--for", "standup"], ctx)).toBe(0);
+  lines.length = 0;
+  expect(await main(["standup", "--since", "72h"], ctx)).toBe(0);
+  expect(lines.join("\n")).toContain("| Onderdeel | Details |\n| --- | --- |");
+  expect(lines.join("\n")).toContain("| PR's | 1 aangemaakt (!12 Title 12)");
+  lines.length = 0;
+  expect(await main(["standup", "--since", "72h", "--json"], ctx)).toBe(0);
+  expect(JSON.parse(lines.join("\n")).prs.created[0].id).toBe(12);
+});

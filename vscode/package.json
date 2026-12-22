@@ -64,6 +64,7 @@
       ]
     },
     "commands": [
+      { "command": "dpek.preferences", "title": "DPEK: Persoonlijke voorkeuren (Preferences)" },
       { "command": "dpek.improve", "title": "DPEK: Verbetervoorstellen" },
       { "command": "dpek.inbox", "title": "DPEK: Story Inbox" },
       { "command": "dpek.recall", "title": "DPEK: Mijn kennis (Search Local Knowledge)" },

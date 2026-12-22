@@ -83,6 +83,7 @@ export function popupFor(chip: string, m: BarModel, now: number = Date.now()): P
     default: {
       const items: PopupItem[] = actionsFor(m).map((a) => chat(a.id, a.label, a.text.length > 36 ? "" : a.text));
       items.push({ label: "", run: { kind: "none" }, separator: true });
+      items.push(cmd("dpek.preferences", "Persoonlijke voorkeuren…"));
       items.push(cmd("dpek.refresh", "Refresh"));
       if (m.pr?.url) items.push(cmd("dpek.openPr", "Open the pull request in the browser"));
       items.push(cmd("dpek.openLog", "Open the log"));

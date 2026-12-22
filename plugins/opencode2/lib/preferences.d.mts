@@ -1,0 +1,24 @@
+import type { Pref, Prefs, Preference } from "../../../cli/src/lib/prefs.js";
+
+export function prefWords(text: string): string[];
+export function prefKey(text: string): string;
+export function sameRule(a: string, b: string): boolean;
+export function opposite(a: string, b: string): boolean;
+export function label(r: Preference, lang?: "en" | "nl"): string;
+export function sessions(r: Pref): number;
+export function feedback(message: string, scope?: string, quoted?: (line: string) => boolean): Preference[];
+export function explicit(text: string, scope?: string): Preference[];
+export function matchesRule(a: Preference, b: Preference): boolean;
+export function conflicts(a: Preference, b: Preference): boolean;
+export function acceptRule(p: Prefs, r: Pref, at: string, auto?: boolean): Pref | undefined;
+export function observe(p: Prefs, items: Preference[], session: string, at: string, folder?: string): boolean;
+export function knownScope(name: string): boolean;
+export function scopeLabel(name: string): string;
+export function validPrefs(p: unknown): p is Prefs;
+export function recogniseLegacy(p: Prefs): void;
+export function activeRules(p: Prefs): Pref[];
+export function ruleLine(r: Preference): string;
+export const PRIORITY: string;
+export function settings(p: Prefs, previous?: unknown): { mode: "auto" | "ask" | "off"; after: number };
+export function releaseReplaced(p: Prefs, r: Pref): void;
+export function previousRule(p: Prefs, r: Preference): Pref | undefined;

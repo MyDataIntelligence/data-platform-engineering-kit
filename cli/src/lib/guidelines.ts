@@ -1,5 +1,5 @@
 import { spawnSync, withoutShell } from "./proc.js";
-import { activeRules, readPrefs } from "./prefs.js";
+import { effectiveRules, readPrefs } from "./prefs.js";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -647,7 +647,7 @@ export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; f
   const paths = [...new Set(o.paths.map((p) => toRepoPath(root, cwd, p)))];
   const r = collectGuidelines(root, paths);
   // the user's own rules (dpek prefs, this PC, every repository): after the repository's, which win on a conflict
-  const personal = activeRules(readPrefs(ctx.env)).map((x) => x.text);
+  const personal = effectiveRules(readPrefs(ctx.env), "guidelines").filter((x) => x.field !== "sql" || paths.some((path) => /\.sql$/i.test(path))).map((x) => x.text);
   if (o.json) return JSON.stringify(personal.length ? { ...r, personal } : r);
   const base = formatGuidelines(r);
   const text = personal.length ? [base, "Your own rules (dpek prefs; this PC, every repository; the repository wins on a conflict):", ...personal.map((x) => `- ${x}`)].join("\n") : base;

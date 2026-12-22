@@ -120,3 +120,16 @@ describe("dpek wiki", () => {
     expect(lines.join(NL)).toContain("not published, pass --publish");
   });
 });
+
+it("applies personal formatting to the wiki index only, never to the page content", async () => {
+  const { dir } = makeRepo();
+  const r = routes([{ match: /wikis\/w1\/pages\?.*includeContent=true/, respond: () => ({ body: { id: 3, path: "/Orders/Daily", content: "# Daily\npage text" } }) }]);
+  const { ctx, lines } = ctxFor(dir, fakeFetch(r).fn);
+  expect(await main(["prefs", "add", "Use bullet points.", "--for", "wiki"], ctx)).toBe(0);
+  lines.length = 0;
+  expect(await main(["wiki", "list"], ctx)).toBe(0);
+  expect(lines.join(NL)).toContain("- wiki: test-project.wiki · type: projectWiki · id: w1");
+  lines.length = 0;
+  expect(await main(["wiki", "read", "--page", "Orders/Daily.md"], ctx)).toBe(0);
+  expect(lines.join(NL)).toBe("# Daily\npage text");
+});

@@ -30,7 +30,14 @@ export interface Thread {
 /** `dpek sidebar --json [--live]` */
 export interface Sidebar {
   repo: boolean
-  preferences?: { active: Preference[]; proposed: Preference[] }
+  preferences?: {
+    mode: "auto" | "ask" | "off"
+    after: number
+    active: Preference[]
+    proposed: Preference[]
+    observed?: Preference[]
+    seen: number
+  }
   branch?: string
   story?: number | null
   storyTitle?: string
@@ -56,8 +63,37 @@ export interface Sidebar {
   /** the repository's own rules: how many, read by an agent in this session, and what waits for the user's answer */
   rules?: { rules: number; read: boolean; open: number }
 }
-export interface Preference { id: number; nl: string }
 export interface Job { id: string; state: string; task: string; last?: string; reason?: string }
+export interface Preference {
+  id: number
+  nl: string
+  scope?: string
+  scopeLabel?: string
+  source?: string
+  chats: number
+  replaces?: number
+  needed?: number
+}
+
+export function preferenceHead(p: Sidebar["preferences"]) {
+  if (!p) return "Voorkeuren"
+  return ["Voorkeuren", p.proposed.length ? plural(p.proposed.length, "voorstel", "voorstellen") : "", p.active.length ? `${p.active.length} actief` : "", p.seen && !p.proposed.length ? `${p.seen} gezien` : ""].filter(Boolean).join(" · ")
+}
+
+export function preferenceRows(p: Sidebar["preferences"]) {
+  if (!p) return []
+  return [...p.proposed, ...(p.observed ?? []), ...p.active].map((r) => {
+    const ask = p.proposed.includes(r)
+    const watching = !!r.needed
+    const chats = watching ? `${r.chats}/${r.needed} gesprekken` : r.chats ? plural(r.chats, "gesprek", "gesprekken") : ""
+    const previous = p.active.find((a) => a.id === r.replaces)
+    const change = previous && previous.scope !== r.scope ? "uitzondering op" : "vervangt"
+    const facts = [r.scopeLabel || r.scope || "Algemeen", ask ? "voorstel" : watching ? "nog niet actief" : r.source === "auto" ? "automatisch" : "bevestigd", chats, r.replaces ? `${change} #${r.replaces}` : ""]
+    const choices = ask ? [["accept", "Ja, persoonlijk"], ["once", "Alleen deze keer"], ["reject", "Niet meer voorstellen"]]
+      : watching ? [["accept", "Nu onthouden"], ["reject", "Niet meer voorstellen"]] : [["edit", "Wijzig"], ["remove", "Vergeet"]]
+    return { ...r, ask, watching, why: facts.filter(Boolean).join(" · "), choices: choices.map(([action, label]) => ({ action, label, key: `pref-${r.id}-${action}` })) }
+  })
+}
 export interface FileChange {
   path: string
   add: number
@@ -281,16 +317,24 @@ export interface Action {
 }
 
 export type Attention = AgentLine & (
-  { kind: "waiting" | "threads" | "push" } |
+  { kind: "waiting" | "threads" | "push" | "preference" } |
   { kind: "build"; build: Policy } |
   { kind: "job"; job: Job } |
   { kind: "criterion"; criterion: Criterion }
 )
 
+// Only after work that needs attention. Also available in a chat outside a repository.
+function proposalFor(s?: Sidebar): Attention | undefined {
+  const proposal = s?.preferences?.proposed[0]
+  if (!proposal || s?.preferences?.mode === "off") return undefined
+  const scope = proposal.scope ? (proposal.scopeLabel || proposal.scope) + " · " : ""
+  return { kind: "preference", mark: "?", text: `${proposal.chats} gesprekken · ${scope}${cut(proposal.nl, 48)} Voortaan zo?`, tone: "base" }
+}
+
 /** One shared order for the folded headline, banner and next step. A click inspects before it acts. */
 export function blocker(s: Sidebar | undefined, agent?: AgentLine): Attention | undefined {
   if (agent?.mark === "⏸") return { ...agent, kind: "waiting" }
-  if (!s?.repo) return undefined
+  if (!s?.repo) return proposalFor(s)
   const jobs = liveJobs(s)
   const wait = jobs.find((j) => j.state === "waiting")
   if (wait) return { ...jobLine(wait), kind: "job", job: wait }
@@ -303,11 +347,11 @@ export function blocker(s: Sidebar | undefined, agent?: AgentLine): Attention | 
   const threads = threadsOf(s)
   if (s.pr && threads) return { kind: "threads", mark: "?", text: `${plural(threads, "reactie", "reacties")} open`, tone: "warning" }
   if (s.pr && s.unpushed) return { kind: "push", mark: "↑", text: `${plural(s.unpushed, "commit", "commits")} niet gepusht`, tone: "warning" }
-  return undefined
+  return proposalFor(s)
 }
 
 export function nextStep(s: Sidebar | undefined, issue?: Attention): string {
-  if (issue) return { waiting: "Beantwoord in de chat", build: issue.kind === "build" && issue.build.buildId ? `Bekijk run ${issue.build.buildId}` : "Bekijk pipeline", job: "Bekijk taak", criterion: "Bekijk criterium", threads: "Lees reacties", push: "Bekijk wijzigingen" }[issue.kind]
+  if (issue) return { preference: "Kies voorkeur", waiting: "Beantwoord in de chat", build: issue.kind === "build" && issue.build.buildId ? `Bekijk run ${issue.build.buildId}` : "Bekijk pipeline", job: "Bekijk taak", criterion: "Bekijk criterium", threads: "Lees reacties", push: "Bekijk wijzigingen" }[issue.kind]
   if (s?.rules?.open) return "Bekijk projectregels"
   if (s?.dirty || s?.unpushed) return "Bekijk wijzigingen"
   if (builds(s?.checks).some((b) => RUNNING.test(b.status))) return "Volg pipeline"

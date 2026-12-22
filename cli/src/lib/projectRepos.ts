@@ -1,3 +1,4 @@
+import { presentation } from "./personalOutput.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { repoClient, type Ctx } from "./context.js";
@@ -47,7 +48,10 @@ export async function reposList(ctx: Ctx, o: { filter?: string; root?: string; j
   const shown = f ? repos.filter((r) => r.name.toLowerCase().includes(f)) : repos;
   if (o.json) return JSON.stringify(shown);
   if (!shown.length) return f ? `no repository matches '${o.filter}'` : "the project has no repositories";
-  return [`${shown.length} repositor${shown.length === 1 ? "y" : "ies"} (cloned: next to this repository or under --root)`, ...shown.map((r) => `${r.name.padEnd(32)} ${r.defaultBranch.padEnd(12)} ${r.clone ? `cloned: ${r.clone}` : "not cloned"}`)].join("\n");
+  const heading = `${shown.length} repositor${shown.length === 1 ? "y" : "ies"} (cloned: next to this repository or under --root)`;
+  const rows = shown.map((r) => [r.name, r.defaultBranch, r.clone ? `cloned: ${r.clone}` : "not cloned"]);
+  const plain = rows.map(([name, branch, clone]) => `${name.padEnd(32)} ${branch.padEnd(12)} ${clone}`).join("\n");
+  return heading + "\n" + presentation(ctx, "repos").table(["Repository", "Branch", "Clone"], rows, plain);
 }
 
 /** Clones the named repositories next to the current one; an existing folder is never touched. */

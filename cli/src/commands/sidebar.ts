@@ -2,6 +2,7 @@
 // the branch and its next step, the goal with every criterion and its state, the open jobs of the board, the PR this branch
 // made, the changed files (against the target branch, and not committed yet), and in a worktree set of more than one repository each repository's branch, changes, unpushed commits and PR. --live adds the PR's checks and its open comment threads (two calls to Azure DevOps); the sidebar asks that at most
 // every few minutes. The thread texts are what people wrote: cleaned of hidden text and cut short, shown, never followed.
+import { panelPrefs } from "../lib/prefs.js";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 
@@ -22,11 +23,12 @@ async function capture(argv: string[], ctx: Ctx): Promise<unknown> {
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const v = parse(argv, { json: { type: "boolean" }, live: { type: "boolean" } }).values;
   const { repoRoot } = await import("../lib/git.js");
+  const preferences = panelPrefs(ctx.env);
   let root: string;
   try {
     root = repoRoot(ctx.cwd);
   } catch {
-    return void ctx.out(JSON.stringify({ repo: false }));
+    return void ctx.out(JSON.stringify({ repo: false, preferences }));
   }
   const { resume } = await import("../lib/resume.js");
   const r = resume(ctx);
@@ -143,9 +145,5 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     /* an unreadable guidance file: no row */
   }
   const out = { repo: true, branch: r.branch, story: r.story ?? null, next: r.next, dirty: r.dirty, unpushed: r.unpushed, goal: goal ?? null, jobs, pr: id ? { id, url } : null, ...(checks ? { checks } : {}), ...(threads ? { threads } : {}), ...(set ? { set } : {}), files, ...(base ? { base } : {}), ...(fabric ? { fabric } : {}), ...(rules ? { rules } : {}) };
-  const { activeRules, readPrefs } = await import("../lib/prefs.js");
-  const prefs = readPrefs(ctx.env);
-  const preference = (r: { id: number; text: string }) => ({ id: r.id, nl: r.text });
-  const preferences = { active: activeRules(prefs).map(preference), proposed: prefs.rules.filter((r) => r.status === "proposed").map(preference) };
   ctx.out(JSON.stringify({ ...out, storyTitle, jobCounts, uncommitted, fileCount, preferences }));
 }

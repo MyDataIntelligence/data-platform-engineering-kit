@@ -92,6 +92,7 @@ export interface PrModel {
 }
 
 export interface BarModel {
+  preferences?: import("./preferences").Preferences;
   repo: string;
   branch: string;
   story: { id: number; title: string; state: string } | null;
@@ -199,6 +200,7 @@ function toSet(set: StatusJson["set"]): BarModel["set"] {
 
 export function buildModel(input: {
   status: StatusJson;
+  preferences?: BarModel["preferences"];
   checks?: PrChecksJson;
   fabric?: FabricModel | null;
   events?: BarEvent[];
@@ -207,6 +209,7 @@ export function buildModel(input: {
 }): BarModel {
   const s = input.status;
   return {
+    ...(input.preferences ? { preferences: input.preferences } : {}),
     repo: text(s.repo),
     branch: text(s.branch, "(no branch)"),
     story: s.story ?? null,
