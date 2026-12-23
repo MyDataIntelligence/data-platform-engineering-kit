@@ -143,9 +143,15 @@ function windowsMetadata(source: string, temp: string, script: string, metadata?
   const bin = join(system, "System32", "WindowsPowerShell", "v1.0");
   // Use only the bundled modules for Get-Item and JSON. Do not include an ACL, path, stream name or raw
   // PowerShell error in diagnostics. The failing operation and error class can be reported safely.
-  const command = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $step='start';
+  const command = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';
+function Step([string]$name) {
+  $script:step=$name;
+  [Console]::WriteLine('DPEK-STEP '+$name)
+}
 try {
+Step 'start'
 ${script}
+Step 'complete'
 } catch {
   [Console]::WriteLine(('DPEK-METADATA {0} {1} {2} {3}' -f $step, $_.CategoryInfo.Category, $_.Exception.GetType().Name, $_.InvocationInfo.ScriptLineNumber));
   exit 7
@@ -153,14 +159,19 @@ ${script}
   const run = spawnSync(join(bin, "powershell.exe"), ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(command, "utf16le").toString("base64")], {
     encoding: "utf8", timeout: 20_000,
     env: { SystemRoot: system, WINDIR: system, PATH: join(system, "System32"), PSModulePath: join(bin, "Modules"),
+      SystemDrive: process.env.SystemDrive, ProgramFiles: process.env.ProgramFiles, ProgramData: process.env.ProgramData,
+      USERPROFILE: process.env.USERPROFILE, LOCALAPPDATA: process.env.LOCALAPPDATA, APPDATA: process.env.APPDATA,
+      TEMP: process.env.TEMP, TMP: process.env.TMP,
       DPEK_TYPO_SOURCE: source, DPEK_TYPO_TEMP: temp, DPEK_TYPO_METADATA: metadata },
   });
   if (run.status === 4 || run.status === 5) return run;
+  let last = "startup";
+  run.stdout = (run.stdout ?? "").replace(/^DPEK-STEP ([a-z-]+)\r?\n/gm, (_line, name: string) => { last = name; return ""; });
   if (run.status !== 0 || run.stderr?.trim()) {
     const step = /^DPEK-METADATA ([a-z-]+ [a-zA-Z]+ [a-zA-Z0-9]+ [0-9]+)\s*$/m.exec(run.stdout ?? "")?.[1];
     const errorId = /FullyQualifiedErrorId\s*:\s*([A-Za-z][A-Za-z0-9]{0,60})(?=[,\s]|$)/.exec(run.stderr ?? "")?.[1];
     const detail = step ?? errorId ?? (run.error as NodeJS.ErrnoException | undefined)?.code ?? (run.status === 0 ? "unexpected diagnostic" : "PowerShell failed");
-    return refused(`Windows file metadata check failed (${detail}, exit ${run.status ?? "unknown"})`);
+    return refused(`Windows file metadata check failed (${last}, ${detail}, exit ${run.status ?? "unknown"})`);
   }
   return run;
 }
@@ -171,21 +182,22 @@ interface WindowsFileMetadata { acl: string; attributes: number; created: string
 const WINDOWS_SNAPSHOT = `
 $sections=[System.Security.AccessControl.AccessControlSections]::Access -bor [System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Group;
 function Snapshot($path) {
-  $script:step='attributes';
+  Step 'attributes'
   $attributes=[int][System.IO.File]::GetAttributes($path);
   # Ordinary attributes that SetFileAttributes can preserve. Never write plaintext for an encrypted file,
   # or silently lose compressed, reparse-point or other unsupported metadata.
   if ($attributes -band (-bnot (2 -bor 4 -bor 32 -bor 128 -bor 256 -bor 8192))) { exit 5 }
-  $script:step='streams';
+  Step 'streams'
   $streams=@(foreach ($item in (Get-Item -LiteralPath $path -Force -Stream *)) {
     if ($item.Stream -notin @(':$DATA','::$DATA')) { [string]$item.Stream }
   });
+  Step 'sort'
   [Array]::Sort($streams,[StringComparer]::Ordinal);
-  $script:step='permissions';
+  Step 'permissions'
   [ordered]@{acl=[System.IO.File]::GetAccessControl($path).GetSecurityDescriptorSddlForm($sections); attributes=$attributes; created=[string]([System.IO.File]::GetCreationTimeUtc($path).Ticks); streams=$streams}
 }
 function Report($value) {
-  $script:step='encode';
+  Step 'encode'
   [Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $value -Compress))))
 }`;
 
@@ -208,7 +220,7 @@ $sddl=$source.acl;
 # A sibling file normally inherits exactly the same ACL. Re-applying an inherited descriptor can change its inheritance
 # flags when Windows canonicalizes the ACL. Only copy the descriptor if needed; still require the original exact ACL.
 if ($targetBefore.acl -cne $sddl) {
-  $step='copy-permissions';
+  Step 'copy-permissions'
   $target=[System.Security.AccessControl.FileSecurity]::new();
   $target.SetSecurityDescriptorSddlForm($sddl,$sections);
   [System.IO.File]::SetAccessControl($env:DPEK_TYPO_TEMP,$target);
@@ -248,9 +260,9 @@ function streamDigest(source: string, target?: string): string {
  * ReplaceFileW merges DACLs, duplicating inherited ACEs as explicit rights. A same-directory rename keeps the sibling's ACL. */
 function verifyWindowsMetadata(source: string, temp: string, metadata: WindowsFileMetadata): void {
   const script = `${WINDOWS_SNAPSHOT}
-$step='decode';
+Step 'decode'
 $expected=ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DPEK_TYPO_METADATA)));
-$step='restore-attributes';
+Step 'restore-attributes'
 [System.IO.File]::SetCreationTimeUtc($env:DPEK_TYPO_TEMP,[DateTime]::new([long]$expected.created,[DateTimeKind]::Utc));
 [System.IO.File]::SetAttributes($env:DPEK_TYPO_TEMP,[System.IO.FileAttributes]$expected.attributes);
 Report (Snapshot $env:DPEK_TYPO_SOURCE);
