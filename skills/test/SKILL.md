@@ -1,31 +1,34 @@
 ---
 name: test
-description: "Runs Fabric, Robot and local tests, and the team's deploy job on this PC. Use when the change must be tested in Fabric or with Robot: 'test dit in Fabric', 'run it in Fabric', 'draai de Robot-tests', 'run the Robot tests', 'moeten de integratietests draaien', before reporting tests in a PR. Also when a change to job or DDL YAML must be checked against the team's deploy job before a push, or put in the feature workspace without waiting for the CD: 'test mijn YAML-wijziging voor ik push', 'draai de CD lokaal', 'zet dit in mijn feature-workspace zonder te wachten op de CD', 'preflight', 'run the deploy job locally', 'check before I push'."
+description: "Runs Fabric, Robot, local tests and deploy checks. Compares JSON exports by key with dpek data compare. Use when checking duplicates, missing keys or nulls, or for 'test dit in Fabric', 'run it in Fabric', 'draai de Robot-tests', 'run the Robot tests', 'moeten de integratietests draaien' and before reporting tests in a PR. Also for job or DDL YAML and feature deployment before CD, e.g. 'test mijn YAML-wijziging voor ik push', 'draai de CD lokaal', 'zet dit in mijn feature-workspace zonder te wachten op de CD', 'preflight', 'run the deploy job locally', 'check before I push'."
 ---
-# Test: Fabric, Robot, local, and the deploy job on this PC
+# Test and deploy
 
 ## When
-The branch changes Fabric items or a flow with Robot integration tests and the PR needs real results; or job/DDL YAML under `preflight.watch` changes before a push, or must go into the feature workspace now.
+Existing failure: find and run the actual test before editing, even on a clean tree. Fix the cause and retest. Push requested: `dpek commit --type fix --subject "<what>" --push`.
 
 ## Steps
+### Requested PR evidence
+Single output: run only the focused component check. Interoperability: run the chain. Record input and commit. Capture short, successful output intact in a temporary file outside the repo, including version. Check for sensitive data before sharing. Only if asked to update the PR: `dpek pr update --pr 42 --evidence-file <file>` (no heading). For an existing point add `--evidence-for AC-12` with its label before the colon and one line of proof. Keep earlier evidence. Never invent links.
+
 ### The deploy job on this PC (preflight)
-1. Local (no network, no token): `dpek preflight`. Fix what fails, run again.
-2. What the CD would do in the branch's feature workspace (reads only): `dpek preflight --plan`.
-3. Only when the user asked to put it in the feature workspace: `dpek preflight --apply`. Then test there (below). One step: `--step "<name>"`; what would run: `--dry-run`. Example ("test mijn YAML-wijziging en zet hem in mijn workspace"): `dpek preflight --plan`, then `dpek preflight --apply`.
-Report each failed step with the `|` lines under it (they say why); `log:` has all of its output. Blocked, unknown steps, write calls: [preflight](references/preflight.md).
+1. Offline, no token: `dpek preflight`. Fix what fails, run again.
+2. Preview CD in the feature workspace (read only): `dpek preflight --plan`.
+3. Only on request: `dpek preflight --apply`, then test in the feature workspace. One step: `--step "<name>"`. Preview: `--dry-run`.
+Report each failed step with its `|` lines. Full output in `log:`. Blocked steps and writes in [preflight](references/preflight.md).
 
 ### Fabric
-Changed job or DDL YAML: `dpek preflight --apply` first, no CD wait. Independent items in ONE call; one that reads another's output after it:
+After requested deployment, parallelize independent items only.
 
 ```sh
 dpek fabric plan
 dpek fabric run --item nb_load_orders --item pl_copy_orders --wait
 ```
 
-Several workspaces: repeat `--workspace` or `--workspaces <group>`. Without `--wait`: follow the printed `dpek watch` line. Other commands: skill `fabric`.
+Repeat `--workspace` or use `--workspaces <group>`. Without `--wait` follow the printed `dpek watch` command.
 
 ### Robot
-Check first, run only when needed. "test op staging" is `--on staging`; no target named: the team default, do not ask. Run merges your branch into the target first and stops on a conflict:
+Run only when needed. "test op staging": `--on staging`. Else use the team default. Run merges into target first and stops on conflicts:
 
 ```sh
 dpek robot needed
@@ -34,12 +37,12 @@ dpek watch --robot <build id> --notify
 ```
 
 ### Local (pytest, dbt) and parameters
-`dpek test changed --run`: the tests of what changed, for you; never in the PR (its test table holds only functional tests: pipeline, Robot, Fabric, a check by hand). Parameters: `--params-file params.json` (Fabric), `--include <tag>` (Robot). A failed run: fix the cause, run again; never skip, deselect, delete or weaken a test (must it go: ask). Fabric or Robot result into the PR: `dpek pr tests add --from-fabric-job ws/item/job --checked "<what>" --actual "<real>"` (skill `pr`). Not run: "nog niet uitgevoerd".
+After edits: `dpek test changed --run` selects affected tests. No selection proves nothing. Only functional tests in the PR. Parameters: `--params-file params.json` (Fabric), `--include <tag>` (Robot). A failed run: fix the cause, run again; never skip, deselect, delete or weaken a test (must it go: ask). Fabric or Robot result into the PR: `dpek pr tests add --from-fabric-job ws/item/job --checked "<what>" --actual "<real>"` (skill `pr`). Not run: "nog niet uitgevoerd".
 
-Two exports: `dpek data compare` ([how](references/data-compare.md)).
+[JSON exports](references/data-compare.md) via `dpek data compare --before <old> --after <new> --key <columns> --json`. Read counts even on failure. `nullRegressions` counts columns, `nullRegressionPairs` affected key/column pairs.
 
 ## What the CLI fills
-Changed items, the workspace by branch rule, item and job ids, the pipeline and branch; the steps and scripts of the pipeline YAML, the snapshot of your working tree, variables between steps, your sign-in tokens. Never ask for ids, tokens or anything in Fabric (a column, the last error): skill `fabric` looks it up; report only a look-up that fails, with its error line.
+Changed items, workspace, ids, pipeline, branch, steps, scripts, snapshot, variables, sign-in. Use skill `fabric` for lookups. Report failures, never ask for Fabric data or credentials.
 
 ## If it fails
 Merge conflict: nothing pushed; merge the target into your branch. `dpek robot targets` lists targets; `--no-merge` skips the merge. Not signed in: `az login`. Details: [Fabric and Robot](references/fabric-robot.md), [preflight](references/preflight.md).

@@ -1,17 +1,21 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { repoClient } from "../src/lib/context.js";
 import { LOGS_BYTES, runCommit, searchLog } from "../src/lib/pipeline.js";
 import { commands, main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, type Route } from "./helpers.js";
 
+const FIXTURE_HEAD = "a".repeat(40);
+const FIXTURE_MERGE = "b".repeat(40);
 const build = (id: number, status: string, result?: string, extra: object = {}) => ({
   id,
   buildNumber: `20260101.${id}`,
   status,
   result,
   sourceBranch: "refs/pull/5/merge",
+  sourceVersion: FIXTURE_MERGE,
+  triggerInfo: { "pr.sourceSha": FIXTURE_HEAD },
   reason: "pullRequest",
   queueTime: "2026-01-01T10:00:00Z",
   definition: { id: 3, name: "test-project-ci" },
@@ -34,13 +38,16 @@ const routes = (seq: object[][]): { routes: Route[]; polls: () => number } => {
   return {
     polls: () => n,
     routes: [
-      { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, status: "active", sourceRefName: "refs/heads/feature/5-x", targetRefName: "refs/heads/main" } }) },
+      { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, status: "active", sourceRefName: "refs/heads/feature/5-x", targetRefName: "refs/heads/main", lastMergeSourceCommit: { commitId: FIXTURE_HEAD }, lastMergeCommit: { commitId: FIXTURE_MERGE }, repository: { id: "r1", project: { id: "p1" } } } }) },
       { match: /build\/builds\?.*branchName=refs%2Fpull%2F5%2Fmerge/, respond: () => ({ body: { value: seq[Math.min(n++, seq.length - 1)] } }) },
       { match: /build\/builds\/12\/timeline/, respond: () => ({ body: TIMELINE }) },
       { match: /build\/builds\/12\/logs\/2/, respond: () => ({ text: LOG2 }) },
       { match: /build\/builds\/12\/logs\/1/, respond: () => ({ text: "checkout ok\n" }) },
       { match: /build\/builds\/12\?/, respond: () => ({ body: build(12, "completed", "failed") }) },
       { match: /build\/definitions\?/, respond: () => ({ body: { value: [{ id: 3, name: "test-project-ci" }] } }) },
+      { match: /\/refs\?.*filter=heads%2Ffeature%2F5-x/, respond: () => ({ body: { value: [{ name: "refs/heads/feature/5-x", objectId: FIXTURE_HEAD }] } }) },
+      { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
+
     ],
   };
 };
@@ -50,8 +57,8 @@ function ctxWith(r: Route[]) {
   const f = fakeFetch(r);
   const c = ctxFor(dir, f.fn);
   let t = 0;
-  c.ctx.now = () => (t += 1000);
-  c.ctx.sleep = async () => {};
+  c.ctx.now = () => t;
+  c.ctx.sleep = async (ms) => { t += ms; };
   return { ...c, f, dir };
 }
 
@@ -106,11 +113,11 @@ describe("pipeline follow/status", () => {
     const world = (seq: object[][], policy = "queued") => {
       const r = routes(seq);
       r.routes[0] = { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, status: "active", sourceRefName: "refs/heads/feature/5-x", targetRefName: "refs/heads/main", lastMergeSourceCommit: { commitId: NEW } } }) };
-      r.routes.push(
+      r.routes.unshift(
         { match: /\/refs\?.*filter=heads%2Ffeature%2F5-x/, respond: () => ({ body: { value: [{ name: "refs/heads/feature/5-x", objectId: NEW }] } }) },
         // Azure DevOps merged the source (the second parent) into the target
         { match: /git\/repositories\/r1\/commits\//, respond: (c) => ({ body: { parents: ["a".repeat(40), /commits\/(\w)/.exec(c.url)![1].repeat(40)] } }) },
-        { match: /policy\/evaluations/, respond: () => ({ body: { value: [{ evaluationId: "e1", status: policy, configuration: { isBlocking: true, type: { displayName: "Build" }, settings: { displayName: "ci" } } }] } }) },
+        { match: /policy\/evaluations/, respond: () => ({ body: { value: [{ evaluationId: "e1", status: policy, context: { buildId: policy === "approved" && seq.length > 1 ? 13 : undefined }, configuration: { isBlocking: true, type: { displayName: "Build" }, settings: { displayName: "ci" } } }] } }) },
         { match: /git\/repositories\/[^/?]+\?/, respond: () => ({ body: { id: "r1", project: { id: "p1" } } }) },
       );
       return ctxWith(r.routes);
@@ -118,29 +125,33 @@ describe("pipeline follow/status", () => {
     const old = build(12, "completed", "failed", of(OLD));
 
     it("the red run of the commit before is not the outcome; follow waits for the run of the pushed commit", async () => {
-      const w = world([[old], [old], [build(13, "inProgress", undefined, of(NEW)), old], [build(13, "completed", "succeeded", of(NEW)), old]]);
+      const w = world([[old], [old], [build(13, "inProgress", undefined, of(NEW)), old], [build(13, "completed", "succeeded", of(NEW)), old]], "approved");
       expect(await main(["pipeline", "follow", "--pr", "5"], w.ctx, commands)).toBe(0);
       const out = w.lines.join("\n");
-      expect(out).toMatch(/test-project-ci #20260101\.12 \(run 12\): failed is the run of commit 1111111, not of the pushed commit 2222222: waiting for a run of 2222222/);
+      expect(out).toMatch(/test-project-ci #20260101\.12 \(run 12\): failed is the run of commit 1111111, not of the pushed commit 2222222: waiting for a current run of 2222222/);
       expect(out).not.toContain("failed: Test / Run tests");
       expect(out).toContain("PR !5: all 1 pipeline run(s) finished green (commit 2222222)");
     });
 
     it("no run for the pushed commit while a build policy is queued: why, with both commits, not the failure of the run before", async () => {
       const none = world([[old]]);
-      expect(await main(["pipeline", "follow", "--pr", "5"], none.ctx, commands)).toBe(1);
-      expect(none.errs.join("\n")).toContain("PR !5: no pipeline run for commit 2222222 (the newest run, test-project-ci #20260101.12 (run 12): failed, is of commit 1111111): Build (ci) is queued: waiting for an agent, no run started yet; next: dpek wait --pr 5");
+      expect(await main(["pipeline", "follow", "--pr", "5"], none.ctx, commands)).toBe(6);
+      expect(none.errs.join("\n")).toContain("PR !5: no verified pipeline result for commit 2222222 (the newest: test-project-ci #20260101.12 (run 12): failed (commit 1111111)); Build (ci) is queued: waiting for an agent, no run started yet; next: dpek wait --pr 5");
       expect(none.errs.join("\n")).not.toContain("did not succeed");
     });
 
-    it("the pushed commit gets no run and no build policy starts one (a path filter): the run before is the answer, by its result, with both commits", async () => {
+    it("the pushed commit gets no run and no build policy starts one: an older red or green run is historical, not the current result", async () => {
       const red = world([[old]], "approved");
       expect(await main(["pipeline", "follow", "--pr", "5"], red.ctx, commands)).toBe(1);
-      expect(red.lines.join("\n")).toContain("failed: Test / Run tests");
-      expect(red.errs.join("\n")).toContain("1 of 1 pipeline run(s) did not succeed (run of commit 1111111: no run was started for the pushed commit 2222222)");
+      expect(red.lines.join("\n")).not.toContain("failed: Test / Run tests");
+      expect(red.errs.join("\n")).toContain("no verified pipeline result for commit 2222222");
+      expect(red.errs.join("\n")).toContain("failed (commit 1111111)");
+      expect(red.errs.join("\n")).not.toContain("did not succeed");
       const green = world([[build(11, "completed", "succeeded", of(OLD))]], "notApplicable");
-      expect(await main(["pipeline", "follow", "--pr", "5"], green.ctx, commands)).toBe(0);
-      expect(green.lines.join("\n")).toContain("PR !5: all 1 pipeline run(s) finished green (run of commit 1111111: no run was started for the pushed commit 2222222)");
+      expect(await main(["pipeline", "follow", "--pr", "5"], green.ctx, commands)).toBe(1);
+      expect(green.lines.join("\n")).not.toContain("finished green");
+      expect(green.errs.join("\n")).toContain("succeeded (commit 1111111)");
+      expect(green.errs.join("\n")).toContain("no current run result to report");
     });
   });
 
@@ -344,6 +355,94 @@ const bigRoutes = (): Route[] => [
   { match: /build\/builds\?/, respond: () => ({ body: { value: [] } }) },
 ];
 
+describe("pipeline logs: retry numbers from the existing timeline", () => {
+  const routesFor = (stage?: number, job?: number, task?: number): Route[] => [
+    {
+      match: /build\/builds\/21\/timeline/,
+      respond: () => ({ body: { records: [
+        { id: "other", type: "Stage", name: "Test", attempt: 9, order: 1 },
+        { id: "s", type: "Stage", name: "Test", attempt: stage, previousAttempts: [{ attempt: 1 }], order: 2 },
+        { id: "p", type: "Phase", parentId: "s", name: "phase", attempt: 8 },
+        { id: "j", type: "Job", parentId: "p", name: "validation", attempt: job },
+        { id: "t", type: "Task", parentId: "j", name: "Validate source schema", result: "failed", attempt: task, log: { id: 7 } },
+      ] } }),
+    },
+    { match: /build\/builds\/21\/logs\/7/, respond: () => ({ text: "INFO: scanned partition 599\n##[error]SYN-PIPE: orders.csv missing required column order_reference\n##[error]Bash exited with code 1\n" }) },
+  ];
+  const head = "== Validate source schema [failed]";
+  const location = { stage: { name: "Test", attempt: 2 }, job: { name: "validation" } };
+  const error = "##[error]SYN-PIPE: orders.csv missing required column order_reference";
+  const oneRead = (calls: { url: string }[]) => {
+    expect(calls.filter((c) => /timeline/.test(c.url))).toHaveLength(1);
+    expect(calls.filter((c) => /logs\/7/.test(c.url))).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+  };
+
+  it("reports the actual stage attempt even when the job and task have no attempt", async () => {
+    const { ctx, lines, f } = ctxWith(routesFor(2));
+    expect(await main(["pipeline", "logs", "--run", "21"], ctx, commands)).toBe(0);
+    expect(lines[0]).toBe(`${head} (stage Test attempt 2, job validation) last 3 lines\n   INFO: scanned partition 599\n>> ${error}\n>> ##[error]Bash exited with code 1`);
+    oneRead(f.calls);
+    lines.length = 0;
+    f.calls.length = 0;
+    expect(await main(["pipeline", "logs", "--run", "21", "--json"], ctx, commands)).toBe(0);
+    expect(JSON.parse(lines[0])).toEqual({ run: 21, steps: [{ step: "Validate source schema", result: "failed", location, totalLines: 3, lines: ["INFO: scanned partition 599", error, "##[error]Bash exited with code 1"] }] });
+    oneRead(f.calls);
+  });
+
+  it.each([
+    { stage: 2, job: 3, task: 1, text: "stage Test attempt 2, job validation attempt 3, task attempt 1", location: { stage: { name: "Test", attempt: 2 }, job: { name: "validation", attempt: 3 }, taskAttempt: 1 } },
+    { stage: 1, job: 2, task: 4, text: "stage Test attempt 1, job validation attempt 2, task attempt 4", location: { stage: { name: "Test", attempt: 1 }, job: { name: "validation", attempt: 2 }, taskAttempt: 4 } },
+    { stage: undefined, job: 2, task: undefined, text: "stage Test, job validation attempt 2", location: { stage: { name: "Test" }, job: { name: "validation", attempt: 2 } } },
+    { stage: undefined, job: undefined, task: 3, text: "stage Test, job validation, task attempt 3", location: { stage: { name: "Test" }, job: { name: "validation" }, taskAttempt: 3 } },
+  ])("separates the attempt of each level: $text", async ({ stage, job, task, text, location }) => {
+    const { ctx, lines, f } = ctxWith(routesFor(stage, job, task));
+    expect(await main(["pipeline", "logs", "--run", "21", "--tail", "2"], ctx, commands)).toBe(0);
+    expect(lines[0].split("\n")[0]).toBe(`${head} (${text}) last 2 lines`);
+    oneRead(f.calls);
+    lines.length = 0;
+    f.calls.length = 0;
+    expect(await main(["pipeline", "logs", "--run", "21", "--json"], ctx, commands)).toBe(0);
+    expect(JSON.parse(lines[0]).steps[0].location).toEqual(location);
+    oneRead(f.calls);
+  });
+
+  it("keeps the existing compact text and JSON if the exact attempts are omitted, even with earlier attempts on the stage", async () => {
+    const { ctx, lines, f } = ctxWith(routesFor());
+    expect(await main(["pipeline", "logs", "--run", "21", "--tail", "1"], ctx, commands)).toBe(0);
+    expect(lines[0]).toBe(`${head} last 1 lines\n>> ##[error]Bash exited with code 1`);
+    oneRead(f.calls);
+    lines.length = 0;
+    f.calls.length = 0;
+    await main(["pipeline", "logs", "--run", "21", "--tail", "1", "--json"], ctx, commands);
+    expect(JSON.parse(lines[0])).toEqual({ run: 21, steps: [{ step: "Validate source schema", result: "failed", totalLines: 3, lines: ["##[error]Bash exited with code 1"] }] });
+    oneRead(f.calls);
+  });
+
+  it("keeps the same metadata on searches and their full output files, without reading the run again for each search", async () => {
+    const { ctx, lines, f, dir } = ctxWith(routesFor(2));
+    const args = ["pipeline", "logs", "--run", "21", "--search", "order_reference", "--search", "scanned partition"];
+    expect(await main(args, ctx, commands)).toBe(0);
+    expect(lines[0]).toContain(`${head} (stage Test attempt 2, job validation) 1 match(es)`);
+    oneRead(f.calls);
+    lines.length = 0;
+    f.calls.length = 0;
+    const file = join(dir, "run21.txt");
+    expect(await main([...args, "--out", file, "--json"], ctx, commands)).toBe(0);
+    const json = JSON.parse(lines[0]);
+    expect(json.searches.map((s: { steps: { location: unknown }[] }) => s.steps[0].location)).toEqual([location, location]);
+    expect(json.searches[0].steps[0]).toEqual({ step: "Validate source schema", result: "failed", location, matches: 1 });
+    expect(readFileSync(file, "utf8")).toContain(`${head} (stage Test attempt 2, job validation) 1 match(es)`);
+    oneRead(f.calls);
+    lines.length = 0;
+    f.calls.length = 0;
+    expect(await main(["pipeline", "logs", "--run", "21", "--out", file], ctx, commands)).toBe(0);
+    expect(lines[0].split("\n")[0]).toBe(`${head} (stage Test attempt 2, job validation) 3 lines`);
+    expect(readFileSync(file, "utf8")).toContain(`${head} (stage Test attempt 2, job validation) last 3 lines`);
+    oneRead(f.calls);
+  });
+});
+
 describe("pipeline logs: several searches in one call, context around a match", () => {
   it("--search may repeat: one section per text, a text without a match is one line and no error, the run is read once", async () => {
     const { ctx, lines, errs, f } = ctxWith(routes([[]]).routes);
@@ -508,6 +607,151 @@ describe("pipeline logs: the terminal gets about 8 KB, --out <file> gets everyth
     expect(lines.join("\n")).toMatch(/^run 20 failed on feature\/5-x[\s\S]*\nwhole result: .*failed\.txt \(\d+ lines, \d+ KB\)$/);
     expect(lines.join("\n")).not.toContain("line 400 of step 1");
     expect(readFileSync(file, "utf8")).toContain("   line 1 of step 2 ");
+  });
+});
+
+describe("pipeline logs --failed: branch history is optional only for an explicit run", () => {
+  const branch = "refs/heads/feature/5-x";
+  const historyRoute = (status: number): Route => ({
+    match: /build\/builds\?/,
+    respond: () => ({ status, body: { message: "branch history is not available" } }),
+  });
+  const prList: Route = { match: /pullrequests\?/, respond: () => ({ body: { value: [] } }) };
+  const branchRun = (id: number, status: string, result?: string) => build(id, status, result, { sourceBranch: branch });
+
+  it("keeps a known red count and reads each run detail, branch history, timeline and failed log once", async () => {
+    const history: Route = {
+      match: /build\/builds\?/,
+      respond: () => ({ body: { value: [
+        branchRun(20, "completed", "failed"), branchRun(19, "inProgress"), branchRun(18, "completed", "failed"),
+        branchRun(17, "completed", "succeeded"), branchRun(16, "completed", "failed"),
+      ] } }),
+    };
+    const { ctx, lines, f, errs } = ctxWith([history, ...bigRoutes()]);
+    expect(await main(["pipeline", "logs", "--failed", "--run", "20", "--json"], ctx, commands)).toBe(0);
+    expect(errs).toEqual([]);
+    const json = JSON.parse(lines.join("\n"));
+    expect(json).toMatchObject({ run: 20, red: 2, protected: false, errors: ["step 1 failed: orders table missing", "step 2 failed: orders table missing"] });
+    expect(json.warnings).toBeUndefined();
+    for (const route of [/build\/builds\?/, /build\/builds\/20\?/, /build\/builds\/20\/timeline/, /build\/builds\/20\/logs\/1\?/, /build\/builds\/20\/logs\/2\?/]) {
+      expect(f.calls.filter((c) => route.test(c.url))).toHaveLength(1);
+    }
+    expect(f.calls.some((c) => /build\/builds\/20\/logs\/3\?/.test(c.url))).toBe(false);
+  });
+
+  it("says unknown with the actual history 404, still giving the error, protection and logs in text, JSON and --out", async () => {
+    const protectedRun: Route = {
+      match: /build\/builds\/20\?/,
+      respond: () => ({ body: build(20, "completed", "failed", { sourceBranch: "refs/heads/main" }) }),
+    };
+    const routes = [protectedRun, historyRoute(404), ...bigRoutes()];
+    const text = ctxWith(routes);
+    expect(await main(["pipeline", "logs", "--failed", "--run", "20"], text.ctx, commands)).toBe(0);
+    expect(text.errs).toEqual([]);
+    const output = text.lines.join("\n");
+    expect(output.split("\n")[0]).toBe("run 20 failed on main; protected: yes; red runs in a row: unknown");
+    expect(output).toContain("error (quote it as is): step 1 failed: orders table missing | step 2 failed: orders table missing");
+    expect(output).toContain("note: protected branch; a fix goes through a pull request from a topic branch.");
+    expect(output).toContain("warning: branch history not read: Azure DevOps: not found (404) for GET build/builds");
+    expect(output).toContain(">> ##[error]step 2 failed: orders table missing");
+    for (const route of [/build\/builds\?/, /build\/builds\/20\?/, /build\/builds\/20\/timeline/, /build\/builds\/20\/logs\/1\?/, /build\/builds\/20\/logs\/2\?/]) {
+      expect(text.f.calls.filter((c) => route.test(c.url))).toHaveLength(1);
+    }
+    const json = ctxWith(routes);
+    const file = join(json.dir, "failed-without-history.txt");
+    expect(await main(["pipeline", "logs", "--failed", "--run", "20", "--json", "--out", file], json.ctx, commands)).toBe(0);
+    expect(json.errs).toEqual([]);
+    const data = JSON.parse(json.lines.join("\n"));
+    expect(data).toMatchObject({ run: 20, branch: "main", protected: true, red: null, errors: ["step 1 failed: orders table missing", "step 2 failed: orders table missing"] });
+    expect(data.note).toContain("protected branch");
+    expect(data.warnings).toEqual([expect.stringContaining("404) for GET build/builds")]);
+    expect(data.logs).toContain("step 2 failed: orders table missing");
+    expect(data.out.file).toBe(file);
+    const whole = readFileSync(file, "utf8");
+    expect(whole).toContain("red runs in a row: unknown");
+    expect(whole).toContain("warning: branch history not read:");
+    expect(whole).toContain("   line 1 of step 2 ");
+  });
+
+  it("preserves the known-run fallback and JSON shape for an empty successful list and a PR merge run", async () => {
+    const empty = ctxWith(bigRoutes());
+    expect(await main(["pipeline", "logs", "--failed", "--run", "20", "--json"], empty.ctx, commands)).toBe(0);
+    const emptyJson = JSON.parse(empty.lines.join("\n"));
+    expect(emptyJson.red).toBe(1);
+    expect(emptyJson.warnings).toBeUndefined();
+    const mergeRun: Route = { match: /build\/builds\/20\?/, respond: () => ({ body: build(20, "completed", "failed") }) };
+    const merge = ctxWith([mergeRun, ...bigRoutes()]);
+    expect(await main(["pipeline", "logs", "--failed", "--run", "20", "--json"], merge.ctx, commands)).toBe(0);
+    const mergeJson = JSON.parse(merge.lines.join("\n"));
+    expect(mergeJson.red).toBe(1);
+    expect(mergeJson.warnings).toBeUndefined();
+    expect(merge.f.calls.filter((c) => /build\/builds\?/.test(c.url))).toHaveLength(0);
+  });
+
+  it.each([401, 403, 500])("does not suppress a history HTTP %i error", async (status) => {
+    const { ctx, lines, errs, f } = ctxWith([historyRoute(status), ...bigRoutes()]);
+    expect(await main(["pipeline", "logs", "--failed", "--run", "20"], ctx, commands)).toBe(1);
+    expect(lines).toEqual([]);
+    expect(errs.join("\n")).toMatch(status === 401 ? /sign in|sign-in|PAT/i : new RegExp(`\\(${status}\\)`));
+    expect(f.calls.some((c) => /build\/builds\/20\/timeline/.test(c.url))).toBe(false);
+  });
+
+  it("still rejects a missing or invalid explicit run, a missing timeline and a missing failed log", async () => {
+    for (const endpoint of [/build\/builds\/20\?/, /build\/builds\/20\/timeline/, /build\/builds\/20\/logs\/1\?/]) {
+      const bad: Route = { match: endpoint, respond: () => ({ status: 404, body: { message: "missing run data" } }) };
+      const { ctx, lines, errs } = ctxWith([bad, ...bigRoutes()]);
+      expect(await main(["pipeline", "logs", "--failed", "--run", "20"], ctx, commands)).toBe(1);
+      expect(lines).toEqual([]);
+      expect(errs.join("\n")).toContain("missing run data");
+    }
+    const invalid = ctxWith(bigRoutes());
+    expect(await main(["pipeline", "logs", "--failed", "--run", "wrong"], invalid.ctx, commands)).toBe(1);
+    expect(invalid.errs.join("\n")).toContain("not a run id");
+    expect(invalid.f.calls).toEqual([]);
+  });
+
+  it("does not mask a work-error recording failure after the optional history was absent", async () => {
+    const workErrors = await import("../src/lib/workErrors.js");
+    const note = vi.spyOn(workErrors, "noteWorkErrors").mockRejectedValueOnce(new Error("synthetic work-error recording failure"));
+    try {
+      const { ctx, lines, errs } = ctxWith([historyRoute(404), ...bigRoutes()]);
+      expect(await main(["pipeline", "logs", "--failed", "--run", "20"], ctx, commands)).toBe(1);
+      expect(lines).toEqual([]);
+      expect(errs.join("\n")).toContain("synthetic work-error recording failure");
+      expect(note).toHaveBeenCalledOnce();
+    } finally {
+      note.mockRestore();
+    }
+  });
+
+  it("needs the history when no run is specified, and reuses a successful branch selection", async () => {
+    const missing = ctxWith([prList, historyRoute(404), ...bigRoutes()]);
+    expect(await main(["pipeline", "logs", "--failed"], missing.ctx, commands)).toBe(1);
+    expect(missing.errs.join("\n")).toContain("404) for GET build/builds");
+    const selected: Route = {
+      match: /build\/builds\?/,
+      respond: (call) => {
+        const sourceBranch = new URL(call.url).searchParams.get("branchName");
+        const row = (id: number, result: string) => build(id, "completed", result, { sourceBranch });
+        return { body: { value: [row(20, "failed"), row(19, "failed"), row(18, "succeeded")] } };
+      },
+    };
+    const { ctx, lines, f } = ctxWith([prList, selected, ...bigRoutes()]);
+    expect(await main(["pipeline", "logs", "--failed", "--json"], ctx, commands)).toBe(0);
+    expect(JSON.parse(lines.join("\n"))).toMatchObject({ run: 20, red: 2 });
+    expect(f.calls.filter((c) => /build\/builds\?/.test(c.url))).toHaveLength(1);
+    expect(f.calls.filter((c) => /build\/builds\/20\?/.test(c.url))).toHaveLength(0);
+  });
+
+  it("reuses the PR's source-branch fallback after the merge-ref list is empty", async () => {
+    const active: Route = { match: /pullrequests\?/, respond: () => ({ body: { value: [{ pullRequestId: 5 }] } }) };
+    const pr: Route = { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, status: "active", sourceRefName: branch, targetRefName: "refs/heads/main" } }) };
+    const merge: Route = { match: /build\/builds\?.*branchName=refs%2Fpull%2F5%2Fmerge/, respond: () => ({ body: { value: [] } }) };
+    const source: Route = { match: /build\/builds\?.*branchName=refs%2Fheads%2Ffeature%2F5-x/, respond: () => ({ body: { value: [branchRun(20, "completed", "failed"), branchRun(19, "completed", "failed")] } }) };
+    const { ctx, lines, f } = ctxWith([active, pr, merge, source, ...bigRoutes()]);
+    expect(await main(["pipeline", "logs", "--failed", "--json"], ctx, commands)).toBe(0);
+    expect(JSON.parse(lines.join("\n"))).toMatchObject({ run: 20, red: 2 });
+    expect(f.calls.filter((c) => /build\/builds\?/.test(c.url))).toHaveLength(2);
   });
 });
 

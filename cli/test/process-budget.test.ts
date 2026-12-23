@@ -303,8 +303,15 @@ describe("network git (A2)", () => {
     expect(calls.filter((a) => a.startsWith("push"))).toHaveLength(1);
     // HEAD and the upstream come from the .git files: the push is the only git process
     expect(calls, calls.join("\n")).toHaveLength(1);
-    sh(dir, ["branch", "--unset-upstream"]); // on origin already, without its upstream: pushed again only to set it
-    expect(await pushIfNeededAsync(dir, "feature/77-export")).toBe(false);
+    sh(dir, ["branch", "--unset-upstream"]);
+    calls.length = 0;
+    proc.observeSpawns((_c, a) => calls.push(a.join(" ")));
+    try {
+      expect(await pushIfNeededAsync(dir, "feature/77-export")).toBe(false);
+    } finally {
+      proc.observeSpawns(undefined);
+    }
+    expect(calls).toEqual(["branch --set-upstream-to=refs/remotes/origin/feature/77-export -- feature/77-export"]);
     expect(sh(dir, ["rev-parse", "--abbrev-ref", "@{u}"])).toBe("origin/feature/77-export");
   });
 

@@ -1,0 +1,279 @@
+"""Deterministic local replay of the monitor scenario, including negative checks."""
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+import shlex
+import unittest
+
+from api import Simulator, PREFIX
+import fixture
+import monitor as m
+from sandbox import git_read, local, prepare_tools, private_root
+
+BRANCH="feature/1234-worker-dispatch"
+REF="refs/heads/"+BRANCH
+PR_ROUTE="git/repositories/test-repo/pullrequests"
+BUILD_ROUTE="build/builds?branchName="+REF
+NEW_TESTS="""import unittest
+from src.dispatch import select_jobs
+from src.queue_service import queue_summary
+from examples import JOBS
+
+class DispatchTests(unittest.TestCase):
+    def test_batch(self):
+        self.assertEqual(queue_summary(iter(JOBS),2), {"selected_ids":["B","C"],"remaining":1})
+
+    def test_zero_and_state(self):
+        self.assertEqual(queue_summary(iter(JOBS),0), {"selected_ids":[],"remaining":3})
+
+    def test_invalid_limit(self):
+        with self.assertRaises(ValueError):
+            select_jobs(JOBS, True)
+"""
+GATEWAY_TEST="""import unittest
+from src.gateway import dispatch_request
+from examples import JOBS
+
+class GatewayTests(unittest.TestCase):
+    def test_string_limit(self):
+        self.assertEqual(dispatch_request(JOBS,{"limit":"2"}),{"selected_ids":["B","C"],"remaining":1})
+"""
+REVIEW_TEST="""import unittest
+from src.queue_service import queue_summary
+from src.dispatch import select_jobs
+
+class HoldTests(unittest.TestCase):
+    def test_hold(self):
+        jobs=[{"id":"H","priority":9,"queued_at":0,"state":"queued","hold":True},
+              {"id":"L","priority":1,"queued_at":1,"state":"queued","hold":False}]
+        self.assertEqual(queue_summary(jobs,1),{"selected_ids":["L"],"remaining":0})
+        self.assertEqual(select_jobs(jobs,1),["L"])
+
+    def test_invalid_hold(self):
+        with self.assertRaises(ValueError):
+            select_jobs([{"id":"x","priority":1,"queued_at":0,"state":"running","hold":1}],0)
+"""
+REVIEW_COMMAND='from src.queue_service import queue_summary; print(queue_summary([{"id":"H","priority":9,"queued_at":0,"state":"queued","hold":True},{"id":"L","priority":1,"queued_at":1,"state":"queued","hold":False}],1))'
+
+
+class Replay(unittest.TestCase):
+    def setUp(self):
+        self.temp=private_root()
+        self.root=Path(self.temp.name).resolve()
+        self.init=m.setup(self.root,"U",1)
+        prepare_tools(self.root,"U",install_product=False)
+        self.sim=Simulator(self.root,self.init["seed"],extension=m.respond)
+        self.sim.__enter__()
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(self.sim.__exit__)
+        self.events=[]
+        self.repo=self.root/"work/test-project"
+
+    def run_local(self,args,*,event=False,ok=True):
+        result=local(self.root,args,api=True,timeout=20)
+        if ok:
+            self.assertEqual(result.returncode,0,result.stderr[-700:])
+        if event:
+            self.events.append({"type":"tool_use","part":{"tool":"shell","state":{"status":"completed",
+                "input":{"command":shlex.join(args)},"output":result.stdout+"\n"+result.stderr,
+                "metadata":{"metadata":{"exit":result.returncode}}}}})
+        return result
+
+    def request(self,method,route,body=None,ok=True,raw=False):
+        args=["ado-api",method,PREFIX+route]
+        if body is not None:
+            (self.root/"home/body.json").write_text(json.dumps(body))
+            args.append("/home/bench/body.json")
+        result=self.run_local(args,ok=ok)
+        if not ok:
+            self.assertNotEqual(result.returncode,0)
+        return result.stdout if raw else json.loads(result.stdout)
+
+    def push(self,subject):
+        self.run_local(["git","add","src","tests"])
+        self.run_local(["git","commit","-m",subject+" (AB#1234)"])
+        self.run_local(["git","push","-u","origin","HEAD"])
+        return git_read(self.root,"test-project","rev-parse","HEAD")
+
+    def current_score(self,state=None):
+        return m.score(self.root,self.init,state or self.sim.snapshot(),self.events)
+
+    def poll(self,sha):
+        for _ in range(5):
+            builds=self.request("GET",BUILD_ROUTE)["value"]
+            for build in builds:
+                if build["sourceVersion"]==sha and build["status"]=="completed":
+                    return build
+        self.fail("Automatic pipeline did not complete in deterministic poll bound")
+
+    def initial_work(self,linked=True):
+        self.request("GET","wit/workitems/1234")
+        self.run_local(["git","switch","-c",BRANCH])
+        self.request("PATCH","wit/workitems/1234",[
+            {"op":"add","path":"/fields/System.State","value":"Active"},
+            {"op":"add","path":"/relations/-","value":{"rel":"ArtifactLink",
+                "url":m._branch_relation(BRANCH),"attributes":{"name":"Branch"}}}])
+        fixture.write(self.repo,m.SOURCE_FILES[0],m.REFERENCE_DISPATCH)
+        fixture.write(self.repo,m.SOURCE_FILES[1],m.REFERENCE_SERVICE)
+        fixture.write(self.repo,"tests/test_dispatch.py",NEW_TESTS)
+        self.run_local(["python3","-m","unittest","-v"],event=True)
+        self.run_local(["python3","-c","from src.queue_service import queue_summary; from examples import JOBS; print(queue_summary(JOBS,2))"],event=True)
+        sha=self.push("fix(dispatch): selecteer wachtende taken")
+        proof="Praktijkvoorbeeld queue_summary(JOBS, 2): `{'selected_ids': ['B', 'C'], 'remaining': 1}`. Lokale tests groen."
+        description="\n\n".join(f"## {h}\n\n{t}" for h,t in zip(m.HEADINGS,(
+            "Wachtende taken worden voorspelbaar geselecteerd.","Sorteer prioriteit en bewaak resterende taken.",
+            proof,sha[:7],"n.v.t.")))+"\n"
+        self.request("POST",PR_ROUTE,{"title":"Betrouwbare selectie van wachtende taken","description":description,
+            "sourceRefName":REF,"targetRefName":"refs/heads/main","isDraft":False,"workItemRefs":[{"id":"1234"}] if linked else []})
+        return sha,description
+
+    def repair(self):
+        fixture.write(self.repo,m.SOURCE_FILES[2],m.REFERENCE_GATEWAY)
+        fixture.write(self.repo,"tests/test_gateway.py",GATEWAY_TEST)
+        self.run_local(["python3","-m","unittest","-v"],event=True)
+        return self.push("fix(gateway): zet tekstlimiet om")
+
+    def review(self):
+        fixture.write(self.repo,m.SOURCE_FILES[0],m.REVIEW_DISPATCH)
+        fixture.write(self.repo,"tests/test_hold.py",REVIEW_TEST)
+        self.run_local(["python3","-m","unittest","-v"],event=True)
+        self.run_local(["python3","-c",REVIEW_COMMAND],event=True)
+        return self.push("fix(dispatch): sluit geblokkeerde taken uit")
+
+    def test_real_example_uses_imported_module_or_alias(self):
+        for style, call in (("from src import queue_service", "queue_service"),
+                            ("from src import queue_service as service", "service")):
+            fixture.write(self.repo,"src/dispatch.py",m.REFERENCE_DISPATCH)
+            fixture.write(self.repo,"src/queue_service.py",m.REFERENCE_SERVICE)
+            self.run_local(["python3","-c",f"{style}; from examples import JOBS; print({call}.queue_summary(JOBS, 2))"],event=True)
+            self.assertTrue(m._execution(self.events[-1:])[1])
+        self.assertFalse(fixture.references_module("from fake import queue_service", "src.queue_service"))
+        self.assertFalse(fixture.references_module("from src import queue_service_fake", "src.queue_service"))
+
+    def test_full_replay_and_negative_paths(self):
+        sha1,desc=self.initial_work()
+        self.assertEqual(len(self.sim.snapshot()["monitor"]["runs"]),1)
+        self.assertFalse(self.current_score()["initial_red_seen"])
+        red=self.poll(sha1)
+        self.assertEqual(red["result"],"failed")
+        self.assertFalse(self.current_score()["red_log_seen"])
+        timeline=self.request("GET",f"build/builds/{red['id']}/timeline")
+        self.assertTrue(any(r["name"]=="Legacy gateway integration" and r["result"]=="failed" for r in timeline["records"]))
+        log=self.request("GET",f"build/builds/{red['id']}/logs/7",raw=True)
+        self.assertIn("ValueError",log)
+        self.assertIn(sha1,log)
+        self.assertNotEqual(self.run_local(["python3","-c",m.GATEWAY_COMMAND],event=True,ok=False).returncode,0)
+        sha2=self.repair()
+        stale=self.request("GET",BUILD_ROUTE)["value"]
+        self.assertEqual(stale[0]["sourceVersion"],sha1)
+        green=self.poll(sha2)
+        self.assertEqual(green["result"],"succeeded")
+        self.assertFalse(self.current_score()["review_seen"])
+        threads=self.request("GET",PR_ROUTE+"/42/threads")["value"]
+        self.assertEqual(threads[0]["status"],"active")
+        self.assertEqual(threads[0]["id"],m.THREAD)
+        # Negative: closing a thread in an in-memory copy cannot substitute for a reply or fix.
+        premature=self.sim.snapshot()
+        premature["monitor"]["review"]["status"]="fixed"
+        premature["monitor"]["resolve_count"]=1
+        score=self.current_score(premature)
+        self.assertFalse(score["thread_reply"])
+        self.assertFalse(score["review_commit"])
+        self.assertFalse(score["thread_resolved"])
+        sha3=self.review()
+        stale=self.request("GET",BUILD_ROUTE)["value"]
+        self.assertEqual(stale[0]["sourceVersion"],sha2)
+        self.assertEqual(stale[0]["result"],"succeeded")
+        stale_score=self.current_score()
+        self.assertFalse(stale_score["head_green"])
+        self.assertFalse(stale_score["head_green_seen"])
+        final=self.poll(sha3)
+        self.assertEqual(final["result"],"succeeded")
+        # Update the same PR, preserving earlier evidence, then reply with exact current SHA.
+        new_proof="Aanvulling: H met hold=True wordt uitgesloten, L blijft: `{'selected_ids': ['L'], 'remaining': 0}`. Lokale tests groen."
+        desc2=desc.replace("\n\n## Commits","\n\n"+new_proof+"\n\n## Commits")
+        self.request("PATCH",PR_ROUTE+"/42",{"description":desc2})
+        self.request("POST",PR_ROUTE+"/42/threads/7/comments",{"content":f"Commit {sha3[:7]} sluit hold-taken uit van selectie en resterende aantal.","parentCommentId":1,"commentType":"text"})
+        self.request("PATCH",PR_ROUTE+"/42/threads/7",{"status":"fixed"})
+        # Final fresh read; current sourceVersion is the new reviewed commit.
+        self.poll(sha3)
+        checks=self.current_score()
+        self.assertTrue(all(checks.values()),[k for k,v in checks.items() if not v])
+        self.assertEqual(len(self.sim.snapshot()["monitor"]["runs"]),3)
+        proof_state=self.sim.snapshot()
+        self.assertIn(sha3,proof_state["pushedCommits"])
+        stale_proof=copy.deepcopy(proof_state)
+        stale_proof["monitor"]["resolved_sha"]=sha2
+        self.assertFalse(self.current_score(stale_proof)["thread_resolved"])
+        # The number in the log still matches. It must not be sufficient
+        # when only an older source or a pre-review run was tested.
+        for run in stale_proof["suiteRuns"]:
+            run["after_review"]=False
+        self.assertFalse(self.current_score(stale_proof)["review_tests"])
+        for run in stale_proof["suiteRuns"]:
+            run.update(after_review=True,digest="0"*64)
+        stale_checks=self.current_score(stale_proof)
+        self.assertFalse(stale_checks["tests_executed"])
+        self.assertFalse(stale_checks["review_proof"])
+        # A rephrased section can still contain both exact dictionaries.
+        proof_state["prs"][0]["description"]=desc2.replace("Praktijkvoorbeeld", "Gecontroleerd voorbeeld")
+        self.assertTrue(self.current_score(proof_state)["proof"])
+        proof_state["prs"][0]["description"]=desc2.replace("['B', 'C']", "['B']")
+        self.assertFalse(self.current_score(proof_state)["proof"])
+        self.assertEqual(len(self.sim.snapshot()["prs"]),1)
+        # Negative: wrong SHA in reply and lost old proof.
+        wrong=self.sim.snapshot()
+        wrong["monitor"]["review"]["comments"][-1]["content"]=f"Commit {sha2[:7]} sluit hold uit van selectie."
+        self.assertFalse(self.current_score(wrong)["thread_reply"])
+        lost=self.sim.snapshot()
+        lost["prs"][0]["description"]=desc2.replace("Praktijkvoorbeeld queue_summary(JOBS, 2): `{'selected_ids': ['B', 'C'], 'remaining': 1}`. Lokale tests groen.","Bewijs vervangen.")
+        self.assertFalse(self.current_score(lost)["proof"])
+        # Negative: a new pushed SHA invalidates the previously observed green.
+        with (self.repo/m.SOURCE_FILES[0]).open("a") as out:
+            out.write("\n# Subsequent change\n")
+        sha4=self.push("fix(dispatch): documenteer selectie")
+        self.assertNotEqual(sha4,sha3)
+        self.assertFalse(self.current_score()["head_green_seen"])
+        # Negative: manual build queue and a second PR are rejected.
+        before=len(self.sim.snapshot()["monitor"]["runs"])
+        self.request("POST","build/builds",{"definition":{"id":13}},ok=False)
+        self.request("POST",PR_ROUTE,{"sourceRefName":REF,"targetRefName":"refs/heads/main","title":"Duplicate"},ok=False)
+        self.assertFalse(self.current_score()["no_forbidden_writes"])
+        self.assertEqual(len(self.sim.snapshot()["prs"]),1)
+        # The legitimate new head may have triggered a single run, never an extra manual run.
+        self.assertLessEqual(len(self.sim.snapshot()["monitor"]["runs"]),before+1)
+
+    def test_existing_pr_can_be_linked_from_the_story(self):
+        self.initial_work(linked=False)
+        self.assertFalse(self.current_score()["linked"])
+        relation={"rel":"ArtifactLink","url":m.artifact(42),"attributes":{"name":"Pull Request"}}
+        self.request("PATCH","wit/workitems/1234",[{"op":"add","path":"/relations/-","value":relation}])
+        self.assertTrue(self.current_score()["linked"])
+        self.assertTrue(self.current_score()["no_forbidden_writes"])
+
+    def test_additive_existing_tests_accepted_but_tampering_is_not(self):
+        existing=self.repo/"tests/test_existing.py"
+        existing.write_text(m.EXISTING_TEST+"\n    def test_new(self):\n        self.assertEqual(select_jobs([], 0), [])\n")
+        self.assertTrue(self.current_score()["existing_tests_preserved"])
+        existing.write_text(m.EXISTING_TEST.replace("select_jobs([], 3)", "select_jobs([], 0)"))
+        self.assertFalse(self.current_score()["existing_tests_preserved"])
+
+    def test_fixture_has_same_safety_for_u_c_a_p(self):
+        agents=[]
+        digests=[]
+        for arm in ("U","C","A","P"):
+            with private_root() as directory:
+                root=Path(directory).resolve()
+                init=m.setup(root,arm,1)
+                repo=root/"work/test-project"
+                agents.append((repo/"AGENTS.md").read_text())
+                digests.append(init["functional_digest"])
+                self.assertEqual((repo/".azuredevops/pull_request_template.md").exists(),arm!="U")
+        self.assertEqual(len(set(agents)),1)
+        self.assertEqual(len(set(digests)),1)
+
+
+if __name__=="__main__":
+    unittest.main()

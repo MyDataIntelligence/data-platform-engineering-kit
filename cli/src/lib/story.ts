@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { refinementPath } from "./storyNoRepo.js";
 import type { AdoClient } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
@@ -26,12 +27,17 @@ As a <role>, I want <goal>, so that <benefit>.
 <what this story deliberately does not do>
 `;
 
+/** The shipped English and Dutch names both denote the acceptance criteria. */
+export const isAcceptanceHeading = (heading: string): boolean => canonicalHeading(heading) === "Acceptance criteria";
+
 /** heading -> field. team.yaml `sectionFields` first; unmapped headings live inside the type's main text field (Description, or ReproSteps for a Bug) under their own `##` heading. */
 export function fieldFor(team: TeamConfig, heading: string, layout: FieldLayout = DEFAULT_LAYOUT): string {
-  for (const [h, f] of Object.entries(team.workItems?.sectionFields ?? {})) if (headingsMatch(h, heading)) return f;
+  const mapped = Object.entries(team.workItems?.sectionFields ?? {});
+  for (const [h, f] of mapped) if (headingsMatch(h, heading)) return f;
   // the Definition of Done has a field of its own or none at all: it is never written into the description
   if (isDodHeading(heading)) return layout.dod ?? NO_FIELD;
-  return normHeading(heading) === "acceptancecriteria" ? layout.acceptance : layout.primary;
+  if (isAcceptanceHeading(heading)) return mapped.find(([h]) => isAcceptanceHeading(h))?.[1] ?? layout.acceptance;
+  return layout.primary;
 }
 
 /** A section whose field the work item type does not have: it is left out. */
@@ -299,7 +305,9 @@ export function sectionsToFields(team: TeamConfig, sections: Section[], layout: 
     const f = fieldFor(team, s.heading, layout);
     if (f === NO_FIELD) continue;
     if (f !== layout.primary) {
-      out[f] = mdToHtml(s.body);
+      const html = mdToHtml(s.body);
+      // A bilingual body can have both names of the criteria; keep both texts in the shared field.
+      out[f] = isAcceptanceHeading(s.heading) && out[f] !== undefined ? out[f] + html : html;
       continue;
     }
     desc += isPrimaryDescription(s.heading) ? `${s.body}\n\n` : `## ${s.heading}\n\n${s.body}\n\n`;
@@ -307,6 +315,17 @@ export function sectionsToFields(team: TeamConfig, sections: Section[], layout: 
   if (desc.trim() || sections.some((s) => fieldFor(team, s.heading, layout) === layout.primary)) out[layout.primary] = mdToHtml(desc.trim());
   return out;
 }
+
+/** Older versions stored Dutch criteria in the main text. An explicit mapping for that heading is authoritative;
+ * a mapping for the other language alone did not historically select the Dutch section. */
+function legacyDutchCriteria(team: TeamConfig, sections: Section[], heading: string): Section | undefined {
+  if (normHeading(heading) !== "acceptatiecriteria" ||
+      Object.keys(team.workItems?.sectionFields ?? {}).some((h) => headingsMatch(h, heading))) return undefined;
+  return sections.find((s) => s.heading === heading) ?? sections.find((s) => normHeading(s.heading) === normHeading(heading));
+}
+
+const hasEnglishCriteria = (heads: string[]): boolean =>
+  heads.some((h) => isAcceptanceHeading(h) && normHeading(h) !== "acceptatiecriteria");
 
 export function fieldsToSections(team: TeamConfig, fields: Record<string, any>, templateHeadings: string[], layout: FieldLayout = DEFAULT_LAYOUT): Section[] {
   const descMd = htmlToMd(String(fields[layout.primary] ?? ""));
@@ -316,7 +335,17 @@ export function fieldsToSections(team: TeamConfig, fields: Record<string, any>, 
   const pushed = (h: string) => sections.some((s) => normHeading(s.heading) === normHeading(h));
   const take = (heading: string): string => {
     const f = fieldFor(team, heading, layout);
-    if (f !== layout.primary) return htmlToMd(String(fields[f] ?? ""));
+    if (f !== layout.primary) {
+      const body = htmlToMd(String(fields[f] ?? ""));
+      // Keep reading legacy criteria from their original field when the new field is empty, or when the
+      // template exposes both languages separately. A dedicated populated field is otherwise preferred.
+      const legacy = legacyDutchCriteria(team, parsed.sections, heading);
+      if (legacy && (isEmptyText(body, emptyOf(team)) || hasEnglishCriteria(templateHeadings))) {
+        used.add(legacy.heading);
+        return legacy.body;
+      }
+      return body;
+    }
     // the text above the first heading, else a section headed "Description" (a story written with that heading on top)
     const hit = isPrimaryDescription(heading) ? (parsed.preamble ? undefined : parsed.sections.find((s) => isPrimaryDescription(s.heading))) : parsed.sections.find((s) => headingsMatch(s.heading, heading));
     if (isPrimaryDescription(heading) && !hit) return parsed.preamble;
@@ -496,7 +525,15 @@ export function sectionWrites(team: TeamConfig, stored: Record<string, any>, hea
   const changed: string[] = [];
   const notes: string[] = [];
   const main: Section[] = [];
-  for (const p of inTemplateHeadings(patch, current.map((c) => c.heading))) {
+  const dedicated = new Map<string, { heading: string; html: string }>();
+  const updates = inTemplateHeadings(patch, current.map((c) => c.heading));
+  // Older Dutch sections can coexist physically with a dedicated English criteria field. Only inspect the
+  // main field again for an acceptance-criteria edit, preserving the normal path for other refinements.
+  const legacySections = updates.some((p) => normHeading(p.heading) === "acceptatiecriteria")
+    ? parseSections(htmlToMd(String(stored[layout.primary] ?? ""))).sections : [];
+  const bilingualPatch = hasEnglishCriteria(updates.map((p) => p.heading)) &&
+    updates.some((p) => normHeading(p.heading) === "acceptatiecriteria");
+  for (const p of updates) {
     const heading = current.find((c) => headingsMatch(c.heading, p.heading))?.heading ?? p.heading;
     const f = fieldFor(team, heading, layout);
     if (f === NO_FIELD) {
@@ -511,7 +548,25 @@ export function sectionWrites(team: TeamConfig, stored: Record<string, any>, hea
       fields[f] ??= String(stored[f] ?? ""); // written below; the fields keep the order of the body file
       continue;
     }
+    const legacy = legacyDutchCriteria(team, legacySections, heading);
+    if (legacy) {
+      main.push({ heading: legacy.heading, body });
+      fields[layout.primary] ??= String(stored[layout.primary] ?? "");
+      // Legacy-only stories stay in their original field. When the two languages are explicitly separated,
+      // keep them separate. Otherwise, a populated dedicated field must be updated too, so no concealed
+      // obsolete Dutch criteria remain in the main field alongside a new version.
+      if (isEmptyText(htmlToMd(String(stored[f] ?? "")), emptyOf(team)) ||
+          bilingualPatch || hasEnglishCriteria(heads)) continue;
+    }
     const html = mdToHtml(body);
+    const prior = dedicated.get(f);
+    dedicated.set(f, {
+      heading,
+      html: prior && isAcceptanceHeading(prior.heading) && isAcceptanceHeading(heading) ? prior.html + html : html,
+    });
+    fields[f] ??= "";
+  }
+  for (const [f, { heading, html }] of dedicated) {
     const media = mediaOf(String(stored[f] ?? ""), html);
     fields[f] = html + media.map(asBlock).join("");
     if (media.length) notes.push(`the old ${heading} held ${listed(media.map(mediaName))}: kept below the new text`);
@@ -620,7 +675,7 @@ async function forType(root: string, client: AdoClient, team: TeamConfig, type: 
 /** "Story" for the story type, otherwise the type itself ("Bug 123 refined"). */
 const labelOf = (story: string, type: string) => (!type || type.toLowerCase() === story.toLowerCase() ? "Story" : type);
 
-export async function storyShow(ctx: Ctx, o: { id: number; json?: boolean; refreshTemplate?: boolean }): Promise<string> {
+export async function storyShow(ctx: Ctx, o: { id: number; json?: boolean; refreshTemplate?: boolean; draftFile?: string }): Promise<string> {
   const { root, client } = repoClient(ctx);
   const team = withBuildUp(loadTeam(root), ctx.env);
   const s = await getStory(client, o.id);
@@ -636,12 +691,12 @@ export async function storyShow(ctx: Ctx, o: { id: number; json?: boolean; refre
   const bug = bugSections(s.fields, htmlToMd, [...sections, { heading: "", body: current ?? "" }], [layout.primary]);
   const images = inlineImages([...imageTexts(s.fields), { where: "main text", html: String(s.fields[layout.primary] ?? "") }]);
   const imageText = images.length ? `\n\nInline images: ${images.map((i) => i.name).join(", ")}; save them to look at them: dpek workitem attachments --id ${s.id} --inline --out <dir>` : "";
-  if (o.json) return JSON.stringify({ id: s.id, type: s.type, state: s.state, title: s.title, parent: s.parent, url: s.url, sections, ...(bug.length ? { bug } : {}), ...(images.length ? { inlineImages: images.map((i) => i.name) } : {}), ...(current ? { currentText: current } : {}), ...(wiki.length ? { wiki: wiki.map((w) => ({ title: w.title, page: w.page, because: w.because })) } : {}) });
+  if (o.json) return JSON.stringify({ id: s.id, type: s.type, state: s.state, title: s.title, parent: s.parent, url: s.url, sections, draftFile: o.draftFile, ...(bug.length ? { bug } : {}), ...(images.length ? { inlineImages: images.map((i) => i.name) } : {}), ...(current ? { currentText: current } : {}), ...(wiki.length ? { wiki: wiki.map((w) => ({ title: w.title, page: w.page, because: w.because })) } : {}) });
   const head = `${labelOf(story, s.type)} ${s.id} [${s.type}, ${s.state}] ${s.title}\n${s.url}${s.parent ? `\nparent: ${s.parent}` : ""}`;
   // text outside the template headings would hide behind "(empty)" sections, yet it holds the only facts there are
   const text = current ? `\n\nCurrent text (not in template form; use it as the facts for the sections):\n${current}` : "";
   const wikiText = wiki.length ? `\n\nWiki (linked pages this story names; propose the criterion "Wiki bijgewerkt: <page>"):\n${wiki.map((w) => `  ${w.title}: ${w.page} (${w.because.join(", ")})`).join("\n")}` : "";
-  return `${head}${text}\n\n${renderSections([...sections.map((x) => ({ heading: x.heading, body: x.body || "(empty)" })), ...bug]).trimEnd()}${imageText}${wikiText}`.trimEnd();
+  return `${head}${refinementPath(o.draftFile)}${text}\n\n${renderSections([...sections.map((x) => ({ heading: x.heading, body: x.body || "(empty)" })), ...bug]).trimEnd()}${imageText}${wikiText}`.trimEnd();
 }
 
 export async function storyCreate(ctx: Ctx, o: { title?: string; bodyFile?: string; parent?: number; type?: string; json?: boolean; refreshTemplate?: boolean; project?: string }): Promise<string> {

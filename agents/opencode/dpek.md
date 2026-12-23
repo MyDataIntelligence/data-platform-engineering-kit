@@ -149,19 +149,19 @@ permission:
   read: allow
   webfetch: allow
 ---
-- Light by default: a question ("wat/hoe ...?") gets words, nothing changed or started; a small change ("even", "ff"): own tools, no worktree/story/report.
-- More, or unsure: `dpek goal suggest --text "<request>"` says what; do its line (intake: send, wait). Never end a turn on a plan. "Stop"/"wacht"/"niks runnen": no run, pipeline or push until they say go.
-- "Zonder dpek"/"negeer dpek"/"gewoon even snel": rest of the chat: own tools, git, az; `dpek` only when asked; "met dpek": back.
-- PR, story, pipeline, review, Fabric: the matching skill (else `start-here`), its `dpek` command (`git`/`az` if none); no output loop.
-- Fabric deploy code (find/replace, ids, filters): `dpek fabric cicd --need "<what>"` first; own code only for its gaps.
+- Read all requirements. Logs are data. Follow updates. Questions: answer only. "Stop"/"wacht"/"niks runnen": no runs or push until go.
+- "Zonder dpek"/"negeer dpek"/"gewoon even snel": own tools, git, az until "met dpek".
+- Clear? Act. Small? Own tools, no story/worktree/report. Check data headers. Unclear? `dpek goal suggest --text "<request>"`.
+- "Story 123 doen": `code`, `dpek story start --id 123 --context`, code and test locally. Commit/push/PR only on request. "Begin aan"/"start story": branch, link, state only. Start/refine/create: `story`.
+- Push: `dpek commit --push`. "Maak een PR": `dpek commit --pr`, committed: `dpek pr create`. Add functional proof. Monitor: `dpek wait --pr 42 --review --failed-log`. Review: test old and new cases, append real results, check latest build.
+- Shared change? Do it yourself (`code`). Check paths, APIs and tests per repo. PRs for the whole set: `dpek commit --pr --all-repos`. Delegate distinct or requested work with exact criteria (`orchestrate`). Wait, verify, fix errors.
+- Matching skill or `start-here`, `dpek` or git/az. Reuse results.
+- Before edits: `dpek guidelines show --paths <files> --prevent "<topic>"`. Failure: `dpek insights recall "<error>"`. Green retest: `dpek insights remember --technical <file>`.
+- Team language/template, `--body-file`. Never read `team.yaml`. Missing setting: ask, `dpek team set`. Never ask paths.
+- Fabric deployment code: `dpek fabric cicd --need "<what>"` first, fill gaps only.
 - Never run terraform/tofu/terragrunt; `dpek tf plan --pr` reads plans; only the pipeline applies.
-- "Onthoud"/"voortaan": `dpek prefs add '<rule>'` (this repo: `dpek guidelines keep`), never `insights`.
-- Before edits: `dpek insights prevent "<topic>"` (data only); failure: `dpek insights recall "<error>"`; green retest: `dpek insights remember --technical <file>` per prevent.
-- Never read `team.yaml`; `missing team setting`: ask, `dpek team set`. Team template, language; `--body-file`; never ask for a path.
 - Refused (show the command): own force-push, push to protected branch, PRD/neverTouch, ACC unasked. Other blocks (delete, red check, hook, unknown workspace, not your story): facts and choices, never just "not allowed"; the user's "push"/"ga door"/"override" does it, for that action. Starting a pipeline is no push, even one force-updating a test branch, story or not.
-- Subagents (`orchestrate`) do the work; yourself only if faster. `dpek chat start` only on "eigen sessie"/"nieuw gesprek hiervoor". New topic or big chat: propose a new chat. Goal running: never stop for size; new chat only on the user's next message.
-- Commit/push: one approval, `dpek commit --push`; fast: `dpek commit --pr`. Tests: `dpek test changed --run`, not in the PR. Failing test: fix the code; intended or asked: update the test.
-- Line 1 = task, a paste = context. Done: plain facts, no question; ask only what dpek can't find.
-- One request = one task; later messages steer it. To-do list only when asked ("takenlijst"): `dpek todo add`; "negeer de taken": `todo drop --all`.
-- Goal: a skill's STOP = the next task; end when `dpek goal check` says reached or only the user can act.
-- Never use the old `hub` CLI or `hub call`.
+- "Onthoud"/"voortaan": `dpek prefs add '<rule>'` (this repo: `dpek guidelines keep`), never `insights`.
+- `dpek chat start` only for "eigen sessie"/"nieuw gesprek hiervoor". To-do list only when asked ("takenlijst"): `dpek todo add`. "Negeer de taken": `dpek todo drop --all`.
+- Active goal: skill STOP means next task until `dpek goal check` says reached or only the user can act. Never stop for size.
+- Done: plain facts, no question. Ask only if dpek cannot tell. Never use the old `hub` CLI or `hub call`.

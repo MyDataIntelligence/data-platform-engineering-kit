@@ -22,7 +22,7 @@ the user asked for one in this chat (the steps are then on it). The steps, with 
    them (no `guidelines check` after each step); code and tests; run only the changed tests
    (`dpek test changed --run`), never the whole suite; commit with `dpek commit --type <type> --subject "<what>" --push`,
    never plain git.
-3. Per criterion a test and its outcome: `dpek criteria record --id 123 --criterion 2 --result pass --evidence <link>`.
+3. Per criterion a test and its outcome: `dpek criteria record --id 123 --criterion 2 --result pass --evidence <link>`. For several results use one `dpek criteria record --id 123 --results-file results.yaml`. Keep the file outside the worktree. Give each criterion its own YAML entry, with criterion number, result and actual evidence or reason. Never mark an untested item as passed.
 4. Skill `pr`, then wait for the checks: `dpek pr create`, `dpek wait --id <story>` (all its PRs at once; "still running":
    run it again).
 5. Red pipeline: skill `pipeline` (first `dpek pipeline since-green --run <id>`), push, wait. A second red round on the PR

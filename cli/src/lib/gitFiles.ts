@@ -404,12 +404,18 @@ function gitPathOf(f: GitFolders, p: string, env: NodeJS.ProcessEnv): string | u
  * - `rev-parse --abbrev-ref HEAD`, `branch --show-current`, `rev-parse HEAD`, `rev-parse --verify [--quiet] <name>`
  * - `symbolic-ref --short <ref>`, `config --get <key>`, `log -g --format=%gs [-n <n>] <ref>`
  */
-export function answerFromFiles(cwd: string, args: string[], env: NodeJS.ProcessEnv = process.env): FileAnswer | undefined {
+export function answerFromFiles(cwd: string, args: string[], env: NodeJS.ProcessEnv = process.env, fresh = false): FileAnswer | undefined {
   const [sub, ...rest] = args;
   if (!["rev-parse", "branch", "symbolic-ref", "config", "log"].includes(sub)) return undefined;
   try {
     const f = gitFolders(cwd, env);
-    if (!f || unusualRepository(f)) return undefined;
+    if (!f) return undefined;
+    // Ref verification across operations must not depend even on a packed-refs file with an unchanged timestamp/size.
+    if (fresh) {
+      packedCache.delete(join(f.commonDir, "packed-refs"));
+      configCache.delete(join(f.commonDir, "config"));
+    }
+    if (unusualRepository(f)) return undefined;
     // a folder inside .git is not a work tree; git answers differently there
     const here = resolve(cwd);
     if (here === f.gitDir || here.startsWith(f.gitDir + (process.platform === "win32" ? "\\" : "/"))) return undefined;

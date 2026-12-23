@@ -24,8 +24,8 @@ The CLI fills base commit, branch name, the PR (template, story, criteria), conf
 master, staging or develop, at most 20 files, no secrets, pipelines or variable groups.
 
 If it fails: `searchUnavailable`: Code Search is off; the CLI searches the clones on this PC and says what it skipped.
-`conflict`: offer `--rebase`. Exit 5 (`criteriaNotProven`): ask test first, `--draft` or `--anyway`; `--draft` unless the user
-says otherwise. `dpek doctor` for sign-in.
+`conflict`: offer `--rebase`. Exit 5 (`criteriaNotProven`): end the turn with one question in chat. Test first,
+`--draft` or `--anyway`? Wait for an explicit choice. Silence or cancellation gives no permission. `dpek doctor` for sign-in.
 
 Rules: read only until the user asks for a change; never push without a yes.
 

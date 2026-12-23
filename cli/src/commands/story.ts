@@ -299,13 +299,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   const p = parse(
     rest,
-    { id: { type: "string" }, title: { type: "string" }, after: { type: "string" }, before: { type: "string" }, replace: { type: "boolean" }, "body-file": { type: "string" }, attachment: { type: "string", multiple: true }, "comment-file": { type: "string", multiple: true }, parent: { type: "string" }, type: { type: "string" }, json: { type: "boolean" }, "refresh-template": { type: "boolean" }, org: { type: "string" }, project: { type: "string" }, name: { type: "string" } },
+    { id: { type: "string" }, title: { type: "string" }, after: { type: "string" }, before: { type: "string" }, replace: { type: "boolean" }, "body-file": { type: "string" }, attachment: { type: "string", multiple: true }, "comment-file": { type: "string", multiple: true }, parent: { type: "string" }, type: { type: "string" }, json: { type: "boolean" }, "refresh-template": { type: "boolean" }, "draft-file": { type: "boolean" }, org: { type: "string" }, project: { type: "string" }, name: { type: "string" } },
     true,
   );
   const v = p.values;
   // a flag the sub-command does not use is an error, never silently ignored
   const used: Record<string, string[]> = {
-    show: ["id", "json", "refresh-template", "org", "project"],
+    show: ["id", "json", "refresh-template", "org", "project", "draft-file"],
     create: ["title", "body-file", "parent", "type", "json", "refresh-template", "org", "project"],
     refine: ["id", "title", "body-file", "attachment", "comment-file", "replace", "json", "refresh-template", "org", "project"],
     check: ["id", "json", "org", "project"],
@@ -313,13 +313,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     related: ["id", "json", "org", "project"],
     order: ["id", "after", "before", "json", "org", "project"],
     "build-up": ["json"],
-    template: ["json", "refresh-template", "org", "project"],
+    template: ["json", "refresh-template", "org", "project", "draft-file", "name"],
     "draft-file": ["name", "json"],
   };
   const unused = sub && used[sub] ? Object.keys(v).filter((k) => v[k as keyof typeof v] !== undefined && !used[sub].includes(k)) : [];
   if (unused.length) throw new DpekError(`dpek story ${sub} does not use ${unused.map((k) => `--${k}`).join(", ")}`);
   // a draft of a story or a refinement goes outside the repository's working folder, into dpek's own stories folder
   if (sub === "build-up") return void ctx.out(await storyBuildUp(ctx, v, p.positionals[0]));
+  if (sub === "template" && v.name !== undefined && !v["draft-file"]) throw new DpekError("dpek story template --name needs --draft-file");
   if (sub === "draft-file") {
     const f = (await import("../lib/storyNoRepo.js")).draftFile(ctx, typeof v.name === "string" ? v.name : "story.md");
     return void ctx.out(v.json ? JSON.stringify({ draftFile: f }) : f);
@@ -338,8 +339,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const repo = hasRepo(ctx);
   const inRepo = !project && repo;
   // the team story template as written in the repo: the headings (and hints) a story body must use
-  if (sub === "template" && !inRepo) return void ctx.out(await noRepo.storyTemplateNoRepo(ctx, { ...where, json: v.json }));
-  if (sub === "show" && !inRepo) return void ctx.out(await noRepo.storyShowNoRepo(ctx, { ...where, id: idOf(v, p.positionals), json: v.json, askedProject: v.project }));
+  if (sub === "template" && !inRepo) return void ctx.out(await noRepo.storyTemplateNoRepo(ctx, { ...where, json: v.json, draft: v["draft-file"], name: v.name }));
+  if (sub === "show") {
+    const id = idOf(v, p.positionals);
+    const draftFile = v["draft-file"] ? noRepo.draftFile(ctx, `refine-${id}-${(await import("node:crypto")).randomUUID()}.md`) : undefined;
+    const show = { id, json: v.json, draftFile };
+    return void ctx.out(inRepo
+      ? await storyShow(ctx, { ...show, refreshTemplate: v["refresh-template"] })
+      : await noRepo.storyShowNoRepo(ctx, { ...where, ...show, askedProject: v.project }));
+  }
   if (sub === "refine" && !inRepo)
     return void ctx.out(await refineAll(ctx, v, idOf(v, p.positionals), where, (bodyFile) => noRepo.storyRefineNoRepo(ctx, { ...where, id: idOf(v, p.positionals), body: bodyFile ? readUtf8(bodyFile) : undefined, json: v.json })));
   if (sub === "create" && !inRepo && !(repo && !v.org)) {
@@ -355,10 +363,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     } catch {
       client = undefined; // no Azure DevOps remote: the repository files and the built-in template still answer
     }
-    const t = await findStoryTemplate(root, client, (await import("../lib/storyBuildUp.js")).withBuildUp(loadTeam(root), ctx.env), v["refresh-template"]);
-    return void ctx.out(v.json ? JSON.stringify({ template: t.source, kind: t.kind, text: t.text }) : `template: ${t.source}\n\n${t.text.trimEnd()}`);
+    const team = (await import("../lib/storyBuildUp.js")).withBuildUp(loadTeam(root), ctx.env);
+    const t = await findStoryTemplate(root, client, team, v["refresh-template"]);
+    return void ctx.out(noRepo.templateView(ctx, t, { json: v.json, draft: v["draft-file"], name: v.name, language: typeof team.language === "string" ? team.language : undefined }));
   }
-  if (sub === "show") return void ctx.out(await storyShow(ctx, { id: idOf(v, p.positionals), json: v.json, refreshTemplate: v["refresh-template"] }));
   if (sub === "create") {
     return void ctx.out(await storyCreate(ctx, { title: v.title, bodyFile: v["body-file"], parent: num(v.parent, "--parent"), type: v.type, json: v.json, refreshTemplate: v["refresh-template"], project }));
   }

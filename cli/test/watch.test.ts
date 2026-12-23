@@ -1,13 +1,23 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { main } from "../src/router.js";
 import { beatSpec, diffSnapshots, isLive, isWatcherOf, listWatches, logEvent, notifyCommand, readSpecs, removeOwnSpec, runWatch, startWatch, stopWatches, writeSpec, type Snapshot, type WatchSpec } from "../src/lib/watch.js";
 import { registerAtLogon, startMine } from "../src/lib/watchMine.js";
 import { ctxFor, fakeFetch, makeRepo, tmp, type Route } from "./helpers.js";
 
+const SOURCE = "2".repeat(40);
+const MERGE = "a".repeat(40);
+const verified = { lastMergeSourceCommit: { commitId: SOURCE }, lastMergeCommit: { commitId: MERGE }, repository: { id: "r1", project: { id: "p1" } } };
+const liveRoutes: Route[] = [
+  { match: /\/refs\?.*filter=heads%2Ff/, respond: () => ({ body: { value: [{ name: "refs/heads/f", objectId: SOURCE }] } }) },
+  { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
+];
+
 const build = (id: number, status: string, result?: string) => ({
   id,
+  sourceBranch: "refs/pull/5/merge",
+  sourceVersion: MERGE,
   buildNumber: `1.${id}`,
   status,
   result,
@@ -16,15 +26,16 @@ const build = (id: number, status: string, result?: string) => ({
 });
 
 /** A PR whose state is driven by the test: each poll of the builds endpoint advances `tick`. */
-function world(script: { builds: object[][]; comments?: number[]; votes?: number[]; status?: string[] }) {
+function world(script: { pushed?: boolean; builds: object[][]; comments?: number[]; votes?: number[]; status?: string[] }) {
   let tick = 0;
   const at = <T>(a: T[] | undefined, d: T): T => (a ? a[Math.min(tick, a.length - 1)] : d);
   const routes: Route[] = [
+    ...(script.pushed ? [] : liveRoutes),
     { match: /pullrequests\/5\/threads/, respond: () => ({ body: { value: Array.from({ length: at(script.comments, 0) }, (_, i) => ({ id: i + 1, status: "active", comments: [{ id: 1, author: { displayName: "A" }, content: "c" }] })) } }) },
     {
       match: /pullrequests\/5\?/,
       respond: () => ({
-        body: { pullRequestId: 5, status: at(script.status, "active"), sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [{ displayName: "Anna", vote: at(script.votes, 0) }] },
+        body: { ...(script.pushed ? {} : verified), pullRequestId: 5, status: at(script.status, "active"), sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [{ displayName: "Anna", vote: at(script.votes, 0) }] },
       }),
     },
     { match: /build\/builds\?/, respond: () => ({ body: { value: at(script.builds, [] as object[]) } }) },
@@ -57,9 +68,9 @@ describe("watch poller (fake clock)", () => {
     const res = await r.go();
     expect(res.reason).toContain("ci #1.1 finished: succeeded");
     // a green run the developer follows: level 2, its title says what it is
-    expect(r.notes).toEqual(["Run groen|PR !5: ci #1.1 finished: succeeded"]);
+    expect(r.notes).toEqual(["Run groen|PR !5: ci #1.1 finished: succeeded (commit 2222222)"]);
     const log = readFileSync(join(r.dir, ".git", "dpek", "events.log"), "utf8");
-    expect(log).toMatch(/\tpr\/5\tPR !5: ci #1\.1 finished: succeeded\n$/);
+    expect(log).toMatch(/\tpr\/5\tPR !5: ci #1\.1 finished: succeeded \(commit 2222222\)\n$/);
   });
 
   it("until comment: ignores the build, stops at the first new comment", async () => {
@@ -102,13 +113,13 @@ describe("watch poller (fake clock)", () => {
     repository: { id: "r1", name: "test-repo", type: "TfsGit" },
   });
   function pushed(builds: object[][], policy: string) {
-    const w = world({ builds });
+    const w = world({ builds, pushed: true });
     const counts = { refs: 0, policies: 0 };
     w.routes.push(
       { match: /\/refs\?.*filter=heads%2Ff/, respond: () => (counts.refs++, { body: { value: [{ name: "refs/heads/f", objectId: NEW }] } }) },
       // the merge commit: Azure DevOps merged the source (its second parent) into the target
       { match: /git\/repositories\/r1\/commits\//, respond: (c) => ({ body: { parents: ["a".repeat(40), /commits\/(\w)/.exec(c.url)![1].repeat(40)] } }) },
-      { match: /policy\/evaluations/, respond: () => (counts.policies++, { body: { value: [{ evaluationId: "e1", status: policy, configuration: { isBlocking: true, type: { displayName: "Build" }, settings: { displayName: "ci" } } }] } }) },
+      { match: /policy\/evaluations/, respond: () => (counts.policies++, { body: { value: [{ evaluationId: "e1", status: policy, context: { buildId: policy === "approved" && builds.length > 1 ? 2 : undefined }, configuration: { isBlocking: true, type: { displayName: "Build" }, settings: { displayName: "ci" } } }] } }) },
       { match: /git\/repositories\/[^/?]+\?/, respond: () => ({ body: { id: "r1", project: { id: "p1" } } }) },
     );
     const { dir } = makeRepo();
@@ -124,12 +135,12 @@ describe("watch poller (fake clock)", () => {
   }
 
   it("a finished run of the commit before the push is no event; the run of the pushed commit is, with its commit", async () => {
-    const p = pushed([[of(1, OLD, "completed", "failed")], [of(1, OLD, "completed", "failed")], [of(2, NEW, "inProgress")], [of(2, NEW, "completed", "succeeded")]], "queued");
+    const p = pushed([[of(1, OLD, "completed", "failed")], [of(1, OLD, "completed", "failed")], [of(2, NEW, "inProgress")], [of(2, NEW, "completed", "succeeded")]], "approved");
     const res = await p.go(spec());
     expect(p.notes).toEqual(["PR !5: ci #1.2 finished: succeeded (commit 2222222)"]);
     expect(res.reason).toBe("PR !5: ci #1.2 finished: succeeded (commit 2222222)");
-    // the branch is read only in a poll where every run has ended
-    expect(p.counts.refs).toBe(3);
+    // each poll checks the current branch once, including a running build
+    expect(p.counts.refs).toBe(4);
   });
 
   it("in the background: the pushed commit gets no run and no build policy starts one, so after a minute the run before is the event, with both commits", async () => {
@@ -152,6 +163,9 @@ describe("watch poller (fake clock)", () => {
     const { dir } = makeRepo();
     const w = world({ builds: [[build(1, "completed", "succeeded")]] });
     const { ctx, lines } = ctxFor(dir, fakeFetch(w.routes).fn);
+    let t = 0;
+    ctx.now = () => t;
+    ctx.sleep = async (ms) => void (t += ms);
     await runWatch(ctx, spec(), { notifier: () => false });
     expect(lines.join("\n")).toContain("already finished");
   });
@@ -164,8 +178,9 @@ describe("a watch in the background and a network gap", () => {
     let t = 0;
     let reads = 0;
     const routes: Route[] = [
+      ...liveRoutes,
       { match: /pullrequests\/5\/threads/, respond: () => ({ body: { value: [] } }) },
-      { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [] } }) },
+      { match: /pullrequests\/5\?/, respond: () => ({ body: { ...verified, pullRequestId: 5, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [] } }) },
       { match: /build\/builds\?/, respond: () => (reads++, t > 0 && t < gapUntil ? fail() : { body: { value: [t ? build(1, "completed", "failed") : build(1, "inProgress")] } }) },
     ];
     const { ctx } = ctxFor(dir, fakeFetch(routes).fn);
@@ -179,14 +194,14 @@ describe("a watch in the background and a network gap", () => {
   it("does not end after five failed polls: it waits longer between looks, says so once, and reports the build that failed during the gap", async () => {
     const g = gap(20 * 60_000);
     const res = await g.go(spec({ intervalMs: 30_000, timeoutMs: 2 * 3_600_000 }));
-    expect(res.reason).toBe("PR !5: ci #1.1 finished: failed");
-    expect(g.notes).toEqual(["PR !5: ci #1.1 finished: failed"]);
+    expect(res.reason).toBe("PR !5: ci #1.1 finished: failed (commit 2222222)");
+    expect(g.notes).toEqual(["PR !5: ci #1.1 finished: failed (commit 2222222)"]);
     // 40 polls of 30 s without the back-off; with it a handful
     expect(g.reads()).toBeLessThan(10);
     expect(g.log()).toEqual([
       "pr/5\tthe watch of PR !5 could not read Azure DevOps (Azure DevOps GET build/builds failed (500): Gateway Timeout); it keeps trying",
       expect.stringMatching(/^pr\/5\tthe watch of PR !5 reads Azure DevOps again \(after \d+ min\)$/),
-      "pr/5\tPR !5: ci #1.1 finished: failed",
+      "pr/5\tPR !5: ci #1.1 finished: failed (commit 2222222)",
     ]);
   });
 
@@ -203,8 +218,9 @@ describe("a watch in the background and a network gap", () => {
     const { dir } = makeRepo();
     let t = 0;
     const routes: Route[] = [
+      ...liveRoutes,
       { match: /pullrequests\/5\/threads/, respond: () => ({ body: { value: [] } }) },
-      { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [] } }) },
+      { match: /pullrequests\/5\?/, respond: () => ({ body: { ...verified, pullRequestId: 5, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [] } }) },
       { match: /build\/builds\?/, respond: () => ({ body: { value: [t > 6 * 60_000 ? build(1, "completed", "succeeded") : build(1, "inProgress")] } }) },
     ];
     const { ctx } = ctxFor(dir, fakeFetch(routes).fn);
@@ -225,7 +241,7 @@ describe("a watch in the background and a network gap", () => {
   it("a sign-in that fails because az cannot reach the network keeps it going; one that az refuses ends it", async () => {
     const offline = "HTTPSConnectionPool(host='login.microsoftonline.com', port=443): Max retries exceeded (Failed to establish a new connection)";
     const woke = signIn((t) => (t > 0 && t < 5 * 60_000 ? offline : undefined));
-    expect((await woke.go(spec({ intervalMs: 30_000 }))).reason).toBe("PR !5: ci #1.1 finished: succeeded");
+    expect((await woke.go(spec({ intervalMs: 30_000 }))).reason).toBe("PR !5: ci #1.1 finished: succeeded (commit 2222222)");
     const out = signIn((t) => (t > 0 ? "Please run 'az login' to setup account." : undefined));
     const res = await out.go(spec({ intervalMs: 30_000 }));
     expect(res).toMatchObject({ reason: "error", error: "not signed in to Azure DevOps: run 'az login' or set DPEK_ADO_PAT" });
@@ -242,8 +258,9 @@ describe("a watch in the background and a night of sleep", () => {
       if (t > NIGHT && t < NIGHT + netBack) throw new TypeError("fetch failed");
     };
     const routes: Route[] = [
+      ...liveRoutes,
       { match: /pullrequests\/5\/threads/, respond: () => (offline(), { body: { value: [] } }) },
-      { match: /pullrequests\/5\?/, respond: () => (offline(), { body: { pullRequestId: 5, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [] } }) },
+      { match: /pullrequests\/5\?/, respond: () => (offline(), { body: { ...verified, pullRequestId: 5, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [] } }) },
       { match: /build\/builds\?/, respond: () => (offline(), { body: { value: [t > NIGHT ? build(1, "completed", "failed") : build(1, "inProgress")] } }) },
     ];
     const { ctx } = ctxFor(dir, fakeFetch(routes).fn);
@@ -256,8 +273,8 @@ describe("a watch in the background and a night of sleep", () => {
   it("the first look after waking fails (no network yet): it looks again before it says timed out, and reports the build that failed in the night", async () => {
     const n = night(60_000);
     const res = await n.go();
-    expect(res.reason).toBe("PR !5: ci #1.1 finished: failed");
-    expect(n.notes).toEqual(["PR !5: ci #1.1 finished: failed"]);
+    expect(res.reason).toBe("PR !5: ci #1.1 finished: failed (commit 2222222)");
+    expect(n.notes).toEqual(["PR !5: ci #1.1 finished: failed (commit 2222222)"]);
   });
 
   it("when the last looks fail as well it says the PR could not be read, never that nothing happened", async () => {
@@ -325,6 +342,28 @@ describe("dpek watch --interval / --timeout units", () => {
 });
 
 describe("dpek watch start, list, stop", () => {
+  it("keeps every PR and run when starts in the same millisecond pick the same id", () => {
+    const { dir } = makeRepo();
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.now = () => 1_780_000_000_000;
+    const spawned: string[] = [];
+    const spawner = (_root: string, id: string) => 5000 + spawned.push(id);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      startWatch(ctx, { pr: "17" }, spawner, () => true);
+      startWatch(ctx, { run: "200" }, spawner, () => true);
+      startWatch(ctx, { pr: "18" }, spawner, () => true);
+    } finally {
+      random.mockRestore();
+    }
+    const specs = readSpecs(dir).sort((a, b) => a.pid! - b.pid!);
+    expect(new Set(spawned).size).toBe(3);
+    expect(specs.map((s) => s.id)).toEqual(spawned);
+    expect(specs[0].pr).toBe(17);
+    expect(specs[1].target).toEqual({ kind: "run", build: 200 });
+    expect(specs[2].pr).toBe(18);
+  });
+
   it("a second clone of the same repository lists and stops a watch of the first, and starts no second watch --mine", () => {
     const one = makeRepo().dir;
     const two = makeRepo().dir; // the same remote

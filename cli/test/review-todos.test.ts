@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
+import { markReplied, syncReviewTodos } from "../src/lib/reviewTodos.js";
 import { ctxFor, fakeFetch, makeRepo, sh, type Route } from "./helpers.js";
 
 /** Without a to-do list the threads are named in one line; on a list the user asked for they are points a reply closes or parks. */
@@ -68,4 +69,23 @@ describe("review threads and the to-do list", () => {
     expect(await run(["status"])).toMatch(/review: new reply on PR !5 3/);
     expect(await run(["todo", "list"])).toContain("[ ] 3 review PR !5 thread 12 (general): Ben Test: Waarom geen kopregel? - new reply, Ben Test: Ja, graag toevoegen.");
   });
+  it("reopens an observed resolved thread without a new comment, but not a lagging active read after a reply", async () => {
+    const { ctx, lines } = ctxFor(makeRepo().dir, fakeFetch([]).fn);
+    ctx.env.OPENCODE_SESSION_ID = "reopen-session";
+    expect(await main(["todo", "add", "review PR 5"], ctx)).toBe(0);
+    const thread = { threadId: 11, status: "active", comments: [{ author: "Reviewer", text: "Change this" }] };
+    expect(syncReviewTodos(ctx, 5, [thread]).added).toEqual([2]);
+    markReplied(ctx, 5, [{ threadId: 11, status: "fixed" }]);
+    // The successful reply is not yet visible to the next read. No false reopening.
+    expect(syncReviewTodos(ctx, 5, [thread]).reopened).toEqual([]);
+    // Observe the actual closure; the next active read is a genuine reopening.
+    syncReviewTodos(ctx, 5, [{ ...thread, status: "fixed" }]);
+    expect(syncReviewTodos(ctx, 5, [thread])).toMatchObject({ reopened: [2], reopenedWithoutReply: [2] });
+    expect(syncReviewTodos(ctx, 5, [thread]).reopened).toEqual([]);
+    lines.length = 0;
+    expect(await main(["todo", "list"], ctx)).toBe(0);
+    expect(lines.join("\n")).toContain("[ ] 2 review PR !5 thread 11");
+    expect(lines.join("\n")).toContain("thread reopened on the PR");
+  });
+
 });

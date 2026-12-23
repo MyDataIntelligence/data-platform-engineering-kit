@@ -4,6 +4,8 @@ import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { findSet } from "../lib/setInfo.js";
+import { repoRoot } from "../lib/git.js";
+import { fixLocalTeamTypo } from "../lib/teamTypo.js";
 import { readUtf8, TEAM_FILE } from "../lib/team.js";
 import { editTarget, packHas, teamEditSave } from "../lib/teamEdit.js";
 import { parseKind } from "../lib/teamPreview.js";
@@ -19,9 +21,20 @@ class Invalid extends DpekError {
   readonly exitCode = 1;
 }
 
-/** dpek team validate [--file f] [--json]: the file given, else the team.yaml that applies here. Exit 1 on errors. */
+/** dpek team validate [--file f] [--json]: the file given, else the team.yaml that applies here. Exit 1 on errors.
+ * --fix-typos is an explicit, local single-key repair, never a remote edit. */
 export async function validateCmd(argv: string[], ctx: Ctx): Promise<void> {
-  const p = parse(argv, { file: { type: "string" }, json: { type: "boolean" }, schema: { type: "boolean" } });
+  const p = parse(argv, { file: { type: "string" }, json: { type: "boolean" }, schema: { type: "boolean" }, "fix-typos": { type: "boolean" } });
+  if (p.values["fix-typos"]) {
+    if (p.values.schema) throw new DpekError("--fix-typos and --schema cannot be combined");
+    const root = repoRoot(ctx.cwd);
+    const r = fixLocalTeamTypo(root, ctx.cwd, p.values.file, trace.dryRun, { packHas, fileExists: (f) => existsSync(join(root, f)) });
+    if (p.values.json) return void ctx.out(JSON.stringify({ file: r.file, ...r.validation, fixed: r.fixed, ...(r.rename ? { rename: r.rename } : {}), ...(r.dryRun ? { dryRun: true } : {}) }));
+    if (r.rename) ctx.out(`${r.dryRun ? "Would rename" : "Renamed"} "${r.rename.from}" -> "${r.rename.to}" at line ${r.rename.line}, column ${r.rename.col}; ${r.dryRun ? "nothing written" : "all other settings kept"}`);
+    else ctx.out("No typo repair needed");
+    for (const line of formatProblems(r.validation, r.file)) ctx.out(line);
+    return;
+  }
   if (p.values.schema) {
     // the key help of an editor: every key, its explanation and an example block per top-level key
     return void ctx.out(JSON.stringify(schemaHelp(readFileSync(join(packRoot(), ...SCHEMA_FILE), "utf8"))));

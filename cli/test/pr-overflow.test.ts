@@ -166,7 +166,7 @@ describe("the overflow comment is written before the description", () => {
     const id = [...world.prs.keys()][0];
     expect(r.code).toBe(1);
     expect(r.out).toContain(`PR !${id} created: https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/${id}`);
-    expect(r.err).toMatch(new RegExp(`PR !${id} is created, but the rest of its description .* is not in a PR comment.*\\(503\\).*dpek pr create`));
+    expect(r.err).toMatch(new RegExp(`PR !${id} is created, but the rest of the description .* could not be verified in a PR comment.*\\(503\\).*dpek pr create`));
     expect(missing(world, id).length).toBeGreaterThan(0);
 
     world.fail = undefined;
@@ -220,7 +220,9 @@ describe("the overflow comment is written before the description", () => {
 
     const from = world.calls.length;
     world.fail = threadsDown;
-    const f = await run(dir, world, ["pr", "fill", "--set", `Release summary=${summary} Ook op zondag.`]);
+    // Make the overflow itself different, so this edit really needs a comment write.
+    const extra = "Ook op zondag krijgen alle afnemers een actueel overzicht. ".repeat(30).trim();
+    const f = await run(dir, world, ["pr", "fill", "--set", `Release summary=${summary} ${extra}`]);
     expect(f.code).toBe(1);
     expect(f.err).toContain("(503)");
     expect(world.prs.get(id).description).toBe(d);

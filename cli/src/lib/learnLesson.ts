@@ -302,6 +302,63 @@ function walkProblems(w: unknown, at: string, ids: Set<string>): string[] {
   return e;
 }
 
+/** Check the saved file itself, without consulting the repository or regenerating its graph. */
+export function validateLesson(raw: unknown): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (!isObj(raw) || raw.kind !== "lesson" || raw.version !== 1) return { ok: false, errors: ['expected kind "lesson", version 1'] };
+  for (const key of ["id", "title", "description"]) if (typeof raw[key] !== "string") errors.push(`${key}: expected a string`);
+  if (!isText(raw.id)) errors.push("id: missing lesson id");
+  if (raw.narration !== "facts" && raw.narration !== "story") errors.push("narration: facts or story");
+  if (!Array.isArray(raw.levels) || raw.levels.some((x) => typeof x !== "string")) errors.push("levels: expected strings");
+  for (const key of ["nodes", "edges", "commits", "tour", "walks"]) if (!Array.isArray(raw[key])) errors.push(`${key}: expected an array`);
+  if (errors.length) return { ok: false, errors };
+  const lesson = raw as unknown as LessonFile;
+  const parents = new Map<string, string>();
+  for (const [i, node] of lesson.nodes.entries()) {
+    if (!isObj(node) || !isText(node.id) || typeof node.parent !== "string") {
+      errors.push(`nodes[${i}]: expected a nonempty id and a string parent`);
+      continue;
+    }
+    if (parents.has(node.id)) errors.push(`nodes[${i}].id: duplicate "${node.id}"`);
+    parents.set(node.id, node.parent);
+    for (const key of ["label", "kind", "group", "detail"]) if (typeof node[key as keyof LessonNode] !== "string") errors.push(`nodes[${i}].${key}: expected a string`);
+    if (!["added", "removed", "changed", "unchanged"].includes(node.status)) errors.push(`nodes[${i}].status: invalid status`);
+    for (const key of ["path", "source", "before", "after", "decision", "alternative"]) if (node[key as keyof LessonNode] !== undefined && typeof node[key as keyof LessonNode] !== "string") errors.push(`nodes[${i}].${key}: expected a string`);
+  }
+  if (!parents.size) errors.push("nodes: no blocks");
+  for (const [id, parent] of parents) if (parent && !parents.has(parent)) errors.push(`node "${id}": no parent "${parent}"`);
+  // Resolve each chain once; a parent cycle would make a block unreachable from the top level.
+  const resolved = new Set<string>();
+  for (const id of parents.keys()) {
+    const chain = new Set<string>();
+    let next = id;
+    while (next && parents.has(next) && !resolved.has(next)) {
+      if (chain.has(next)) {
+        errors.push(`node "${next}": parent cycle`);
+        break;
+      }
+      chain.add(next);
+      next = parents.get(next)!;
+    }
+    for (const seen of chain) resolved.add(seen);
+  }
+  for (const [i, edge] of lesson.edges.entries()) {
+    if (!isObj(edge) || typeof edge.from !== "string" || typeof edge.to !== "string" || typeof edge.label !== "string" || !parents.has(edge.from) || !parents.has(edge.to)) errors.push(`edges[${i}]: expected from and to block ids and a label`);
+  }
+  for (const [i, commit] of lesson.commits.entries()) if (!isObj(commit) || !isText(commit.id) || typeof commit.label !== "string") errors.push(`commits[${i}]: expected an id and label`);
+  if (!lesson.tour.length) errors.push("tour: no steps");
+  for (const [i, step] of lesson.tour.entries()) {
+    if (!isObj(step)) { errors.push(`tour[${i}]: expected an object`); continue; }
+    if (step.at !== undefined && typeof step.at !== "string") errors.push(`tour[${i}].at: expected a block id`);
+    if (step.show !== undefined && (!Array.isArray(step.show) || step.show.some((id) => typeof id !== "string"))) errors.push(`tour[${i}].show: expected block ids`);
+    if (step.code !== undefined && typeof step.code !== "boolean") errors.push(`tour[${i}].code: expected a boolean`);
+    if (step.walk !== undefined && (!isObj(step.walk) || (step.walk.walk !== undefined && !Number.isInteger(step.walk.walk)))) errors.push(`tour[${i}].walk: expected a walk reference`);
+  }
+  // Reuse the narrative reference checks against the saved nodes, never against a new graph.
+  if (!errors.length) errors.push(...applyStory(lesson, { tour: lesson.tour, walks: lesson.walks }).errors);
+  return { ok: !errors.length, errors };
+}
+
 /**
  * The lesson with the written story on top. Every id the story names must be a block of this lesson and every walk must
  * be whole: iDiagram drops what it cannot read without a word, so a slip would show as a silent gap in the lesson.

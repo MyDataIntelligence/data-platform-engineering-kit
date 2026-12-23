@@ -35,6 +35,19 @@ function go(dir: string, args: string[]) {
 }
 
 describe("dpek learn change", () => {
+  it("shows the pull request language only in the human-readable change summary", async () => {
+    const dir = world();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
+    expect((await go(dir, ["learn", "change"])).out).toContain("PR language: en");
+    write(dir, ".agents/skills/_shared/references/team.yaml", "pullRequest:\n  language: nl\n");
+    const result = await go(dir, ["learn", "change"]);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("PR language: nl");
+    const json = await go(dir, ["learn", "change", "--json"]);
+    expect(JSON.parse(json.out)).toMatchObject({ kind: "change-facts", story: { id: 42 } });
+    expect(json.out).not.toContain("PR language:");
+  });
+
   it("gives the files, hunks and changed names of the branch against its target, as JSON", async () => {
     const dir = world();
     const r = await go(dir, ["learn", "change", "--json"]);

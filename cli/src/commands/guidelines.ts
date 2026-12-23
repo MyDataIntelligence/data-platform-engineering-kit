@@ -6,7 +6,7 @@ import { DpekError } from "../lib/errors.js";
 import { guidelinesCheck, guidelinesLint, guidelinesShow } from "../lib/guidelines.js";
 import { reportInit, runGuidelinesInit } from "../lib/init.js";
 
-export const USAGE = "usage: dpek guidelines show --paths <file>[,<file>...] [--full] [--json] | guidelines check [--base <branch>] [--full] [--json] | guidelines lint [--json] | guidelines init [--only python,logging,...] [--language nl|en] [--no-pr]\n" +
+export const USAGE = "usage: dpek guidelines show --paths <file>[,<file>...] [--prevent <topic>] [--full] [--json] | guidelines check [--base <branch>] [--full] [--json] | guidelines lint [--json] | guidelines init [--only python,logging,...] [--language nl|en] [--no-pr]\n" +
   "dpek guidelines keep '<one sentence>' --topic <architecture|python|...> [--applies-to <glob>] [--check 'forbid \"<regex>\" in <glob>'] [--answers <id>] [--separate] | keep '<new text>' --replaces <id|file:line>[,<id>...]   (a principle the user decided, into .github/guidelines/<topic>.md of this repository; at most 8 per topic, --replaces with several ids merges them; it goes with the next commit. --text-file <file> instead of the text)\n" +
   "dpek guidelines drop <id|file:line>   (a rule that no longer holds)\n" +
   "dpek guidelines review [--yes <id>,...] [--no <id>,...] [--json]   (what is worth a question: rules that no longer fit the code, corrections said in several chats; --yes writes the proposed text, --no never asks again)\n" +
@@ -24,10 +24,18 @@ class Violations extends DpekError {
  */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
-  const p = parse(rest, { paths: { type: "string", multiple: true }, base: { type: "string" }, json: { type: "boolean" }, full: { type: "boolean" }, only: { type: "string" }, language: { type: "string" }, "no-pr": { type: "boolean" }, repo: { type: "string" }, topic: { type: "string" }, "applies-to": { type: "string" }, replaces: { type: "string" }, check: { type: "string" }, answers: { type: "string" }, separate: { type: "boolean" }, "text-file": { type: "string" }, yes: { type: "string" }, no: { type: "string" }, line: { type: "boolean" } }, true);
+  const p = parse(rest, { prevent: { type: "string" }, paths: { type: "string", multiple: true }, base: { type: "string" }, json: { type: "boolean" }, full: { type: "boolean" }, only: { type: "string" }, language: { type: "string" }, "no-pr": { type: "boolean" }, repo: { type: "string" }, topic: { type: "string" }, "applies-to": { type: "string" }, replaces: { type: "string" }, check: { type: "string" }, answers: { type: "string" }, separate: { type: "boolean" }, "text-file": { type: "string" }, yes: { type: "string" }, no: { type: "string" }, line: { type: "boolean" } }, true);
+  const query = p.values.prevent;
+  if (query !== undefined && sub !== "show") throw new DpekError("--prevent belongs to dpek guidelines show");
   if (sub === "show") {
     const paths = [...(p.values.paths ?? []), ...p.positionals].flatMap((s) => String(s).split(",")).map((s) => s.trim()).filter(Boolean);
-    return void ctx.out(guidelinesShow(ctx, { paths, json: p.values.json, full: !!p.values.full }));
+    const options = { paths, json: p.values.json, full: !!p.values.full };
+    if (query === undefined) return void ctx.out(guidelinesShow(ctx, options));
+    // Keep private evidence separate from the rule cache, including on repeated reads.
+    const { preventionReport, formatPrevention } = await import("../lib/prevention.js");
+    const prevention = preventionReport(ctx.env, query);
+    const rules = guidelinesShow(ctx, options);
+    return void ctx.out(options.json ? JSON.stringify({ ...JSON.parse(rules), prevention }) : rules + "\n\n" + formatPrevention(prevention, !options.full));
   }
   if (sub === "check") {
     const r = await guidelinesCheck(ctx, { base: p.values.base, json: p.values.json, full: !!p.values.full });

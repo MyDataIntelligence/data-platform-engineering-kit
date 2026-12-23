@@ -51,6 +51,8 @@ export interface GuidelinesResult {
   paths: string[];
   sources: GuidelineSource[];
   rules: GuidelineRule[];
+  /** Internal enforcement view, requested only by check/commit; never serialized by the CLI. */
+  allRules?: GuidelineRule[];
   /** sources whose rules did not all fit in the budget: read the rest there */
   more: { path: string; hidden: number }[];
   /** builtin topics left out because the repository has its own guideline with that name (the repository wins) */
@@ -319,29 +321,35 @@ export function codeRulesFor(root: string, paths: string[], team: TeamConfig): C
 const LANGUAGE: Record<string, string> = { followfile: "in the language of the file", nl: "in Dutch", en: "in English" };
 
 /** The code rules as a few lines for `guidelines show` (and so for every contract and subagent briefing built from it). */
-export function formatCodeRules(r: CodeRules, paths: string[]): string[] {
+export function formatCodeRules(r: CodeRules, paths: string[], compact = false): string[] {
   const from = r.logger.from === "team.yaml" ? "team.yaml" : r.logger.from === "repository" ? "found in the repository" : "";
   const out = ["[error handling, logging and reuse] (team.yaml guidelines.logging/errors/reuse or the default)"];
+  const printIn = r.printAllowedIn.join(",") === DEFAULT_PRINT_ALLOWED.join(",") ? "tests" : `tests and ${r.printAllowedIn.join(", ")}`;
+  const printRule = `Print only in ${printIn}${r.keepPrintStyleInPrintFiles ? " or existing print-style files without the team logger" : ""}.`;
   if (paths.some((p) => p.endsWith(".py"))) {
     if (r.logger.module || r.logger.importLine) {
       const how = r.logger.importLine ? `\`${r.logger.importLine}\`` : `the module ${r.logger.module}`;
       const offers = r.logger.functions?.length ? `, offers ${r.logger.functions.join(", ")}` : "";
-      out.push(`- Log through the team logger: ${how}${r.logger.module && r.logger.importLine ? ` (${r.logger.module}${offers}, ${from})` : ` (${from}${offers})`}; no print(), no own basicConfig or handlers${r.keepPrintStyleInPrintFiles ? " (a file that already prints everywhere keeps its print style)" : ""}.`);
+      const origin = r.logger.module && r.logger.importLine ? ` (${r.logger.module}${offers}, ${from})` : ` (${from}${offers})`;
+      out.push(compact ? `- Team logger: ${how}${origin}; no own basicConfig/handlers. ${printRule}` : `- Log through the team logger: ${how}${origin}; no print(), no own basicConfig or handlers${r.keepPrintStyleInPrintFiles ? " (a file that already prints everywhere keeps its print style)" : ""}.`);
       const payloadFn = r.logger.functions?.find((f) => /payload/i.test(f));
       const setup = [
-        r.logger.getLoggerCall ? `\`${r.logger.getLoggerCall}\` per module (a logging.getLogger line you change becomes this)` : "",
+        r.logger.getLoggerCall ? `\`${r.logger.getLoggerCall}\` per module (${compact ? "replace changed logging.getLogger lines" : "a logging.getLogger line you change becomes this"})` : "",
         r.logger.configureInEntrypoint ? `\`${r.logger.configureInEntrypoint}\` only in main() or if __name__ == "__main__", never at module level` : "",
         r.logger.debugFlagEnvVar ? `debug on with ${r.logger.debugFlagEnvVar}=true, never a fixed level` : "",
         r.payloadsOnlyAtDebug ? `big payloads only at debug${payloadFn ? ` (${payloadFn})` : ""}` : "",
       ].filter(Boolean);
       if (setup.length) out.push(`- Logger setup: ${setup.join("; ")}.`);
-    } else out.push("- No shared logger module found: log the way the nearby files do (logging.getLogger(__name__)); no print() outside scripts and tests.");
+    } else out.push(compact ? `- No shared logger found: follow nearby logging.getLogger(__name__). ${printRule}` : "- No shared logger module found: log the way the nearby files do (logging.getLogger(__name__)); no print() outside scripts and tests.");
   } else out.push("- Log through the logger the repository already uses; no print/console.log for what the user must read.");
-  out.push(`- Log levels: ${Object.entries(r.levels).map(([k, v]) => `${k} = ${v}`).join("; ")}.`);
-  out.push(
-    `- Error messages and error logs: ${r.messageStyle}, ${LANGUAGE[r.messageLanguage.toLowerCase()] ?? `in ${r.messageLanguage}`}. E.g. "pipeline_name '_orders' starts with '_': set file_name_prefix to a name starting with a letter". Never a bare raise.`,
-  );
-  if (r.preferExistingFiles) out.push("- Reuse first: search for an existing file or function and extend it; a new file only when nothing fits, or for a rename.");
+  const defaultLevels = Object.keys(r.levels).length === Object.keys(DEFAULT_LOG_LEVELS).length && Object.entries(DEFAULT_LOG_LEVELS).every(([key, value]) => r.levels[key] === value);
+  out.push(compact && defaultLevels
+    ? "- Log levels: debug = fault details (payloads, ids); info = one line per visible step (start, done, counts); warning = unusual, continue, what to check; error = failed, cause and what to change."
+    : `- Log levels: ${Object.entries(r.levels).map(([k, v]) => `${k} = ${v}`).join("; ")}.`);
+  const example = compact ? `"prefix '_orders' starts with '_': use orders instead"` : `"pipeline_name '_orders' starts with '_': set file_name_prefix to a name starting with a letter"`;
+  const messageStyle = compact && r.messageStyle === DEFAULT_MESSAGE_STYLE ? "what broke + value, and fix (file, key or parameter, valid example)" : r.messageStyle;
+  out.push(`- Error messages and error logs: ${messageStyle}, ${LANGUAGE[r.messageLanguage.toLowerCase()] ?? `in ${r.messageLanguage}`}. E.g. ${example}. Never a bare raise.`);
+  if (r.preferExistingFiles) out.push(compact ? "- Reuse first: find and extend existing files/functions; a new file only if none fits or for a rename." : "- Reuse first: search for an existing file or function and extend it; a new file only when nothing fits, or for a rename.");
   return out;
 }
 
@@ -428,7 +436,8 @@ export function rulesSection(lines: string[]): [number, number] | undefined {
  * that section (the explanation and examples stay out). A file without list items gives its first plain lines (at most 12).
  * Each rule with its line, and a `<!-- check: ... -->` marker on its line or the next one as its machine check.
  */
-export function rulesOf(text: string, path: string, opts: { onlyRules?: boolean } = {}): GuidelineRule[] {
+export function rulesOf(text: string, path: string, opts: { onlyRules?: boolean; fullText?: boolean } = {}): GuidelineRule[] {
+  const display = (text: string) => opts.fullText ? text.replace(/\s+/g, " ") : short(text);
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const [from, to] = (opts.onlyRules && rulesSection(lines)) || [0, lines.length];
   const out: GuidelineRule[] = [];
@@ -452,7 +461,7 @@ export function rulesOf(text: string, path: string, opts: { onlyRules?: boolean 
     const item = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*\S)\s*$/.exec(l);
     if (item) {
       const raw = item[2].replace(CHECK, "").trim();
-      const rule: GuidelineRule = { text: short(raw), source: `${path}:${i + 1}`, ...(check ? { check } : {}) };
+      const rule: GuidelineRule = { text: display(raw), source: `${path}:${i + 1}`, ...(check ? { check } : {}) };
       out.push(rule);
       open = { rule, indent: item[1].length, raw };
       continue;
@@ -464,12 +473,12 @@ export function rulesOf(text: string, path: string, opts: { onlyRules?: boolean 
     // an indented line right under an item continues it
     if (open && l.trim() && /^\s+/.test(l) && /^(\s*)/.exec(l)![1].length > open.indent && !/^\s*[|>#]/.test(l)) {
       open.raw = `${open.raw} ${l.trim()}`;
-      open.rule.text = short(open.raw);
+      open.rule.text = display(open.raw);
       continue;
     }
     if (!l.trim() || /^\S/.test(l)) open = undefined;
     const t = l.trim();
-    if (t && !/^#/.test(t) && !/^[|>]/.test(t) && !/^<!--/.test(t) && plain.length < 12) plain.push({ text: short(t), source: `${path}:${i + 1}` });
+    if (t && !/^#/.test(t) && !/^[|>]/.test(t) && !/^<!--/.test(t) && plain.length < 12) plain.push({ text: display(t), source: `${path}:${i + 1}` });
   }
   return out.length ? out : plain;
 }
@@ -531,7 +540,7 @@ function toRepoPath(root: string, cwd: string, p: string): string {
 }
 
 /** Collects the sources and rules for `paths` (repository-relative), nearest AGENTS.md first, de-duplicated. */
-export function collectGuidelines(root: string, paths: string[], team: TeamConfig = loadTeam(root), o: { searchLogger?: boolean } = {}): GuidelinesResult {
+export function collectGuidelines(root: string, paths: string[], team: TeamConfig = loadTeam(root), o: { searchLogger?: boolean; includeFullRules?: boolean } = {}): GuidelinesResult {
   const sources = new Map<string, GuidelineSource>();
   const add = (path: string, kind: GuidelineSource["kind"], file: string, via?: string, text?: string) => {
     const s = sources.get(path) ?? { path, kind, appliesTo: [], ...(via ? { via } : {}), ...(text !== undefined ? { text } : {}) };
@@ -558,7 +567,8 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
   if (existsSync(instDir)) {
     for (const n of readdirSync(instDir).filter((n) => n.endsWith(".instructions.md")).sort()) {
       const p = `.github/instructions/${n}`;
-      const globs = applyToOf(read(join(root, p)) ?? "");
+      const body = read(join(root, p)) ?? "";
+      const globs = applyToOf(body);
       for (const f of paths) if (!globs.length || globs.some((g) => globMatches(g, f))) add(p, "instructions", f);
     }
     for (const s of [...sources.values()].filter((x) => x.kind === "instructions")) for (const f of s.appliesTo) follow(s.path, f);
@@ -580,25 +590,29 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
     const globs = applyToOf(b.text);
     const fits = paths.filter((f) => !globs.length || globs.some((g) => globMatches(g, f)));
     if (!fits.length) continue;
-    const own = existsSync(join(root, ".github", "guidelines", name)) ? `.github/guidelines/${name}` : [...sources.values()].find((x) => x.path.split("/").pop() === name)?.path;
-    if (own) {
-      overruled.push({ path: label, by: own });
-      continue;
-    }
-    for (const f of fits) add(label, "builtin", f, undefined, b.text);
+    const canonical = `.github/guidelines/${name}`;
+    const own = [...sources.values()].filter((source) => source.kind !== "builtin" && source.path.split("/").pop() === name);
+    // A repository topic wins for the files whose configured or linked source applies.
+    // Merely finding a same-named file cannot establish its scope for a different path.
+    const remaining = fits.filter((file) => !own.some((source) => source.appliesTo.includes(file)));
+    if (!remaining.length && own.length) overruled.push({ path: label, by: own.find((source) => source.path === canonical)?.path ?? own[0].path });
+    for (const f of remaining) add(label, "builtin", f, undefined, b.text);
   }
-  const seen = new Set<string>();
+  // A text shared by several sources is redundant only on paths already covered by an equal check/rule.
+  const coveredPaths = new Map<string, Set<string>>();
   const bySource = new Map<string, GuidelineRule[]>();
   for (const s of sources.values()) {
     const own: GuidelineRule[] = [];
-    for (const r of rulesOf(s.text ?? read(join(root, s.path)) ?? "", s.path, { onlyRules: s.kind === "guideline" || s.kind === "team.yaml" || s.kind === "builtin" })) {
+    for (const r of rulesOf(s.text ?? read(join(root, s.path)) ?? "", s.path, { onlyRules: s.kind === "guideline" || s.kind === "team.yaml" || s.kind === "builtin", fullText: true })) {
       // "Read and follow [x](x.md)": its rules are in the list already, the pointer itself says nothing more
       const pointsTo = linksOf(r.text, s.path).filter((t) => sources.get(t)?.kind === "guideline");
-      if (pointsTo.length && r.text.replace(/\[[^\]]*\]\([^)]*\)/g, "").replace(/[\s.:,;]+/g, " ").trim().split(" ").length <= 6) continue;
-      const key = r.text.toLowerCase().replace(/[`*_]/g, "").replace(/[\s.;:]+$/g, "").replace(/\s+/g, " ");
-      if (seen.has(key)) continue;
-      seen.add(key);
-      own.push(r);
+      if (!r.check && pointsTo.length && pointsTo.every((target) => s.appliesTo.every((file) => sources.get(target)!.appliesTo.includes(file))) && r.text.replace(/\[[^\]]*\]\([^)]*\)/g, "").replace(/[\s.:,;]+/g, " ").trim().split(" ").length <= 6) continue;
+      const key = JSON.stringify([r.text, r.check ?? null]);
+      const covered = coveredPaths.get(key) ?? new Set<string>();
+      if (s.appliesTo.every((file) => covered.has(file))) continue;
+      for (const file of s.appliesTo) covered.add(file);
+      coveredPaths.set(key, covered);
+      own.push({ ...r, text: short(r.text) });
     }
     bySource.set(s.path, own);
   }
@@ -612,15 +626,15 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
     rules.push(...rs.slice(0, cap));
     if (rs.length > cap) more.push({ path, hidden: rs.length - cap });
   }
-  return { paths, sources: [...sources.values()], rules, more, ...(overruled.length ? { overruled } : {}), codeRules };
+  return { paths, sources: [...sources.values()], rules, more, ...(overruled.length ? { overruled } : {}), codeRules, ...(o.includeFullRules ? { allRules: [...bySource.values()].flat() } : {}) };
 }
 
 /** A team.yaml in the repository, or the team repository's (loadTeam gives {} only without either). */
 export const hasTeamFile = (root: string, team: TeamConfig): boolean => existsSync(join(root, TEAM_FILE)) || Object.keys(team).length > 0;
 
 /** The compact text: per source the files it applies to (when not all) and its rules; then error handling, logging and reuse. */
-export function formatGuidelines(r: GuidelinesResult): string {
-  const code = formatCodeRules(r.codeRules, r.paths);
+export function formatGuidelines(r: GuidelinesResult, compact = false): string {
+  const code = formatCodeRules(r.codeRules, r.paths, compact);
   if (!r.sources.length) return [`No guideline files found for ${r.paths.join(", ")}.`, ...code].join("\n");
   const lines = [`Guidelines for ${r.paths.length} file(s); on a conflict the nearest AGENTS.md wins.`];
   for (const s of r.sources) {
@@ -628,9 +642,13 @@ export function formatGuidelines(r: GuidelinesResult): string {
     if (!own.length) continue;
     const scope = s.appliesTo.length === r.paths.length ? "" : ` (for ${s.appliesTo.join(", ")})`;
     lines.push(`[${s.path}]${s.via ? ` (via ${s.via})` : ""}${scope}`);
-    for (const x of own) lines.push(`- ${x.text} (${x.source.slice(s.path.length + 1)})`);
+    for (const x of own) {
+      const sameLevels = compact && s.path === "dpek:logging" && x.text === "Levels: debug = details to find a fault; info = one line per step the user sees (start, done, counts); warning = unusual, the run goes on, say what to check; error = failed."
+        && Object.keys(r.codeRules.levels).length === Object.keys(DEFAULT_LOG_LEVELS).length && Object.entries(DEFAULT_LOG_LEVELS).every(([key, value]) => r.codeRules.levels[key] === value);
+      lines.push(`- ${sameLevels ? "Log levels: the defaults below." : x.text} (${x.source.slice(s.path.length + 1)})`);
+    }
     const hidden = r.more.find((m) => m.path === s.path);
-    if (hidden) lines.push(`- … ${hidden.hidden} more rule(s) in ${s.kind === "builtin" ? `the dpek topic ${s.path.slice(6)}` : s.path}: ${s.kind === "builtin" ? "they apply too; ask for fewer files at once to see them" : "read them there when they concern your change"}`);
+    if (hidden) lines.push(`- … ${hidden.hidden} more rule(s) in ${s.kind === "builtin" ? `the dpek topic ${s.path.slice("dpek:".length)}` : s.path}: ${s.kind === "builtin" ? "they apply too; ask for fewer files at once to see them" : "read them there when they concern your change"}`);
   }
   for (const o of r.overruled ?? []) lines.push(`(${o.path} left out: the repository has its own ${o.by}, which wins)`);
   return [...lines, ...code].join("\n");
@@ -641,7 +659,7 @@ export function formatGuidelines(r: GuidelinesResult): string {
  * (`full` prints them again). A chat that did not see them yet (a new chat's first message) passes `full`.
  */
 export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; full?: boolean; cwd?: string }): string {
-  if (!o.paths.length) throw new DpekError("usage: dpek guidelines show --paths <file>[,<file>...] [--full] [--json]");
+  if (!o.paths.length) throw new DpekError("usage: dpek guidelines show --paths <file>[,<file>...] [--prevent <topic>] [--full] [--json]");
   const cwd = o.cwd ?? ctx.cwd;
   const root = repoRoot(cwd);
   const paths = [...new Set(o.paths.map((p) => toRepoPath(root, cwd, p)))];
@@ -649,10 +667,11 @@ export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; f
   // the user's own rules (dpek prefs, this PC, every repository): after the repository's, which win on a conflict
   const personal = effectiveRules(readPrefs(ctx.env), "guidelines").filter((x) => x.field !== "sql" || paths.some((path) => /\.sql$/i.test(path))).map((x) => x.text);
   if (o.json) return JSON.stringify(personal.length ? { ...r, personal } : r);
-  const base = formatGuidelines(r);
-  const text = personal.length ? [base, "Your own rules (dpek prefs; this PC, every repository; the repository wins on a conflict):", ...personal.map((x) => `- ${x}`)].join("\n") : base;
-  // per chat when the chat is known: a new chat in the same folder has not seen them yet
-  if (shownBefore(root, `${ctx.env.OPENCODE_SESSION_ID?.trim() ?? ""}\u0000show\u0000${[...paths].sort().join(",")}`, text, ctx.now?.() ?? Date.now(), !!o.full))
+  const withPersonal = (base: string) => personal.length ? [base, "Your own rules (dpek prefs; this PC, every repository; the repository wins on a conflict):", ...personal.map((x) => `- ${x}`)].join("\n") : base;
+  const text = withPersonal(formatGuidelines(r, !o.full));
+  // Keep the compact and full renderings distinct: a full-only read of the older logger
+  // wording does not certify that the agent has seen the compact rendering of configured print scopes.
+  if (shownBefore(root, `${ctx.env.OPENCODE_SESSION_ID?.trim() ?? ""}\u0000show\u0000${[...paths].sort().join(",")}\u0000${o.full ? "full" : "compact"}`, text, ctx.now?.() ?? Date.now(), !!o.full))
     return `Same ${r.rules.length + personal.length} rule(s) as before for ${paths.join(", ")}: write by them (all again: dpek guidelines show --paths ${paths.join(",")} --full).`;
   return text;
 }
@@ -804,8 +823,10 @@ export function codeNotes(root: string, o: { files: string[]; added: Map<string,
  * The machine checks of the guideline rules (`<!-- check: forbid "regex" in glob [except glob] -->` or `require`) on the
  * changed files: forbid looks at the changed lines, require at the whole changed file. A note with the rule's own text.
  */
-export function ruleCheckNotes(root: string, rules: GuidelineRule[], files: string[], added: Map<string, Set<number>>, newFiles: Set<string>): Finding[] {
+export function ruleCheckNotes(root: string, rules: GuidelineRule[], files: string[], added: Map<string, Set<number>>, newFiles: Set<string>, sources?: GuidelineSource[]): Finding[] {
   const notes: Finding[] = [];
+  const scopes = sources && new Map(sources.map((source) => [source.path, new Set(source.appliesTo)]));
+  const seen = new Set<string>();
   for (const r of rules.filter((x) => x.check)) {
     const c = r.check!;
     let re: RegExp;
@@ -814,7 +835,11 @@ export function ruleCheckNotes(root: string, rules: GuidelineRule[], files: stri
     } catch {
       continue; // `dpek guidelines lint` names a pattern that is no regex
     }
-    for (const f of files.filter((x) => c.in.some((g) => globMatches(g, x)) && !c.except.some((g) => globMatches(g, x)))) {
+    const scope = scopes?.get(r.source.slice(0, r.source.lastIndexOf(":")));
+    for (const f of files.filter((x) => (!scopes || scope?.has(x)) && c.in.some((g) => globMatches(g, x)) && !c.except.some((g) => globMatches(g, x)))) {
+      const identity = JSON.stringify([f, r.text, c]);
+      if (seen.has(identity)) continue;
+      seen.add(identity);
       const body = read(join(root, f));
       if (body === undefined) continue;
       const lines = body.replace(/\r\n/g, "\n").split("\n");
@@ -984,7 +1009,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const onChanged = (f: Finding) => !f.line || isNew.has(f.file) || lines.get(f.file)?.has(f.line) === true;
   const team = loadTeam(root);
   // the guidelines first: Ruff's logger then comes from their code rules instead of a second search (two git processes)
-  const collected = files.length ? collectGuidelines(root, files, team) : undefined;
+  const collected = files.length ? collectGuidelines(root, files, team, { includeFullRules: true }) : undefined;
   const { findings, skipped } = o.linters === false ? { findings: [], skipped: [] } : runLinters(root, team, files, onChanged, () => collected?.codeRules.logger.module);
   const rules = collected?.rules ?? [];
   const codeRules = collected?.codeRules ?? codeRulesSettings(team);
@@ -994,9 +1019,10 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   // a rule's machine check on a changed line (or a new file) fails the check as it stops dpek commit; a `require` an existing
   // file misses stays a note, as the commit counts it for new files only. The commit knows the logger module from team.yaml
   // alone: a marker that needs the module found here is no rule there, so its hits stay notes
-  const checked = ruleCheckNotes(root, rules, present, lines, newFiles);
-  const commitRules = collected && collected.codeRules.logger.module !== codeRulesSettings(team).logger.module ? collectGuidelines(root, files, team, { searchLogger: false }).rules : rules;
-  const enforced = commitRules === rules ? checked : ruleCheckNotes(root, commitRules, present, lines, newFiles);
+  const checked = ruleCheckNotes(root, collected?.allRules ?? rules, present, lines, newFiles, collected?.sources);
+  const commitRules = collected && collected.codeRules.logger.module !== codeRulesSettings(team).logger.module
+    ? collectGuidelines(root, files, team, { searchLogger: false, includeFullRules: true }) : collected;
+  const enforced = commitRules === collected ? checked : ruleCheckNotes(root, commitRules?.allRules ?? rules, present, lines, newFiles, commitRules?.sources);
   const keyOf = (n: Finding) => `${n.file}:${n.line ?? ""}:${n.message}`;
   const ruledKeys = new Set(enforced.filter((n) => n.line || newFiles.has(n.file)).map(keyOf));
   const ruled = checked.filter((n) => ruledKeys.has(keyOf(n)));
@@ -1027,7 +1053,10 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
     if (shown) out.push(`Check the changed lines against the same ${rules.length} rules as before (all of them again: dpek guidelines check --full).`);
     else {
       out.push("Check the changed lines against these rules yourself:");
-      for (const r of rules) out.push(`- ${r.text} (${r.source})`);
+      for (const r of rules) {
+        const scope = collected?.sources.find((s) => r.source.startsWith(`${s.path}:`));
+        out.push(`- ${r.text} (${r.source}${scope && scope.appliesTo.length !== files.length ? `; for ${scope.appliesTo.join(", ")}` : ""})`);
+      }
     }
   }
   return { text: out.join("\n"), code, mergeBase: mb, switchedOff };
@@ -1045,9 +1074,9 @@ export function commitGuidelines(root: string, team: TeamConfig, staged: { patch
   const lines = addedLines(staged.patch);
   const newFiles = new Set(staged.files.filter((f) => f.status === "A").map((f) => f.path));
   const onChanged = (f: Finding) => !f.line || newFiles.has(f.file) || lines.get(f.file)?.has(f.line) === true;
-  const collected = collectGuidelines(root, files, team, { searchLogger: false });
+  const collected = collectGuidelines(root, files, team, { searchLogger: false, includeFullRules: true });
   const { findings, skipped } = runLinters(root, team, files, onChanged, () => collected.codeRules.logger.module);
-  const ruled = ruleCheckNotes(root, collected.rules, files, lines, newFiles).filter((n) => n.line || newFiles.has(n.file));
+  const ruled = ruleCheckNotes(root, collected.allRules ?? collected.rules, files, lines, newFiles, collected.sources).filter((n) => n.line || newFiles.has(n.file));
   // a note is for a line this commit wrote: a line that only moved (to another place or file, or got another indent) is the
   // old line, and a note on it sent the agent off to rewrite messages nobody asked it to touch
   const moved = movedLines(staged.patch);

@@ -1,16 +1,17 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { trace } from "./trace.js";
 import { configHome, readUserSettings } from "./configHome.js";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { configFile, ensureCompaction, ensureDefaultAgent, ensureFormatter, removeFormatter, ensureNeverTouchShellDeny, ensureSkillsPermission, neverTouchShellPattern, removeDefaultAgent, removeSkillsPermission } from "./opencodePermission.js";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { configFile, defaultAgentWanted, ensureCompaction, ensureDefaultAgent, ensureFormatter, removeFormatter, ensureNeverTouchShellDeny, ensureSkillsPermission, neverTouchShellPattern, removeDefaultAgent, removeSkillsPermission } from "./opencodePermission.js";
 import { neverTouchList } from "./never-touch.js";
 import { loadTeamNear } from "./team.js";
-import { clientDirs, CLIENTS, DEFAULT_CLIENTS, opencodeAgentSource, opencodeHasCopilotLogin, type AgentSource, type Client } from "./clients.js";
+import { clientDirs, CLIENTS, DEFAULT_CLIENTS, forgetOpencodeFormat, rememberOpencodeFormat, opencodeAgentSource, opencodeHasCopilotLogin, type AgentSource, type Client, type ClientDirs } from "./clients.js";
 import { cliPackageName, cliVersion, listFiles, packRoot, readPackFile, sha256, stamp } from "./pack.js";
 import { DpekError } from "./errors.js";
 import { RETIRED_SKILLS, sweepRetired } from "./retiredSkills.js";
 import { withOwnCommands, withOwnSkills } from "./own.js";
+import { managedPathProblem, managedRelativePath } from "./installPath.js";
 
 // --dry-run: the same code path runs, but nothing is written and every planned write is printed.
 const wf = (p: string, c: string) => (trace.dryRun ? trace.plan(`would write ${p}`) : writeFileSync(p, c, "utf8"));
@@ -19,6 +20,7 @@ const mk = (p: string) => (trace.dryRun ? undefined : void mkdirSync(p, { recurs
 const rm = (p: string) => (trace.dryRun ? trace.plan(`would delete ${p}`) : unlinkSync(p));
 
 export const MANIFEST = ".dpek-manifest.json";
+const PREVIOUS_AGENTS_KEPT = "replacement agent set was not fully installed; previous agents kept";
 
 interface Manifest {
   version: string;
@@ -40,8 +42,11 @@ export interface Result {
 
 export function readManifest(dir: string): Manifest {
   try {
+    if (managedPathProblem(dir, MANIFEST)) return { version: "", files: {} };
     const m = JSON.parse(readFileSync(join(dir, MANIFEST), "utf8")) as Manifest;
-    return { version: m.version, files: m.files ?? {} };
+    return { version: typeof m.version === "string" ? m.version : "", files: Object.fromEntries(
+      Object.entries(m.files ?? {}).filter(([, sum]) => typeof sum === "string"),
+    ) };
   } catch {
     return { version: "", files: {} };
   }
@@ -57,13 +62,21 @@ const markerVersion = (text: string): string | undefined => /^(?:<!-- |# |\/\/ )
  * what we wrote) are never overwritten. Idempotent. Files we installed earlier that left the pack are removed when unmodified.
  */
 export function installEntries(dir: string, entries: Entry[], version: string): Result[] {
+  const manifestProblem = managedPathProblem(dir, MANIFEST);
+  if (manifestProblem) return [{ action: "skipped", path: join(dir, MANIFEST), reason: manifestProblem }];
   const man = readManifest(dir);
   // a pack that lost a folder would otherwise remove every file dpek put here
   if (!entries.length && Object.keys(man.files).length) throw new DpekError(`nothing to install into ${dir} while dpek installed ${Object.keys(man.files).length} file(s) there: the installation is incomplete; reinstall with 'npm i -g ${cliPackageName()}'`);
   const results: Result[] = [];
-  const next: Record<string, string> = {};
+  const next: Record<string, string> = Object.create(null);
   for (const e of entries) {
     const abs = join(dir, e.rel);
+    const problem = managedPathProblem(dir, e.rel);
+    if (problem) {
+      if (Object.hasOwn(man.files, e.rel)) next[e.rel] = man.files[e.rel];
+      results.push({ action: "skipped", path: abs, reason: problem });
+      continue;
+    }
     const want = sha256(e.content);
     if (!existsSync(abs)) {
       mk(dirname(abs));
@@ -89,6 +102,12 @@ export function installEntries(dir: string, entries: Entry[], version: string): 
   }
   for (const [rel, sum] of Object.entries(man.files)) {
     if (entries.some((e) => e.rel === rel)) continue;
+    const problem = managedPathProblem(dir, rel);
+    if (problem) {
+      if (managedRelativePath(rel)) next[rel] = sum;
+      results.push({ action: "skipped", path: managedRelativePath(rel) ? join(dir, rel) : join(dir, MANIFEST), reason: problem });
+      continue;
+    }
     const abs = join(dir, rel);
     if (!existsSync(abs)) continue;
     if (sha256(readNorm(abs)) === sum) {
@@ -106,10 +125,18 @@ export function installEntries(dir: string, entries: Entry[], version: string): 
 
 /** Remove only the files dpek wrote and the user did not change. */
 export function uninstallDir(dir: string): Result[] {
+  const manifestProblem = managedPathProblem(dir, MANIFEST);
+  if (manifestProblem) return [{ action: "skipped", path: join(dir, MANIFEST), reason: manifestProblem }];
   const man = readManifest(dir);
   const results: Result[] = [];
-  const keep: Record<string, string> = {};
+  const keep: Record<string, string> = Object.create(null);
   for (const [rel, sum] of Object.entries(man.files)) {
+    const problem = managedPathProblem(dir, rel);
+    if (problem) {
+      if (managedRelativePath(rel)) keep[rel] = sum;
+      results.push({ action: "skipped", path: managedRelativePath(rel) ? join(dir, rel) : join(dir, MANIFEST), reason: problem });
+      continue;
+    }
     const abs = join(dir, rel);
     if (!existsSync(abs)) continue;
     if (sha256(readNorm(abs)) === sum) {
@@ -143,7 +170,8 @@ function pruneEmpty(results: Result[], top: string): void {
     let d = dirname(resolve(r.path));
     while (inside(d) && existsSync(d)) {
       try {
-        if (readdirSync(d).length) break;
+        const rel = relative(root, d).replace(/\\/g, "/");
+        if (managedPathProblem(root, rel || undefined, "directory") || readdirSync(d).length) break;
         rmdirSync(d);
       } catch {
         break;
@@ -154,9 +182,34 @@ function pruneEmpty(results: Result[], top: string): void {
   }
 }
 
-export function skillEntries(version = cliVersion()): Entry[] {
+/**
+ * OpenCode 2 includes every description on each model step. Keep the scope, first example and any one-command
+ * shortcut in its catalogue. Only the single-line, quoted front matter of our own pack is eligible. An unfamiliar
+ * format, a reference, a team skill or an edited local file keeps its full text.
+ */
+function shortDescription(content: string): string {
+  return content.replace(/^(---\nname: [a-z0-9-]+\ndescription: )"([^\n]+)"(?=\n---\n)/, (line, prefix: string, description: string) => {
+    const at = description.indexOf(". Use when ");
+    if (at < 1) return line;
+    const triggers = description.slice(at + 2);
+    const example = /(?:^|[ (])('[^']+')(?=[,.; )]|$)/.exec(triggers)?.[1];
+    if (!example) return line;
+    const command = / \(one command: [^)]+\)/.exec(triggers)?.[0] ?? "";
+    return `${prefix}"${description.slice(0, at + 1)} Use when asked, e.g. ${example}${command}."`;
+  });
+}
+
+export function skillEntries(version = cliVersion(), compact = false): Entry[] {
   const src = join(packRoot(), "skills");
-  return listFiles(src).map((rel) => ({ rel, content: stamp(rel, readPackFile(join(src, rel)), version) }));
+  return listFiles(src).map((rel) => {
+    const content = readPackFile(join(src, rel));
+    return { rel, content: stamp(rel, compact && /^[a-z0-9-]+\/SKILL\.md$/.test(rel) ? shortDescription(content) : content, version) };
+  });
+}
+
+/** Installation, diff and the check for edits behind a newer pack must agree on exactly the same bytes. */
+export function clientSkills(dirs: ClientDirs, env: NodeJS.ProcessEnv, version = cliVersion()): Entry[] {
+  return skillEntries(version, dirs.agents?.source === "opencode2" && env.DPEK_OPENCODE_FULL_DESCRIPTIONS !== "1");
 }
 
 export function commandEntries(source: "opencode" | "copilot", version = cliVersion()): Entry[] {
@@ -223,6 +276,8 @@ function adhdEntries(): Entry[] {
 
 function adhdFlagSet(env: NodeJS.ProcessEnv, on: boolean): Result {
   const f = adhdFlag(env);
+  const problem = managedPathProblem(dirname(f), basename(f));
+  if (problem) return { action: "skipped", path: f, reason: problem };
   if (on === existsSync(f)) return { action: "unchanged", path: f };
   if (trace.dryRun) return { action: on ? "created" : "removed", path: f };
   if (on) {
@@ -378,26 +433,52 @@ export function applyNeverTouchToOpencode(env: NodeJS.ProcessEnv, workspaces: st
 /** `agents: false` is --no-agents; "installed" (update) refreshes agents only for clients that already have them. */
 /** `neverTouch`: team.yaml fabric.neverTouchWorkspaces of the folder the install runs in (opencode denies shell commands naming them). */
 /** `files`: only dpek's own files; opencode's config (default agent, permission, compaction) is left as it is. */
-export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: { global: boolean; root?: string; agents?: boolean | "installed"; neverTouch?: string[]; files?: boolean }): ClientReport[] {
+export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: { global: boolean; root?: string; agents?: boolean | "installed"; neverTouch?: string[]; files?: boolean; defaultAgent?: boolean }): ClientReport[] {
   const version = cliVersion();
   const neverTouch = opts.neverTouch ?? neverTouchHere();
   const out: ClientReport[] = [];
   for (const c of clients) {
     const d = clientDirs(c, env, opts);
-    const skills = installEntries(d.skills, opts.global ? withOwnSkills(skillEntries(version), env) : skillEntries(version), version);
+    const bundled = clientSkills(d, env, version);
+    const skills = installEntries(d.skills, opts.global ? withOwnSkills(bundled, env) : bundled, version);
     // old dpek skills the manifest no longer knows (an install without its record): dpek's when stamped and named so
-    const swept = sweepRetired(d.skills, Object.keys(readManifest(d.skills).files));
+    const swept = managedPathProblem(d.skills, MANIFEST) ? { removed: [], kept: [] } : sweepRetired(d.skills, Object.keys(readManifest(d.skills).files));
     for (const n of swept.removed) skills.push({ action: "removed", path: join(d.skills, n), reason: "old dpek skill" });
     for (const k of swept.kept) skills.push({ action: "skipped", path: join(d.skills, k.name), reason: `old dpek skill kept: ${k.reason}` });
     out.push({ client: c, dir: d.skills, results: skills });
     if (d.commands) out.push({ client: c, dir: d.commands.dir, results: installEntries(d.commands.dir, opts.global ? withOwnCommands(commandEntries(d.commands.source, version), d.commands.source, env) : commandEntries(d.commands.source, version), version) });
     const wantAgents = opts.agents === "installed" ? clientHasAgents(env, c) : opts.agents !== false;
+    let agentsInstalled = true;
+    let previousFormat: "opencode" | "opencode2" | undefined;
     if (d.agents && wantAgents) {
-      out.push({ client: c, dir: d.agents.dir, results: installEntries(d.agents.dir, agentEntries(d.agents.source, version, env, neverTouch), version) });
-      // opencode changed from 1.x to 2.x (or back): take our unmodified files out of the folder of the other format
-      if (d.agents.other && Object.keys(readManifest(d.agents.other).files).length) out.push({ client: c, dir: d.agents.other, results: uninstallDir(d.agents.other) });
-      // a new opencode chat starts with the dpek agent (the user's own default agent stays; off: settings.json dpekIsDefaultAgent)
-      if (c === "opencode" && opts.global && !opts.files) out.push({ client: c, dir: "default agent", results: [ensureDefaultAgent(env)] });
+      const { dir: agentDir, source: agentSource, other } = d.agents;
+      const hasOther = !!other && Object.keys(readManifest(other).files).length > 0;
+      // Preserve the last installed format even when a blocked migration creates a partial new manifest.
+      if (c === "opencode" && opts.global && hasOther) previousFormat = opencodeAgentSource({ ...env, DPEK_OPENCODE_VERSION: "" });
+      const entries = agentEntries(agentSource, version, env, neverTouch);
+      const results = installEntries(agentDir, entries, version);
+      out.push({ client: c, dir: agentDir, results });
+      const accepted = new Set(results.filter(r => r.action === "created" || r.action === "updated" || r.action === "unchanged").map(r => r.path));
+      const hasMain = entries.some(e => e.rel === "dpek.md");
+      const replacementReady = hasMain && entries.every(e => accepted.has(join(agentDir, e.rel)));
+      agentsInstalled = replacementReady;
+      // On an ordinary reinstall, an edited, previously installed agent is still the user's agent.
+      // During a format migration we cannot assume such an agent matches the replacement format.
+      if (!agentsInstalled && (!hasOther || previousFormat === agentSource)) {
+        const edited = new Set(results.filter(r => r.action === "skipped" && r.reason === "changed by the user").map(r => r.path));
+        agentsInstalled = hasMain && entries.every(e => accepted.has(join(agentDir, e.rel)) || edited.has(join(agentDir, e.rel)));
+      }
+      // Only remove the unmodified files of the other format once the replacement set is in place.
+      if (other && hasOther) out.push({ client: c, dir: other, results: replacementReady
+        ? uninstallDir(other)
+        : [{ action: "skipped", path: other, reason: PREVIOUS_AGENTS_KEPT }] });
+      // Respect an explicit choice to switch off, but don't set an unverified agent as the default.
+      if (c === "opencode" && opts.global && !opts.files) {
+        const wanted = opts.defaultAgent ?? defaultAgentWanted(env);
+        out.push({ client: c, dir: "default agent", results: [agentsInstalled || !wanted
+          ? ensureDefaultAgent(env, opts.defaultAgent)
+          : { action: "skipped", path: `${configFile(env)} default_agent`, reason: "agent set was not fully installed" }] });
+      }
     }
     if (c === "opencode" && opts.global && !opts.files) out.push({ client: c, dir: "permission", results: [ensureSkillsPermission(env), ...(neverTouch.length ? [ensureNeverTouchShellDeny(env, neverTouch)] : [])] });
     if (c === "opencode" && opts.global && !opts.files && opencodeAgentSource(env) === "opencode2") {
@@ -411,7 +492,12 @@ export function installClients(clients: Client[], env: NodeJS.ProcessEnv, opts: 
       out.push({ client: c, dir: "i-have-adhd", results: [adhdFlagSet(env, adhd)] });
       out.push({ client: c, dir: opencodePluginDir(d.skills), results: installEntries(opencodePluginDir(d.skills), [...pluginEntries(version, opencodeAgentSource(env)), ...(adhd ? [ADHD_LOADER] : [])], version) });
       const tui = opencodeTuiDir(d.skills);
-      out.push({ client: c, dir: tui, results: opencodeAgentSource(env) === "opencode2" ? installEntries(tui, tuiEntries(version), version) : uninstallDir(tui) });
+      const source = opencodeAgentSource(env);
+      out.push({ client: c, dir: tui, results: source === "opencode2" ? installEntries(tui, tuiEntries(version), version) : uninstallDir(tui) });
+      if (!trace.dryRun) {
+        if (agentsInstalled) rememberOpencodeFormat(env, source);
+        else if (previousFormat) rememberOpencodeFormat(env, previousFormat);
+      }
     }
   }
   return out;
@@ -431,6 +517,7 @@ export function uninstallClients(clients: Client[], env: NodeJS.ProcessEnv, opts
     if (c === "opencode" && opts.global) out.push({ client: c, dir: opencodePluginDir(d.skills), results: uninstallDir(opencodePluginDir(d.skills)) });
     if (c === "opencode" && opts.global) out.push({ client: c, dir: opencodeTuiDir(d.skills), results: uninstallDir(opencodeTuiDir(d.skills)) });
     if (c === "opencode" && opts.global) out.push({ client: c, dir: adhdVendorDir(d.skills), results: [...uninstallDir(adhdVendorDir(d.skills)), adhdFlagSet(env, false)] });
+    if (c === "opencode" && opts.global && !trace.dryRun) forgetOpencodeFormat(env);
   }
   return out;
 }
@@ -438,6 +525,7 @@ export function uninstallClients(clients: Client[], env: NodeJS.ProcessEnv, opts
 /** The dpek version in the marker of an installed skills folder, or undefined when none is installed. */
 export function installedVersion(skillsDir: string): string | undefined {
   try {
+    if (managedPathProblem(skillsDir, "start-here/SKILL.md")) return undefined;
     return /dpek (\S+?) (?:-->|$)/m.exec(readFileSync(join(skillsDir, "start-here", "SKILL.md"), "utf8"))?.[1];
   } catch {
     return undefined;
@@ -496,6 +584,7 @@ export function installedNeverTouch(env: NodeJS.ProcessEnv): string[] {
     for (const rel of Object.keys(readManifest(dir).files)) {
       let text = "";
       try {
+        if (managedPathProblem(dir, rel)) continue;
         text = readNorm(join(dir, rel));
       } catch {
         continue;
@@ -527,17 +616,37 @@ export function refreshWanted(argv: string[]): boolean {
 
 /** The version of dpek's own copy in a skills folder; undefined when what is left there is only files you edited (an uninstall keeps those). */
 function ownCopyVersion(dir: string): string | undefined {
-  const v = installedVersion(dir);
-  const files = Object.entries(readManifest(dir).files);
+  const manifest = readManifest(dir);
+  const v = installedVersion(dir) || manifest.version || undefined;
+  const files = Object.entries(manifest.files);
   if (!v || !files.length) return v;
   const intact = ([rel, sum]: [string, string]) => {
     try {
-      return sha256(readNorm(join(dir, rel))) === sum;
+      return !managedPathProblem(dir, rel) && sha256(readNorm(join(dir, rel))) === sum;
     } catch {
       return false;
     }
   };
   return files.some(intact) ? v : undefined;
+}
+
+interface RefreshCopy { c: Client; v: string }
+interface RefreshRetry { version: string; copies: RefreshCopy[] }
+
+function readRefreshRetry(file: string): RefreshRetry | undefined {
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.nlink !== 1) return undefined;
+    const retry = JSON.parse(readFileSync(file, "utf8")) as RefreshRetry;
+    if (typeof retry?.version === "string" && Array.isArray(retry.copies) &&
+      retry.copies.every(x => x && CLIENTS.includes(x.c) && typeof x.v === "string")) return retry;
+  } catch { /* missing, linked or unrecognised record */ }
+  return undefined;
+}
+
+/** A file or directory of the wrong type is a failed refresh, not a user's intentionally protected edit or link. */
+function refreshConflict(result: Result): boolean {
+  return result.action === "skipped" && (result.reason === "not a regular file" || result.reason === "managed directory is not a directory");
 }
 
 /**
@@ -556,6 +665,15 @@ export function refreshAfterCliChange(env: NodeJS.ProcessEnv, current = cliVersi
     /* the first run of a CLI that keeps the stamp */
   }
   if (last === current) return undefined;
+  // Only consulted while the version stamp is stale. A partial refresh may already have updated all manifest versions.
+  const retryFile = file + ".retry.json";
+  const saved = readRefreshRetry(retryFile);
+  const pending = new Map((saved?.version === current ? saved.copies : []).map(x => [x.c, x.v]));
+  const clearRetry = () => {
+    try {
+      if (readRefreshRetry(retryFile)) unlinkSync(retryFile);
+    } catch { /* the successful version stamp makes a leftover retry record harmless */ }
+  };
   try {
     mkdirSync(configHome(env), { recursive: true });
     writeFileSync(file, `${current}\n`, "utf8");
@@ -566,30 +684,50 @@ export function refreshAfterCliChange(env: NodeJS.ProcessEnv, current = cliVersi
   const oldest = (c: Client): string | undefined => {
     const d = clientDirs(c, env, { global: true });
     const v = ownCopyVersion(d.skills);
+    // An uninstall that kept only user edits must not be undone by a pending refresh.
     if (!v) return undefined;
-    return [v, ...[d.commands?.dir, d.agents?.dir].map((x) => (x ? readManifest(x).version : ""))].filter(Boolean).sort(compareVersions)[0];
+    return pending.get(c) || [v, ...[d.commands?.dir, d.agents?.dir].map((x) => (x ? readManifest(x).version : ""))].filter(Boolean).sort(compareVersions)[0];
   };
-  const older = CLIENTS.map((c) => ({ c, v: oldest(c) })).filter((x): x is { c: Client; v: string } => !!x.v && compareVersions(x.v, current) < 0);
-  if (!older.length) return undefined;
+  const older = CLIENTS.map((c) => ({ c, v: oldest(c) })).filter((x): x is RefreshCopy => !!x.v && compareVersions(x.v, current) < 0);
+  if (!older.length) {
+    clearRetry();
+    return undefined;
+  }
   let reports: ClientReport[];
+  let retry = older;
   try {
     const neverTouch = [...new Set([...neverTouchHere(), ...installedNeverTouch(env)])];
     reports = installClients(older.map((x) => x.c), env, { global: true, agents: "installed", files: true, neverTouch });
+    const conflicts = reports.filter(r => r.results.some(refreshConflict));
+    if (conflicts.length) {
+      retry = older.filter(x => conflicts.some(r => r.client === x.c));
+      const first = conflicts[0].results.find(refreshConflict)!;
+      throw new DpekError(`${first.path}: ${first.reason}`);
+    }
   } catch (e) {
-    // the stamp goes back, so the next run tries again
+    // The failed client's new manifests may already carry the current version. Remember that specific client before
+    // restoring the stamp, so the next run really retries rather than assuming it finished.
+    try {
+      const st = lstatSync(retryFile, { throwIfNoEntry: false });
+      if (!st || readRefreshRetry(retryFile)) writeFileSync(retryFile, JSON.stringify({ version: current, copies: retry }) + "\n", { mode: 0o600 });
+    } catch { /* the line still says what to run */ }
     try {
       if (last) writeFileSync(file, `${last}\n`, "utf8");
       else unlinkSync(file);
     } catch {
       /* the line says what to run */
     }
-    return `dpek: the skills and agents of ${older.map((x) => x.c).join(", ")} were not refreshed to ${current} (${(e as Error).message.split("\n")[0]}): run 'dpek skills update'`;
+    return `dpek: the skills and agents of ${retry.map((x) => x.c).join(", ")} were not refreshed to ${current} (${(e as Error).message.split("\n")[0]}): run 'dpek skills update'`;
   }
+  clearRetry();
   const changed = reports.flatMap((r) => r.results).filter((r) => r.action === "created" || r.action === "updated" || r.action === "removed").length;
   const kept = reports.flatMap((r) => r.results.filter((x) => x.action === "skipped" && x.reason === "changed by the user").map((x) => `${r.client} ${relative(r.dir, x.path).replace(/\\/g, "/")}`));
+  const excluded = reports.flatMap(r => r.results.filter(x => x.action === "skipped" && x.reason !== "changed by the user"));
   const from = last && compareVersions(last, current) < 0 ? last : older[0].v;
   const keptLine = kept.length ? `; kept ${kept.length} file(s) you edited: ${kept.slice(0, 3).join(", ")}${kept.length > 3 ? ", ..." : ""} (they stay at their old version; doctor names a skill among them as edited:<client> while the pack has changes it lacks: dpek skills diff)` : "";
-  return `dpek: dpek ${from} -> ${current}: skills and agents of ${older.map((x) => x.c).join(", ")} refreshed (${changed} files)${keptLine}`;
+  const migrationIncomplete = excluded.some(x => x.reason === PREVIOUS_AGENTS_KEPT);
+  const excludedLine = excluded.length ? `; skipped ${excluded.length} protected or existing path(s): ${excluded.slice(0, 3).map(x => `${x.path} (${x.reason})`).join(", ")}${excluded.length > 3 ? ", ..." : ""}` : "";
+  return `dpek: dpek ${from} -> ${current}: skills and agents of ${older.map((x) => x.c).join(", ")} ${migrationIncomplete ? "partially refreshed (previous agents kept)" : "refreshed"} (${changed} files)${keptLine}${excludedLine}`;
 }
 
 /**
@@ -599,19 +737,20 @@ export function refreshAfterCliChange(env: NodeJS.ProcessEnv, current = cliVersi
  * when the pack changed it again.
  */
 export function editedBehind(env: NodeJS.ProcessEnv, client: Client, current = cliVersion()): { rel: string; version: string }[] {
-  const dir = clientDirs(client, env, { global: true }).skills;
+  const dirs = clientDirs(client, env, { global: true });
+  const dir = dirs.skills;
   const man = readManifest(dir);
   if (!Object.keys(man.files).length) return [];
   const packAt = new Map<string, Map<string, string>>();
   const packed = (v: string, rel: string) => {
-    if (!packAt.has(v)) packAt.set(v, new Map(skillEntries(v).map((e) => [e.rel, e.content])));
+    if (!packAt.has(v)) packAt.set(v, new Map(clientSkills(dirs, env, v).map((e) => [e.rel, e.content])));
     return packAt.get(v)!.get(rel);
   };
   const out: { rel: string; version: string }[] = [];
   for (const [rel, recorded] of Object.entries(man.files)) {
     const now = packed(current, rel);
     const abs = join(dir, rel);
-    if (now === undefined || !existsSync(abs)) continue;
+    if (now === undefined || managedPathProblem(dir, rel) || !existsSync(abs)) continue;
     const local = readNorm(abs);
     const sum = sha256(local);
     if (sum === recorded || sum === sha256(now)) continue;

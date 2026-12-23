@@ -5,8 +5,8 @@ import { cachedFetch } from "./lib/adoCache.js";
 import { lineWriter, sleepWhileRead } from "./lib/output.js";
 
 const argv = process.argv.slice(2);
-// a hook of an agent client (dpek hook ...): its answer only, nothing else around it (no update check, refresh or repair)
-const hookRun = argv[0] === "hook";
+// An agent hook and the local commit preview return their answer only, without update checks, refresh or repair.
+const skipMaintenance = argv[0] === "hook" || (argv[0] === "commit" && argv.includes("--preview"));
 startPerf(process.env, argv);
 const t0 = performance.now();
 // output piped to a reader that stops early (| head) is dropped from there on, never a Node stack trace (lib/output.ts)
@@ -16,7 +16,7 @@ const stderr = lineWriter(process.stderr);
 let updateCheck: Promise<string | undefined> | undefined;
 try {
   const u = await import("./lib/updateCheck.js");
-  if (!hookRun && u.checkWanted(argv, process.env)) updateCheck = u.startUpdateCheck(process.env, fetch);
+  if (!skipMaintenance && u.checkWanted(argv, process.env)) updateCheck = u.startUpdateCheck(process.env, fetch);
 } catch {
   /* a convenience */
 }
@@ -33,7 +33,7 @@ const code = await main(argv, {
 perfRecord("cli.run", { ms: Math.round(performance.now() - t0), startupMs: Math.round(t0), code });
 flushPerf();
 // Windows: an npm update that stopped half-way took the dpek command off the PATH; put back at most once a day (lib/shims.ts)
-if (process.platform === "win32" && !hookRun) {
+if (process.platform === "win32" && !skipMaintenance) {
   try {
     const line = (await import("./lib/shims.js")).dailyShimRepair(process.env);
     if (line) stderr.write(line);
@@ -42,7 +42,7 @@ if (process.platform === "win32" && !hookRun) {
   }
 }
 // the CLI changed since the last run (npm i -g, the extension's Update now): the installed skills and agents follow it (lib/install.ts)
-if (!hookRun && argv[0] && !argv[0].startsWith("-") && !argv.includes("--json")) {
+if (!skipMaintenance && argv[0] && !argv[0].startsWith("-") && !argv.includes("--json")) {
   try {
     const i = await import("./lib/install.js");
     const line = i.refreshWanted(argv) ? i.refreshAfterCliChange(process.env) : undefined;
@@ -53,7 +53,7 @@ if (!hookRun && argv[0] && !argv[0].startsWith("-") && !argv.includes("--json"))
 }
 // notifications on from the install: the first command in a clone switches them on once (Windows only; lib/notifySetup.ts).
 // Not the toast's own handler (open), a watcher (watch) or the bar: those run without the user at the keyboard
-if (process.platform === "win32" && !hookRun && argv[0] && !["open", "watch", "bar", "session", "update", "skills"].includes(argv[0]) && !argv.includes("--json")) {
+if (process.platform === "win32" && !skipMaintenance && argv[0] && !["open", "watch", "bar", "session", "update", "skills"].includes(argv[0]) && !argv.includes("--json")) {
   try {
     const i = await import("./lib/install.js");
     if (i.refreshWanted(argv)) {

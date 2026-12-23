@@ -13,6 +13,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       options: {
         pr: { type: "string", multiple: true },
         "include-resolved": { type: "boolean" },
+        context: { type: "boolean" },
         "replies-file": { type: "string" },
         reply: { type: "string", multiple: true },
         "return-threads": { type: "boolean" },
@@ -23,8 +24,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     throw new DpekError((e as Error).message);
   }
   const prs = v.pr as string[] | undefined;
+  if (v.context && sub !== "get") throw new DpekError("--context belongs to dpek comments get");
   if (sub === "get") {
-    ctx.out(await commentsGet(ctx, { pr: prs?.[0], includeResolved: !!v["include-resolved"], json: !!v.json }));
+    ctx.out(await commentsGet(ctx, { pr: prs?.[0], includeResolved: !!v["include-resolved"], context: !!v.context, json: !!v.json }));
     return;
   }
   if (sub === "reply") {

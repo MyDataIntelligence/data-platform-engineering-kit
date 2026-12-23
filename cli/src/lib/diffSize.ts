@@ -22,9 +22,9 @@ const numstat = (out: string): Map<string, number> => {
  * `base`..HEAD in two git processes: `--numstat`, and the same with `-w --ignore-blank-lines`; the difference per file is
  * what only changes whitespace (indentation, trailing spaces, blank lines). Example: `diffSize(root, mergeBase(root, "staging"))`.
  */
-export function diffSize(root: string, base: string): DiffSize {
-  const all = git(root, ["diff", "--numstat", base, "HEAD"], { allowFail: true });
-  const real = numstat(git(root, ["diff", "--numstat", "-w", "--ignore-blank-lines", base, "HEAD"], { allowFail: true }));
+export function diffSize(root: string, base: string, head = "HEAD"): DiffSize {
+  const all = git(root, ["diff", "--numstat", base, head], { allowFail: true });
+  const real = numstat(git(root, ["diff", "--numstat", "-w", "--ignore-blank-lines", base, head], { allowFail: true }));
   let added = 0;
   let deleted = 0;
   let files = 0;

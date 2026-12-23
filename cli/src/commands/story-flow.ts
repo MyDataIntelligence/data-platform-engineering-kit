@@ -44,13 +44,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     "dry-run": { type: "boolean" },
     "no-state": { type: "boolean" },
     json: { type: "boolean" },
+    context: { type: "boolean" },
     "active-state": { type: "string" },
     paths: { type: "string" },
   });
   if (!STORY_FLOW_SUBS.includes(sub ?? "")) throw new DpekError("usage: dpek story start|link|finish --id <story> [flags]");
   // a flag the sub-command does not use is an error, never silently ignored
   const used: Record<string, string[]> = {
-    start: ["id", "repos", "base", "root", "branch", "checkout", "no-checkout", "dry-run", "no-state", "json", "active-state", "paths"],
+    start: ["id", "repos", "base", "root", "branch", "checkout", "no-checkout", "dry-run", "no-state", "json", "active-state", "paths", "context"],
     link: ["id", "branch", "dry-run", "json"],
     finish: ["id", "repos", "root", "dry-run", "no-state", "json"],
   };
@@ -73,6 +74,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
           checkout: v.checkout as boolean | undefined,
           noCheckout: v["no-checkout"] as boolean | undefined,
           json,
+          context: !!v.context,
           activeState: v["active-state"] as string | undefined,
           noState: !!v["no-state"],
         }),

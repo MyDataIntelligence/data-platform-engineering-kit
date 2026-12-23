@@ -354,10 +354,10 @@ describe("dpek wait right after a push: the run of the commit before is not the 
     repository: { id: "r1", name: "test-repo", type: "TfsGit" },
   });
   const branchRun = (id: number, sha: string, status: string, result?: string, repo = "test-repo") => ({ id, buildNumber: `1.${id}`, status, result, sourceBranch: "refs/heads/f", reason: "individualCI", definition: { id: 3, name: "ci" }, sourceVersion: sha, repository: { name: repo } });
-  const policyOf = (status: string) => ({ evaluationId: "e1", status, configuration: { isBlocking: true, type: { displayName: "Build" }, settings: { displayName: "ci" } } });
+  const policyOf = (status: string, buildId?: number) => ({ evaluationId: "e1", status, context: { buildId }, configuration: { isBlocking: true, type: { displayName: "Build" }, settings: { displayName: "ci" } } });
 
   /** PR 42 (or only the branch f) on a clock the sleeps move: `builds(t)` is what Azure DevOps lists at that moment. */
-  function pushed(builds: (t: number) => object[], o: { prHead?: string; pr?: boolean; policy?: string } = {}) {
+  function pushed(builds: (t: number) => object[], o: { prHead?: string; pr?: boolean; policy?: string; buildId?: number } = {}) {
     const { dir } = makeRepo();
     world++;
     let t = 0;
@@ -371,7 +371,7 @@ describe("dpek wait right after a push: the run of the commit before is not the 
       { match: /build\/builds\/\d+\/timeline/, respond: () => ({ body: { records: [{ id: "s", type: "Stage", name: "Test" }, { id: "t", parentId: "s", type: "Task", name: "pytest", result: "failed", order: 1 }] } }) },
       // the merge commit of a pull request run: Azure DevOps merged the source into the target
       { match: /git\/repositories\/r1\/commits\//, respond: (c) => ({ body: { parents: [TARGET, sourceOf(/commits\/(\w+)/.exec(c.url)![1])] } }) },
-      { match: /policy\/evaluations/, respond: () => ({ body: { value: [policyOf(o.policy ?? "queued")] } }) },
+      { match: /policy\/evaluations/, respond: () => ({ body: { value: [policyOf(o.policy ?? "queued", o.buildId)] } }) },
       { match: /git\/repositories\/[^/?]+\?/, respond: () => ({ body: { id: "r1", project: { id: "p1" } } }) },
     ]);
     const c = ctxFor(dir, f.fn);
@@ -381,7 +381,7 @@ describe("dpek wait right after a push: the run of the commit before is not the 
   }
 
   it("--pr: the red run of the commit before is not reported; the run of the pushed commit is, and the line names the commit", async () => {
-    const s = pushed((t) => (t < 25_000 ? [prRun(7, OLD, "completed", "failed")] : [prRun(8, NEW, t < 50_000 ? "inProgress" : "completed", t < 50_000 ? undefined : "succeeded"), prRun(7, OLD, "completed", "failed")]));
+    const s = pushed((t) => (t < 25_000 ? [prRun(7, OLD, "completed", "failed")] : [prRun(8, NEW, t < 50_000 ? "inProgress" : "completed", t < 50_000 ? undefined : "succeeded"), prRun(7, OLD, "completed", "failed")]), { policy: "approved", buildId: 8 });
     expect(await main(["wait", "--pr", "42", "--json"], s.ctx)).toBe(0);
     expect(s.lines.map((l) => JSON.parse(l))).toEqual([{ done: true, what: "PR !42", failed: false, outcome: "PR !42: ci #1.8 finished: succeeded (commit 2222222)" }]);
     expect(s.at()).toBe(50_000);
@@ -401,20 +401,21 @@ describe("dpek wait right after a push: the run of the commit before is not the 
     expect(s.lines).toEqual(["no pipeline run for commit 2222222 on PR !42 after 1 min (the newest run, ci failed, is of commit 1111111): Build (ci) is queued: waiting for an agent, no run started yet; next: dpek wait --pr 42"]);
     s.lines.length = 0;
     expect(await main(["wait", "--pr", "42", "--json"], s.ctx)).toBe(0);
-    expect(JSON.parse(s.lines[0])).toMatchObject({ done: true, failed: false, outcome: expect.stringContaining("no pipeline run for commit 2222222") });
+    expect(JSON.parse(s.lines[0])).toMatchObject({ done: false, state: expect.stringContaining("no run for commit 2222222 yet") });
   });
 
   it("--pr: a build policy runs but lists no run of the pushed commit: the next command reads the PR's checks, it never starts a run on another branch", async () => {
     const s = pushed(() => [prRun(7, OLD, "completed", "failed")], { policy: "running" });
     expect(await main(["wait", "--pr", "42"], s.ctx)).toBe(0);
-    expect(s.lines).toEqual(["no pipeline run for commit 2222222 on PR !42 after 1 min (the newest run, ci failed, is of commit 1111111): none is listed yet; next: dpek pr checks --pr 42"]);
+    expect(s.lines).toEqual(["no pipeline run for commit 2222222 on PR !42 after 1 min (the newest run, ci failed, is of commit 1111111): Build (ci) is running; next: dpek pr checks --pr 42"]);
   });
 
   it("--pr: the pushed commit gets no run and no build policy starts one (a path filter): after a minute the run of the commit before is the answer, named as such", async () => {
     const s = pushed(() => [prRun(7, OLD, "completed", "failed")], { policy: "approved" });
     expect(await main(["wait", "--pr", "42", "--json"], s.ctx)).toBe(0);
-    expect(s.lines.map((l) => JSON.parse(l))).toEqual([{ done: true, what: "PR !42", failed: true, outcome: "PR !42: no pipeline run was started for the pushed commit 2222222; the newest: ci failed in Test / pytest (commit 1111111)" }]);
+    expect(s.lines.map((l) => JSON.parse(l))).toEqual([{ done: true, what: "PR !42", failed: false, outcome: "PR !42: no pipeline run was started for the pushed commit 2222222; the newest: ci failed (commit 1111111)" }]);
     expect(s.at()).toBe(75_000);
+    expect(s.calls.some((c) => c.url.includes("/timeline"))).toBe(false);
   });
 
   it("--pr: the pull request itself still names the commit before (it follows the push a moment later): the branch decides", async () => {
@@ -429,7 +430,7 @@ describe("dpek wait right after a push: the run of the commit before is not the 
     expect(s.lines).toEqual(["still running: branch f (no run for commit 2222222 yet; the newest run, ci failed, is of commit 1111111, 30 s); next: dpek wait --branch f --max 30s"]);
     s.lines.length = 0;
     expect(await main(["wait", "--branch", "f"], s.ctx)).toBe(0);
-    expect(s.lines).toEqual(["branch: no pipeline run was started for the pushed commit 2222222; the newest: ci failed in Test / pytest (commit 1111111)"]);
+    expect(s.lines).toEqual(["branch: no pipeline run was started for the pushed commit 2222222; the newest: ci failed (commit 1111111)"]);
   });
 
   it("a finished run of the pushed commit still answers at once, and a run of another repository with the same branch name is never called earlier", async () => {
@@ -439,7 +440,7 @@ describe("dpek wait right after a push: the run of the commit before is not the 
     expect(own.at()).toBe(0);
     const other = pushed(() => [branchRun(7, "3".repeat(40), "completed", "succeeded", "other-repo")], { pr: false });
     expect(await main(["wait", "--branch", "f"], other.ctx)).toBe(0);
-    expect(other.lines).toEqual(["branch: pipelines already finished: ci succeeded (commit 3333333)"]);
+    expect(other.lines).toEqual(["no pipeline run or check on branch f after 1 min: nothing to wait for"]);
   });
 });
 
@@ -640,10 +641,13 @@ describe("a subagent that waits keeps its own job fresh on the board (it turned 
   });
 
   it("dpek wait --pr and pipeline follow do the same", async () => {
+    const head = "2".repeat(40);
+    const merge = "a".repeat(40);
     const pr: Route[] = [
+      { match: /\/refs\?.*filter=heads%2Ff/, respond: () => ({ body: { value: [{ name: "refs/heads/f", objectId: head }] } }) },
       { match: /pullrequests\/5\/threads/, respond: () => ({ body: { value: [] } }) },
-      { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [] } }) },
-      { match: /build\/builds\?/, respond: () => ({ body: { value: [{ ...build("inProgress"), definition: { id: 3, name: "ci" } }] } }) },
+      { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, lastMergeSourceCommit: { commitId: head }, lastMergeCommit: { commitId: merge }, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", reviewers: [] } }) },
+      { match: /build\/builds\?/, respond: () => ({ body: { value: [{ ...build("inProgress"), sourceBranch: "refs/pull/5/merge", sourceVersion: merge, definition: { id: 3, name: "ci" } }] } }) },
       { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
       { match: /git\/repositories\/[^/?]+\?/, respond: () => ({ body: { id: "r1", project: { id: "p1" } } }) },
     ];

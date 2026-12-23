@@ -27,7 +27,8 @@ export const LEARN_USAGE = [
   "dpek learn item <file|pipeline.yml|dbt model.sql|Fabric item folder> [--json]    facts of one thing: definitions, imports, stages, lineage, who uses it",
   "dpek learn check [--pr N|url] [--branch B] [--range a..b] [--json]          the check before you approve: the title and files to predict on, the risky pieces and how deep to go (skip, quick, full)",
   "dpek learn check save --file check.json [--json] | check stats [--json]     keep a graded check (what you missed goes into the review queue) | per week: predictions that hit, first answers right",
-  "dpek learn lesson [--pr N|url] [--branch B] [--range a..b] [--file story.json] [--out lesson.json] [--json]   a lesson file for iDiagram Learn: the change as blocks on levels, before and now side by side and a guided tour; --file adds the written story (the sentences of the tour, walk-throughs), checked against the blocks",
+  "dpek learn lesson [--pr N|url] [--branch B] [--range a..b] [--file <story-overlay.json>] [--out lesson.json] [--json]   a lesson file for iDiagram Learn: the change as blocks on levels, before and now side by side and a guided tour; --file adds a story overlay (tour and walk-throughs), checked against the generated blocks",
+  "dpek learn lesson validate --file lesson.json [--json]                      read-only structure and reference check of the saved lesson; no repository facts verified",
   "dpek learn lesson results --file results.json [--json]                       keep the predictions of a lesson (iDiagram Learn, Copy results) as a check; what you missed goes into the review queue",
   "dpek learn due [--json] | answer --id Q --right|--wrong                      the review questions due today (after 2 days, 1 week, 3 weeks) | your answer: right moves it on, wrong starts it over",
   "dpek learn gokje next [--asked] [--json]                                   the gokje: may there be one now, or one from earlier to paste (references/gokje.md of the explain skill)",
@@ -231,11 +232,21 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   if (sub === "lesson") {
     const ll = await import("../lib/learnLesson.js");
+    if (pos[0] === "validate") {
+      if (pos.length !== 1 || !v.file || Object.keys(v).some((key) => key !== "file" && key !== "json")) throw new DpekError("usage: dpek learn lesson validate --file <lesson.json> [--json]");
+      const r = ll.validateLesson(readJsonFile(v.file));
+      out(r, r.ok ? "OK: lesson structure and references checked; source facts were not verified" : `INVALID${NL}${r.errors.map((x) => `  ${x}`).join(NL)}`);
+      if (!r.ok) throw new DpekError("the lesson structure is not valid; fix the lines above and validate again");
+      return;
+    }
     if (pos[0] === "results") {
       if (!v.file) throw new DpekError("dpek learn lesson results needs --file <results.json> (iDiagram Learn, Copy results, saved as a file)");
       const r = ll.saveLessonResults(ctx.env, readJsonFile(v.file), (ctx.now ?? Date.now)());
       return out(r, `${r.predictions} voorspelling(en) bewaard als check ${r.id}: ${r.score}${r.added ? `; ${r.added} in je herhaalrij (over 2 dagen: dpek learn due)` : ""}`);
     }
+    if (pos.length) throw new DpekError("usage: dpek learn lesson [--file <story-overlay.json>] [--out <lesson.json>]");
+    const story = v.file ? readJsonFile<{ kind?: string } | null>(v.file) : undefined;
+    if (story?.kind === "lesson") throw new DpekError("--file expects a story overlay. To check a complete lesson, use dpek learn lesson validate --file <lesson.json>");
     const { outputLanguage } = await import("../lib/language.js");
     const { appOf } = await import("../lib/idiagram.js");
     const { writeFileSync } = await import("node:fs");
@@ -243,8 +254,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (!facts.files.length) throw new DpekError("nothing changed in this range: there is no lesson to make");
     let lesson = ll.lessonFrom(facts, outputLanguage(ctx.cwd));
     if (v.file) {
-      const r = ll.applyStory(lesson, readJsonFile(v.file));
-      if (r.errors.length) throw new DpekError(`the story does not fit the lesson; nothing was written:${NL}${r.errors.map((x) => `  ${x}`).join(NL)}${NL}the block ids: dpek learn lesson --json`);
+      const r = ll.applyStory(lesson, story);
+      if (r.errors.length) throw new DpekError(`the story does not fit the lesson; nothing was written:${NL}${r.errors.map((x) => `  ${x}`).join(NL)}${NL}use the ids in the generated lesson and keep the same range and output path`);
       lesson = r.lesson;
     }
     const text = JSON.stringify(lesson, null, 1);
@@ -257,7 +268,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       `lesson ${lesson.id}: ${lesson.nodes.length} block(s) on ${lesson.levels.length} level(s), a tour of ${lesson.tour.length} step(s), ${lesson.walks.length} walk-through(s)`,
       `  ${file}`,
       `open it: ${summary.open}, then Open… and Open JSON. The file is read in your browser; it is not uploaded. It holds source lines: keep it to yourself.`,
-      lesson.narration === "facts" ? "the tour says only what the facts say; write the story (references/tour.md of the explain skill) and run again with --file story.json" : "",
+      lesson.narration === "facts" ? "the tour says only what the facts say; if needed, write a story overlay outside the repository (references/tour.md of the explain skill) and run again with --file <temporary-story.json> --out <requested-lesson.json>" : "",
     ].filter(Boolean).join(NL));
   }
   if (sub === "change") {
@@ -268,7 +279,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     // long facts: the diff hunks go to a file (fullFacts), the answer keeps the rest; --full prints everything (learn save needs it)
     const all = JSON.stringify(f);
     if (v.json && !v.full && all.length > LONG_OUTPUT) return ctx.out(JSON.stringify({ ...f, files: f.files.map(({ hunks: _h, ...x }) => x), fullFacts: saveOutput(ctx.cwd, "learn-change.json", all) }));
-    return out(f, [formatChange(facts), ...(terraform ? [`terraform: leg uit vanuit het plan (${terraform.plan}), in deze volgorde: ${terraform.order.join(" ")}`] : [])].join(NL));
+    if (v.json) return out(f, "");
+    const { prLanguage } = await import("../lib/language.js");
+    const { loadTeam } = await import("../lib/team.js");
+    const { repoRoot } = await import("../lib/git.js");
+    const language = prLanguage(loadTeam(repoRoot(ctx.cwd)));
+    return out(f, [`PR language: ${language}`, formatChange(facts), ...(terraform ? [`terraform: leg uit vanuit het plan (${terraform.plan}), in deze volgorde: ${terraform.order.join(" ")}`] : [])].join(NL));
   }
   if (sub === "repo") {
     const f = repoFacts(ctx);

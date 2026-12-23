@@ -81,6 +81,25 @@ function reachError(e: unknown, method: string, path: string, url: string, limit
   return err instanceof Error ? err : new Error(text);
 }
 
+/**
+ * A write was attempted, but the service's answer does not establish whether it took effect.
+ * A caller may verify the effect by reading. This never authorizes sending the write again.
+ */
+export class AdoWriteUncertain extends DpekError {
+  constructor(message: string, readonly method: string, readonly path: string, readonly status?: number) {
+    super(message); // preserve the normal HTTP and transport diagnostic for callers without a recovery path
+    this.name = "AdoWriteUncertain";
+  }
+}
+
+const uncertainStatus = (status: number | undefined): boolean => status === undefined || status === 408 || status >= 500 || (status >= 200 && status < 300 && status !== 203);
+
+/** The auth provider already succeeded before this boundary. Do not mark an explicit refusal (including 4xx input or
+ * credentials) or a known read-only REST query as an uncertain mutation. */
+function responseError(error: Error, method: string, path: string, status?: number): Error {
+  return isRestWrite(method, path) && uncertainStatus(status) ? new AdoWriteUncertain(error.message, method, path, status) : error;
+}
+
 /** An error body for one line: the title of an HTML page (a proxy, a 500 page) instead of its markup. */
 const plainBody = (body: string): string => (/<(!doctype|html|head|body)\b/i.test(body) ? (/<title[^>]*>([^<]*)<\/title>/i.exec(body)?.[1] ?? "an HTML page instead of an answer") : body).replace(/\s+/g, " ").trim();
 
@@ -163,6 +182,8 @@ export class AdoClient {
     this.auth.org?.(this.remote.org, this.remote);
     let auth = await this.auth();
     const limit = limitFor(method);
+    // A caller-side serialization failure happens before fetch, so it is not an uncertain write.
+    const requestBody = opts.rawBody !== undefined ? (opts.rawBody as unknown as BodyInit) : opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
     const sendOnce = () => this.fetchFn(fullUrl, {
       signal: AbortSignal.timeout(limit),
       method,
@@ -174,7 +195,7 @@ export class AdoClient {
           : {}),
         ...(opts.headers ?? {}),
       },
-      body: opts.rawBody !== undefined ? (opts.rawBody as unknown as BodyInit) : opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      body: requestBody,
     });
     // no answer within the time limit: a read is tried once more (a write is not: it may have arrived); then, and when
     // the host cannot be reached at all, one line that names the cause instead of "fetch failed" or a silent wait
@@ -182,7 +203,7 @@ export class AdoClient {
       try {
         return await sendOnce();
       } catch (e) {
-        if (!(method === "GET" && timedOut(e))) throw reachError(e, method, path, fullUrl, limit);
+        if (!(method === "GET" && timedOut(e))) throw responseError(reachError(e, method, path, fullUrl, limit), method, path);
         if (trace.verbose) trace.log("  -> no answer in time, again");
         return sendOnce().catch((e2) => {
           throw reachError(e2, method, path, fullUrl, limit);
@@ -219,22 +240,25 @@ export class AdoClient {
       res = await go(send);
     }
     const text = await res.text().catch((e) => {
-      throw reachError(e, method, path, fullUrl, limit);
+      throw responseError(reachError(e, method, path, fullUrl, limit), method, path, res.status);
     });
     if (trace.verbose) trace.log(`  -> ${res.status}`);
     const ctype = res.headers.get("content-type") ?? "";
     // Azure DevOps answers a bad/missing credential with 203 + an HTML sign-in page.
-    if (res.status === 401 || res.status === 203 || (res.ok && !opts.raw && ctype.includes("text/html"))) {
+    // A 200 HTML sign-in is a refusal when the page really says so. For an attempted write an unrelated gateway or
+    // malformed HTML response is not evidence that the mutation failed; the JSON parser below marks it uncertain.
+    const html = res.ok && !opts.raw && ctype.includes("text/html");
+    if (res.status === 401 || res.status === 203 || (html && (!isRestWrite(method, path) || /sign[ -]?in|login\.microsoftonline\.com|_signin/i.test(text)))) {
       throw new DpekError(this.auth.advice?.() ?? NOT_SIGNED_IN);
     }
-    if (!res.ok) throw new DpekError(httpMessage(res.status, text, method, path));
+    if (!res.ok) throw responseError(new DpekError(httpMessage(res.status, text, method, path)), method, path, res.status);
     if (opts.raw) return { data: text as unknown as T, headers: res.headers };
     if (!text) return { data: {} as T, headers: res.headers };
     try {
       return { data: JSON.parse(text) as T, headers: res.headers };
     } catch {
       // a proxy or sign-in page with status 200, or an answer cut off half-way
-      throw new DpekError(`Azure DevOps answered ${method} ${path.split("?")[0]} with something that is not JSON (${res.status}): ${plainBody(text).slice(0, 120)}`);
+      throw responseError(new DpekError(`Azure DevOps answered ${method} ${path.split("?")[0]} with something that is not JSON (${res.status}): ${plainBody(text).slice(0, 120)}`), method, path, res.status);
     }
   }
 
@@ -358,7 +382,7 @@ export async function findActivePr(c: AdoClient, source: string, target?: string
   return prs[0] ? ownMarks(prs[0]) : undefined;
 }
 
-export const getPr = (c: AdoClient, id: number) => c.get<PullRequest>(`${c.repoPath()}/pullrequests/${id}`).then(ownMarks);
+export const getPr = (c: AdoClient, id: number, rawDescription = false) => c.get<PullRequest>(`${c.repoPath()}/pullrequests/${id}`).then((pr) => rawDescription ? pr : ownMarks(pr));
 
 /** A pull request opened with aihub (Data Platform Engineering Kit's old name): its hidden markers are read as Data Platform Engineering Kit's own (aihubMarks.ts). */
 const ownMarks = <T extends { description?: string }>(pr: T): T => (pr && typeof pr.description === "string" && pr.description.includes("aihub:") ? { ...pr, description: dpekMarks(pr.description) } : pr);

@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -39,14 +40,33 @@ function rulesetBody() {
     .replace(/(?:\r?\n)+$/, '');
 }
 
-function alwaysOnInjection() {
+// Compact automatic OpenCode 2 context for the reviewed full ruleset.
+// If the installed skill (or an upstream update) changes, the full body takes
+// precedence. Review both together before updating this fingerprint.
+const RULESET_SHA256 = '6e3f778d0df218e7133b830a12423824273e2174c73a821da61d2e2aae9c48f9';
+const COMPACT_RULESET = [
+  'Persist across turns and topics; if unsure, keep the rules. On "stop adhd mode" or "normal mode", confirm once and resume default style.',
+  'Lead with the answer or small doable action; command/path/snippet first. No preamble, recap or pleasantries.',
+  'Number the fewest bounded actions; merge trivial steps. Restate state each turn, never ask the reader to remember it, and show concrete wins. If work remains, end with one reader action under two minutes.',
+  'Finish the main issue first; name a separate issue in one line. Resolve mid-work questions yourself; if the reader must answer, ask once at the end.',
+  'Give time estimates in concrete units. State errors matter-of-factly with cause and fix.',
+  'Rank and group final lists, aim for five items per group. Retain the rest; show when asked or next. Include all relevant items when completeness matters; never limit analysis, search, tool results or candidates.',
+  'Explain or walk through fully with skimmable headers. Confirm destructive actions first (rm -rf, force push, schema migration, drop table). After three consecutive still-broken turns, stop coding, name the questionable assumption and ask one diagnostic question. Ask one short question for real ambiguity.',
+  'Task and harness take priority: options get 2–4 ranked choices with trade-offs and recommendation first; announce tools if required, do the work yourself and estimate for the actual executor.',
+  'Before sending, strip announcements, sidebars, empty hedges (keep real uncertainty), idioms, recaps and closers. First/last lines convey action and result.',
+].join('\n');
+
+function alwaysOnInjection(compact = false) {
   try {
     if (!fs.existsSync(flagPath)) return null;
     const header =
       'ADHD MODE ACTIVE (always-on). The ruleset below applies to every ' +
       'response. "stop adhd mode" or "normal mode" turns it off for this ' +
       'session; delete ' + flagPath + ' to turn always-on off for good.';
-    return header + '\n\n' + rulesetBody();
+    const body = rulesetBody();
+    const canonical = compact && createHash('sha256')
+      .update(body.replace(/\r\n/g, '\n'), 'utf8').digest('hex') === RULESET_SHA256;
+    return header + '\n\n' + (canonical ? COMPACT_RULESET : body);
   } catch {
     return null;
   }
@@ -93,7 +113,7 @@ export default {
 
     try {
       await ctx.session.hook('context', (event) => {
-        const injected = alwaysOnInjection();
+        const injected = alwaysOnInjection(true);
         if (!injected) return;
         event.system.push({ type: 'text', text: injected });
       });

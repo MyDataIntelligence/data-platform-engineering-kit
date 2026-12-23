@@ -317,12 +317,22 @@ describe("pull request section", () => {
     expect(withoutBrokenCriteria(own)).toBe(own);
   });
 
-  it("not all proven: exit 5 with the choices, nothing written", () => {
-    const e = notProvenError(st(["pass", "fail", "notrun"]), 101, "nl");
-    expect(e.exitCode).toBe(5);
-    expect(e.message).toContain("2 of 3 acceptance criteria of story 101 are not proven");
-    expect(e.message).toContain("--draft");
-    expect(e.message).toContain("--anyway");
+  it("not all proven: exit 5, the open points and one actionable question in the team language", () => {
+    const status = st(["pass", "fail", "notrun"]);
+    const nl = notProvenError(status, 101, "nl");
+    const en = notProvenError(status, 101, "en");
+    expect(nl.message).toContain("Bij story 101 ontbreekt bewijs voor 2 van de 3 acceptatiecriteria.");
+    expect(nl.message).toMatch(/\(gefaald\)[\s\S]*Er is niets geschreven\. Wil je eerst testen/);
+    expect(en.message).toContain("Story 101 lacks proof for 2 of 3 acceptance criteria.");
+    expect(en.message).toMatch(/\(failed\)[\s\S]*Nothing was written\. Do you want to test first/);
+    expect(nl.message).toMatch(/vraag in de chat.*wacht.*Annuleren of geen antwoord geeft geen toestemming/i);
+    expect(en.message).toMatch(/question in chat.*wait.*Cancellation or silence gives no permission/i);
+    for (const e of [nl, en]) {
+      expect(e).toMatchObject({ exitCode: 5, kind: "criteriaNotProven", proven: 1, total: 3 });
+      expect(e.message).toMatch(/\/story-tests 101.*\/story-test-fabric 101.*--draft.*--anyway.*\?$/);
+      expect(e.message.match(/\?/g)).toHaveLength(1);
+      expect(e.message).not.toContain("\n1. ");
+    }
   });
 });
 

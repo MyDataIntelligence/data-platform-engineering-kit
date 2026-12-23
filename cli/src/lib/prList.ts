@@ -4,7 +4,8 @@ import { getThreads } from "./comments.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { evaluations } from "./policy.js";
-import { parsePrRef } from "./pr.js";
+import { parsePrRef, projectIdOf } from "./pr.js";
+import { repoInfo } from "./workitems.js";
 import { getPrIn, prClient } from "./prRef.js";
 import { loadTeam } from "./team.js";
 import { whoAmI } from "./watchMine.js";
@@ -118,12 +119,16 @@ export async function prList(ctx: Ctx, o: PrListOpts): Promise<string> {
   if (only.length) list = list.filter((p) => only.some((n) => n.toLowerCase() === (p.repository?.name ?? "").toLowerCase()));
   const items = list.map((p) => itemOf(client, p)).sort((a, b) => b.created.localeCompare(a.created));
   if (o.builds) {
+    // The list is scoped to one project. Share just the fallback lookup, never policy results.
+    const projects = new Map(list.map((p) => [p.pullRequestId, projectIdOf(p)]));
+    let fallback: ReturnType<typeof repoInfo> | undefined;
     await Promise.all(
       items
         .filter((i) => i.status === "active")
         .map(async (i) => {
           try {
-            const b = (await evaluations(client, i.id)).filter((e) => e.kind === "build");
+            const project = projects.get(i.id) ?? (await (fallback ??= repoInfo(client))).projectId;
+            const b = (await evaluations(client, i.id, project)).filter((e) => e.kind === "build");
             if (!b.length) return;
             i.build = b.some((e) => e.status === "rejected" || e.status === "broken") ? "failed" : b.some((e) => e.status === "queued" || e.status === "running") ? "running" : "succeeded";
           } catch {
@@ -172,14 +177,11 @@ export async function prShow(ctx: Ctx, o: { pr: string; json?: boolean }): Promi
   const id = parsePrRef(o.pr);
   const pr = (await getPrIn(place, id)) as unknown as RawPr;
   const base = itemOf(client, pr);
-  let policies: PrShow["policies"] = { total: 0, approved: 0, blocking: [] };
-  try {
-    const ev = await evaluations(client, id);
-    policies = { total: ev.length, approved: ev.filter((e) => e.status === "approved" || e.status === "notApplicable").length, blocking: ev.filter((e) => e.blocks).map((e) => `${e.name}: ${e.status}`) };
-  } catch {
-    /* policies are a hint: the PR is still shown */
-  }
-  const threads = await getThreads(client, id, undefined, true);
+  const [ev, threads] = await Promise.all([
+    evaluations(client, id, projectIdOf(pr)).catch(() => []), // a policy hint must not hide the PR
+    getThreads(client, id, undefined, true),
+  ]);
+  const policies: PrShow["policies"] = { total: ev.length, approved: ev.filter((e) => e.status === "approved" || e.status === "notApplicable").length, blocking: ev.filter((e) => e.blocks).map((e) => `${e.name}: ${e.status}`) };
   const show: PrShow = {
     ...base,
     description: head(pr.description ?? ""),

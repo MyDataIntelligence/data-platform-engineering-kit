@@ -1,0 +1,41 @@
+# Offline CLI benchmark
+
+From the CLI package, with Node 22 or later, Git and a built CLI:
+
+```sh
+npm run build
+node scripts/bench-offline/run.mjs
+node scripts/bench-offline/run.mjs --json --delay 25 --repeat 3
+node scripts/bench-offline/run.mjs --case combined,split,late-proof
+node scripts/bench-offline/run.mjs --case lost-pr,lost-pr-wrong-head,wait-review
+```
+
+The default run exercises eleven scenarios. Each starts in a new temporary Git repository with an Azure DevOps-shaped origin rewritten by Git to a private, file-only bare repository. The CLI is the built `dist/cli.js`, not a recreated implementation. The fixture uses a private home, Git config, temporary folders and compile cache; it sets a synthetic PAT and disables maintenance, external authentication, ADO cache and optional Sonar integration. The built-in Node test runner runs real tests on a synthetic CSV exporter. No packages, servers, local listeners, real accounts, or credentials are required.
+
+| Scenario | What the benchmark verifies |
+|---|---|
+| combined | One commit-to-draft command including observed functional evidence |
+| split | Explicit changed tests, commit and push, then draft creation including the same evidence |
+| late-proof | Separate tests, commit and push, draft creation and subsequent proof update |
+| scoped | Append to one existing section, preserve every other byte and PR metadata |
+| properties | Two genuine updates, correctly stored title, no duplicate property write |
+| property-repair | Missing title property is stored once and retained on the following update |
+| test-stop | Four actual tests, two fail for unquoted identifiers; no commit, push or PR |
+| explain | Six API reads, failed CI, linked story, exact changes, open review, overlapping independent reads |
+| lost-pr | A lost create response after a real push, verified draft and exact pushed SHA, one POST |
+| lost-pr-wrong-head | The same lost response but stale source SHA in PR detail; exit 1, no retry |
+| wait-review | Stale successful merge run, then verified current successful run and late review feedback, without writes |
+
+The three creation routes start from the same commit, source changes and test configuration. The benchmark independently executes example inputs against the exporter before writing its proof file outside the checkout. It checks actual Node test outcomes and Git's tree recorded by the CLI, the exact new commit count, remote and local refs, main unchanged, clean worktree, the exact draft description and title, the exact template evidence, and matching final state digests across routes. A successful CLI exit alone cannot pass. The red-test scenario checks a real functional assertion failure without fabricating a passing result. Scoped updates and property updates verify the API-persisted PR, property and review state.
+
+The lost-response scenarios return HTTP 504 only after persisting the requested draft. Their exact source ref is read from the private bare Git repository. The successful recovery must prove the requested title, body, draft, repository, pushed commit and one matching PR, and emit the recovered action. The negative scenario retains the actual earlier commit in the saved PR detail; the CLI must reject that evidence and report no retry. In both cases the one create POST is the only write. The synthetic expected 504 is counted in both `badRequests` and `injectedFaults`; all other failed requests remain failures.
+
+The monitoring scenario first observes a green run for an earlier source and merge commit via `pipeline status --pr 42 --json`. A foreground `wait --pr 42 --review --json` then polls twice, first seeing the old run and then a successful run for the current merge. The fixture replaces the earlier open review with a different open thread when the new run's policy is checked. The verifier checks the actual stale label, request sequence, current run ID and SHA, and exact late review thread read after that policy check. Both branch refs are served from the local bare repo. The server state transitions by read sequence, so CI latency and remote services are unnecessary; the case still uses the CLI's actual poll timer.
+
+The simulated Azure DevOps transport only accepts explicitly defined methods, paths and required query fields. `preload.mjs` replaces global fetch before the real CLI imports it, counts requests and child-process launches, blocks direct Node socket/HTTP access and unexpected executables, and restricts Git to file transport. The trusted static Node test is the only non-Git child allowed. An unmodelled fetch, unexpected failed request or blocked action makes a case fail even if the CLI catches it. The benchmark is a controlled test of the built repository code and fixture; it is not an operating-system sandbox for arbitrary third-party CLI binaries.
+
+Every CLI step reports wall time, stdout/stderr bytes, actual GETs and writes, child Git and test launches, maximum overlapping request intervals (within a process/step), and counts by safe fixture route. Git starts and test launches count Node child-process API calls, not Git's internal OS subprocesses. Preparation and independent post-verification are outside timed steps. Each route starts with a fresh compile cache, which is reused within that route. `--delay` adds a fixed asynchronous delay per fake request and leaves concurrent requests concurrent. Timings are local observations, with no external service or model latency.
+
+Resource ceilings protect against clear regressions in API/Git counts and output size. Exact counts protect the narrow section/parallel/properties workflows. Timing remains informational because machine load, OS and antivirus vary; every individual process has a 60-second timeout. The command exits nonzero if any case or selected route comparison fails. JSON mode emits a single schema-1 result with checks, metrics, steps and functional digests; no private paths, credentials, or raw HTTP bodies are returned. The temporary fixtures are removed when a case completes. `--repeat` rotates the order across blocks. A selected subset compares equivalent routes only if both are present.
+
+The unit tests in `test/bench-offline.test.ts` exercise the transport and scoring against falsified evidence, missing test runs, stale tested trees, extra mutations, false exits, incorrect draft state, missing recovery reads, duplicate writes, false-green monitoring, stale review feedback and resource regression. They do not need a built CLI. The full benchmark command is the separate executable integration check.

@@ -43,6 +43,72 @@ async function run(cwd: string, argv: string[], routes: Route[] = []) {
 }
 
 describe("worktree set: --all-repos", () => {
+  it.each([
+    ["commit", "verified"], ["commit", "mismatch"], ["pr", "verified"], ["pr", "mismatch"],
+    ["commit", "ok"], ["commit", "json"],
+  ] as const)("%s with two repositories: %s applies the cross-link decision to the entire set", async (command, result) => {
+    const s = makeSet();
+    const routes: Route[] = [];
+    for (const [dir, name, id] of [[s.a, "repo-a", 41], [s.b, "repo-b", 42]] as const) {
+      write(dir, "invoice.txt", "The identifier is quoted.\n");
+      if (command === "pr") {
+        sh(dir, ["add", "invoice.txt"]);
+        sh(dir, ["commit", "-m", "fix: quote the identifier"]);
+      }
+      const repository = { name, id: name + "-id", project: { id: "project-id", name: "test-project" } };
+      const api = (path: string) => new RegExp(`repositories/${name}${path}\\?`, "i");
+      let pr: any;
+      routes.push(
+        { match: api(""), respond: () => ({ body: repository }) },
+        { match: api("/pullrequests"), respond: () => ({ body: { value: pr ? [pr] : [] } }) },
+        { match: api("/pullrequests"), method: "POST", respond: (c) => {
+          pr = { ...c.body, repository, status: "active", pullRequestId: id };
+          if (id === 41 && result === "mismatch") pr.title = "An unrelated change";
+          return id === 41 && ["verified", "mismatch"].includes(result) ? { status: 504, body: {} } : { body: pr };
+        } },
+        { match: api("/pullrequests/" + id), respond: () => ({ body: pr }) },
+        { match: api("/pullrequests/" + id + "/workitems"), respond: () => ({ body: { value: [{ id: "5" }] } }) },
+        { match: api("/refs"), respond: () => ({ body: { value: [{ name: pr.sourceRefName, objectId: sh(dir, ["rev-parse", "HEAD"]) }] } }) },
+        { match: api("/pullrequests/" + id + "/properties"), method: "PATCH", respond: () => ({ body: {} }) },
+        { match: api("/pullrequests/" + id), method: "PATCH", respond: (c) => ({ body: { ...pr, ...c.body } }) },
+      );
+    }
+    const f = fakeFetch([...routes, ...storyRoutes(5, { title: "Invoice identifiers", state: "Active" })]);
+    const { ctx, lines, errs } = ctxFor(s.a, f.fn);
+    const args = command === "commit" ? ["commit", "--pr", "--subject", "quote identifiers"] : ["pr", "create"];
+    const code = await main([...args, "--all-repos", "--target", "main", "--draft", ...(result === "json" ? ["--json"] : [])], ctx, commands);
+    const out = [...lines, ...errs].join("\n");
+    expect(code, out).toBe(result === "mismatch" ? 1 : 0);
+    expect(f.calls.filter((c) => c.method === "POST" && /pullrequests\?/i.test(c.url)), out).toHaveLength(2);
+    const links = f.calls.filter((c) => c.method === "PATCH" && /pullrequests\/\d+\?/i.test(c.url));
+    if (result === "ok" || result === "json") {
+      expect(links, out).toHaveLength(2);
+      for (const c of links) expect(c.body.description).toContain(c.url.includes("repo-a") ? "repo-b !42" : "repo-a !41");
+    } else {
+      expect(out).toContain("PRs not cross-linked: a PR create response was uncertain");
+      expect(links).toHaveLength(0);
+      expect(f.calls.some((c) => c.method === "PATCH" && c.url.includes("repo-a"))).toBe(false);
+    }
+  });
+
+  it("on a rejected push, retries only the affected checkout with the same hooks and local commit", async () => {
+    const s = makeSet();
+    const bare = join(s.parent, "_remotes", "repo-a.git");
+    write(bare, "hooks/pre-receive", "#!/bin/sh\nexit 1\n");
+    chmodSync(join(bare, "hooks/pre-receive"), 0o755);
+    write(s.a, "invoice.txt", "quotes\n");
+    const args = ["commit", "--push", "--type", "fix", "--subject", "quote the identifier"];
+    const first = await run(s.a, [...args, "--all-repos"]);
+    expect(first.code).toBe(1);
+    expect(first.out + first.errs).toContain("in this repository only, without --all-repos");
+    const sha = sh(s.a, ["rev-parse", "HEAD"]);
+    write(bare, "hooks/pre-receive", "#!/bin/sh\nexit 0\n");
+    const again = await run(s.a, args);
+    expect(again.code, again.errs).toBe(0);
+    expect(sh(bare, ["rev-parse", "feature/5-set-demo"])).toBe(sha);
+    expect(sh(s.b, ["rev-parse", "HEAD"])).toBe(sh(s.bMain, ["rev-parse", "main"]));
+  });
+
   it("findSet recognises the set folder and every repository inside it", () => {
     const s = makeSet();
     expect(findSet(s.a)?.story).toBe(5);

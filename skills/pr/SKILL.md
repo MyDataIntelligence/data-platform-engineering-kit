@@ -1,6 +1,6 @@
 ---
 name: pr
-description: "Creates, updates and follows pull requests and adds proof to them. Use when a pull request must be created, updated or followed, or proof must go into it: 'maak een PR', 'create a PR', 'open a pull request', '/pr' (one command: dpek pr create --summary-text \"<1-2 sentences>\"); 'update de PR', 'werk de PR bij', 'voeg onder <sectie> toe', 'vul de release-template in', a dev.azure.com pullrequest link, '/pr-update'; 'watch the PR', 'volg de build', 'is de pipeline groen', '/watch', 'laat me weten als iets mijn reactie nodig heeft'; 'zet dit screenshot in de PR', 'voeg bewijs toe', 'attach the screenshot to PR 42'."
+description: "Creates, updates and follows pull requests and adds proof to them. Use when asked to work on a PR or its proof: 'maak een PR', 'create a PR', 'open a pull request', '/pr' (one command: dpek pr create --summary-text \"<1-2 sentences>\"); 'update de PR', 'werk de PR bij', 'voeg onder <sectie> toe', 'vul de release-template in', a dev.azure.com pullrequest link, '/pr-update'; 'watch the PR', 'volg de build', 'is de pipeline groen', '/watch', 'laat me weten als iets mijn reactie nodig heeft'; 'zet dit screenshot in de PR', 'voeg bewijs toe', 'attach the screenshot to PR 42'."
 ---
 # Pull request: create, update, watch, evidence
 
@@ -9,29 +9,31 @@ Create, update or follow a PR; an image as proof.
 
 ## Steps
 ### Create ("maak een PR", /pr)
-One command (commits not made by `dpek commit`: `dpek guidelines check` first; dbt changed: `dpek dbt impact --write` once the PR exists):
+Local edits: skill `code`, one `dpek commit --pr`. Already committed: `dpek learn change` if facts or language unknown. Non-dpek commits: `dpek guidelines check`. dbt: `dpek dbt impact --write` after creation.
 
 ```sh
-dpek pr create --summary-text "<1-2 sentences: what and why, in English (the PR language)>"
+dpek pr create --summary-text "<1-2 sentences: what and why, in the PR language>"
 ```
 
-In a worktree set add `--all-repos`. A `required and empty:` line: fill those first (its command), then show the PR link. Only when the user gave it: `--title`, `--draft`, `--target`, `--work-item`, `--body-file pr.md`. Criteria not all proven: exit 5, nothing written; end your turn with ONE question to the user (ending in "?", team language): test first, a draft (`--draft`) or anyway (`--anyway`)? Then do what they pick.
+Worktree set: add `--all-repos`. Only on request: `--title`, `--draft`, `--work-item`. Omit `--target` for the default. Functional test done? Add `--body-file pr.md` with heading, actual input and result. Keep exact fields and values. Redact sensitive data. Else keep the not-run line.
 
-Write in English, functionally, plainly, only under the template's headings: summary 2-3 sentences: what changes, why; context: a paragraph per situation; metadata: `dpek pr fill`; tests really done with evidence, else the not-run line the CLI names. User actions only when product users must do or know something; CI, tests, tooling: "None" (or the template's empty value). No counts, lint, Ruff, guidelines, module names, environment problems (refused); a reviewer's detail: a closed linked comment. A `technical detail` or `user actions filled` line: fix it before the link. More: [results](references/results.md).
+Exit 5: end the turn with ONE plain chat question in the team language. Test first, draft (`--draft`) or publish anyway (`--anyway`)? No question tool. Wait for their explicit choice. Silence or cancellation never authorizes a retry.
+
+Keep headings. Summarize what and why. User actions only for product users; CI, tests, tooling: "None" (or template equivalent). No counts, lint, Ruff, guidelines, module names or environment problems (refused); reviewer detail: closed linked comment. Fix `required and empty:` (its command), `technical detail` or `user actions filled` before showing the link. See [results](references/results.md).
 
 ### Update (a section, a PR link, /pr-update)
-One named section: apply it directly:
+Pass the content without its heading. Keep everything else literally: add `--keep-rest`. Exact heading; unknown: `dpek pr explain --pr 42`.
 
 ```sh
-dpek pr update --pr 42 --section "Tests" --append-file add.md
+dpek pr update --pr 42 --section "<exact heading>" --append-file add.md
 ```
 
 Release/template fields, title level: `dpek pr fill --pr 42` (a value: `--set "Release level=major"`); never search the template.
 
-Text in a file (PowerShell eats backticks); rewritten: `--replace-file s.md`; several sections: one `--body-file pr.md`. Evidence, feedback or linked results: first `dpek pr explain --pr 42`. Keep numbering, headings, prose and evidence links; only the PR's (or template's) headings.
+Rewrite: `--replace-file s.md`. Several sections: one `--body-file pr.md`. Existing point? Read the label before the colon (`dpek pr explain --pr 42`). Use `dpek pr update --pr 42 --evidence-file result.md --evidence-for AC-12` with one line of exact output. General proof: omit `--evidence-for`. No heading. Keep text, numbering, links and evidence. Never invent run IDs.
 
 ### Watch (a PR link, "volg de build", /watch)
-`dpek pipeline follow` (a link: `--pr 42`) until the checks finish; state, threads: `dpek work`, `dpek comments get`. Green, no threads: say so. Red: skill `pipeline`. New comments: skill `review`. "Laat het me weten", "hou het in de gaten": a background watch, [watch](references/watch.md). Never poll by hand; final state: one line per check.
+`dpek wait --pr 42 --review --failed-log` returns the current build, first error if available and open threads. "Still running": repeat. Red: skill `pipeline`. Feedback: skill `review`. After each push verify the new commit and check threads again. For later alerts: [watch](references/watch.md). Never poll by hand.
 
 ### Evidence ("zet dit screenshot in de PR")
 No path: ask for the image. Per image:
@@ -43,9 +45,9 @@ dpek evidence add --pr 42 --file shot.png --caption "<what it shows, in English>
 Report its section. Only synthetic, non-sensitive screens.
 
 ## What the CLI fills
-Push, target, title (kept current on every update; one written by hand stays), story link, commits, empty sections, template fields; ids, the failing step's log; the image upload.
+Push, target, title (kept current unless manual), story link, commits, empty sections, template fields, ids, failing step log, image upload.
 
 ## If it fails
 Login or team file problem: `dpek doctor`. Never invent links or ids, never guess a status; report what the CLI printed. Image refused: name the rule (type, 20 MB).
 
-Rules: direct command, 0 questions (unproven criteria excepted). Local git with your own tools. Done is done: never end with a question (gokje excepted).
+Direct command. No closing question unless blocked on unproven criteria.

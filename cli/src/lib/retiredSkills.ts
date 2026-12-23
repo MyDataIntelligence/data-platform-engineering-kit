@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { trace } from "./trace.js";
+import { managedPathProblem } from "./installPath.js";
 
 /**
  * Skills that left the pack (docs/skills-consolidation.md), with the skill that holds their content now. `dpek skills install`
@@ -45,14 +46,15 @@ export const RETIRED_SKILLS: Record<string, string> = {
 const DPEK_MARK = /^(?:---\n[\s\S]*?\n---\n)?(?:<!-- dpek \d[^>]*-->|# dpek \d\S*|\/\/ dpek \d\S*)\n/;
 
 const files = (dir: string, rel = ""): string[] =>
-  readdirSync(join(dir, rel), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(dir, join(rel, e.name)) : [join(rel, e.name)]));
+  readdirSync(join(dir, rel), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(dir, rel ? `${rel}/${e.name}` : e.name) : [rel ? `${rel}/${e.name}` : e.name]));
 
 /** The old skill folders in a skills folder (only retired names that are folders). */
 export function retiredPresent(skillsDir: string): string[] {
-  if (!existsSync(skillsDir)) return [];
+  if (managedPathProblem(skillsDir) || !existsSync(skillsDir)) return [];
   return Object.keys(RETIRED_SKILLS).filter((n) => {
     try {
-      return statSync(join(skillsDir, n)).isDirectory();
+      const st = lstatSync(join(skillsDir, n));
+      return st.isDirectory() || st.isSymbolicLink();
     } catch {
       return false;
     }
@@ -69,7 +71,17 @@ export function sweepRetired(skillsDir: string, tracked: string[] = []): { remov
   const kept: { name: string; reason: string }[] = [];
   for (const name of retiredPresent(skillsDir)) {
     const dir = join(skillsDir, name);
+    const rootProblem = managedPathProblem(skillsDir, name, "directory");
+    if (rootProblem) {
+      kept.push({ name, reason: rootProblem });
+      continue;
+    }
     const all = files(dir);
+    const linked = all.find((f) => managedPathProblem(dir, f));
+    if (linked) {
+      kept.push({ name, reason: `${linked} is linked or not a regular file` });
+      continue;
+    }
     // the manifest still records it: the user changed it, so the install kept it on purpose
     const slash = (p: string) => p.replace(/\\/g, "/");
     const changed = all.find((f) => tracked.includes(slash(join(name, f))));

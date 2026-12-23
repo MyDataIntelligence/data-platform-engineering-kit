@@ -491,6 +491,27 @@ export function testHooksOn(root: string, stage: "commit" | "push"): string[] {
   }
 }
 
+/** Reporting only. A resumed push has no new commit step. Name recorded local results for
+ * the exact pushed tree, without treating them as proof of a new run or a reason to skip a hook. */
+export function resumedPushTests(root: string, branch: string, head: string): string {
+  const unknown = "push resumed, no verified local test result for this tree";
+  try {
+    const records = localRuns(root, branch);
+    if (!records.length || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) return unknown;
+    const [oid, name, ...changes] = git(root, ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"]).split("\n");
+    if (oid !== `# branch.oid ${head}` || name !== `# branch.head ${branch}` || changes.some((l) => l && !l.startsWith("# "))) return unknown;
+    const tree = git(root, ["rev-parse", `${head}^{tree}`]);
+    if (!tree || tree.length !== head.length) return unknown;
+    const runs = records.filter((r) => r.branch === branch && r.tree === tree);
+    if (!runs.length) return unknown;
+    if (runs.some((r) => r.exit !== 0 || r.failed || r.passed === 0 || !r.command)) return "push resumed, not all recorded local checks on this tree passed";
+    return `push resumed, ${runs.length} recorded local test command(s) passed on this exact tree`;
+  } catch {
+    // The push already succeeded. An unreadable local journal must not turn it into a retry.
+    return unknown;
+  }
+}
+
 /**
  * The test hooks of the push that may be skipped: `dpek test changed --run` passed on exactly the tree being pushed (HEAD),
  * so nothing changed since. The pipeline still runs everything.
@@ -643,6 +664,11 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       const head = plan.tests.some((t) => t.only) ? `tests to run (${plan.tests.length} file(s)${n ? `, ${n} test(s) picked by the changed functions` : ""}):` : `tests to run (${plan.tests.length}):`;
       lines.push(head, ...plan.tests.map((t) => `  ${t.file}${t.only ? ` -> ${t.only.map((id) => id.slice(t.file.length + 2)).join(", ")}` : ""}  (for ${t.for.join(", ")})`));
       lines.push(...plan.commands.map((c) => `command: ${c}`));
+    } else if (!dbt.length && !changed.length) {
+      // An empty selection says nothing about a failure that was already present before this change.
+      const candidates = skipRules.length ? [] : all.filter(isTest);
+      const files = candidates.length && candidates.length <= 3 ? ` Test files: ${candidates.join(", ")}.` : "";
+      lines.push(`No tests selected by this diff. To investigate an existing failure, run the affected test directly.${files}`);
     } else if (!dbt.length) lines.push(`no test belongs to these ${changed.length} changed file(s): run no tests now, and never the whole suite (the pipeline runs it)`);
     for (const d of dbt) {
       lines.push(d.notTested ? `dbt project ${d.project}: not tested: ${d.notTested}` : `dbt project ${d.project} (${d.route === "other" ? "local adapter" : `Fabric ${d.route}`}): ${d.changed.length} changed node(s), ${d.downstream} downstream model(s)`);

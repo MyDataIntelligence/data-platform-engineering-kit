@@ -1,11 +1,11 @@
 ---
 name: orchestrate
-description: "Hands work to subagents and keeps the job board in the chat. Use when work can go to a subagent (research, a change with its tests, a red pipeline, review threads), for long waits or two or more repositories side by side, or when the user asks ('met subagents', 'parallel')."
+description: "Hands work to subagents and keeps the job board in the chat. Use when work can go to a subagent (research, a change with its tests, a red pipeline, review threads), for long waits or distinct changes in separate repositories, or when the user asks ('met subagents', 'parallel')."
 ---
 # Orchestrate
 
 ## When
-Default: subagents do research, a change with its tests, a red pipeline, review threads and waits (small fix: one `dpek-repo`, local tests, no story or pipeline id). Yourself only when faster; say which. Phases, contract, `dpek chat start` (only on the user's words): [reference](references/phases.md).
+Same work in several repos? One author. Implement once yourself, adapt and test each (skill `code`). Delegate independent work or a requested split. Hand off the exact spec. [Phases and contract](references/phases.md).
 
 ## Steps
 1. One `dpek` call (`--all-repos`, `fabric run --item A --item B`) beats subagents.
@@ -23,7 +23,7 @@ Default: subagents do research, a change with its tests, a red pipeline, review 
 
 4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Asked to push: writer first, tester after.
 5. After every report: show the card as it is; check it against the user's request: `checked` against the criteria (`dpek jobs list --json`), a file the user named in its `git show --stat`; one not met: back to that subagent once; start what may start now.
-6. Research, one run's diagnosis, a review: yourself; never read code you hand out.
+6. Handle one diagnosis or review yourself. Never duplicate delegated work.
 7. A subagent done: its outcome and the card, unasked. All done or waiting for the user: end with the card.
 
 ## To the user

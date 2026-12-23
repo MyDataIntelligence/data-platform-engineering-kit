@@ -301,7 +301,7 @@ export function openSet(setCtx: Ctx, o: OpenSetOpts, launcher: CodeLauncher = la
     const g = findGroup(ctx, o.group);
     ({ dirs, missing } = groupDirs(ctx, g));
   } else if (o.repos?.length) dirs = resolveRepos(ctx, o.repos);
-  else throw new DpekError("usage: dpek worktree open --group <name> | --repos a,b,c --branch <branch> [--from <target>] [--mode worktree|switch] [--window new|this]");
+  else throw new DpekError("usage: dpek worktree open --group <name> | --repos a,b,c --branch <branch> [--from <target>] [--mode worktree|switch] [--root <folder>] [--window new|this|none]");
   if (!dirs.length) throw new DpekError(`none of the repositories exists on this PC${missing.length ? ` (${missing.join(", ")})` : ""}`);
   let root: string | undefined;
   try {

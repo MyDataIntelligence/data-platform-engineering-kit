@@ -67,6 +67,8 @@ describe("dpek story context", () => {
     const out = lines.join("\n");
     expect(out).toContain("Story 7 [User Story, Active] CSV export for invoices");
     expect(out).toContain("CSV has a total column");
+    expect(out).toContain("Story text: As an accountant I want an invoice export.");
+    expect(out).toContain("PR language: en");
     expect(out).toContain("- !12 [completed] First CSV try");
     expect(out).toContain("- feature/7-csv");
     const files = out.split("Most relevant files")[1].split("\n").filter((l) => /^\s*\d+\. /.test(l));
@@ -95,6 +97,51 @@ describe("dpek story context", () => {
     const k = JSON.parse(lines[0]).keywords as string[];
     expect(k).toEqual(expect.arrayContaining(["export", "orders", "report", "planner", "header"]));
     for (const heading of ["description", "acceptance", "criteria", "technical", "notes", "scope"]) expect(k).not.toContain(heading);
+  });
+
+  const benchmarkTemplate = "## Context\n<!-- Waarom is dit nodig? Voor wie? -->\n\n## Gebruikersverhaal\nAls <rol> wil ik <doel>, zodat <reden>.\n\n## Acceptatiecriteria\n- <!-- Een controleerbaar criterium per bullet. -->\n\n## Buiten scope\n<!-- Wat doen we bewust niet? -->\n";
+  const criteriaField = "Microsoft.VSTS.Common.AcceptanceCriteria";
+  const benchmarkCriteria = "<ul><li>[ ] CSV has an amount column.</li><li>[ ] Invoice IDs with commas are quoted.</li></ul>";
+  const expectedCriteria = "- [ ] CSV has an amount column.\n- [ ] Invoice IDs with commas are quoted.";
+  it.each([
+    { name: "Dutch benchmark template", template: benchmarkTemplate, team: "", fields: { [criteriaField]: benchmarkCriteria }, expected: expectedCriteria },
+    { name: "English local template", template: "## Description\n## Acceptance criteria\n", team: "", fields: { [criteriaField]: benchmarkCriteria }, expected: expectedCriteria },
+    { name: "template without a criteria heading", template: "## Context\n<why>\n", team: "", fields: { [criteriaField]: benchmarkCriteria }, expected: expectedCriteria },
+    { name: "custom heading mapped to the ADO field", template: "## Context\n## Klaar als\n", team: "workItems:\n  sectionFields:\n    Klaar als: Microsoft.VSTS.Common.AcceptanceCriteria\n", fields: { [criteriaField]: benchmarkCriteria }, expected: expectedCriteria },
+    { name: "Dutch heading and team mapping in English", template: benchmarkTemplate, team: "workItems:\n  sectionFields:\n    Acceptance criteria: Custom.Criteria\n", fields: { [criteriaField]: "<p>Stale criteria</p>", "Custom.Criteria": benchmarkCriteria }, expected: expectedCriteria },
+    { name: "explicit team mapping to description", template: benchmarkTemplate, team: "workItems:\n  sectionFields:\n    Acceptatiecriteria: System.Description\n", fields: { [criteriaField]: "<p>Stale criteria</p>", "System.Description": "<h2>Acceptatiecriteria</h2>" + benchmarkCriteria }, expected: expectedCriteria },
+    { name: "legacy Dutch criteria in description", template: benchmarkTemplate, team: "", fields: { [criteriaField]: "", "System.Description": "<h2>Acceptatiecriteria</h2>" + benchmarkCriteria }, expected: expectedCriteria },
+    { name: "empty Dutch criteria", template: benchmarkTemplate, team: "language: nl\nworkItems:\n  emptySection: Niet van toepassing\n", fields: { [criteriaField]: "<p>Niet van toepassing</p>" }, expected: "" },
+    { name: "empty custom field takes precedence over stale standard field", template: benchmarkTemplate, team: "workItems:\n  sectionFields:\n    Acceptatiecriteria: Custom.Criteria\n", fields: { [criteriaField]: "<p>Stale criteria</p>", "Custom.Criteria": "" }, expected: "" },
+  ])("returns real criteria for $name and uses them to rank files", async ({ template, team, fields, expected }) => {
+    const { dir } = makeRepo();
+    write(dir, ".agents/skills/_shared/assets/story-template.md", template);
+    if (team) write(dir, ".agents/skills/_shared/references/team.yaml", team);
+    write(dir, "src/export/invoice_csv.py", "def export(): pass\n");
+    write(dir, "src/billing/amounts.py", "def total_amount(): pass\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "feat: export files"]);
+    const body = {
+      ...wiBody, relations: [],
+      fields: { ...wiBody.fields, "System.Description": "<p>As an accountant I want an invoice export.</p>", ...fields },
+    };
+    const f = fakeFetch([{ match: /_apis\/wit\/workitems\/7\?/, respond: () => ({ body }) }]);
+    const { ctx, lines, errs } = ctxFor(dir, f.fn);
+    expect(await main(["story", "context", "--id", "7", "--json"], ctx)).toBe(0);
+    expect(errs).toEqual([]);
+    const j = JSON.parse(lines[0]);
+    expect(j.acceptanceCriteria).toBe(expected);
+    if (expected) {
+      expect(j.keywords).toEqual(expect.arrayContaining(["amount", "commas", "quoted"]));
+      expect(j.files.map((file: { path: string }) => file.path)).toContain("src/billing/amounts.py");
+    } else {
+      expect(j.keywords).not.toContain("stale");
+      expect(j.keywords).not.toContain("toepassing");
+    }
+    lines.length = 0;
+    expect(await main(["story", "context", "--id", "7"], ctx)).toBe(0);
+    expect(lines[0]).toContain("Acceptance criteria:\n" + (expected || "(none written)"));
+    expect(f.calls.every((call) => call.method === "GET")).toBe(true);
   });
 
   it("--project: a story of another project than the repository is read there", async () => {

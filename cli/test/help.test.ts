@@ -267,7 +267,7 @@ describe("help never drops a flag", () => {
 
   it("wait --help names every flag and that one call waits at most 100 s", async () => {
     const h = await run("wait", "--help");
-    for (const f of ["--run", "--board", "--first", "--all", "--until", "--max", "--background", "--tests", "--json"]) expect(h.out, f).toContain(f);
+    for (const f of ["--run", "--board", "--first", "--all", "--until", "--max", "--background", "--tests", "--review", "--json"]) expect(h.out, f).toContain(f);
     expect(h.out).toContain("One call waits at most 100 s");
     expect(bytes(h.out)).toBeLessThanOrEqual(HELP_MAX_BYTES);
   });

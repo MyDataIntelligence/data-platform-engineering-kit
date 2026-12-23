@@ -1,8 +1,8 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { clientDirs, type Client } from "../src/lib/clients.js";
-import { agentEntries, CLI_VERSION_FILE, editedBehind, installedNeverTouch, installEntries, pluginEntries, refreshAfterCliChange, refreshWanted, skillEntries } from "../src/lib/install.js";
+import { agentEntries, CLI_VERSION_FILE, editedBehind, installedNeverTouch, installEntries, MANIFEST, pluginEntries, readManifest, refreshAfterCliChange, refreshWanted, skillEntries } from "../src/lib/install.js";
 import { configFile } from "../src/lib/opencodePermission.js";
 import { cliVersion } from "../src/lib/pack.js";
 import { main } from "../src/router.js";
@@ -137,8 +137,92 @@ describe("the skills follow the CLI after npm i -g", () => {
     const line = refreshAfterCliChange(env);
     expect(line).toMatch(new RegExp(`^dpek: the skills and agents of codex were not refreshed to ${NOW.replace(/\./g, "\\.")} \\(.+\\): run 'dpek skills update'$`));
     expect(existsSync(join(env.DPEK_CONFIG_HOME!, CLI_VERSION_FILE))).toBe(false);
+    // The failed agent is intentionally preserved, but the other groups/files have made progress.
+    expect(readManifest(d.skills).version).toBe(NOW);
+    expect(readManifest(d.agents!.dir).version).toBe(NOW);
     rmSync(agent, { recursive: true });
     expect(refreshAfterCliChange(env)).toContain("skills and agents of codex refreshed");
+    expect(readFileSync(agent, "utf8")).toContain(`# dpek ${NOW}`);
+    expect(refreshAfterCliChange(env)).toBeUndefined();
+  });
+
+  it("retries a command manifest path conflict even after every readable manifest is current", () => {
+    const { env } = world();
+    const d = installedByOld(env, "codex");
+    expect(d.commands).toBeDefined();
+    const manifest = join(d.commands!.dir, MANIFEST);
+    mkdirSync(manifest, { recursive: true });
+    writeFileSync(join(manifest, "notes.txt"), "keep");
+    expect(refreshAfterCliChange(env)).toContain(`were not refreshed to ${NOW}`);
+    expect(readManifest(d.skills).version).toBe(NOW);
+    expect(readManifest(d.agents!.dir).version).toBe(NOW);
+    expect(readFileSync(join(manifest, "notes.txt"), "utf8")).toBe("keep");
+    rmSync(manifest, { recursive: true });
+    expect(refreshAfterCliChange(env)).toContain("skills and agents of codex refreshed");
+    expect(readManifest(d.commands!.dir).version).toBe(NOW);
+    expect(refreshAfterCliChange(env)).toBeUndefined();
+  });
+
+  it("finds a previously installed client if start-here is a directory and retries after repair", () => {
+    const { env } = world();
+    const d = installedByOld(env, "codex");
+    const start = join(d.skills, "start-here", "SKILL.md");
+    rmSync(start);
+    mkdirSync(start);
+    expect(refreshAfterCliChange(env)).toContain(`were not refreshed to ${NOW}`);
+    expect(readManifest(d.skills).version).toBe(NOW);
+    rmSync(start, { recursive: true });
+    expect(refreshAfterCliChange(env)).toContain("skills and agents of codex refreshed");
+    expect(readFileSync(start, "utf8")).toContain(`<!-- dpek ${NOW} -->`);
+  });
+
+  it("a linked file is an intentional protected skip, with no pending refresh", () => {
+    const { env, h } = world();
+    const d = installedByOld(env, "codex");
+    const file = join(d.agents!.dir, "dpek.toml");
+    const saved = readFileSync(file, "utf8");
+    const outside = join(h, "protected.toml");
+    linkSync(file, outside);
+    const line = refreshAfterCliChange(env);
+    expect(line).toContain("skipped 1 protected or existing path(s)");
+    expect(line).toContain("linked file or directory; left alone");
+    expect(readFileSync(outside, "utf8")).toBe(saved);
+    expect(readFileSync(file, "utf8")).toBe(saved);
+    expect(refreshAfterCliChange(env)).toBeUndefined();
+  });
+
+  it("preserves the former agents and reports a partial refresh for a deliberately linked replacement directory", () => {
+    const { env, h } = world();
+    const d = installedByOld(env, "opencode");
+    const previous = join(d.agents!.dir, "dpek.md");
+    const before = readFileSync(previous, "utf8");
+    const next = { ...env, DPEK_OPENCODE_VERSION: "2.6.1" };
+    const external = join(h, "protected-agents");
+    mkdirSync(external);
+    symlinkSync(external, clientDirs("opencode", next, { global: true }).agents!.dir, process.platform === "win32" ? "junction" : "dir");
+    const line = refreshAfterCliChange(next);
+    expect(line).toContain("partially refreshed (previous agents kept)");
+    expect(readFileSync(previous, "utf8")).toBe(before);
+    expect(existsSync(join(external, "dpek.md"))).toBe(false);
+    expect(refreshAfterCliChange(next)).toBeUndefined();
+  });
+
+  it("does not undo an uninstall performed after a partial refresh", async () => {
+    const { env } = world();
+    const d = installedByOld(env, "codex");
+    const agent = join(d.agents!.dir, "dpek.toml");
+    rmSync(agent);
+    mkdirSync(agent);
+    appendFileSync(join(d.skills, "pr", "SKILL.md"), "\nMy own rule.\n");
+    expect(refreshAfterCliChange(env)).toContain(`were not refreshed to ${NOW}`);
+    const { ctx } = ctxFor(tmp(), fakeFetch([]).fn);
+    ctx.env = env;
+    expect(await main(["skills", "uninstall", "--client", "codex"], ctx)).toBe(0);
+    rmSync(agent, { recursive: true });
+    expect(refreshAfterCliChange(env)).toBeUndefined();
+    expect(existsSync(join(d.skills, "start-here", "SKILL.md"))).toBe(false);
+    expect(readFileSync(join(d.skills, "pr", "SKILL.md"), "utf8")).toContain("My own rule.");
+    expect(existsSync(agent)).toBe(false);
   });
 });
 

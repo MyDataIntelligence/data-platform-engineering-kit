@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,5 +38,12 @@ describe("the folder a build script empties and writes (scripts/out-dir.mjs)", (
       expect(r.stderr).toContain("is refused");
       expect(existsSync(outside)).toBe(false);
     }
+  });
+
+  it("ships the project's own licence alongside the licences of bundled extras", () => {
+    const pack = join(tmp("dpek-out-"), "pack");
+    const r = spawnSync(process.execPath, [join(cli, "scripts", "copy-pack.mjs"), "--out", pack], { cwd: cli, encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(readFileSync(join(pack, "LICENSE"), "utf8")).toBe(readFileSync(join(cli, "..", "LICENSE"), "utf8"));
   });
 });

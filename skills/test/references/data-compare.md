@@ -8,20 +8,21 @@ name or a key.
 ## Steps
 1. Export the same rows before and after the change as a JSON array of flat objects (at most 10 MiB and 100,000 rows; the
    same columns on every row, nulls written out). Cleaned of personal data, outside the repository.
-2. Compare with the real key:
+2. Compare with the real key (row counts and nonzero metrics shown; use `--json` for all metrics):
 
 ```sh
-dpek data compare --before baseline.json --after candidate.json --key customer_id --json
-dpek data compare --before first.json --after replay.json --key tenant,id --ignore load_id,loaded_at --idempotent --json
-dpek data compare --before history.json --after result.json --key id --current active --from start --to end --watermark stamp --json
+dpek data compare --before baseline.json --after candidate.json --key customer_id
+dpek data compare --before first.json --after replay.json --key tenant,id --ignore load_id,loaded_at --idempotent
+dpek data compare --before history.json --after result.json --key id --current active --from start --to end --watermark stamp
 ```
 
-3. Exit 0 and `passed: true`: record it (`dpek criteria record ... --evidence "<run, counts>"`, after the commit). Else
-   `failures` names the checks that failed; fix the cause, export and compare again.
+3. Exit 0: record the result (`dpek criteria record ... --evidence "<run, counts>"`, after the commit). On failure the
+   CLI names the failed checks (JSON: `failures`); fix the cause, export and compare again.
 
 ## The checks
 - Always: removed keys, null or blank keys, duplicate keys, removed columns, a new type in a column, a key that had a value
-  and now has null (`nullRegressions`; more rows with the same share of nulls is growth, not a failure).
+  and now has a higher null share (`nullRegressions` counts distinct columns; `nullRegressionPairs` counts affected
+  key/column pairs). Growth with the same null share passes.
 - `--idempotent`: the same rows on a rerun; `--ignore` leaves out columns that differ per load.
 - `--current`: one current row per key at most; none is a closed key (`closedKeys`, a soft delete), allowed unless a
   version is still open-ended. Fewer versions than before: `missingVersions`.

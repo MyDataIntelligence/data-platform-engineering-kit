@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { commands, main } from "../src/router.js";
-import { htmlToMd, isGap, mdToHtml, replaceHtmlSection } from "../src/lib/story.js";
+import { fieldFor, fieldsToSections, htmlToMd, isGap, mdToHtml, replaceHtmlSection, sectionsToFields, sectionWrites } from "../src/lib/story.js";
 import { parseSections } from "../src/lib/templates.js";
+import { DEFAULT_LAYOUT } from "../src/lib/fieldLayout.js";
 import { ctxFor, fakeFetch, makeRepo, write } from "./helpers.js";
 
 const TEAM = `workItems:
@@ -139,6 +140,105 @@ describe("a story written with the headings of the other shipped language", () =
     expect(desc).toContain("<h2>Beschrijving</h2><p>Nederlandse tekst.</p>");
   });
 
+  it("maps Dutch criteria to their own field, reads legacy stored criteria and preserves both languages", () => {
+    const field = "Microsoft.VSTS.Common.AcceptanceCriteria";
+    expect(fieldFor({}, "Acceptatiecriteria")).toBe(field);
+    expect(fieldFor({ workItems: { sectionFields: { "Acceptance criteria": "Custom.Criteria" } } }, "Acceptatiecriteria")).toBe("Custom.Criteria");
+    expect(fieldFor({ workItems: { sectionFields: { "Acceptance criteria": "Custom.English", Acceptatiecriteria: "Custom.Dutch" } } }, "Acceptatiecriteria")).toBe("Custom.Dutch");
+    const sections = sectionsToFields({}, [
+      { heading: "Acceptatiecriteria", body: "- Eerste criterium" },
+      { heading: "Acceptance criteria", body: "- Second criterion" },
+    ]);
+    expect(sections[field]).toContain("<li>Eerste criterium</li>");
+    expect(sections[field]).toContain("<li>Second criterion</li>");
+    expect(sections["System.Description"]).toBeUndefined();
+    const legacy = { "System.Description": "<h2>Acceptatiecriteria</h2><p>Oud criterium</p>", [field]: "" };
+    expect(fieldsToSections({}, legacy, ["Acceptatiecriteria"])).toEqual([{ heading: "Acceptatiecriteria", body: "Oud criterium" }]);
+    expect(fieldsToSections({}, { ...legacy, [field]: "<p>Nieuw criterium</p>" }, ["Acceptatiecriteria"])).toEqual([{ heading: "Acceptatiecriteria", body: "Nieuw criterium" }]);
+  });
+
+  it("refines legacy Dutch criteria in the original Description field without creating a conflicting second field", () => {
+    const field = "Microsoft.VSTS.Common.AcceptanceCriteria";
+    const original = "<p>Intro.</p><h2>Acceptatiecriteria</h2><p>Oud criterium</p><h2>Technical notes</h2><p>Ongewijzigd.</p>";
+    const stored = { "System.Description": original, [field]: "" };
+    const heads = ["Description", "Acceptatiecriteria", "Technical notes"];
+    const patch = [{ heading: "Acceptatiecriteria", body: "Nieuw criterium" }];
+    expect(sectionWrites({}, stored, heads, DEFAULT_LAYOUT, patch).fields).toEqual({
+      "System.Description": original.replace("Oud criterium", "Nieuw criterium"),
+    });
+    const merged = { ...stored, ...sectionWrites({}, stored, heads, DEFAULT_LAYOUT, patch).fields };
+    expect(fieldsToSections({}, merged, heads)).toContainEqual({ heading: "Acceptatiecriteria", body: "Nieuw criterium" });
+  });
+
+  it("story refine sends the legacy Dutch Description edit to Azure and does not create a dedicated duplicate", async () => {
+    const { dir } = makeRepo();
+    write(dir, ".agents/skills/_shared/assets/story-template.md", "## Description\n\n## Acceptatiecriteria\n\n## Technical notes\n");
+    write(dir, "refined.md", "## Acceptatiecriteria\n- Nieuw criterium\n");
+    const field = "Microsoft.VSTS.Common.AcceptanceCriteria";
+    const original = "<p>Intro.</p><h2>Acceptatiecriteria</h2><p>Oud criterium</p><h2>Technical notes</h2><p>Ongewijzigd.</p>";
+    const f = fakeFetch([
+      { match: /wit\/workitems\/55\?/, respond: () => ({ body: { ...WI, fields: {
+        ...WI.fields, "System.Description": original, [field]: "",
+      } } }) },
+      { method: "PATCH", match: /wit\/workitems\/55\?/, respond: () => ({ body: { id: 55 } }) },
+    ]);
+    const { ctx } = ctxFor(dir, f.fn);
+    expect(await main(["story", "refine", "--id", "55", "--body-file", `${dir}/refined.md`], ctx, commands)).toBe(0);
+    const ops = f.calls.find((c) => c.method === "PATCH")!.body as { path: string; value: string }[];
+    expect(ops.map((o) => o.path)).toEqual(["/fields/System.Description", "/fields/System.History"]);
+    expect(ops[0].value).toBe(original.replace("<p>Oud criterium</p>", "<ul><li>Nieuw criterium</li></ul>"));
+  });
+
+  it("updates both visible storage locations when a Dutch template has old embedded criteria and a populated dedicated field", () => {
+    const field = "Microsoft.VSTS.Common.AcceptanceCriteria";
+    const original = '<p>Intro.</p><h2>Acceptatiecriteria</h2><p>Stale legacy</p><img src="https://example.invalid/a.png"><h2>Technical notes</h2><p>Ongewijzigd.</p>';
+    const stored = { "System.Description": original, [field]: "<p>Current criterion</p>" };
+    const heads = ["Description", "Acceptatiecriteria", "Technical notes"];
+    const patch = [{ heading: "Acceptatiecriteria", body: "New criterion" }];
+    const { fields } = sectionWrites({}, stored, heads, DEFAULT_LAYOUT, patch);
+    expect(fields[field]).toBe("<p>New criterion</p>");
+    expect(fields["System.Description"]).toContain("<h2>Acceptatiecriteria</h2><p>New criterion</p>");
+    expect(fields["System.Description"]).not.toContain("Stale legacy");
+    expect(fields["System.Description"]).toContain("https://example.invalid/a.png");
+    expect(fields["System.Description"]).toContain("<h2>Technical notes</h2><p>Ongewijzigd.</p>");
+  });
+
+  it("keeps legacy Dutch storage when only English has an explicit mapping, but honours an exact Dutch mapping", () => {
+    const stored = { "System.Description": "<h2>Acceptatiecriteria</h2><p>Oud criterium</p>", "Custom.Criteria": "" };
+    const patch = [{ heading: "Acceptatiecriteria", body: "Nieuw criterium" }];
+    const team = { workItems: { sectionFields: { "Acceptance criteria": "Custom.Criteria" } } };
+    expect(fieldsToSections(team, stored, ["Acceptatiecriteria"])).toEqual([{ heading: "Acceptatiecriteria", body: "Oud criterium" }]);
+    expect(sectionWrites(team, stored, ["Acceptatiecriteria"], DEFAULT_LAYOUT, patch).fields).toEqual({
+      "System.Description": "<h2>Acceptatiecriteria</h2><p>Nieuw criterium</p>",
+    });
+    const exact = { workItems: { sectionFields: { Acceptatiecriteria: "Custom.Criteria" } } };
+    expect(sectionWrites(exact, stored, ["Acceptatiecriteria"], DEFAULT_LAYOUT, patch).fields).toEqual({
+      "Custom.Criteria": "<p>Nieuw criterium</p>",
+    });
+  });
+
+  it("refines both criteria languages without losing a body, whether shared or stored separately", () => {
+    const field = "Microsoft.VSTS.Common.AcceptanceCriteria";
+    const heads = ["Acceptance criteria", "Acceptatiecriteria"];
+    const patch = [
+      { heading: "Acceptance criteria", body: "English new" },
+      { heading: "Acceptatiecriteria", body: "Dutch new" },
+    ];
+    const shared = { "System.Description": "<p>Intro.</p>", [field]: "<p>Old</p>" };
+    expect(sectionWrites({}, shared, heads, DEFAULT_LAYOUT, patch).fields).toEqual({
+      [field]: "<p>English new</p><p>Dutch new</p>",
+    });
+    const separate = { "System.Description": "<h2>Acceptatiecriteria</h2><p>Dutch old</p>", [field]: "<p>English old</p>" };
+    expect(fieldsToSections({}, separate, heads)).toEqual([
+      { heading: "Acceptance criteria", body: "English old" }, { heading: "Acceptatiecriteria", body: "Dutch old" },
+    ]);
+    const result = sectionWrites({}, separate, heads, DEFAULT_LAYOUT, patch);
+    expect(result.fields).toEqual({
+      [field]: "<p>English new</p>", "System.Description": "<h2>Acceptatiecriteria</h2><p>Dutch new</p>",
+    });
+    expect(fieldsToSections({}, { ...separate, ...result.fields }, heads)).toEqual(patch);
+  });
+
   it("refine: a Dutch heading replaces the English template section instead of adding a second one", async () => {
     const { dir } = makeRepo();
     write(dir, "refined.md", "## Acceptatiecriteria\n- Zoekresultaat binnen 1s\n");
@@ -202,6 +302,18 @@ describe("story show and refine", () => {
     expect(out).toContain("## Description\n\nAls gebruiker zoek ik.");
     expect(out).toContain("## Acceptance criteria\n\n(empty)");
     expect(out).toContain("## Technical notes\n\nGebruik index.");
+  });
+
+  it("returns an external refinement path and the template sections with a single story read", async () => {
+    const dir = setup();
+    const api = fakeFetch([{ match: /wit\/workitems\/55\?/, respond: () => ({ body: WI }) }]);
+    const { ctx, lines } = ctxFor(dir, api.fn);
+    expect(await main(["story", "show", "--id", "55", "--draft-file", "--json"], ctx, commands)).toBe(0);
+    const shown = JSON.parse(lines.join("\n"));
+    expect(shown.sections).toContainEqual({ heading: "Description", body: "Als gebruiker zoek ik." });
+    expect(shown.draftFile.startsWith(dir)).toBe(false);
+    expect(shown.draftFile).toMatch(/refine-55-[a-f0-9-]+\.md$/);
+    expect(api.calls.filter(c => /workitems\/55\?/.test(c.url))).toHaveLength(1);
   });
 
   it("shows a hand-written description that is not in template form instead of hiding it behind (empty) sections", async () => {
@@ -450,6 +562,22 @@ describe("story refine of a description whose headings are typed as text, not as
 });
 
 describe("dpek story template", () => {
+  it("makes the configured language clear without changing template headings or JSON", async () => {
+    const { dir } = makeRepo();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\nworkItems:\n  storyTemplate: .agents/skills/_shared/assets/story-template.md\n");
+    const template = "## User story\n\n## Acceptance criteria\n";
+    write(dir, ".agents/skills/_shared/assets/story-template.md", template);
+    const text = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["story", "template"], text.ctx)).toBe(0);
+    expect(text.lines.join("\n")).toContain("Write the title and content in nl. Keep these headings unchanged.");
+    expect(text.lines.join("\n")).toContain(template.trimEnd());
+    const json = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["story", "template", "--json"], json.ctx)).toBe(0);
+    const view = JSON.parse(json.lines.join("\n"));
+    expect(Object.keys(view).sort()).toEqual(["kind", "template", "text"]);
+    expect(view.text.trimEnd()).toBe(template.trimEnd());
+  });
+
   it("prints the team story template of the repo (headings and hints) so a body can use them", async () => {
     const { dir } = makeRepo();
     write(dir, ".agents/skills/_shared/references/team.yaml", "workItems:\n  storyTemplate: .agents/skills/_shared/assets/story-template.md\n");

@@ -1,0 +1,104 @@
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { main } from "../src/router.js";
+import { editSectionInPlace, LAST_MARK, overflowPointer, sectionInput } from "../src/lib/templates.js";
+import { ctxFor, fakeFetch, sh, tmp, write } from "./helpers.js";
+
+const prefix = "\uFEFF## Samenvatting   ##\r\n\r\nBehoud   deze regel.\r\n\r\n\r\n## Testen\r\n";
+const suffix = "## Commits\r\n\r\n  - 0a2e3bf  \r\n\r\n## Links ##\r\n\r\nn.v.t.";
+const old = prefix + "\r\nEerste proef geslaagd.\r\n\r\n" + suffix;
+
+async function update(description: string, args: string[], status = "active") {
+  const dir = tmp();
+  sh(dir, ["init", "-b", "main"]);
+  sh(dir, ["config", "remote.origin.url", "https://dev.azure.com/ferron-org/test-project/_git/test-repo"]);
+  write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\nrepositories:\n  - name: test-repo\n    defaultTarget: main\n");
+  write(dir, "note.md", "## Testen\n\nEen tweede proef is geslaagd.\n");
+  const pr = { pullRequestId: 42, repository: { project: { id: "22222222-2222-2222-2222-222222222222" } }, title: "Zelf gekozen titel", status, description, sourceRefName: "refs/heads/feature/1234-order", targetRefName: "refs/heads/main" };
+  const http = fakeFetch([
+    { match: /pullrequests\/42\?/i, respond: () => ({ body: pr }) },
+    { method: "PATCH", match: /pullrequests\/42\?/i, respond: () => ({ body: {} }) },
+    { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
+    { match: /pullrequests\/42\/threads/i, respond: () => ({ body: { value: [] } }) },
+  ]);
+  const { ctx, errs } = ctxFor(dir, http.fn);
+  const rc = await main(["pr", "update", "--pr", "42", "--section", "Testen", ...args.map((arg) => arg === "note.md" ? join(dir, arg) : arg)], ctx);
+  return { rc, errs, calls: http.calls, writes: http.calls.filter((c) => c.method !== "GET") };
+}
+
+describe("pr update --keep-rest", () => {
+  it("writes just the description, retains unrelated bytes and still checks policy and threads", async () => {
+    const { calls, rc, writes, errs } = await update(old, ["--keep-rest", "--append-file", "note.md"]);
+    expect(rc, errs.join("\n")).toBe(0);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].body).toEqual({ description: prefix + "\r\nEerste proef geslaagd.\r\n\r\nEen tweede proef is geslaagd.\r\n\r\n" + suffix });
+    expect(calls).toHaveLength(4);
+    expect(calls.some((c) => c.url.includes("/policy/evaluations"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("/threads"))).toBe(true);
+    expect(calls.some((c) => /\/commits|\/properties|\/workitems/.test(c.url))).toBe(false);
+  });
+
+  it("preserves previous-name markers literally with --keep-rest, and still migrates on a normal update", async () => {
+    const legacy = "<!-- aihub:tldr -->\r\nEen uitkomst.\r\n<!-- /aihub:tldr -->\r\n\r\n" + old;
+    const scoped = await update(legacy, ["--keep-rest", "--append-file", "note.md"]);
+    expect(scoped.rc, scoped.errs.join("\n")).toBe(0);
+    expect(scoped.writes[0].body.description).toBe(legacy.replace("Eerste proef geslaagd.", "Eerste proef geslaagd.\r\n\r\nEen tweede proef is geslaagd."));
+    const ordinary = await update(legacy, ["--replace-file", "note.md"]);
+    expect(ordinary.rc, ordinary.errs.join("\n")).toBe(0);
+    expect(ordinary.writes[0].body.description).not.toContain("aihub:tldr");
+  });
+
+  it("removes a redundant heading from a section file even on the regular update route", async () => {
+    const { rc, writes, errs } = await update(old, ["--replace-file", "note.md"]);
+    expect(rc, errs.join("\n")).toBe(0);
+    expect(writes[0].body.description.match(/^## Testen$/gm)).toHaveLength(1);
+    expect(writes[0].body.description).toContain("Een tweede proef is geslaagd.");
+  });
+
+  it.each([
+    ["no text", ["--keep-rest"]],
+    ["another heading", ["--append-text", "Resultaat\n## Commits\nVerberg deze"]],
+    ["two operations", ["--keep-rest", "--append-text", "A", "--replace-text", "B"]],
+    ["draft state", ["--keep-rest", "--draft", "false", "--append-text", "A"]],
+    ["rename", ["--keep-rest", "--title", "B", "--append-text", "A"]],
+    ["remove", ["--keep-rest", "--remove-section", "Commits", "--append-text", "A"]],
+    ["as-is", ["--keep-rest", "--as-is", "--append-text", "A"]],
+    ["criteria", ["--keep-rest", "--no-criteria", "--append-text", "A"]],
+    ["too long", ["--keep-rest", "--append-text", "a".repeat(4001)]],
+    ["hidden next heading", ["--keep-rest", "--append-text", "~~~\nVerberg dit"]],
+  ] as const)("refuses %s before writing", async (_, args) => {
+    const { rc, writes } = await update(old, [...args]);
+    expect(rc).not.toBe(0);
+    expect(writes).toHaveLength(0);
+  });
+
+  it.each([["duplicate", old + "\r\n## Testen\nTweede"], ["missing", "## Overzicht\nWerk"], ["overflow", old + overflowPointer("nl")], ["signature", old + "\n\nWritten by AI"]])("refuses a %s that precludes a scoped edit", async (_, text) => {
+    const { rc, writes } = await update(text, ["--keep-rest", "--append-file", "note.md"]);
+    expect(rc).not.toBe(0);
+    expect(writes).toHaveLength(0);
+  });
+
+  it("cannot change a completed PR", async () => {
+    const { rc, writes } = await update(old, ["--keep-rest", "--append-file", "note.md"], "completed");
+    expect(rc).not.toBe(0);
+    expect(writes).toHaveLength(0);
+  });
+
+  it("preserves fences, end markers, a final newline and team HTML directives", () => {
+    const doc = "~~~md\n## Testen\n~~~\n## Testen\n\n" + LAST_MARK + "\n<!-- KEEP -->\nVorige inhoud.\n";
+    const updated = editSectionInPlace(doc, "Testen", { replace: "Opnieuw getest." });
+    expect(updated).toContain("~~~md\n## Testen\n~~~\n");
+    expect(updated).toContain(LAST_MARK);
+    expect(updated).toContain("<!-- KEEP -->");
+    expect(updated).toMatch(/Opnieuw getest\.\n$/);
+    expect(updated).not.toContain("Vorige inhoud.");
+  });
+
+  it("accepts fenced headings or subheadings, refuses wrappers for other sections", () => {
+    expect(sectionInput("~~~\n## Kop\n~~~", "Tests", "Testen")).toBe("~~~\n## Kop\n~~~");
+    expect(sectionInput("## Tests\n### Controle\nBewijs", "Tests", "Testen")).toBe("### Controle\nBewijs");
+    expect(() => sectionInput("Proef\n## Testen\nNieuwe data", "Tests", "Testen")).toThrow();
+    expect(() => sectionInput("## Testen\n\n", "Tests", "Testen")).toThrow();
+    expect(() => sectionInput("## Commits\nNieuw", "Tests", "Testen")).toThrow();
+  });
+});

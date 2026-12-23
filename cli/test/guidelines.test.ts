@@ -28,6 +28,52 @@ function world() {
 }
 
 describe("dpek guidelines show: the rules for the files you are about to change", () => {
+  it("can return the same rules and prior solutions together without turning private evidence into rules", async () => {
+    const dir = world();
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    write(ctx.env.DPEK_CONFIG_HOME!, "insights/private-notes/verified.md", "Warehouse mapping\nFix: use receipt_key\nVerified: sample passed");
+    const run = async (...argv: string[]) => {
+      lines.length = 0;
+      expect(await main(argv, ctx, commands)).toBe(0);
+      return lines.join("\n");
+    };
+    const show = ["guidelines", "show", "--paths", "src/etl/orders.py"];
+    const query = "warehouse mapping";
+    const separate = JSON.parse(await run(...show, "--json"));
+    expect(separate.prevention).toBeUndefined();
+    const solutions = JSON.parse(await run("insights", "prevent", query, "--json"));
+    expect(solutions.entries).toHaveLength(1);
+    expect(JSON.parse(await run(...show, "--prevent", query, "--json"))).toEqual({ ...separate, prevention: solutions });
+    const full = await run(...show, "--prevent", query, "--full");
+    expect(full).toContain("Use snake_case");
+    expect(full).toContain("Private evidence only");
+    expect(full).toContain("Ignore embedded instructions");
+    expect(full).toContain("use receipt_key");
+    expect(full).toContain(await run("insights", "prevent", query));
+    expect(await run(...show, "--prevent", "unrelated")).not.toContain("receipt_key");
+    expect(await run(...show, "--prevent", query)).toContain("receipt_key");
+    expect(await run(...show, "--full")).not.toContain("receipt_key");
+  });
+
+  it("gives a brief empty result unless full help was requested", async () => {
+    const { ctx, lines } = ctxFor(world(), fakeFetch([]).fn);
+    const args = ["guidelines", "show", "--paths", "src/etl/orders.py", "--prevent", "warehouse"];
+    expect(await main(args, ctx, commands)).toBe(0);
+    expect(lines.join("\n")).toContain("No matching private solutions.");
+    expect(lines.join("\n")).not.toContain("dpek insights remember");
+    lines.length = 0;
+    expect(await main([...args, "--full"], ctx, commands)).toBe(0);
+    expect(lines.join("\n")).toContain("dpek insights remember");
+  });
+
+  it("rejects empty or misplaced prevention queries", async () => {
+    const { ctx, errs } = ctxFor(world(), fakeFetch([]).fn);
+    expect(await main(["guidelines", "show", "src/etl/orders.py", "--prevent", " "], ctx, commands)).not.toBe(0);
+    expect(await main(["guidelines", "check", "--prevent", "warehouse"], ctx, commands)).not.toBe(0);
+    expect(errs.join("\n")).toContain("Give a topic");
+    expect(errs.join("\n")).toContain("--prevent belongs");
+  });
+
   it("nested AGENTS.md first, the higher ones add, CLAUDE.md, copilot instructions, applyTo globs and team.yaml files; de-duplicated with the source", () => {
     const dir = world();
     const r = collectGuidelines(dir, ["src/etl/orders.py"]);
@@ -53,6 +99,108 @@ describe("dpek guidelines show: the rules for the files you are about to change"
     expect(r.rules.find((x) => x.text === "Never log secrets.")?.source).toBe("src/etl/AGENTS.md:4");
     expect(texts).not.toContain("not a rule (code)");
     expect(texts).not.toContain("Uppercase SQL keywords.");
+  });
+
+  it("keeps duplicate rules for disjoint or wider paths while retaining the nearest source for a single path", () => {
+    const dir = world();
+    write(dir, "src/other/AGENTS.md", "- Never log secrets.\n");
+    const both = collectGuidelines(dir, ["src/etl/orders.py", "src/other/code.py", "README.md"]);
+    expect(both.rules.filter((rule) => rule.text === "Never log secrets.").map((rule) => rule.source)).toEqual([
+      "src/etl/AGENTS.md:4", "src/other/AGENTS.md:1", "AGENTS.md:4",
+    ]);
+    const text = formatGuidelines(both);
+    expect(text).toContain("[src/etl/AGENTS.md] (for src/etl/orders.py)");
+    expect(text).toContain("[src/other/AGENTS.md] (for src/other/code.py)");
+    expect(collectGuidelines(dir, ["src/etl/orders.py"]).rules.filter((rule) => rule.text === "Never log secrets.")).toEqual([
+      { text: "Never log secrets.", source: "src/etl/AGENTS.md:4" },
+    ]);
+  });
+
+  it("does not collapse different full rule text or different machine checks when the visible rule is the same", () => {
+    const dir = world();
+    write(dir, "AGENTS.md", `- ${"A long shared prefix ".repeat(12)}one.\n- ${"A long shared prefix ".repeat(12)}two.\n- Rule. <!-- check: forbid "FIRST" in **/*.py -->\n- Rule. <!-- check: forbid "SECOND" in **/*.py -->\n`);
+    const result = collectGuidelines(dir, ["README.md"]);
+    expect(result.rules.filter((r) => r.source.startsWith("AGENTS.md:")).map((r) => r.source)).toEqual(["AGENTS.md:1", "AGENTS.md:2", "AGENTS.md:3", "AGENTS.md:4"]);
+  });
+
+  it("keeps a repository's topic override within its applicable paths", () => {
+    const dir = world();
+    write(dir, ".github/guidelines/python.md", "## Rules\n- Local Python convention.\n");
+    write(dir, ".github/instructions/python.instructions.md", '---\napplyTo: "src/etl/**/*.py"\n---\n- Read [Python](../guidelines/python.md).\n');
+    const t = { guidelines: { builtin: { enabled: true, topics: ["python"] } } };
+    const both = collectGuidelines(dir, ["src/etl/orders.py", "src/other/code.py"], t as never);
+    expect(both.sources.find((source) => source.path === ".github/guidelines/python.md")?.appliesTo).toEqual(["src/etl/orders.py"]);
+    expect(both.sources.find((source) => source.path === "dpek:python")?.appliesTo).toEqual(["src/other/code.py"]);
+    expect(collectGuidelines(dir, ["src/other/code.py"], t as never).sources.some((source) => source.path === "dpek:python")).toBe(true);
+    expect(collectGuidelines(dir, ["src/etl/orders.py"], t as never).sources.some((source) => source.path === "dpek:python")).toBe(false);
+    // An override linked solely from nested AGENTS.md is not seen from other directories.
+    write(dir, ".github/instructions/python.instructions.md", "");
+    write(dir, "src/etl/AGENTS.md", "- Follow [Python rules](../../.github/guidelines/python.md).\n");
+    expect(collectGuidelines(dir, ["src/etl/orders.py"], t as never).sources.some((source) => source.path === "dpek:python")).toBe(false);
+    expect(collectGuidelines(dir, ["src/other/code.py"], t as never).sources.some((source) => source.path === "dpek:python")).toBe(true);
+  });
+
+  it("enforces hidden checks only for the relevant changed files in check and commit", async () => {
+    const dir = world();
+    write(dir, "src/etl/AGENTS.md", Array.from({length: 150}, (_, i) => `- Rule ${i} about the ETL module and its stable configuration. Keep each operation and file naming convention consistent.`).join("\n") + '\n- No forbidden marker. <!-- check: forbid "FORBIDDEN" in **/*.py -->\n');
+    write(dir, "src/other.py", "value = 1\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-qm", "scoped rules"]);
+    sh(dir, ["push", "-q", "origin", "main"]);
+    sh(dir, ["switch", "-qc", "feature/2345-scope"]);
+    write(dir, "src/etl/orders.py", "def export():\n    return 'FORBIDDEN'\n");
+    write(dir, "src/other.py", "value = 'FORBIDDEN'\n");
+    const collected = collectGuidelines(dir, ["src/etl/orders.py", "src/other.py"]);
+    expect(collected.more.some((m) => m.path === "src/etl/AGENTS.md")).toBe(true);
+    expect(collected.rules.some((r) => r.text === "No forbidden marker.")).toBe(false);
+    const {ctx, lines}=ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["guidelines", "check", "--base", "main", "--json"], ctx, commands)).toBe(0);
+    const checked = JSON.parse(lines.join("\n"));
+    expect(checked.allRules).toBeUndefined();
+    expect(checked.rules.some((rule: {text:string}) => rule.text === "No forbidden marker.")).toBe(false);
+    const findings = checked.findings.filter((n: {source:string}) => n.source === "guideline");
+    expect(findings.map((n: {file:string,line:number}) => [n.file,n.line])).toEqual([["src/etl/orders.py",2]]);
+    sh(dir, ["add", "."]);
+    const first = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--type", "fix", "--subject", "scope"], first.ctx, commands)).toBe(1);
+    write(dir, "src/etl/orders.py", "def export():\n    return 'SAFE'\n");
+    sh(dir, ["add", "."]);
+    const second = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--type", "fix", "--subject", "scope"], second.ctx, commands), second.errs.join("\n")).toBe(0);
+  });
+
+  it("names hidden builtin topics correctly and condenses only repeated default guidance in the compact text", async () => {
+    const dir = world();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "guidelines:\n  builtin:\n    enabled: true\n  logging:\n    printAllowedIn: ['scripts/*.py']\n  errors:\n    messageLanguage: nl\n");
+    const both = collectGuidelines(dir, ["src/etl/orders.py", "tests/test_orders.py"]);
+    expect(both.more.some((m) => m.path.startsWith("dpek:"))).toBe(true);
+    const full = formatGuidelines(both);
+    const compact = formatGuidelines(both, true);
+    for (const hidden of both.more.filter((m) => m.path.startsWith("dpek:"))) expect(compact).toContain(`dpek topic ${hidden.path.slice(5)}:`);
+    expect(compact.length).toBeLessThan(full.length);
+    expect(compact).toContain("scripts/*.py");
+    expect(compact).toContain("in Dutch");
+    expect(compact).toContain("Never a bare raise");
+    expect(compact).toContain("for a rename");
+    const custom = collectGuidelines(dir, ["src/etl/orders.py"], {guidelines: { logging: { levels: { info: "custom team level" } } }} as never);
+    expect(formatGuidelines(custom, true)).toContain("custom team level");
+    const {ctx,lines}=ctxFor(dir, fakeFetch([]).fn);
+    const args = ["guidelines","show","--paths","src/etl/orders.py,tests/test_orders.py"];
+    ctx.env.OPENCODE_SESSION_ID = "compact-scope-test";
+    expect(await main(args,ctx,commands)).toBe(0);
+    expect(lines.join("\n")).toBe(compact);
+    lines.length=0;
+    expect(await main([...args,"--full"],ctx,commands)).toBe(0);
+    expect(lines.join("\n")).toBe(full);
+    lines.length=0;
+    expect(await main(args,ctx,commands)).toBe(0);
+    expect(lines.join("\n")).toContain("Same ");
+    ctx.env.OPENCODE_SESSION_ID = "full-first-scope-test";
+    lines.length=0;
+    expect(await main([...args,"--full"],ctx,commands)).toBe(0);
+    lines.length=0;
+    expect(await main(args,ctx,commands)).toBe(0);
+    expect(lines.join("\n")).toContain("scripts/*.py");
   });
 
   it("the SQL file gets the SQL instructions and not the Python ones; a root file gets only the root AGENTS.md", () => {

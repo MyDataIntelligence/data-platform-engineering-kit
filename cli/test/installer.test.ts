@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -23,7 +23,16 @@ function fakeNode(kind: "cmd" | "sh", version?: string): NodeJS.ProcessEnv {
   if (version) script("node", version, 0);
   script("npm", "npm must not run in this test", 1);
   const path = Object.entries(process.env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
-  const rest = path.split(delimiter).filter((d) => d && !["node", "node.exe", "node.cmd"].some((n) => existsSync(join(d, n))));
+  const dirs = path.split(delimiter).filter(Boolean);
+  const rest = dirs.filter((d) => !["node", "node.exe", "node.cmd"].some((n) => existsSync(join(d, n))));
+  // Linux packages can put Node, the shell and sed in the same directory. Keep only the installer dependencies,
+  // not the real Node, when that directory was removed from the fake machine's PATH.
+  if (process.platform !== "win32") {
+    for (const name of ["sh", "sed", "pwsh", "powershell"]) {
+      const source = dirs.find((d) => existsSync(join(d, name)));
+      if (source && !rest.includes(source)) symlinkSync(join(source, name), join(bin, name));
+    }
+  }
   return { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PATH")), PATH: [bin, ...rest].join(delimiter) };
 }
 

@@ -48,6 +48,13 @@ describe("dpek worktree groups", () => {
 });
 
 describe("dpek worktree open", () => {
+  it("shows how to set a parent folder and suppress editor launch on open", async () => {
+    const { repos } = world();
+    const r = await run(repos[0].dir, ["worktree", "open", "--help"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("[--root <folder>] [--window new|this|none]");
+  });
+
   it("opens an existing branch and creates the missing one from the team target, in one worktree set", async () => {
     const { parent, repos } = world();
     const r = await run(repos[0].dir, ["worktree", "open", "--repos", "repo-a,repo-b,repo-c", "--branch", "feature/shared", "--window", "none", "--json"]);

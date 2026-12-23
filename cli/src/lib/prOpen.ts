@@ -10,7 +10,7 @@ import { checkNoise, NoisyTextError } from "./prNoise.js";
 import { notRunLine } from "./prPendingTest.js";
 import { refTemplateSource, resolvePrTemplate } from "./prTemplate.js";
 import { prTitle } from "./prTitle.js";
-import { postOverflow } from "./prWrite.js";
+import { overflowNotVerified, postOverflow } from "./prWrite.js";
 import type { TeamConfig } from "./team.js";
 import { codeKindOf, emptyFor, headingsMatch, LOOSE_TEXT, splitOverflow, type CodeValues } from "./templates.js";
 
@@ -157,7 +157,7 @@ export async function branchPr(i: BranchPrInput): Promise<BranchPr> {
     fit.overflow
       ? postOverflow(client, id, fit.overflow, lang).then(
           (u) => `description over 4000 characters, the rest is in a PR comment: ${u}`,
-          (e) => `the rest of the description (over 4000 characters) is NOT in a PR comment: ${(e as Error).message.split("\n")[0]}`,
+          overflowNotVerified,
         )
       : undefined,
   ]);

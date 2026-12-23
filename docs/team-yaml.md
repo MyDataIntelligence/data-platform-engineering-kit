@@ -65,7 +65,7 @@ pullRequest:                                                    # pull request s
   emptySection: "Niet van toepassing"                           # text for an empty template section
   criteriaInDescription: true                                   # optional, default true: the story's acceptance criteria as a table in the PR description, with the neutral count "N/M proven" on top. false keeps both out of every PR and takes them out of an older PR on its next update. For one PC: the same key in `<config home>/settings.json` (`{"pullRequest": {"criteriaInDescription": false}}`); for one PR: `dpek pr update --no-criteria`
   tldr: true                                                    # optional, default true: a TL;DR block on top of every PR description dpek writes: written for the reader of the pull request: one sentence with the result (the first sentence of the summary, else the title), and below it whether it was tested, as far as dpek has a fact for that (the integration test recorded with `dpek pr tests add`, the story's criteria), never unit tests or lint. It says nothing of the pipeline and never "ready to merge": the pull request shows its own checks, and the answer of the dpek commands tells the author. Every dpek write of the description keeps it fresh (`pr checks`, `wait` and `pipeline follow` too when the pull request got a new commit since the integration test ran); by hand: `dpek pr tldr`. Its language is `pullRequest.language` (English unless that is set, also for a team with `language: nl`: the criteria table follows `language`, the block the pull request). false keeps it out of every PR and takes it out of an older PR on its next update. For one PC: the same key in `<config home>/settings.json` (`{"pullRequest": {"tldr": false}}`)
-  draftUntilCriteriaProven: false                               # optional, default false: true makes `dpek pr create` (and a PR made without a clone) stop with exit 5 while criteria of the story are not proven (test first, --draft or --anyway). Without it dpek never holds a PR back or makes it a draft for that: the answer names the open criteria, the PR text only the count
+  draftUntilCriteriaProven: false                               # true makes `dpek pr create`, `dpek commit --pr` and browse PR creation stop on unproven criteria (exit 5, test first or choose --draft or --anyway). A failed story read stops verification. By default the answer names open criteria and the PR text shows only the count.
   actionSections: ["Acties voor gebruikers"]                    # optional: template headings listing what readers must do after the merge; `dpek pr create/update` refuses vague text there (files, fields old -> new, how to check); --as-is skips the check. Headings like "Required user actions", "Migration", "Breaking changes", "Acties", "Handmatige stappen" count without this key
   titleReleaseLevel:                                            # optional: the release level in the title of a release PR ("[Release minor] Daily export"); `dpek pr create/update/fill` add it when missing, never overwrite one
     enabled: true                                               # on by default; switch off: dpek team set pullRequest.titleReleaseLevel.enabled false
@@ -161,7 +161,11 @@ guidelines:
 ```
 
 - On, `dpek guidelines show` and `check` (and so every subagent contract) add the topics whose files are changed; a guideline
-  of the repository with the same topic name (`.github/guidelines/python.md`) wins, and `show` says so.
+  linked or configured in the repository with the same topic name (`.github/guidelines/python.md`) wins on the files
+  it covers. A file with no active reference does not switch off the built-in topic. `show` says which source applies.
+- `show` keeps the overview short. `--full` gives longer explanations. The display limit never removes a check from
+  `guidelines check` or `commit`. For a rule inside a scoped file, both the source scope and the check's own file
+  patterns must match.
 - A rule names a thing with the team's value from `names`, else in general words ("the repository's shared JSON helper"). A
   check marker that needs a name the team did not give is left out; the logger module comes from `guidelines.logging` or is
   found in the repository. Every name is explained in the schema (`dpek team show` shows them).

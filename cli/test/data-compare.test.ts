@@ -49,15 +49,49 @@ describe("data compare", () => {
   it("takes more rows with the same share of nulls for growth, and a key that lost its value for a regression", () => {
     const a = [{ id: 1, note: null }, { id: 2, note: "x" }];
     const grown = [...a, { id: 3, note: null }, { id: 4, note: null }, { id: 5, note: "y" }];
-    expect(compareData(a, grown, key)).toMatchObject({ passed: true, metrics: { nullRegressions: 0, addedKeys: 3 } });
+    expect(compareData(a, grown, key)).toMatchObject({ passed: true, metrics: { nullRegressions: 0, nullRegressionPairs: 0, addedKeys: 3 } });
     const lost = compareData(a, [{ id: 1, note: null }, { id: 2, note: null }], key);
     expect(lost.failures).toEqual(["nullRegressions"]);
-    expect(lost.metrics.nullRegressions).toBe(1);
+    expect(lost.metrics).toMatchObject({ nullRegressions: 1, nullRegressionPairs: 1 });
     // history: a second version with the same null is the same share; a new version without the value is a regression
     const versions = { ...key, current: "active" };
     const v = (active: boolean, note: string | null) => ({ id: 1, active, note });
     expect(compareData([v(true, null)], [v(false, null), v(true, null)], versions).metrics.nullRegressions).toBe(0);
     expect(compareData([v(true, "x")], [v(false, "x"), v(true, null)], versions).failures).toEqual(["nullRegressions"]);
+  });
+
+  it("distinguishes regressed columns from the affected key/column pairs", () => {
+    const before = [
+      { id: 1, note: "x", amount: 10 },
+      { id: 2, note: "y", amount: 20 },
+      { id: 3, note: null, amount: 30 },
+    ];
+    const after = [
+      { id: 1, note: null, amount: 10 },
+      { id: 2, note: null, amount: null },
+      { id: 3, note: null, amount: 30 },
+      { id: 4, note: null, amount: null },
+    ];
+    expect(compareData(before, after, key)).toMatchObject({
+      passed: false, failures: ["nullRegressions"], metrics: { nullRegressions: 2, nullRegressionPairs: 3 },
+    });
+    expect(compareData(before, after, { ...key, ignore: "amount" })).toMatchObject({
+      passed: false, failures: ["nullRegressions"], metrics: { nullRegressions: 1, nullRegressionPairs: 2 },
+    });
+    // For historical tables count a pair once even if two versions now have a null.
+    const historical = { ...key, current: "active", from: "start", to: "end" };
+    const versions = [
+      { id: 1, active: false, start: 1, end: 2, note: "x" },
+      { id: 1, active: true, start: 2, end: null, note: "y" },
+    ];
+    const lost = versions.map(row => ({ ...row, note: null }));
+    expect(compareData(versions, lost, historical)).toMatchObject({
+      failures: ["nullRegressions"], metrics: { nullRegressions: 1, nullRegressionPairs: 1 },
+    });
+    // An end column can gain a null legitimately when a closed key gets a new open version.
+    expect(compareData([versions[0]], versions, historical)).toMatchObject({
+      passed: true, metrics: { nullRegressions: 0, nullRegressionPairs: 0 },
+    });
   });
 
   it("refuses a baseline that repeats a key, and shows lost history rows", () => {
@@ -113,7 +147,10 @@ describe("data compare", () => {
       writeFileSync(join(cwd, "a.json"), JSON.stringify([{ klantnummer: "K-4711", saldo: 10 }]));
       writeFileSync(join(cwd, "b.json"), JSON.stringify([{ klantnummer: "K-4711", saldo: null }]));
       await expect(run(["compare", "--key", "klantnummer", "--before", "a.json", "--after", "b.json"], { cwd, out: (s: string) => out.push(s) } as Ctx)).rejects.toThrow(/^data comparison failed: nullRegressions$/);
-      expect(out.join("\n")).toMatch(/^Data comparison failed \(changed\)\n[\s\S]*nullRegressions: 1/);
+      expect(out.join("\n")).toBe([
+        "Data comparison failed (changed)", "beforeRows: 1", "afterRows: 1", "changedKeys: 1",
+        "nullRegressions: 1", "nullRegressionPairs: 1",
+      ].join("\n"));
       expect(out.join("\n")).not.toMatch(/klantnummer|K-4711|saldo/);
       // a Dutch team: the sentences follow, the check names stay the fixed identifiers of the report
       const { dir } = makeRepo();
@@ -121,7 +158,35 @@ describe("data compare", () => {
       const nl: string[] = [];
       const files = ["--before", join(cwd, "a.json"), "--after", join(cwd, "b.json")];
       await expect(run(["compare", "--key", "klantnummer", ...files], { cwd: dir, out: (s: string) => nl.push(s) } as Ctx)).rejects.toThrow(/^datavergelijking mislukt: nullRegressions$/);
-      expect(nl.join("\n")).toMatch(/^Datavergelijking mislukt \(gewijzigd\)\n[\s\S]*nullRegressions: 1/);
+      expect(nl.join("\n")).toMatch(/^Datavergelijking mislukt \(gewijzigd\)\n[\s\S]*nullRegressions: 1\nnullRegressionPairs: 1$/);
+      expect(nl.join("\n")).not.toMatch(/klantnummer|K-4711|saldo|duplicateKeys/);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("shows only row counts and nonzero metrics in text, including zero-row snapshots, retaining all JSON metrics", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "dpek-data-"));
+    const out: string[] = [];
+    const ctx = { cwd, out: (s: string) => out.push(s) } as Ctx;
+    try {
+      const row = { secretField: "private identifier", amount: 10 };
+      writeFileSync(join(cwd, "a.json"), JSON.stringify([row]));
+      writeFileSync(join(cwd, "b.json"), JSON.stringify([row]));
+      const args = ["compare", "--key", "secretField", "--before", "a.json", "--after", "b.json"];
+      await run(args, ctx);
+      expect(out.pop()).toBe("Data comparison passed (identical)\nbeforeRows: 1\nafterRows: 1");
+      await run([...args, "--json"], ctx);
+      const full = JSON.parse(out.pop()!);
+      expect(full).toEqual({ kind: "data-compare", version: 1, passed: true, failures: [], identical: true, metrics: {
+        beforeRows: 1, afterRows: 1, addedColumns: 0, removedColumns: 0, typeChanges: 0,
+        incompleteRows: 0, nullKeys: 0, duplicateKeys: 0, addedKeys: 0, removedKeys: 0, changedKeys: 0,
+        nullRegressions: 0, nullRegressionPairs: 0, invalidCurrent: 0, closedKeys: 0, invalidIntervals: 0,
+        overlappingIntervals: 0, missingVersions: 0, nullStarts: 0, nullWatermarks: 0, watermarkRegressions: 0,
+      } });
+      writeFileSync(join(cwd, "a.json"), "[]");
+      await run(args, ctx);
+      expect(out.pop()).toMatch(/^Data comparison passed \(changed\)\nbeforeRows: 0\nafterRows: 1\naddedColumns: 2\naddedKeys: 1$/);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
@@ -155,7 +220,7 @@ describe("data compare", () => {
       const args = ["compare", "--key", "secretField", "--before", "a.json", "--after", "b.json", "--json"];
       await expect(run(args, ctx)).rejects.toThrow(/duplicateKeys/);
       expect(out).toHaveLength(1);
-      expect(JSON.parse(out[0])).toMatchObject({ passed: false, metrics: { duplicateKeys: 1 } });
+      expect(JSON.parse(out[0])).toMatchObject({ passed: false, metrics: { duplicateKeys: 1, nullRegressions: 0, nullRegressionPairs: 0 } });
       expect(out[0]).not.toMatch(/secretField|private identifier|a\.json/);
       writeFileSync(join(cwd, "b.json"), "private identifier");
       await expect(run(args, ctx)).rejects.toThrow(/^data compare: cannot read JSON input$/);

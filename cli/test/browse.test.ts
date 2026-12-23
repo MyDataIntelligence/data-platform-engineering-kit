@@ -604,7 +604,8 @@ describe("Ctrl+P and code search", () => {
 
 describe("push without a clone", () => {
   const BASE = "line 1\nline 2\nline 3\nline 4\nline 5\n";
-  function pushSetup(o: { head?: string; headContent?: string; exists?: boolean } = {}) {
+  const GATE = "version: 1\nlanguage: en\npullRequest:\n  draftUntilCriteriaProven: true\n";
+  function pushSetup(o: { head?: string; headContent?: string; exists?: boolean; team?: string; story?: Route["respond"] } = {}) {
     const head = o.head ?? C1;
     const pushes: any[] = [];
     const prs: any[] = [];
@@ -612,7 +613,7 @@ describe("push without a clone", () => {
       { match: /repo-a\?api-version/, respond: () => ({ body: { id: "r1", defaultBranch: "refs/heads/main" } }) },
       { match: /refs\?filter=heads%2Ffeature%2F4711-fix/, respond: () => ({ body: { value: o.exists ? [{ name: "refs/heads/feature/4711-fix", objectId: C3 }] : [] } }) },
       { match: /refs\?filter=heads%2Fmain/, respond: () => ({ body: { value: [{ name: "refs/heads/main", objectId: head }] } }) },
-      { match: /items\?path=%2F\.agents/, respond: () => ({ status: 404, body: { message: "not found" } }) },
+      { match: /items\?path=%2F\.agents/, respond: () => o.team ? ({ body: { ...item("/.agents/skills/_shared/references/team.yaml", "blob"), content: o.team } }) : ({ status: 404, body: { message: "not found" } }) },
       { match: /items\?path=%2F\.azuredevops%2Fpull_request_template\.md/, respond: () => ({ body: { ...item("/.azuredevops/pull_request_template.md", "blob"), content: "## Story\n\n## Changes\n\n## Tests\n" } }) },
       { match: /items\?path=%2F(\.azuredevops|\.vsts|docs|pull_request)/, respond: () => ({ status: 404, body: { message: "not found" } }) },
       { match: new RegExp(`items\\?path=%2Fsrc%2Fa\\.py.*version=${C1}`), respond: () => ({ body: { ...item("/src/a.py", "blob", C1, { objectId: "blob-base" }), content: BASE } }) },
@@ -621,7 +622,7 @@ describe("push without a clone", () => {
       { match: new RegExp(`commits/${C3}/changes`), respond: () => ({ body: { changes: [{ item: { path: "/src/a.py" } }] } }) },
       { match: new RegExp(`commits/${C3}\\?`), respond: () => ({ body: { commitId: C3, comment: "Fix the first line" } }) },
       { match: /commits\?/, respond: () => ({ body: { value: [{ commitId: C2, comment: "Their change", author: author("Tom Bakker", "2026-11-26T12:00:00Z") }] } }) },
-      { match: /wit\/workitems\/4711/, respond: () => ({ body: { fields: { "System.Title": "Orderexport" } } }) },
+      { match: /wit\/workitems\/4711/, respond: o.story ?? (() => ({ body: { fields: { "System.Title": "Orderexport", "System.WorkItemType": "User Story" } } })) },
       { method: "POST", match: /repo-a\/pushes/, respond: (c) => (pushes.push(c.body), { status: 201, body: { commits: [{ commitId: C3 }] } }) },
       { method: "POST", match: /repo-a\/pullrequests/, respond: (c) => (prs.push(c.body), { status: 201, body: { pullRequestId: 77, title: c.body.title } }) },
     ]);
@@ -650,6 +651,51 @@ describe("push without a clone", () => {
     expect(s.prs[0]).toMatchObject({ sourceRefName: "refs/heads/feature/4711-fix", targetRefName: "refs/heads/main", workItemRefs: [{ id: "4711" }] });
     expect(s.prs[0].description).not.toContain("AB#4711"); // linked as work item above
     expect(s.prs[0].description).toContain("## Changes");
+    expect(s.calls.filter(c => /wit\/workitems\/4711/.test(c.url))).toHaveLength(1);
+  });
+
+  it.each(["push", "pr"] as const)("requires readable criteria for a gated browse %s", async route => {
+    for (const response of [{ status: 403, body: { message: "No access" } }, { body: {} }]) {
+      const s = pushSetup({ team: GATE, exists: route === "pr", story: () => response });
+      const run = route === "push"
+        ? browsePush(s.b(), input({ pr: true, story: 4711 }))
+        : browsePr(s.b(), { project: "test-project", repo: "repo-a", branch: "feature/4711-fix" });
+      await expect(run).rejects.toThrow("Could not verify the acceptance criteria of story 4711.");
+      expect(s.pushes).toEqual([]);
+      expect(s.prs).toEqual([]);
+    }
+  });
+
+  it.each(["push", "pr"] as const)("preserves explicit draft/anyway for a gated browse %s", async route => {
+    for (const choice of [{ draft: true }, { anyway: true }]) {
+      const s = pushSetup({ team: GATE, exists: route === "pr", story: () => ({ status: 403, body: { message: "No access" } }) });
+      if (route === "push") {
+        expect(await browsePush(s.b(), input({ pr: true, story: 4711, ...choice }))).toMatchObject({ status: "pushed", prError: null, pr: { id: 77 } });
+        expect(s.pushes).toHaveLength(1);
+      } else {
+        expect(await browsePr(s.b(), { project: "test-project", repo: "repo-a", branch: "feature/4711-fix", ...choice })).toMatchObject({ existing: false, pr: { id: 77 } });
+        expect(s.pushes).toHaveLength(0);
+      }
+      expect(s.prs).toHaveLength(1);
+      expect(s.prs[0].isDraft).toBe("draft" in choice);
+    }
+  });
+
+  it("uses the English pre-push question for known unproven criteria", async () => {
+    const s = pushSetup({ team: GATE, story: () => ({ body: { id: 4711, fields: { "System.Title": "Orderexport", "System.WorkItemType": "User Story", "Microsoft.VSTS.Common.AcceptanceCriteria": "<p>Export order 42</p>" } } }) });
+    await expect(browsePush(s.b(), input({ pr: true, story: 4711 }))).rejects.toThrow(/Nothing was pushed\. Do you want to test first.*--draft.*--anyway.*\?$/);
+    expect(s.pushes).toEqual([]);
+    expect(s.prs).toEqual([]);
+  });
+
+  it("checks a previously pushed branch again before posting its new PR", async () => {
+    let reads = 0;
+    const s = pushSetup({ team: GATE, exists: true, story: () => ++reads === 1
+      ? { body: { id: 4711, fields: { "System.Title": "Orderexport", "System.WorkItemType": "User Story" } } }
+      : { status: 403, body: { message: "No access" } } });
+    await expect(browsePr(s.b(), { project: "test-project", repo: "repo-a", branch: "feature/4711-fix" })).rejects.toThrow("Could not verify the acceptance criteria of story 4711.");
+    expect(s.pushes).toEqual([]);
+    expect(s.prs).toEqual([]);
   });
 
   it("gives a conflict when the file changed on the base branch; nothing is pushed", async () => {

@@ -56,6 +56,8 @@ describe("git helpers", () => {
     sh(dir, ["commit", "-m", "x"]);
     sh(dir, ["push", "origin", "HEAD:refs/heads/feature/3749-"]);
     expect(sh(dir, ["rev-parse", "--abbrev-ref", "@{u}"])).toBe("origin/main");
+    // Upstream repair still works offline, even if origin's transport is unavailable.
+    sh(dir, ["remote", "set-url", "--push", "origin", "does-not-exist.git"]);
     expect(pushIfNeeded(dir, "feature/3749-")).toBe(false);
     expect(sh(dir, ["rev-parse", "--abbrev-ref", "@{u}"])).toBe("origin/feature/3749-");
     expect(sh(dir, ["rev-list", "--count", "@{u}..HEAD"])).toBe("0");

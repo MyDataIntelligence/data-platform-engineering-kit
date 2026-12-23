@@ -2,7 +2,7 @@ import { getPr, type AdoClient, type PullRequest } from "./ado.js";
 import { getThreads } from "./comments.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { parsePrRef } from "./pr.js";
+import { parsePrRef, projectIdOf } from "./pr.js";
 import { getPrIn, prClient } from "./prRef.js";
 import { repoInfo } from "./workitems.js";
 
@@ -138,8 +138,10 @@ export async function prChecks(ctx: Ctx, o: { pr: string; json?: boolean }): Pro
   const { client } = place;
   const id = parsePrRef(o.pr);
   const pr = (await getPrIn(place, id)) as PullRequest & { mergeStatus?: string };
-  const policies = await evaluations(client, id);
-  const threads = pr.status === "active" ? await getThreads(client, id, undefined, false) : [];
+  const [policies, threads] = await Promise.all([
+    evaluations(client, id, projectIdOf(pr)),
+    pr.status === "active" ? getThreads(client, id, undefined, false) : [],
+  ]);
   const blockers: string[] = [];
   if (pr.status !== "active") blockers.push(`PR is ${pr.status}`);
   if (pr.isDraft) blockers.push("PR is a draft: dpek pr update --draft false");

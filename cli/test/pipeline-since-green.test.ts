@@ -123,6 +123,54 @@ describe("pipeline since-green: what changed since the last green integration te
     expect(out).toContain("since the last green run (dpek pipeline since-green --run 50):");
     expect(out).toContain("compared with run 48 on feature/7-x");
     expect(out).toContain("named in the error: models/load_customers.sql");
+    for (const route of [/build\/builds\/50\?/, /build\/builds\/50\/timeline/, /build\/builds\/50\/logs\/2\?/]) {
+      expect(f.calls.filter((c) => route.test(c.url))).toHaveLength(1);
+    }
+  });
+
+  it("reuses the log while keeping since-green's default error window when --tail is shorter", async () => {
+    const { dir } = makeRepo();
+    const log: Route = { match: /build\/builds\/50\/logs\/2/, respond: () => ({ text: "##[error]Table 'dim_customer' not found in load_customers.sql\n##[error]Bash exited with code 1\n" }) };
+    const f = fakeFetch([log, ...ado({ greenOnBranch: true })]);
+    const { ctx, lines } = ctxFor(dir, f.fn);
+    expect(await main(["pipeline", "logs", "--failed", "--run", "50", "--json", "--tail", "1"], ctx, commands)).toBe(0);
+    const json = JSON.parse(lines.join("\n"));
+    expect(json.errors).toEqual([]);
+    expect(json.sinceGreen.errors).toEqual(["Table 'dim_customer' not found in load_customers.sql"]);
+    expect(f.calls.filter((c) => /build\/builds\/50\/logs\/2\?/.test(c.url))).toHaveLength(1);
+  });
+
+  it("still compares against green when only the optional unfiltered branch history is missing", async () => {
+    const { dir } = makeRepo();
+    const history: Route = { match: /build\/builds\?(?!.*resultFilter=)/, respond: () => ({ status: 404, body: { message: "unfiltered branch history missing" } }) };
+    const f = fakeFetch([history, ...ado({ greenOnBranch: true })]);
+    const { ctx, lines, errs } = ctxFor(dir, f.fn);
+    expect(await main(["pipeline", "logs", "--failed", "--run", "50", "--json"], ctx, commands)).toBe(0);
+    expect(errs).toEqual([]);
+    const json = JSON.parse(lines.join("\n"));
+    expect(json).toMatchObject({ run: 50, red: null, errors: ["Table 'dim_customer' not found in load_customers.sql"], sinceGreen: { green: { id: 48 } } });
+    expect(json.warnings).toEqual([expect.stringContaining("unfiltered branch history missing")]);
+    for (const route of [/build\/builds\/50\?/, /build\/builds\/50\/timeline/, /build\/builds\/50\/logs\/2\?/, /build\/builds\?(?!.*resultFilter=)/]) {
+      expect(f.calls.filter((c) => route.test(c.url))).toHaveLength(1);
+    }
+  });
+
+  it("includes the failed optional comparison in JSON when the history and green lookup are both unavailable", async () => {
+    const { dir } = makeRepo();
+    const history: Route = { match: /build\/builds\?/, respond: () => ({ status: 404, body: { message: "history missing" } }) };
+    const f = fakeFetch([history, ...ado({ greenOnBranch: true })]);
+    const { ctx, lines, errs } = ctxFor(dir, f.fn);
+    expect(await main(["pipeline", "logs", "--failed", "--run", "50", "--json"], ctx, commands)).toBe(0);
+    expect(errs).toEqual([]);
+    const json = JSON.parse(lines.join("\n"));
+    expect(json.red).toBeNull();
+    expect(json.logs).toContain("dim_customer");
+    expect(json.sinceGreen).toBeUndefined();
+    expect(json.warnings).toEqual([expect.stringContaining("branch history not read"), expect.stringContaining("not read now")]);
+    for (const route of [/build\/builds\/50\?/, /build\/builds\/50\/timeline/, /build\/builds\/50\/logs\/2\?/]) {
+      expect(f.calls.filter((c) => route.test(c.url))).toHaveLength(1);
+    }
+    expect(f.calls.filter((c) => /build\/builds\?/.test(c.url))).toHaveLength(2);
   });
 
   it("another repository on another branch, or another workspace, is not like for like; the run's own branch is what is compared", () => {

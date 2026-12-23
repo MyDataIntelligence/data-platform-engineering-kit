@@ -137,6 +137,8 @@ describe("dpek pr create without Changes/Tests in the body", () => {
     expect(out).not.toContain("technical detail still in the PR");
     // story #9 has no acceptance criteria here: the hint names no test of them
     expect(out).toContain("tests: not run yet: the functional test of story #9;");
+    expect(out).toContain("--replace-file tests.md");
+    expect(out).not.toContain("--from-run");
     // a line the author adds below dpek's list is checked as before
     description = description.replace("check\n", "check\n\nRan 12 unit tests, all passed.\n");
     const c = ctxFor(dir, fakeFetch(flow).fn);

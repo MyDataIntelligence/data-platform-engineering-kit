@@ -12,6 +12,17 @@ number of skills; what they ask is one coherent job per skill, a name that says 
 and short descriptions (Claude Code and Codex drop descriptions when the listing is full). The limits are 20 skills and
 2560 tokens for all descriptions together.
 
+### OpenCode 2
+
+The installer shortens descriptions only in the installed OpenCode 2 catalogue. This reduces the text passed to the
+model on every step. The scope, a sample trigger and any one-command shortcut stay visible. A loaded skill still
+has its full instructions and references. The source catalogue and other clients keep every example.
+Installation, local edit detection and `dpek skills diff` compare the same client-specific text.
+
+To keep the complete catalogue, set `DPEK_OPENCODE_FULL_DESCRIPTIONS=1` in the environment and run
+`dpek skills install --client opencode`. Keep that setting for later installs and comparisons. Unset the variable
+and repeat the install to return to short descriptions. As with other updates, review local edits before replacing them.
+
 **Rule: nothing gets lost.** Every section, rule and trigger of an old skill has a place below:
 
 | Place | Meaning |

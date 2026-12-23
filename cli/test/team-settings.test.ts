@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as proc from "../src/lib/proc.js";
 import { closestKey, explainOf, parseSchema, teamSchema } from "../src/lib/teamSchema.js";
 import { validateTeamText } from "../src/lib/teamValidate.js";
+import { fixLocalTeamTypo, repairTeamTypo } from "../src/lib/teamTypo.js";
 import { display, flatten, teamShow } from "../src/lib/teamSettings.js";
 import { parseTeamRepo, setTeamRepo, teamRepoFor, writeCopy } from "../src/lib/teamSource.js";
 import { fillTitle } from "../src/lib/teamPreview.js";
@@ -207,6 +209,234 @@ describe("team validate", () => {
     // another error in the same file is a new answer
     writeFileSync(bad, "languag: nl\n");
     expect((await run(["team", "validate", "--file", bad])).errs).toEqual([`dpek: 1 error(s) in ${bad} (listed above): fix them, then run dpek team validate again`]);
+  });
+});
+
+describe("team validate --fix-typos", () => {
+  // One top-level typo. No other setting may change.
+  const correct = `version: 1
+language: nl
+repositories:
+- name: test-project
+  defaultTarget: bench-base
+commits:
+  format: '{type}({scope}): {subject} (AB#{storyId})'
+  types:
+  - feat
+  - fix
+branches:
+  feature: feature/{storyId}-{slug}
+  protected:
+  - bench-base
+  - main
+`;
+  const bad = correct.replace("\nbranches:", "\nbranchs:");
+  const setup = (text?: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "dpek-fix-typo-"));
+    repo(dir, text);
+    const file = join(dir, TEAM_FILE);
+    const env = { DPEK_HOME: join(dir, "home"), DPEK_CONFIG_HOME: join(dir, "config"), DPEK_REPEAT_FILE: join(dir, "repeat.json") };
+    const run = async (args: string[]) => {
+      const out: string[] = [], errs: string[] = [];
+      const ctx = { ...ctxAt(dir, env), out: (l: string) => out.push(l), err: (l: string) => errs.push(l) };
+      return { code: await main(["team", "validate", ...args], ctx), out, errs };
+    };
+    return { dir, file, env, run };
+  };
+
+  it("only repairs the explicit key, keeps the full benchmark file, and returns a fresh validation", async () => {
+    const w = setup(bad);
+    expect((await w.run([])).code).toBe(1);
+    expect(readFileSync(w.file, "utf8")).toBe(bad);
+    const preview = await w.run(["--fix-typos", "--dry-run", "--json"]);
+    expect(preview.code).toBe(0);
+    expect(JSON.parse(preview.out.at(-1)!)).toMatchObject({ ok: true, errors: 0, fixed: false, dryRun: true, rename: { from: "branchs", to: "branches" } });
+    expect(readFileSync(w.file, "utf8")).toBe(bad);
+    const done = await w.run(["--fix-typos"]);
+    expect(done.code, done.errs.join("\n")).toBe(0);
+    expect(done.out.join("\n")).toContain('Renamed "branchs" -> "branches"');
+    expect(done.out.at(-1)).toMatch(/^0 error\(s\), /);
+    expect(readFileSync(w.file, "utf8")).toBe(correct);
+    expect(git(w.dir, "diff", "--name-only").trim()).toBe(TEAM_FILE);
+    expect((await w.run([])).code).toBe(0);
+    const again = await w.run(["--fix-typos", "--json"]);
+    expect(JSON.parse(again.out[0])).toMatchObject({ ok: true, fixed: false });
+    expect(readFileSync(w.file, "utf8")).toBe(correct);
+    expect(readdirSync(join(w.dir, ".agents/skills/_shared/references"))).toEqual(["team.yaml"]);
+  });
+
+  it("preserves comments, order, flow style, quoted keys, BOM and CRLF, and can correct a swapped pair of letters", async () => {
+    const text = "\uFEFF# comment branchs: not a key\r\nversion: 1\r\nlanguage: nl\r\nbranches: { 'protetced': [main, 'release/*'], feature: 'feature/{storyId}-{slug}' } # note\r\n";
+    const w = setup(text);
+    const result = await w.run(["--fix-typos", "--file", w.file]);
+    expect(result.code, result.errs.join("\n")).toBe(0);
+    expect(readFileSync(w.file, "utf8")).toBe(text.replace("'protetced'", "'protected'"));
+  });
+
+  it.each([
+    { name: "duplicate target", text: bad + "\nbranches: {}\n" },
+    { name: "duplicate YAML key", text: bad + "\nbranchs: {}\n" },
+    { name: "multiple typos", text: bad.replace("language:", "languag:") },
+    { name: "not a key typo", text: correct.replace("version: 1", "version: one") },
+    { name: "not a one-edit suggestion", text: bad.replace("branchs:", "bran:") },
+    { name: "wrong shape of proposed key", text: "version: 1\nbranchs: main\n" },
+    { name: "wrong shape in a child", text: "version: 1\nbranchs:\n  protected: main\n" },
+    ...["[123]", "[null]", "[true]", "[{name: main}]", "[' ']", "[main, 123]", "['main ']", "[]"].map((list) => ({
+      name: `invalid or empty protected branch list ${list}`, text: `version: 1\nbranchs:\n  protected: ${list}\n`,
+    })),
+    { name: "another setting has wrong shape", text: bad.replace("language: nl", "language: [nl]") },
+    { name: "YAML alias", text: "version: 1\nbranchs: &rules { protected: [main] }\nrepositories: *rules\n" },
+    { name: "invalid YAML", text: "version: 1\nbranchs: [main\n" },
+  ])("refuses $name and leaves the file bytewise unchanged", async ({ text }) => {
+    const w = setup(text);
+    const result = await w.run(["--fix-typos"]);
+    expect(result.code).toBe(1);
+    expect(result.errs.join("\n")).toContain("nothing written");
+    expect(readFileSync(w.file, "utf8")).toBe(text);
+    expect(git(w.dir, "diff", "--name-only")).toBe("");
+  });
+
+  it("keeps all settings in the larger existing fixture and fixes a typo inside a list item", () => {
+    const text = TEAM.replace("branches:", "branchs:");
+    expect(repairTeamTypo(text).text).toBe(TEAM);
+    const nested = TEAM.replace("    defaultTarget: main", "    defaultTargt: main");
+    expect(repairTeamTypo(nested).text).toBe(TEAM);
+  });
+
+  it("refuses a concurrent change during validation and keeps that writer's file", () => {
+    const text = bad + "pullRequest:\n  template: .azuredevops/pull_request_template.md\n";
+    const w = setup(text);
+    const changed = text + "# changed by another writer\n";
+    let edited = false;
+    const fileExists = () => {
+      if (!edited) writeFileSync(w.file, changed);
+      edited = true;
+      return true;
+    };
+    expect(() => fixLocalTeamTypo(w.dir, w.dir, undefined, false, { fileExists })).toThrow("changed since it was read");
+    expect(readFileSync(w.file, "utf8")).toBe(changed);
+    expect(readdirSync(join(w.dir, ".agents/skills/_shared/references"))).toEqual(["team.yaml"]);
+  });
+
+  it("does not choose between equally plausible schema keys", () => {
+    const schema = parseSchema("cat: value\ncut: value\n");
+    expect(() => repairTeamTypo("cot: value\n", { schema })).toThrow("no unique safe rename");
+  });
+
+  it("refuses a shared team source or an explicitly named file outside this repository's own team.yaml", async () => {
+    const w = setup();
+    setTeamRepo(w.env, parseTeamRepo("other-project/team"));
+    const absent = await w.run(["--fix-typos"]);
+    expect(absent.code).toBe(1);
+    expect(absent.errs.join("\n")).toContain("no own team.yaml");
+    expect(existsSync(w.file)).toBe(false);
+    const other = join(w.dir, "other.yaml");
+    writeFileSync(other, bad);
+    const denied = await w.run(["--fix-typos", "--file", other]);
+    expect(denied.code).toBe(1);
+    expect(readFileSync(other, "utf8")).toBe(bad);
+  });
+
+  it.skipIf(process.platform === "win32")("refuses symlinked and hardlinked files, and read-only files", async () => {
+    const w = setup(bad);
+    const other = join(w.dir, "other.yaml");
+    renameSync(w.file, other);
+    symlinkSync(other, w.file);
+    expect((await w.run(["--fix-typos"])).code).toBe(1);
+    expect(readFileSync(other, "utf8")).toBe(bad);
+    unlinkSync(w.file);
+    linkSync(other, w.file);
+    expect((await w.run(["--fix-typos"])).code).toBe(1);
+    expect(readFileSync(other, "utf8")).toBe(bad);
+    unlinkSync(other);
+    chmodSync(w.file, 0o400);
+    expect((await w.run(["--fix-typos"])).code).toBe(1);
+    expect(readFileSync(w.file, "utf8")).toBe(bad);
+    expect(statSync(w.file).mode & 0o777).toBe(0o400);
+    chmodSync(w.file, 0o600);
+    expect((await w.run(["--fix-typos"])).code).toBe(0);
+    expect(statSync(w.file).mode & 0o777).toBe(0o600);
+  });
+
+  it.skipIf(process.platform !== "linux" || !existsSync("/usr/bin/python3"))("keeps extended attributes on a repaired local file", async () => {
+    const w = setup(bad);
+    const python = (code: string) => execFileSync("/usr/bin/python3", ["-c", code, w.file], { encoding: "utf8" }).trim();
+    python("import os,sys; os.setxattr(sys.argv[1], 'user.dpek_test', b'preserve this synthetic attribute')");
+    const before = python("import os,sys; print(os.getxattr(sys.argv[1], 'user.dpek_test').hex())");
+    expect((await w.run(["--fix-typos"])).code).toBe(0);
+    expect(readFileSync(w.file, "utf8")).toBe(correct);
+    expect(python("import os,sys; print(os.getxattr(sys.argv[1], 'user.dpek_test').hex())")).toBe(before);
+  });
+
+  it.skipIf(process.platform !== "linux" || !existsSync("/usr/bin/setfacl") || !existsSync("/usr/bin/getfacl"))("keeps a named-user POSIX ACL on the repaired file", async () => {
+    const w = setup(bad);
+    execFileSync("/usr/bin/setfacl", ["-m", "u:424242:r--", w.file]);
+    const acl = () => execFileSync("/usr/bin/getfacl", ["-cpn", w.file], { encoding: "utf8" });
+    const before = acl();
+    expect(before).toContain("user:424242:r--");
+    const result = await w.run(["--fix-typos"]);
+    expect(result.code, result.errs.join("\n")).toBe(0);
+    expect(readFileSync(w.file, "utf8")).toBe(correct);
+    expect(acl()).toBe(before);
+  });
+
+  it.skipIf(process.platform !== "linux")("refuses a failed metadata copy and keeps the original file and cleanup guarantees", () => {
+    const w = setup(bad);
+    const original = proc.spawnSync;
+    const failure = vi.spyOn(proc, "spawnSync").mockImplementation((...args: any[]) => {
+      if (args[0] === "/usr/bin/cp" || args[0] === "/bin/cp") {
+        expect(statSync(args[1].at(-1)).mode & 0o777).toBe(0o600);
+        return { status: 1, signal: null, pid: 0, stdout: "", stderr: "synthetic metadata copy failure", output: [] } as any;
+      }
+      return (original as any)(...args);
+    });
+    try {
+      expect(() => fixLocalTeamTypo(w.dir, w.dir, undefined, true)).not.toThrow();
+      expect(failure).not.toHaveBeenCalled();
+      expect(() => fixLocalTeamTypo(w.dir, w.dir, undefined, false)).toThrow("could not preserve file permissions");
+      expect(readFileSync(w.file, "utf8")).toBe(bad);
+      expect(readdirSync(join(w.dir, ".agents/skills/_shared/references"))).toEqual(["team.yaml"]);
+    } finally { failure.mockRestore(); }
+  });
+
+  for (const protectedAcl of [false, true]) it.skipIf(process.platform !== "win32")(`keeps an ${protectedAcl ? "explicit" : "inherited"} Windows ACL on the repaired file`, async () => {
+    const w = setup(bad);
+    const system = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
+    const ps = join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const run = (script: string) => execFileSync(ps, ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop';" + script], {
+      encoding: "utf8", env: { ...process.env, DPEK_TEST_FILE: w.file }, windowsHide: true,
+    }).trim();
+    if (protectedAcl) run("$acl=[System.IO.File]::GetAccessControl($env:DPEK_TEST_FILE); $acl.SetAccessRuleProtection($true,$true); [System.IO.File]::SetAccessControl($env:DPEK_TEST_FILE,$acl)");
+    expect(run("[System.IO.File]::GetAccessControl($env:DPEK_TEST_FILE).AreAccessRulesProtected")).toBe(protectedAcl ? "True" : "False");
+    const acl = () => run("$sections=[System.Security.AccessControl.AccessControlSections]::Access -bor [System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Group; [System.IO.File]::GetAccessControl($env:DPEK_TEST_FILE).GetSecurityDescriptorSddlForm($sections)");
+    const before = acl();
+    const streams = [
+      { name: "dpek-synthetic", bytes: Buffer.from("Keep this alternate data stream") },
+      { name: "dpek-é", bytes: Buffer.from([0, 0xff, 0x80, 0x0a, 0x0d, 0]) },
+      { name: "dpek-empty", bytes: Buffer.alloc(0) },
+    ];
+    for (const stream of streams) writeFileSync(`${w.file}:${stream.name}`, stream.bytes);
+    if (!protectedAcl) run("[System.IO.File]::SetAttributes($env:DPEK_TEST_FILE,([System.IO.File]::GetAttributes($env:DPEK_TEST_FILE) -bor [System.IO.FileAttributes]::Hidden))");
+    const otherMetadata = () => run("[int][System.IO.File]::GetAttributes($env:DPEK_TEST_FILE); [string]([System.IO.File]::GetCreationTimeUtc($env:DPEK_TEST_FILE).Ticks)");
+    const metadataBefore = otherMetadata();
+    const result = await w.run(["--fix-typos"]);
+    expect(result.code, result.errs.join("\n")).toBe(0);
+    expect(readFileSync(w.file, "utf8")).toBe(correct);
+    expect(acl()).toBe(before);
+    expect(otherMetadata()).toBe(metadataBefore);
+    expect(run("[System.IO.File]::GetAccessControl($env:DPEK_TEST_FILE).AreAccessRulesProtected")).toBe(protectedAcl ? "True" : "False");
+    for (const stream of streams) expect(readFileSync(`${w.file}:${stream.name}`)).toEqual(stream.bytes);
+    expect(readdirSync(join(w.dir, ".agents/skills/_shared/references"))).toEqual(["team.yaml"]);
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a symlink in a parent directory", async () => {
+    const w = setup(bad);
+    const refs = join(w.dir, ".agents/skills/_shared/references");
+    const moved = join(w.dir, "other-refs");
+    renameSync(refs, moved);
+    symlinkSync(moved, refs, "dir");
+    expect((await w.run(["--fix-typos"])).code).toBe(1);
+    expect(readFileSync(join(moved, "team.yaml"), "utf8")).toBe(bad);
   });
 });
 

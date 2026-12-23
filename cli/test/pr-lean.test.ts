@@ -159,3 +159,138 @@ describe("pr update keeps to the headings of the PR and the template", () => {
     expect(patched).toEqual([]);
   });
 });
+
+
+describe("pr update preserves the existing Tests/Testen heading", () => {
+  const note = "Handmatig getest: [rapport](https://example.invalid/report-42).";
+  const original = "## Samenvatting\n\nExporteert facturen.\n\n## Wijzigingen\n\nCSV-indeling toegevoegd.\n\n## Testen\n\nUnit-test gedraaid.\n\n## Commits\n\n- Bestaande commit\n\n## Gerelateerde PR's\n\nn.v.t.\n";
+  const world = (description: string, template?: string) => {
+    const { dir } = makeRepo();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "pullRequest:\n  tldr: false\n");
+    if (template) {
+      write(dir, ".azuredevops/pull_request_template.md", template);
+      sh(dir, ["add", "."]);
+      sh(dir, ["commit", "-m", "chore: template"]);
+      sh(dir, ["push", "origin", "main"]);
+    }
+    const patched: Record<string, unknown>[] = [];
+    const existing = { pullRequestId: 42, title: "Export invoices", status: "active", description, sourceRefName: "refs/heads/feature/export", targetRefName: "refs/heads/main", workItemRefs: [{ id: "7" }] };
+    const f = fakeFetch([
+      { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing }) },
+      { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body as Record<string, unknown>), { body: {} }) },
+    ]);
+    return { ...ctxFor(dir, f.fn), patched, f };
+  };
+
+  it("appends the benchmark evidence once under Testen, even when the target template has Tests", async () => {
+    const w = world(original, "## Samenvatting\n\n## Tests\n");
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--append-file", body(note)], w.ctx, commands)).toBe(0);
+    expect(w.patched).toEqual([{ description: original.replace("Unit-test gedraaid.", "Unit-test gedraaid.\n\n" + note) }]);
+    expect(w.lines.join("\n")).toContain("section Testen");
+  });
+
+  it("uses the English heading when it exists and the Dutch name was requested", async () => {
+    const description = original.replace("## Testen", "## Tests");
+    const w = world(description);
+    expect(await main(["pr", "update", "--pr", "42", "--section", "testen", "--append-text", note], w.ctx, commands)).toBe(0);
+    expect(w.patched).toEqual([{ description: description.replace("Unit-test gedraaid.", "Unit-test gedraaid.\n\n" + note) }]);
+  });
+
+  it("an exact PR heading wins when both names exist", async () => {
+    const description = original + "\n## Tests\n\nSeparate English test evidence.\n";
+    const w = world(description);
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--replace-text", note], w.ctx, commands)).toBe(0);
+    expect(w.patched).toEqual([{ description: description.replace("Separate English test evidence.", note) }]);
+  });
+
+  it("an earlier qualified heading cannot receive evidence intended for the exact alias", async () => {
+    const description = original.replace("## Testen", "## Testen (integration)\n\nIntegration results.\n\n## Testen");
+    const w = world(description);
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--append-text", note], w.ctx, commands)).toBe(0);
+    expect(w.patched).toEqual([{ description: description.replace("Unit-test gedraaid.", "Unit-test gedraaid.\n\n" + note) }]);
+  });
+
+  it("adds the target template's exact translated heading if the PR has no general test section", async () => {
+    const description = "## Samenvatting\n\nExporteert facturen.\n\n## Testen integratie\n\nIntegration results.\n";
+    const w = world(description, "## Samenvatting\n\n## Testen\n");
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--append-text", note], w.ctx, commands)).toBe(0);
+    expect(w.patched).toEqual([{ description: description + "\n## Testen\n\n" + note + "\n" }]);
+  });
+
+  it.each(["Functionele tests", "Tests unitair", "Testen integratie", "Testen (integration)", "Tests (unitair)", "Tests (integration) (optional)", "Test"])("does not pick a broader test section %s", async (heading) => {
+    const w = world(original.replace("## Testen", "## " + heading));
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--append-text", note], w.ctx, commands)).toBe(1);
+    expect(w.errs.join("\n")).toContain('section "Tests" is not in the team template or in this PR');
+    expect(w.patched).toEqual([]);
+  });
+
+  it.each([
+    { request: "Tests", heading: "Tests (optional)" },
+    { request: "Tests", heading: "Tests (optioneel)" },
+    { request: "Tests", heading: "Testen (optioneel)" },
+    { request: "Testen", heading: "Tests (optional)" },
+    { request: "Testen", heading: "TESTEN (OPTIONAL)" },
+  ])("keeps the existing unique optional heading $heading for $request", async ({ request, heading }) => {
+    const description = original.replace("## Testen", "## " + heading);
+    const w = world(description, "## Samenvatting\n\n## Tests\n");
+    expect(await main(["pr", "update", "--pr", "42", "--section", request, "--append-text", note], w.ctx, commands)).toBe(0);
+    expect(w.patched).toEqual([{ description: description.replace("Unit-test gedraaid.", "Unit-test gedraaid.\n\n" + note) }]);
+    expect(w.lines.join("\n")).toContain("section " + heading);
+  });
+
+  it("can add a single optional heading from the target template while preserving the dedicated integration section", async () => {
+    const description = original.replace("## Testen", "## Testen (integration)");
+    const w = world(description, "## Samenvatting\n\n## Testen (optioneel)\n");
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--append-text", note], w.ctx, commands)).toBe(0);
+    expect(w.patched).toEqual([{ description: description + "\n## Testen (optioneel)\n\n" + note + "\n" }]);
+  });
+
+  it.each([
+    ["Tests (optional)", "Tests (optioneel)"],
+    ["Tests (optional)", "Testen"],
+    ["Testen (optioneel)", "TESTEN (OPTIONEEL)"],
+    ["Testen (optioneel)", "Tests (optional)"],
+    ["Tests (optional)", "Tests (integration)"],
+    ["Testen (optioneel)", "Testen (unitair)"],
+  ])("refuses ambiguous general headings '%s' and '%s' unless the bare requested heading exists", async (first, second) => {
+    const description = original.replace("## Testen", "## " + first) + "\n## " + second + "\n\nSeparate test evidence.\n";
+    const w = world(description, "## Samenvatting\n\n## Tests\n");
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--append-text", note], w.ctx, commands)).toBe(1);
+    expect(w.errs.join("\n")).toContain('section "Tests" is ambiguous');
+    expect(w.patched).toEqual([]);
+  });
+
+  it("refuses ambiguous optional template headings if the PR has no general test section", async () => {
+    const w = world(original.replace("## Testen", "## Testen integratie"), "## Samenvatting\n\n## Tests (optional)\n\n## Testen (optioneel)\n");
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--append-text", note], w.ctx, commands)).toBe(1);
+    expect(w.errs.join("\n")).toContain('section "Tests" is ambiguous');
+    expect(w.patched).toEqual([]);
+  });
+
+  it("the requested bare heading still wins over optional and translated names", async () => {
+    const description = original.replace("## Testen", "## Tests") + "\n## Testen (optioneel)\n\nSeparate evidence.\n";
+    const w = world(description);
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--append-text", note], w.ctx, commands)).toBe(0);
+    expect(w.patched).toEqual([{ description: description.replace("Unit-test gedraaid.", "Unit-test gedraaid.\n\n" + note) }]);
+  });
+
+  it("an explicitly named singular Test section remains addressable, not an alias for Tests", async () => {
+    const description = original.replace("## Testen", "## Test");
+    const w = world(description);
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Test", "--append-text", note], w.ctx, commands)).toBe(0);
+    expect(w.patched).toEqual([{ description: description.replace("Unit-test gedraaid.", "Unit-test gedraaid.\n\n" + note) }]);
+  });
+
+  it("refuses ambiguous translated headings without writing", async () => {
+    const w = world(original + "\n## TESTEN\n\nAnother test.\n");
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--append-text", note], w.ctx, commands)).toBe(1);
+    expect(w.errs.join("\n")).toContain('section "Tests" is ambiguous');
+    expect(w.patched).toEqual([]);
+  });
+
+  it("as-is can deliberately append a new heading", async () => {
+    const w = world(original);
+    expect(await main(["pr", "update", "--pr", "42", "--as-is", "--section", "Tests", "--append-text", note], w.ctx, commands)).toBe(0);
+    expect(w.patched).toEqual([{ description: original + "\n## Tests\n\n" + note + "\n" }]);
+  });
+});

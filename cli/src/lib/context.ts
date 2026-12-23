@@ -30,6 +30,8 @@ export interface Ctx {
   perfFacts?: (repoRoots: string[]) => import("./perfAdvisor.js").Facts;
   /** story start ran in a worktree dpek chose (outside a repository, or in a bare clone): give the story its own worktree */
   storyWorktree?: boolean;
+  /** One repository in --all-repos. The parent decides whether to cross-link after all children finish. */
+  allRepos?: { prId?: number; uncertainCreate?: boolean };
   /** a poll (the parts of `dpek bar`): no journal line, and its errors never count as the same answer asked again */
   poll?: boolean;
   out: (line: string) => void;

@@ -2,6 +2,30 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.3.0
+
+- After a successful retest, error messages now point to `dpek insights remember` for a private fix. Use `dpek errors learn` to share the fix with the branch's pull request.
+- The test skill now points to `dpek data compare` for comparing JSON exports by key, including missing keys, duplicates and nulls.
+- Check a saved iDiagram lesson with `dpek learn lesson validate --file lesson.json`. This checks structure and references offline. Passing a whole lesson instead of a story overlay now explains how to check the file.
+- When a team requires proof for a PR, the agent asks for a choice in chat. Cancelling a prompt or leaving it unanswered gives no permission to publish.
+- Starting several `dpek watch` commands at once keeps each PR and pipeline under observation, even if two starts pick the same watch ID.
+- Read repository rules and relevant local fixes together with `dpek guidelines show --paths src/orders.py --prevent "order export"`. An empty `test changed` selection now explains how to investigate a failure on a clean branch.
+- Guideline checks now respect each rule’s file scope, even when the display limit hides the rule. A linked repository guideline replaces the corresponding built-in topic only for the files it covers. Use `guidelines show --full` for the longer explanations.
+- The default story template command with `--draft-file` chooses another name if a draft already exists. The CLI checks the physical folder before offering a draft path.
+- Reinstalling skills outside the team checkout retains protected paths. OpenCode keeps its installed format when the executable is unavailable. A failed format migration keeps the previous agents. The installer skips linked files and directories in the managed tree, preserves global permission choices and leaves settings untouched in dry runs. Uninstall removes only recorded, unchanged grants for the current profile.
+- Start a story with `dpek story start --id 1234 --context` to read its implementation context and criteria in the same call. `dpek story template --draft-file` returns the headings and a draft path. `dpek story show --id 1234 --draft-file` also provides a fresh path for a refinement.
+- Inspect changes with `dpek commit --preview`. After the user asks to publish, `dpek commit --pr` accepts `--draft` and `--body-file` together and can reuse the tested commit on a push retry. A lost create response triggers a read-only check for the matching PR. A failed repository or an uncertain create response stops automatic cross-linking for the set.
+- After a rejected push, `dpek commit --pr` can report local test results recorded for the exact tree on the same clean branch. It distinguishes these records from a new test run.
+- When a team requires proof for story PRs, unreadable criteria stop publication pending verification or an explicit choice. The question uses the team's language. Both `dpek pr create` and `dpek commit --pr` take `--draft` or `--anyway` after the user chooses.
+- `dpek pr update --keep-rest` preserves the text outside the requested section. Updates avoid redundant writes and retain evidence when the description overflows into comments.
+- PR details and checks reuse the PR's project identifier and read policy results and review threads in parallel. Refreshing only the description skips pipeline lookups that cannot affect the text. Build verdicts still use live checks.
+- `dpek pr update --evidence-file result.md` adds a functional observation to the existing test section. Add `--evidence-for AC-12` to put it on the line for an existing criterion. A full labelled line must match exactly. Separate tests or criteria can use the same evidence link without overwriting each other.
+- `dpek wait --pr 42 --review` reports build status and open feedback together. A full PR link works outside a checkout. Add `--failed-log` for a short excerpt from the current failed run. A stale build cannot establish success for a newer push. `dpek comments get --pr 42 --context` includes the linked stories.
+- `dpek criteria record --id 1234 --results-file results.yaml` validates all supplied results before saving them in one work item update. JSON arrays work too.
+- OpenCode loads shorter skill descriptions while retaining the complete instructions on demand. Set `DPEK_OPENCODE_FULL_DESCRIPTIONS=1` when installing skills to keep full descriptions.
+- Compare data with less repeated output, look up previous visual examples without scanning unrelated files and detect partial Git clones across Git versions. `dpek team validate --fix-typos` can correct unambiguous team setting names.
+- The source repository includes an offline CLI benchmark and an opt-in agent benchmark for short conversations, failing builds and review feedback after a green build.
+
 ## 1.2.1
 
 - The questions before a task are shorter. Question 1 has three choices instead of seven: **Gewoon doen** (the agent does it at once: no form, no goal, no pull request unless you ask), **Bouwen tot een PR** and **Uitzoeken**; **Hervatten** comes first after earlier work. Without a story on the branch "Gewoon doen" is the advice, with a story building is.

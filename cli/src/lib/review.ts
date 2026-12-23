@@ -12,7 +12,7 @@ import { DpekError } from "./errors.js";
 import { neverDeleted, removeLocalAfterComplete } from "./branchCleanup.js";
 import { currentBranch, originDefaultBranch, workItemFromBranch } from "./git.js";
 import { evaluations } from "./policy.js";
-import { parsePrRef } from "./pr.js";
+import { parsePrRef, projectIdOf } from "./pr.js";
 import { loadTeam, readUtf8, type TeamConfig } from "./team.js";
 import { untrustedBlock } from "./untrusted.js";
 import { stripSignature } from "./noSignature.js";
@@ -354,38 +354,48 @@ export async function prExplain(ctx: Ctx, o: { pr?: string; json?: boolean }): P
   const id = o.pr ? parsePrRef(o.pr) : (await findActivePr(client, branch as string))?.pullRequestId;
   if (!id) throw new DpekError(`no open pull request for ${branch}: pass --pr <number or link>`);
   const pr = await inPlace(place, id, () => getFull(client, id));
-  const it = await latestIteration(client, id);
-  const changes = await changesOf(client, id, it);
-  const wiId = pr.workItemRefs?.[0]?.id ?? workItemFromBranch(shortBranch(pr.sourceRefName));
-  let story: string | undefined;
-  if (wiId) {
+  // After the PR itself is known, only its changes need the latest iteration first. Read the other facts beside them.
+  const changesP = latestIteration(client, id).then((it) => changesOf(client, id, it));
+  const storyP = (async () => {
+    const wiId = pr.workItemRefs?.[0]?.id ?? workItemFromBranch(shortBranch(pr.sourceRefName));
+    if (!wiId) return undefined;
     try {
       const w = await client.get<{ fields?: Record<string, string> }>(`wit/workitems/${wiId}`, { fields: "System.Title,System.State" });
-      story = `AB#${wiId} ${w.fields?.["System.Title"] ?? ""} (${w.fields?.["System.State"] ?? "?"})`;
+      return `AB#${wiId} ${w.fields?.["System.Title"] ?? ""} (${w.fields?.["System.State"] ?? "?"})`;
     } catch {
-      story = `AB#${wiId}`;
+      return `AB#${wiId}`;
     }
-  }
+  })();
+  const buildsP = (async () => {
+    try {
+      const b = await client.get<{ value?: { definition?: { name?: string }; status?: string; result?: string }[] }>("build/builds", {
+        branchName: `refs/pull/${id}/merge`,
+        queryOrder: "queueTimeDescending",
+        $top: 5,
+      });
+      const builds: { name: string; state: string }[] = [];
+      const seen = new Set<string>();
+      for (const x of b.value ?? []) {
+        const name = x.definition?.name ?? "?";
+        if (seen.has(name)) continue;
+        seen.add(name);
+        builds.push({ name, state: x.status === "completed" ? (x.result ?? "completed") : (x.status ?? "?") });
+      }
+      return builds;
+    } catch {
+      return [];
+    }
+  })();
+  const threadsP = getThreads(client, id, undefined, true);
+  // Await the reads in their former order: an earlier failing changes read stays the error even if threads fail sooner.
+  storyP.catch(() => undefined);
+  threadsP.catch(() => undefined);
+  const changes = await changesP;
+  const story = await storyP;
   const byType: Record<string, number> = {};
   for (const c of changes) byType[c.type] = (byType[c.type] ?? 0) + 1;
-  let builds: { name: string; state: string }[] = [];
-  try {
-    const b = await client.get<{ value?: { definition?: { name?: string }; status?: string; result?: string }[] }>("build/builds", {
-      branchName: `refs/pull/${id}/merge`,
-      queryOrder: "queueTimeDescending",
-      $top: 5,
-    });
-    const seen = new Set<string>();
-    for (const x of b.value ?? []) {
-      const name = x.definition?.name ?? "?";
-      if (seen.has(name)) continue;
-      seen.add(name);
-      builds.push({ name, state: x.status === "completed" ? (x.result ?? "completed") : (x.status ?? "?") });
-    }
-  } catch {
-    builds = [];
-  }
-  const threads = await getThreads(client, id, undefined, true);
+  const builds = await buildsP;
+  const threads = await threadsP;
   const open = threads.filter((t) => ["active", "pending"].includes(t.status)).length;
   const facts = {
     pr: id,
@@ -512,7 +522,7 @@ async function settle(ctx: Ctx, client: AdoClient, id: number): Promise<PrFull> 
 async function waitingFor(client: AdoClient, id: number, pr: PrFull & { mergeStatus?: string }): Promise<string[]> {
   const out: string[] = [];
   try {
-    for (const p of await evaluations(client, id)) if (p.blocks) out.push(`${p.name} is ${p.status}`);
+    for (const p of await evaluations(client, id, projectIdOf(pr))) if (p.blocks) out.push(`${p.name} is ${p.status}`);
   } catch {
     /* policies are a hint only */
   }

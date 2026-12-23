@@ -1,8 +1,12 @@
 import { spawnSync } from "./proc.js";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { managedPathProblem } from "./installPath.js";
+import { renameInPlace } from "./fileLock.js";
+import { trace } from "./trace.js";
 
 /** opencode's data folder (opencode 2.0 and 1.x): `$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode` (also on Windows). */
 export function opencodeData(env: NodeJS.ProcessEnv): string | undefined {
@@ -115,6 +119,7 @@ function remembered(env: NodeJS.ProcessEnv): { file: string; now: Probe; kept: P
   return { file, now: { bin, stamp }, kept };
 }
 function keep(env: NodeJS.ProcessEnv, part: Partial<Probe>): void {
+  if (trace.dryRun) return;
   const r = remembered(env);
   if (!r) return;
   try {
@@ -168,6 +173,37 @@ export function opencodeTakesAgentFlag(env: NodeJS.ProcessEnv): boolean {
  */
 export const isOpencode2 = (versionText: string): boolean => /\bopencode2\b|OpenCode 2/i.test(versionText) || Number(/(?:^|\s)v?(\d+)\.\d+\.\d+/.exec(versionText)?.[1]) >= 2;
 
+const opencodeConfigBase = (env: NodeJS.ProcessEnv) => env.OPENCODE_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(home(env), ".config"), "opencode");
+const formatFile = (env: NodeJS.ProcessEnv) => join(opencodeConfigBase(env), ".dpek-agent-format");
+
+function rememberedFormat(env: NodeJS.ProcessEnv): "opencode" | "opencode2" | undefined {
+  try {
+    const file = formatFile(env);
+    const st = lstatSync(file, { throwIfNoEntry: false });
+    if (!st?.isFile() || st.nlink !== 1) return undefined;
+    const text = readFileSync(file, "utf8").trim();
+    return text === "opencode" || text === "opencode2" ? text : undefined;
+  } catch { return undefined; }
+}
+
+/** Remember the last installed format even if both agent dirs contain user-edited files. */
+export function rememberOpencodeFormat(env: NodeJS.ProcessEnv, source: "opencode" | "opencode2"): void {
+  try {
+    const file = formatFile(env);
+    const saved = rememberedFormat(env);
+    if (saved === source || (!saved && lstatSync(file, { throwIfNoEntry: false }))) return;
+    const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    writeFileSync(tmp, `${source}\n`, { flag: "wx", mode: 0o600 });
+    renameInPlace(tmp, file);
+  } catch { /* an optional format record; the installed manifest still works */ }
+}
+
+export function forgetOpencodeFormat(env: NodeJS.ProcessEnv): void {
+  try {
+    if (rememberedFormat(env)) unlinkSync(formatFile(env));
+  } catch { /* an edited or inaccessible format record stays */ }
+}
+
 /**
  * opencode 1.x reads `agent/` with a `permission` map; 2.x prefers `agents/` with a `permissions` list. Unknown (not on the PATH
  * of this shell) keeps what dpek installed before: its 2.x agents (`agents/.dpek-manifest.json`) stay 2.x, so an install from a
@@ -178,8 +214,36 @@ export function opencodeAgentSource(env: NodeJS.ProcessEnv): "opencode" | "openc
   const text = env.DPEK_OPENCODE_VERSION !== undefined ? (v ?? "") : probedRaw || (v ?? "");
   if (isOpencode2(text)) return "opencode2";
   if (text.trim()) return "opencode";
-  const base = env.OPENCODE_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(home(env), ".config"), "opencode");
-  return existsSync(join(base, "agents", ".dpek-manifest.json")) && !existsSync(join(base, "agent", ".dpek-manifest.json")) ? "opencode2" : "opencode";
+  const remembered = rememberedFormat(env);
+  if (remembered) return remembered;
+  const base = opencodeConfigBase(env);
+  // A format switch can leave an edited agent and its manifest behind. Count the
+  // intact managed files: the active format has the installed set, not just leftovers.
+  const previous = join(base, "agent");
+  const current = join(base, "agents");
+  const hasManifest = (dir: string) => !managedPathProblem(dir, ".dpek-manifest.json") && existsSync(join(dir, ".dpek-manifest.json"));
+  const oldInstalled = hasManifest(previous);
+  const modernInstalled = hasManifest(current);
+  if (modernInstalled && !oldInstalled) return "opencode2";
+  const intact = (dir: string): number => {
+    try {
+      if (managedPathProblem(dir, ".dpek-manifest.json")) return -1;
+      const manifest = JSON.parse(readFileSync(join(dir, ".dpek-manifest.json"), "utf8")) as { files?: Record<string, string> };
+      return Object.entries(manifest.files ?? {}).filter(([rel, hash]) => {
+        try {
+          if (managedPathProblem(dir, rel)) return false;
+          return createHash("sha256").update(readFileSync(join(dir, rel), "utf8").replace(/\r\n/g, "\n")).digest("hex") === hash;
+        } catch { return false; }
+      }).length;
+    } catch { return -1; }
+  };
+  // The v2-only sidebar also identifies an install with --no-agents.
+  const sidebar = join(base, "plugins", "dpek");
+  const hasIntactSidebar = () => hasManifest(sidebar) && intact(sidebar) > 0;
+  if (!modernInstalled) return hasIntactSidebar() ? "opencode2" : "opencode";
+  const old = intact(previous);
+  const modern = intact(current);
+  return modern > old || (modern === old && hasIntactSidebar()) ? "opencode2" : "opencode";
 }
 
 function opencodeAgents(base: string, env: NodeJS.ProcessEnv): NonNullable<ClientDirs["agents"]> {

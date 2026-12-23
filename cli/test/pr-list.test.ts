@@ -143,6 +143,49 @@ describe("dpek pr show", () => {
     },
   ];
 
+  it.each(["show", "checks"])("%s reads policies and review threads side by side after identifying the project of the PR", async (sub) => {
+    const f = fakeFetch(show());
+    const started = new Set<string>();
+    let open = () => {};
+    const gate = new Promise<void>((ok) => { open = ok; });
+    let overlap = false;
+    const fetcher: typeof fetch = async (input, init) => {
+      const read = /\/policy\/evaluations\?/.test(String(input)) ? "policy" : /\/threads\?/.test(String(input)) ? "threads" : "";
+      if (read) {
+        started.add(read);
+        if (started.size === 2) open();
+        else {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([gate, new Promise<void>((resolve) => { timer = setTimeout(resolve, 2000); })]);
+          clearTimeout(timer);
+          overlap = started.size === 2;
+        }
+      }
+      return f.fn(input, init);
+    };
+    const { ctx, lines, errs } = ctxFor(repoWithTeam(), fetcher);
+    expect(await main(["pr", sub, "--pr", "7", "--json"], ctx), errs).toBe(0);
+    expect(overlap).toBe(true);
+    expect(f.calls.filter((c) => /\/git\/repositories\/test-repo\?/.test(c.url))).toHaveLength(0);
+    const policies = f.calls.filter((c) => /\/policy\/evaluations\?/.test(c.url));
+    expect(policies).toHaveLength(1);
+    expect(new URL(policies[0].url).searchParams.get("artifactId")).toBe("vstfs:///CodeReview/CodeReviewId/proj-1/7");
+    expect(lines.join(" ")).toContain("rejected");
+  });
+
+  it.each(["show", "checks"])("%s still looks up a missing project, and keeps its policy failure semantics", async (sub) => {
+    const f = fakeFetch([
+      { match: /\/pullrequests\/7\?/, respond: () => ({ body: { ...prs[0], repository: { name: "test-repo" } } }) },
+      { match: /\/policy\/evaluations\?/, respond: () => ({ status: 403, body: { message: "policy unavailable" } }) },
+      ...show(),
+    ]);
+    const { ctx, lines } = ctxFor(repoWithTeam(), f.fn);
+    expect(await main(["pr", sub, "--pr", "7", "--json"], ctx)).toBe(sub === "checks" ? 1 : 0);
+    expect(f.calls.filter((c) => /\/git\/repositories\/test-repo\?/.test(c.url))).toHaveLength(1);
+    expect(f.calls.filter((c) => /\/policy\/evaluations\?/.test(c.url))).toHaveLength(1);
+    if (sub === "show") expect(JSON.parse(lines[0])).toMatchObject({ policies: { total: 0 }, threads: { open: 1 } });
+  });
+
   it("--json: title, description head, branches, reviewers with votes, policies, threads, url", async () => {
     const r = await run(repoWithTeam(), show(), ["pr", "show", "--pr", "7", "--json"]);
     expect(r.code).toBe(0);
@@ -234,6 +277,20 @@ describe("dpek watch events", () => {
 });
 
 describe("dpek pr list --builds", () => {
+  it.each([true, false])("repository project in list: %s. At most one fallback lookup, with a policy read per active PR", async (known) => {
+    const payload = prs.map((p) => ({ ...p, repository: { ...p.repository, project: known ? p.repository.project : undefined } }));
+    payload.push({ ...payload[0], pullRequestId: 10, status: "completed" });
+    const f = fakeFetch([
+      { match: /\/_apis\/git\/pullrequests\?/, respond: () => ({ body: { value: payload } }) },
+      ...evals({ "7": "rejected", "9": "approved" }),
+    ]);
+    const { ctx, lines, errs } = ctxFor(repoWithTeam(), f.fn);
+    expect(await main(["pr", "list", "--builds", "--status", "all", "--json"], ctx), errs).toBe(0);
+    expect(f.calls.filter((c) => /\/git\/repositories\/test-repo\?/.test(c.url))).toHaveLength(known ? 0 : 1);
+    const artifacts = f.calls.filter((c) => /\/policy\/evaluations\?/.test(c.url)).map((c) => new URL(c.url).searchParams.get("artifactId"));
+    expect(artifacts.sort()).toEqual(["vstfs:///CodeReview/CodeReviewId/proj-1/7", "vstfs:///CodeReview/CodeReviewId/proj-1/9"]);
+    expect(JSON.parse(lines[0])).toEqual(expect.arrayContaining([expect.objectContaining({ id: 7, build: "failed" }), expect.objectContaining({ id: 9, build: "succeeded" })]));
+  });
   const evals = (byPr: Record<string, string>) => [
     { match: /\/git\/repositories\/[^/?]+\?/, respond: () => ({ body: { id: "repo-a", project: { id: "proj-1" } } }) },
     {

@@ -146,7 +146,7 @@ describe("a fix saved under the id an older dpek gave is still offered", () => {
     const other = recordErrors(w.env, [{ source: "pipeline", message: URL_403, ref: "run 11" }], NOW)[0];
     expect(other).toMatchObject({ id: fingerprint(URL_403), state: "new" });
     expect(other.near?.id).toBe(id);
-    expect(knownLines([other])[0]).toMatch(new RegExp(`^similar to known error \\[${id}, your draft\\] \\(\\d+% of its words\\): The PAT of the service connection expired\\. .* Not the same error: after your fix, dpek errors learn ${other.id} `));
+    expect(knownLines([other])[0]).toMatch(new RegExp(`^similar to known error \\[${id}, your draft\\] \\(\\d+% of its words\\): The PAT of the service connection expired\\. .* Not the same error: after a successful retest, save privately: dpek insights remember --error ${other.id} `));
   });
 
   it("an entry under the old id that holds another status is that status's error: never taken for this one, offered as similar", () => {

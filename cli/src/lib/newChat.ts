@@ -556,7 +556,7 @@ export function resumeText(ctx: Ctx, o: { id?: number } = {}): { file?: string; 
 export function isNaturalPoint(name: string, args: string[]): boolean {
   if (args.includes("--help") || args.includes("--dry-run") || args.includes("--json")) return false;
   const sub = args[0] ?? "";
-  if (name === "commit") return true;
+  if (name === "commit") return !args.includes("--preview");
   if (name === "pr") return sub === "create" || sub === "update";
   if (name === "comments") return sub === "reply";
   if (name === "story") return sub === "finish";

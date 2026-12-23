@@ -42,11 +42,16 @@ and GitHub Copilot (`~/.copilot/skills`). Use `--client opencode|github-copilot|
 own plain copy. With `--into-repo` the skills go into the current repository instead (`.opencode/`, `.agents/skills`,
 `.github/`) for teams that want them there; by default repositories only hold team knowledge.
 
-For opencode the install also writes one scoped rule into `opencode.json` of that config folder:
-`permission.external_directory["<config>/skills/**"] = "allow"`. Skills read their templates next to `SKILL.md`, and without the rule opencode asks
-first (`opencode run` has no terminal, so it rejects the read and ends the turn). The rule covers the skills folder only, never a global allow;
-other keys and rules are kept, a config with comments is not edited (the command prints the line to add), `dpek skills uninstall` removes
-the rule again and `dpek doctor` reports it (`permission:opencode`).
+For OpenCode, installation can add scoped `permission.external_directory` rules for the skills folder (templates next
+to `SKILL.md`) and the `stories/proposals` folder under the dpek config home. A headless run can otherwise stop
+when it needs permission. The installer leaves a global action and explicit choices for those paths in place. It
+does not edit a file with comments. Check `permission:opencode` in `dpek doctor` for settings that need your attention.
+
+The local `.dpek-external-directory.json` record tracks only grants the installer added. `dpek skills uninstall`
+removes those grants for the current profile when they are unchanged. Existing grants without a record stay in place.
+If several dpek profiles share an OpenCode config, uninstall each from its own `DPEK_CONFIG_HOME` to remove its grants.
+If an agent format change cannot finish, the installer keeps the previous agents. Resolve the reported path conflict
+and run the install again.
 
 Every installed file carries a `dpek <version>` marker and is recorded with a checksum in `.dpek-manifest.json`.
 Re-running the command updates unchanged files, never overwrites a file you edited, and `dpek skills update` rewrites the copies of every client that has them from the bundled pack in one go (edited files

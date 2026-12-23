@@ -8,6 +8,8 @@ description: "Makes a PowerPoint with dpek: of finished stories or of a workshop
 The user asks for a presentation, slides or a PowerPoint. dpek makes two: finished stories for users (the sprint review), and a workshop series given as a training. The input or the chat says which; unclear: ask that one thing. Another subject: say that dpek has no slides for it.
 
 ## Steps
+When the user names an output file, copy the generated deck to that path and verify it. Resolve relative paths in the current repository.
+
 1. Which one:
    - Finished stories: `dpek demo slides --id <slug>` (`dpek demo list` has the slug). No `demo.json` yet, or not checked: the `sprint-review` skill prepares it first.
    - A workshop or training: `dpek workshop session --series <slug> --start 09:30` (`dpek workshop list` has the slug). The first run makes `session.json` to fill in, the next one the slides, the run sheet and the invitation; the `workshop` skill says how (its session reference).

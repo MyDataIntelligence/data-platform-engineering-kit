@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { spawn, spawnSync } from "./proc.js";
 import { configHome } from "./configHome.js";
 import { DpekError } from "./errors.js";
-import { bareHint, originSha, type GitResult } from "./git.js";
+import { bareHint, originSha, trackOrigin, type GitResult } from "./git.js";
 import { gitCommonDir } from "./storyWorktrees.js";
 import { gitGate } from "./trace.js";
 import { pool } from "./pool.js";
@@ -170,7 +170,7 @@ export async function pushIfNeededAsync(cwd: string, branch: string, noVerify = 
   const pushArgs = ["push", ...(noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`];
   if (remoteSha === local) {
     // on origin already: still make origin/<branch> the upstream (see pushIfNeeded)
-    if (!(await upstreamIsOrigin(cwd, branch))) await gitAsync(cwd, pushArgs);
+    if (!(await upstreamIsOrigin(cwd, branch))) await gitAsync(cwd, trackOrigin(branch));
     return false;
   }
   await gitAsync(cwd, pushArgs);

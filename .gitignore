@@ -13,3 +13,6 @@ node_modules
 
 # test fixtures are real files, also pipeline logs
 !cli/test/fixtures/**/*.log
+
+# Local opt-in benchmark results
+/cli/bench-results/

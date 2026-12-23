@@ -1,5 +1,6 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
@@ -41,7 +42,7 @@ export async function noRepoStories(ctx: Ctx, o: NoRepoOpts, id?: number) {
 
 const labelOf = (story: string, type: string) => (!type || type.toLowerCase() === story.toLowerCase() ? "Story" : type);
 
-export async function storyShowNoRepo(ctx: Ctx, o: NoRepoOpts & { id: number; json?: boolean; askedProject?: string }): Promise<string> {
+export async function storyShowNoRepo(ctx: Ctx, o: NoRepoOpts & { id: number; json?: boolean; askedProject?: string; draftFile?: string }): Promise<string> {
   const s = await noRepoStories(ctx, o, o.id);
   // an id is unique in the organisation: the item is shown from its own project; say so when --project named another
   if (o.askedProject && o.askedProject.toLowerCase() !== s.project.toLowerCase()) ctx.err(`note: work item ${o.id} is in project ${s.project}, not ${o.askedProject}; shown from ${s.project}`);
@@ -51,9 +52,9 @@ export async function storyShowNoRepo(ctx: Ctx, o: NoRepoOpts & { id: number; js
   const sections = item.sections.map((x) => ({ heading: x.heading, body: x.markdown }));
   // a Bug: its system info is a field of its own (its repro steps are the sections above)
   const sysInfo = /^bug$/i.test(item.type.trim()) && item.systemInfo?.markdown.trim() ? [{ heading: "System info", body: item.systemInfo.markdown.trim() }] : [];
-  if (o.json) return JSON.stringify({ id: item.id, type: item.type, state: item.state, title: item.title, parent: item.parentItem?.id, url: item.url, project: s.project, sections, ...(sysInfo.length ? { bug: sysInfo } : {}), template: item.template });
+  if (o.json) return JSON.stringify({ id: item.id, type: item.type, state: item.state, title: item.title, parent: item.parentItem?.id, url: item.url, project: s.project, sections, draftFile: o.draftFile, ...(sysInfo.length ? { bug: sysInfo } : {}), template: item.template });
   const head = `${labelOf(await core.storyTypeOf(s), item.type)} ${item.id} [${item.type}, ${item.state}] ${item.title}\n${item.url}${item.parentItem ? `\nparent: ${item.parentItem.id}` : ""}`;
-  return `${head}\n\n${renderSections([...sections.map((x) => ({ heading: x.heading, body: x.body || "(empty)" })), ...sysInfo])}`.trimEnd();
+  return `${head}${refinementPath(o.draftFile)}\n\n${renderSections([...sections.map((x) => ({ heading: x.heading, body: x.body || "(empty)" })), ...sysInfo])}`.trimEnd();
 }
 
 export async function storyRefineNoRepo(ctx: Ctx, o: NoRepoOpts & { id: number; body?: string; json?: boolean }): Promise<string> {
@@ -88,18 +89,66 @@ export async function storyCreateNoRepo(ctx: Ctx, o: NoRepoOpts & { title: strin
   return o.json ? JSON.stringify({ id: r.id, url: r.url, type: r.type, project: s.project, template: r.template }) : `Story ${r.id} created: ${r.url}; template: ${r.template}\nproject ${s.project}`;
 }
 
-/** Where a story draft (or a refinement) is written: dpek's own stories folder, never the repository's working folder. */
-export function draftFile(ctx: Ctx, name: string): string {
-  const base = (name || "story.md").replace(/[\\/:*?"<>|]+/g, "-");
-  const dir = join(configHome(ctx.env), "stories", "drafts");
-  mkdirSync(dir, { recursive: true });
-  return join(dir, base);
+/** The path returned for a refinement is new. There is no second file to read. */
+export function refinementPath(file?: string): string {
+  return file ? `\nCreate a new file from the headings below. Keep unknown details open.\ndraft file: ${file}` : "";
 }
 
-export async function storyTemplateNoRepo(ctx: Ctx, o: NoRepoOpts & { json?: boolean }): Promise<string> {
+/** Check the physical parent before creating anything. A worktree may have a .git file instead of a folder. */
+function draftDirectory(ctx: Ctx): string {
+  const dir = resolve(ctx.cwd, configHome(ctx.env), "stories", "drafts");
+  let existing = dir;
+  while (dirname(existing) !== existing && !lstatSync(existing, { throwIfNoEntry: false })) existing = dirname(existing);
+  const check = (folder: string) => {
+    const real = realpathSync(folder);
+    for (let d = real; ; d = dirname(d)) {
+      if (lstatSync(join(d, ".git"), { throwIfNoEntry: false })) {
+        throw new DpekError("story drafts must be outside a Git working folder. Set DPEK_CONFIG_HOME to a private folder outside the repository");
+      }
+      if (d === dirname(d)) return real;
+    }
+  };
+  if (existing === dir) return check(dir);
+  check(existing);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return check(dir);
+}
+
+/** Only return a regular draft or an unused file name. A link could expose another file to the agent's next write. */
+export function draftFile(ctx: Ctx, name: string, fresh = false): string {
+  const base = (name || "story.md").replace(/[\\/:*?"<>|]+/g, "-");
+  if (!base.trim() || /[\x00-\x1f]|[. ]$/.test(base) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(base))
+    throw new DpekError("--name needs a file name");
+  const dir = draftDirectory(ctx);
+  const file = join(dir, base);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new DpekError("story draft must be a regular file with a single link. Choose another --name");
+  if (!stat || !fresh) return file;
+  // Keep the address of an explicitly named draft stable. A new story must leave any previous default draft alone.
+  const next = join(dir, `story-${randomUUID()}.md`);
+  if (lstatSync(next, { throwIfNoEntry: false })) throw new DpekError("story draft already exists. Retry with another --name");
+  return next;
+}
+
+interface TemplateOpts {
+  json?: boolean;
+  draft?: boolean;
+  name?: string;
+  language?: string;
+}
+
+/** One read returns the headings and optionally the path for the draft. Existing text is never overwritten. */
+export function templateView(ctx: Ctx, t: { source: string; kind: string; text: string }, o: TemplateOpts): string {
+  const language = o.language ? `\nWrite the title and content in ${o.language}. Keep these headings unchanged.` : "";
+  const path = o.draft ? draftFile(ctx, o.name ?? "story.md", !o.name) : undefined;
+  if (o.json) return JSON.stringify({ template: t.source, kind: t.kind, text: t.text, draftFile: path });
+  return `template: ${t.source}${language}${path ? `\ndraft file: ${path}` : ""}\n\n${t.text.trimEnd()}`;
+}
+
+export async function storyTemplateNoRepo(ctx: Ctx, o: NoRepoOpts & TemplateOpts): Promise<string> {
   const s = await noRepoStories(ctx, o);
   const { templateOf } = await import("./stories/template.js");
   const core = await import("./stories/core.js");
   const t = await templateOf(s, await core.storyTypeOf(s));
-  return o.json ? JSON.stringify({ template: t.source, kind: "no-repository", text: t.text }) : `template: ${t.source}\n\n${t.text.trimEnd()}`;
+  return templateView(ctx, { source: t.source, kind: "no-repository", text: t.text }, o);
 }

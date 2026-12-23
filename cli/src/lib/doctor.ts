@@ -419,7 +419,9 @@ export function runChecks(ctx: Ctx, platform: NodeJS.Platform = process.platform
       checks.push(
         s.state === "allowed"
           ? ok("permission:opencode", `skills folder may be read without a prompt (${s.file})`)
-          : fix("permission:opencode", s.state === "unreadable" ? `${s.file} has comments, dpek cannot edit it` : "opencode will ask before a skill reads its templates (and 'opencode run' rejects that)", s.state === "unreadable" ? `add "permission": {"external_directory": {${s.patterns.map((p) => `"${p}": "allow"`).join(", ")}}}` : "dpek skills install --client opencode"),
+          : s.manual
+            ? fix("permission:opencode", "the current policy controls access to the skill files", `review permission.external_directory in ${s.file} if you want to allow these paths: ${s.patterns.join(", ")}`)
+            : fix("permission:opencode", s.state === "unreadable" ? `${s.file} has comments, dpek cannot edit it` : "opencode will ask before a skill reads its templates (and 'opencode run' rejects that)", s.state === "unreadable" ? `add "permission": {"external_directory": {${s.patterns.map((p) => `"${p}": "allow"`).join(", ")}}}` : "dpek skills install --client opencode"),
       );
       const mode = compactionMode(ctx.env);
       if (opencodeAgentSource(ctx.env) === "opencode2" && mode !== "150k") {

@@ -29,31 +29,76 @@ export function isPartialClone(dir: string): boolean {
 
 const run = (dir: string, args: string[], input?: string) => spawnSync("git", args, { cwd: dir, encoding: "utf8", input, maxBuffer: 64 * 1024 * 1024 });
 
-/**
- * Fetches the missing file versions among `objects` (object ids or `<rev>:<path>`) in ONE fetch, so the command after it does
- * not fetch them one by one. Does nothing outside a partial clone or when nothing is missing; a failure is left to git (the
- * command then fetches as before). Returns how many were fetched.
- */
-export function fetchMissingFileVersions(dir: string, objects: string[]): number {
-  if (!objects.length || !isPartialClone(dir)) return 0;
-  // --missing=print lists a missing object as "?<id>" and never fetches it
-  const list = run(dir, ["rev-list", "--objects", "--no-object-names", "--no-walk", "--missing=print", "--stdin"], `${objects.join("\n")}\n`);
-  if (list.status !== 0) return 0;
-  const missing = [...new Set(String(list.stdout).split(/\r?\n/).filter((l) => l.startsWith("?")).map((l) => l.slice(1)))];
+// A missing blob is printed as "?<id>". Only pass object IDs to the batch fetch.
+const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+const missingIds = (out: string) => out.split(/\r?\n/).filter((line) => line.startsWith("?") && objectId.test(line.slice(1))).map((line) => line.slice(1));
+const listObjects = (dir: string, objects: string[]) =>
+  run(dir, ["rev-list", "--objects", "--no-object-names", "--no-walk", "--missing=print", "--stdin"], `${objects.join("\n")}\n`);
+
+function fetchListedMissing(dir: string, ids: string[]): number {
+  const missing = [...new Set(ids)];
   if (!missing.length) return 0;
   // the same fetch git itself runs for a missing object, with all of them at once
   const f = run(dir, ["-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"], `${missing.join("\n")}\n`);
   return f.status === 0 ? missing.length : 0;
 }
 
+/** Older Git cannot use a missing blob itself as a rev-list starting point. Its containing tree can still be walked. */
+function missingFromTrees(dir: string, objects: string[]): string[] {
+  const byRev = new Map<string, string[]>();
+  const rawIds: string[] = [];
+  for (const object of objects) {
+    if (objectId.test(object)) {
+      rawIds.push(object);
+      continue;
+    }
+    const colon = object.indexOf(":");
+    const rev = object.slice(0, colon);
+    const path = object.slice(colon + 1);
+    const paths = byRev.get(rev) ?? [];
+    paths.push(path);
+    byRev.set(rev, paths);
+  }
+  const missing: string[] = [];
+  for (const [rev, paths] of byRev) {
+    // Start from the tree (not the commit): a file unchanged in this commit is still included. No history walk.
+    const list = run(dir, ["--literal-pathspecs", "rev-list", "--objects", "--no-object-names", "--no-walk", "--missing=print", `${rev}^{tree}`, "--", ...paths]);
+    if (list.status === 0) missing.push(...missingIds(String(list.stdout)));
+  }
+  if (rawIds.length) {
+    // A caller supplying hashes alone has no tree context. Retry just those hashes (a mixed list could have failed on
+    // an invalid path). On older Git only, intersect with the reachable missing objects, never fetch unrelated blobs.
+    const list = rawIds.length === objects.length ? undefined : listObjects(dir, rawIds);
+    if (list?.status === 0) missing.push(...missingIds(String(list.stdout)));
+    else {
+      const reachable = run(dir, ["rev-list", "--objects", "--no-object-names", "--missing=print", "--all"]);
+      if (reachable.status === 0) {
+        const wanted = new Set(rawIds.map((id) => id.toLowerCase()));
+        missing.push(...missingIds(String(reachable.stdout)).filter((id) => wanted.has(id)));
+      }
+    }
+  }
+  return missing;
+}
+
+/**
+ * Fetches the missing file versions among `objects` (object ids or `<rev>:<path>`) in ONE fetch, so the command after it does
+ * not fetch them one by one. Does nothing outside a partial clone or when nothing is missing; a failure is left to git (the
+ * command then fetches as before). Returns how many were fetched.
+ */
+export function fetchMissingFileVersions(dir: string, objects: string[]): number {
+  const wanted = [...new Set(objects.filter((object) => !/[\r\n\0]/.test(object) && !object.startsWith("-") &&
+    (objectId.test(object) || (object.indexOf(":") > 0 && object.indexOf(":") < object.length - 1))))];
+  if (!wanted.length || !isPartialClone(dir)) return 0;
+  // Modern Git lists missing blob IDs directly, without walking a tree or history.
+  const list = listObjects(dir, wanted);
+  const missing = list.status === 0 ? missingIds(String(list.stdout)) : missingFromTrees(dir, wanted);
+  return fetchListedMissing(dir, missing);
+}
+
 /** Before `git blame <rev> -- <path>`: every version of the file in the history of `rev`, fetched in one go. */
 export function fetchFileHistory(dir: string, rev: string, path: string): number {
-  if (!isPartialClone(dir)) return 0;
-  const raw = run(dir, ["log", "--format=", "--raw", "--no-abbrev", "--no-renames", rev, "--", path]);
-  if (raw.status !== 0) return 0;
-  const ids = String(raw.stdout)
-    .split(/\r?\n/)
-    .flatMap((l) => (l.startsWith(":") ? l.split(/\s+/).slice(2, 4) : []))
-    .filter((id) => /^[0-9a-f]{40,64}$/.test(id) && !/^0+$/.test(id));
-  return fetchMissingFileVersions(dir, ids);
+  if (!rev || rev.startsWith("-") || !path || !isPartialClone(dir)) return 0;
+  const list = run(dir, ["--literal-pathspecs", "rev-list", "--objects", "--no-object-names", "--missing=print", rev, "--", path]);
+  return list.status === 0 ? fetchListedMissing(dir, missingIds(String(list.stdout))) : 0;
 }
