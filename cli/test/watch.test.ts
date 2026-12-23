@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { main } from "../src/router.js";
 import { beatSpec, diffSnapshots, isLive, isWatcherOf, listWatches, logEvent, notifyCommand, readSpecs, removeOwnSpec, runWatch, startWatch, stopWatches, writeSpec, type Snapshot, type WatchSpec } from "../src/lib/watch.js";
 import { registerAtLogon, startMine } from "../src/lib/watchMine.js";
@@ -342,6 +342,28 @@ describe("dpek watch --interval / --timeout units", () => {
 });
 
 describe("dpek watch start, list, stop", () => {
+  it("keeps every PR and run when starts in the same millisecond pick the same id", () => {
+    const { dir } = makeRepo();
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.now = () => 1_780_000_000_000;
+    const spawned: string[] = [];
+    const spawner = (_root: string, id: string) => 5000 + spawned.push(id);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      startWatch(ctx, { pr: "17" }, spawner, () => true);
+      startWatch(ctx, { run: "200" }, spawner, () => true);
+      startWatch(ctx, { pr: "18" }, spawner, () => true);
+    } finally {
+      random.mockRestore();
+    }
+    const specs = readSpecs(dir).sort((a, b) => a.pid! - b.pid!);
+    expect(new Set(spawned).size).toBe(3);
+    expect(specs.map((s) => s.id)).toEqual(spawned);
+    expect(specs[0].pr).toBe(17);
+    expect(specs[1].target).toEqual({ kind: "run", build: 200 });
+    expect(specs[2].pr).toBe(18);
+  });
+
   it("a second clone of the same repository lists and stops a watch of the first, and starts no second watch --mine", () => {
     const one = makeRepo().dir;
     const two = makeRepo().dir; // the same remote

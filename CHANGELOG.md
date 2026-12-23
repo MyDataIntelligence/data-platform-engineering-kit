@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 ## 1.3.0
 
+- Starting several `dpek watch` commands at once keeps each PR and pipeline under observation, even if two starts pick the same watch ID.
 - Read repository rules and relevant local fixes together with `dpek guidelines show --paths src/orders.py --prevent "order export"`. An empty `test changed` selection now explains how to investigate a failure on a clean branch.
 - Guideline checks now respect each rule’s file scope, even when the display limit hides the rule. A linked repository guideline replaces the corresponding built-in topic only for the files it covers. Use `guidelines show --full` for the longer explanations.
 - The default story template command with `--draft-file` chooses another name if a draft already exists. The CLI checks the physical folder before offering a draft path.

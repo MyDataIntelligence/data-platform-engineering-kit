@@ -61,4 +61,4 @@ A separate `--diagnostic` plan supports full instructions repeated in the prompt
 4. Report repeated instructions, reminders, approvals and characters separately. The optional eight seconds above is a sensitivity assumption. The runner does not measure people's time or frustration.
 5. Keep cache reads separate from fresh input and generated tokens. A token count alone cannot establish the bill on a subscription. Report API calls and CLI invocations alongside agent tool calls. One shell tool can run several commands.
 
-All remote service responses are simulated. The source edits, Git operations, tests and opted-in model calls are real. Results from these fixtures cannot establish production build latency, external approval times or correctness against a live tenant.
+All Azure DevOps responses are simulated. The source edits, Git operations, tests and opted-in model calls are real. Results from these fixtures cannot establish production build latency, external approval times or correctness against a live tenant.

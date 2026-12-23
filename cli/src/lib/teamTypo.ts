@@ -141,26 +141,47 @@ function windowsMetadata(source: string, temp: string, script: string, metadata?
   const system = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
   if (!isAbsolute(system)) return refused("Windows system folder is not an absolute path");
   const bin = join(system, "System32", "WindowsPowerShell", "v1.0");
-  return spawnSync(join(bin, "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", script], {
+  // Use only the bundled modules for Get-Item and JSON. Do not include an ACL, path, stream name or raw
+  // PowerShell error in diagnostics. The failing operation and error class can be reported safely.
+  const command = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $step='start';
+try {
+${script}
+} catch {
+  [Console]::Error.WriteLine(('{0} {1} {2}' -f $step, $_.CategoryInfo.Category, $_.Exception.GetType().Name));
+  exit 7
+}`;
+  const run = spawnSync(join(bin, "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", command], {
     encoding: "utf8", timeout: 20_000,
-    env: { SystemRoot: system, WINDIR: system, PATH: join(system, "System32"), DPEK_TYPO_SOURCE: source, DPEK_TYPO_TEMP: temp, DPEK_TYPO_METADATA: metadata },
+    env: { SystemRoot: system, WINDIR: system, PATH: join(system, "System32"), PSModulePath: join(bin, "Modules"),
+      DPEK_TYPO_SOURCE: source, DPEK_TYPO_TEMP: temp, DPEK_TYPO_METADATA: metadata },
   });
+  const reason = run.stderr?.trim();
+  if (run.status === 7 && /^[a-z-]+ [A-Za-z]+ [A-Za-z]+Exception$/.test(reason))
+    return refused(`Windows file metadata check failed (${reason})`);
+  return run;
 }
 
 interface WindowsFileMetadata { acl: string; attributes: number; created: string; streams: string[] }
 
 // Encoded JSON contains metadata only. In particular, stream names retain their Unicode spelling in Windows PowerShell.
-const WINDOWS_SNAPSHOT = `$ErrorActionPreference='Stop';
+const WINDOWS_SNAPSHOT = `
 $sections=[System.Security.AccessControl.AccessControlSections]::Access -bor [System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Group;
 function Snapshot($path) {
+  $script:step='attributes';
   $attributes=[int][System.IO.File]::GetAttributes($path);
   # Ordinary attributes that SetFileAttributes can preserve. Never write plaintext for an encrypted file,
   # or silently lose compressed, reparse-point or other unsupported metadata.
   if ($attributes -band (-bnot (2 -bor 4 -bor 32 -bor 128 -bor 256 -bor 8192))) { exit 5 }
-  $streams=@(Get-Item -LiteralPath $path -Force -Stream * | Where-Object { $_.Stream -notin @(':$DATA','::$DATA') } | ForEach-Object { [string]$_.Stream } | Sort-Object -CaseSensitive);
+  $script:step='streams';
+  $streams=@(foreach ($item in (Get-Item -LiteralPath $path -Force -Stream *)) {
+    if ($item.Stream -notin @(':$DATA','::$DATA')) { [string]$item.Stream }
+  });
+  [Array]::Sort($streams,[StringComparer]::Ordinal);
+  $script:step='permissions';
   [ordered]@{acl=[System.IO.File]::GetAccessControl($path).GetSecurityDescriptorSddlForm($sections); attributes=$attributes; created=[string]([System.IO.File]::GetCreationTimeUtc($path).Ticks); streams=$streams}
 }
 function Report($value) {
+  $script:step='encode';
   [Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $value -Compress))))
 }`;
 
@@ -183,6 +204,7 @@ $sddl=$source.acl;
 # A sibling file normally inherits exactly the same ACL. Re-applying an inherited descriptor can change its inheritance
 # flags when Windows canonicalizes the ACL. Only copy the descriptor if needed; still require the original exact ACL.
 if ($targetBefore.acl -cne $sddl) {
+  $step='copy-permissions';
   $target=[System.Security.AccessControl.FileSecurity]::new();
   $target.SetSecurityDescriptorSddlForm($sddl,$sections);
   [System.IO.File]::SetAccessControl($env:DPEK_TYPO_TEMP,$target);
@@ -223,7 +245,9 @@ function streamDigest(source: string, target?: string): string {
  * ReplaceFileW merges DACLs, duplicating inherited ACEs as explicit rights. A same-directory rename keeps the sibling's ACL. */
 function verifyWindowsMetadata(source: string, temp: string, metadata: WindowsFileMetadata): void {
   const script = `${WINDOWS_SNAPSHOT}
+$step='decode';
 $expected=ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DPEK_TYPO_METADATA)));
+$step='restore-attributes';
 [System.IO.File]::SetCreationTimeUtc($env:DPEK_TYPO_TEMP,[DateTime]::new([long]$expected.created,[DateTimeKind]::Utc));
 [System.IO.File]::SetAttributes($env:DPEK_TYPO_TEMP,[System.IO.FileAttributes]$expected.attributes);
 Report (Snapshot $env:DPEK_TYPO_SOURCE);

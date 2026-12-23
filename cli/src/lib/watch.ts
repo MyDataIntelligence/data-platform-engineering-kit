@@ -95,6 +95,24 @@ export function writeSpec(root: string, spec: WatchSpec): void {
   writeFileSync(join(watchDir(root), `${spec.id}.json`), JSON.stringify(spec), "utf8");
 }
 
+/** Reserve the id before spawning. Concurrent starts can pick the same suffix in the same millisecond. */
+function createSpec(root: string, values: Omit<WatchSpec, "id">): WatchSpec {
+  const dir = watchDir(root);
+  ensureDir(dir);
+  const slots = 36 ** 2;
+  const first = Math.floor(Math.random() * slots);
+  for (let i = 0; ; i++) {
+    const id = values.started.toString(36) + ((first + i) % slots).toString(36);
+    const spec = { id, ...values };
+    try {
+      writeFileSync(join(dir, `${id}.json`), JSON.stringify(spec), { flag: "wx" });
+      return spec;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || i + 1 === slots) throw e;
+    }
+  }
+}
+
 export function readSpecs(root: string): WatchSpec[] {
   const d = watchDir(root);
   if (!existsSync(d)) return [];
@@ -785,8 +803,8 @@ export function startWatch(
   const target = pr ? `PR !${pr}` : `branch ${branch}`;
   const times = watchTimes(o, { timeoutMs: 2 * 3_600_000, intervalMs: 30_000, floorMs: 10_000 });
   if (dup) return o.json ? JSON.stringify({ id: dup.id, existing: true }) : `already watching ${target} (watch ${dup.id}); stop it with: dpek watch stop --id ${dup.id}`;
-  const spec: WatchSpec = {
-    id: `${now.toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`,
+  if (o.notify) register(); // dpek:// link for the notification's Open button (per user, no admin)
+  const spec = createSpec(root, {
     pr,
     branch,
     until,
@@ -798,9 +816,7 @@ export function startWatch(
     repo: root,
     client: detectClient(ctx.env, o.client),
     session: o.session ?? ctx.env.DPEK_SESSION_ID,
-  };
-  if (spec.notify) register(); // dpek:// link for the notification's Open button (per user, no admin)
-  writeSpec(root, spec);
+  });
   spec.pid = spawner(root, spec.id);
   writeSpec(root, spec);
   noteClone(ctx.env, root, client.remote);
@@ -818,8 +834,8 @@ function startRunWatch(ctx: Ctx, o: StartOpts, spawner: Spawner, alive: (pid?: n
   const now = (ctx.now ?? Date.now)();
   const dup = cloneWatches(ctx.env, root, client.remote).map((w) => w.spec).find((s) => isLive(s, now, alive) && sameTarget(s.target, target));
   if (dup) return o.json ? JSON.stringify({ id: dup.id, existing: true }) : `already following ${label} (watch ${dup.id}); stop it with: dpek watch stop --id ${dup.id}`;
-  const spec: WatchSpec = {
-    id: `${now.toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`,
+  if (o.notify) register();
+  const spec = createSpec(root, {
     until: "done",
     target,
     notify: !!o.notify,
@@ -830,9 +846,7 @@ function startRunWatch(ctx: Ctx, o: StartOpts, spawner: Spawner, alive: (pid?: n
     repo: root,
     client: detectClient(ctx.env, o.client),
     session: o.session ?? ctx.env.DPEK_SESSION_ID,
-  };
-  if (spec.notify) register();
-  writeSpec(root, spec);
+  });
   spec.pid = spawner(root, spec.id);
   writeSpec(root, spec);
   noteClone(ctx.env, root, client.remote);
