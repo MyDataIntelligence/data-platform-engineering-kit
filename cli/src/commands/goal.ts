@@ -237,13 +237,14 @@ async function suggest(ctx: Ctx, id: string | undefined, json: boolean, text?: s
     // a kind without a second question: its one line (just do it, a look in the code, resuming)
     if (kindOf === "now" || kindOf === "search" || kindOf === "resume") return m.formatLaterRounds(kindOf, facts, nl, said);
     // the ticks: the form's, as ids or as the labels the question tool gives back (text that names no option is the user's
-    // own: it joins --extra); else those of the package of question 2; "direct": the advice
+    // own: it joins --extra); else those of the package of question 2 (one this kind does not offer is refused, never an
+    // empty goal); "direct": the advice
     const pack = menu.package !== undefined ? m.parsePackage(menu.package) : undefined;
     const picked =
       menu.with !== undefined
         ? m.resolveWith(menu.with.split(","))
         : pack && pack !== "form"
-          ? { ids: m.packageIds(kindOf, facts, pack, said), extra: [] }
+          ? { ids: m.packageTicks(kindOf, facts, pack, said), extra: [] }
           : direct && !menu.form && !pack
             ? { ids: m.recommendedWith(kindOf, facts, said), extra: [] }
             : undefined;

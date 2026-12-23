@@ -14,6 +14,7 @@
 // options that apply to the repository are shown (preflight, Fabric, data before/after). Every question has a free-text
 // answer too: it becomes a line of the goal (--extra). Then a read-only check per tick, the plan per tick and the goal with
 // a criterion per tick.
+import { DpekError } from "./errors.js";
 import { justDoIt, type GoalSuggestion } from "./goalSuggest.js";
 import type { PendingTest } from "./prPendingTest.js";
 import ROWS from "./goalMenuOptions.json" with { type: "json" };
@@ -219,7 +220,7 @@ export function parseKind(v: string, o: { request?: string; facts?: Pick<MenuFac
   const group = GROUP_ALIAS[norm(v)];
   if (group) return group === "build" ? buildKind(o.request, o.facts ?? {}) : findKind(o.request);
   const k = ALIAS[norm(v)] ?? ALIAS[norm(v).replace(/\s+/g, "-")];
-  if (!k) throw new Error(`--kind: now, story, bug, quickfix, diagnose, research, search, free or resume (or a label of the question; not "${v}")`);
+  if (!k) throw new DpekError(`--kind: now, story, bug, quickfix, diagnose, research, search, free or resume (or a label of the question; not "${v}")`);
   return k;
 }
 
@@ -353,7 +354,7 @@ const PACKAGE_ALIAS: Record<string, PackageId | "form"> = {
 /** The package from its id or from the label the question tool gives back ("Standaard (aanbevolen)"); "Zelf kiezen" is the form. */
 export function parsePackage(v: string): PackageId | "form" {
   const p = PACKAGE_ALIAS[norm(v)];
-  if (!p) throw new Error(`--package: standard, quick, thorough or fix (or their label; not "${v}"); the form with every option: --form`);
+  if (!p) throw new DpekError(`--package: standard, quick, thorough or fix (or their label; not "${v}"); the form with every option: --form`);
   return p;
 }
 
@@ -382,6 +383,23 @@ export function packagesFor(kind: TaskKind, f: MenuFacts, request = ""): { id: P
   const same = (a: string[]) => a.length === standard.length && a.every((x) => standard.includes(x));
   const others: PackageId[] = groupOf(kind) === "find" ? ["fix"] : ["quick", "thorough"];
   return [{ id: "standard" as const, ids: standard }, ...others.map((id) => ({ id, ids: packageIds(kind, f, id, request) })).filter((p) => p.ids.length && !same(p.ids))];
+}
+
+/**
+ * The ticks of the package chosen at question 2. A package this kind does not offer here is refused, with the ones it does
+ * offer: its ticks would be none (the shortest route to a pull request for finding a cause) or not what was asked (a fix
+ * after research), and the goal would come out empty or as another one than the user chose.
+ * @example packageTicks("diagnose", facts, "quick") // throws: --package quick is not offered for --kind diagnose here: standard, fix (every option: --form)
+ */
+export function packageTicks(kind: TaskKind, f: MenuFacts, id: PackageId, request = ""): string[] {
+  const offered = packagesFor(kind, f, request);
+  const hit = offered.find((p) => p.id === id);
+  if (hit) return hit.ids;
+  throw new DpekError(
+    offered.length
+      ? `--package ${id} is not offered for --kind ${kind} here: ${offered.map((p) => p.id).join(", ")} (every option: --form)`
+      : `--kind ${kind} has no packages: its steps are picked in the form (--form)`,
+  );
 }
 
 /**

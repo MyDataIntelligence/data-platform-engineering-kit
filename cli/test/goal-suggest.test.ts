@@ -106,6 +106,36 @@ describe("goal suggest: the goal an end-to-end run starts with", () => {
     expect(errs).toEqual([]);
   });
 
+  it("an answer the question did not offer is refused in one line that names what is offered, never a goal without criteria", async () => {
+    const { dir } = makeRepo();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "team"]);
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch([]).fn);
+    const refused = async (...args: string[]) => {
+      lines.length = 0;
+      errs.length = 0;
+      expect(await main(["goal", "suggest", ...args], ctx, commands), args.join(" ")).toBe(1);
+      expect(lines, args.join(" ")).toEqual([]);
+      return errs.join("\n");
+    };
+    // finding a cause has no shortest route to a pull request: before, this gave "/goal ... Klaar als: ;"
+    const quick = await refused("--kind", "diagnose", "--package", "Snel");
+    expect(quick).toContain("dpek: --package quick is not offered for --kind diagnose here: standard, fix (every option: --form)");
+    expect(await refused("--kind", "research", "--package", "fix")).toContain("--package fix is not offered for --kind research here: standard (every option: --form)");
+    expect(await refused("--kind", "Vrije taak", "--package", "quick")).toContain("--kind free has no packages: its steps are picked in the form (--form)");
+    // a value that is no package or no kind at all: the user's own mistake, said as one, not as an unexpected error
+    const none = await refused("--kind", "story", "--package", "alles");
+    expect(none).toContain('dpek: --package: standard, quick, thorough or fix (or their label; not "alles")');
+    const kind = await refused("--kind", "iets anders");
+    expect(kind).toContain("dpek: --kind: now, story, bug, quickfix, diagnose, research, search, free or resume");
+    for (const said of [quick, none, kind]) expect(said).not.toContain("unexpected error");
+    // what the question does offer still gives the plan and the goal, with its criteria
+    lines.length = 0;
+    expect(await main(["goal", "suggest", "--kind", "diagnose", "--package", "Ook oplossen"], ctx, commands)).toBe(0);
+    expect(lines.join("\n")).toMatch(/\n\/goal \S+ oorzaak gevonden \(\S+\)\. Klaar als: 1\) /);
+  });
+
   it("'zonder vragen' with a story: nothing is asked, the advice is the story built to a pull request", async () => {
     const { dir } = makeRepo();
     write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
