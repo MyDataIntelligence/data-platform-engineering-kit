@@ -157,7 +157,7 @@ Step 'complete'
   exit 7
 }`;
   const run = spawnSync(join(bin, "powershell.exe"), ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(command, "utf16le").toString("base64")], {
-    encoding: "utf8", timeout: 20_000,
+    encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"],
     env: { SystemRoot: system, WINDIR: system, PATH: join(system, "System32"), PSModulePath: join(bin, "Modules"),
       SystemDrive: process.env.SystemDrive, ProgramFiles: process.env.ProgramFiles, ProgramData: process.env.ProgramData,
       USERPROFILE: process.env.USERPROFILE, LOCALAPPDATA: process.env.LOCALAPPDATA, APPDATA: process.env.APPDATA,
@@ -187,8 +187,10 @@ function Snapshot($path) {
   # Ordinary attributes that SetFileAttributes can preserve. Never write plaintext for an encrypted file,
   # or silently lose compressed, reparse-point or other unsupported metadata.
   if ($attributes -band (-bnot (2 -bor 4 -bor 32 -bor 128 -bor 256 -bor 8192))) { exit 5 }
-  Step 'streams'
-  $streams=@(foreach ($item in (Get-Item -LiteralPath $path -Force -Stream *)) {
+  if ($path -ceq $env:DPEK_TYPO_SOURCE) { Step 'source-streams' } else { Step 'sibling-streams' }
+  $items=Microsoft.PowerShell.Management\\Get-Item -LiteralPath $path -Force -Stream '*';
+  Step 'stream-names'
+  $streams=@(foreach ($item in $items) {
     if ($item.Stream -notin @(':$DATA','::$DATA')) { [string]$item.Stream }
   });
   Step 'sort'
