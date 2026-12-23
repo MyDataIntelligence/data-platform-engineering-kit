@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync, withoutShell } from "./proc.js";
-import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { currentBranch, git, originDefaultBranch, originSha, repoRoot, workItemFromBranch } from "./git.js";
+import { canReuseGitObjects, currentBranch, freshRefSha, git, originDefaultBranch, originSha, repoRoot, workItemFromBranch } from "./git.js";
 import { gitFolders } from "./gitFiles.js";
 import { addedConflictMarkers, conflictsOfMerge, holdsConflictMarkers, isTextFile, mergeEnd, operationInProgress, operationNextStep } from "./gitOperation.js";
 import { readSetFile } from "./setFile.js";
@@ -12,10 +12,19 @@ import { gitAsync, gitRawAsync } from "./parallel.js";
 import { digestHookOutput, filesNamedBy, formatHookFailure } from "./hookDigest.js";
 import { ARTIFACT_EXCLUDES, diffWithStatus, excludeDpekFiles, hasWorkToCommit, PLAIN_PATHS } from "./gitx.js";
 import { filesLine, leaveOut, leftOutLine, SKIP_LEFT_OUT, stagedSecrets, stagedTerraformArtifacts, terraformArtifactRefusal, workBesidesLeftOut, type LeftOut } from "./commitLeftOut.js";
-import { branchTargetFor, defaultTargetFor, isProtected, loadTeam, protectedRefusal, teamOrStop } from "./team.js";
+import { branchTargetFor, defaultTargetFor, isProtected, loadTeam, protectedRefusal, readUtf8, teamOrStop } from "./team.js";
 import { stripSignature } from "./noSignature.js";
+import type { PrCreateReuse } from "./pr.js";
 
-export interface CommitOpts {
+interface PrOptions {
+  /** Optional inputs that must survive a retry after a failed commit hook. */
+  draft?: boolean;
+  bodyFile?: string;
+  summaryText?: string;
+  target?: string;
+}
+
+export interface CommitOpts extends PrOptions {
   type?: string;
   scope?: string;
   subject?: string;
@@ -36,7 +45,8 @@ export interface CommitOpts {
 /** Names of the git hooks that exist for these stages (respects core.hooksPath); `.sample` files do not count. */
 export function activeHooks(root: string, stages: string[]): string[] {
   const dir = resolve(root, git(root, ["rev-parse", "--git-path", "hooks"], { allowFail: true }).trim() || ".git/hooks");
-  if (!existsSync(dir)) return [];
+  // A non-directory hooksPath (for example a null device) has no hook entries.
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
   const have = new Set(readdirSync(dir).filter((f) => !f.endsWith(".sample")));
   return stages.filter((s) => have.has(s));
 }
@@ -74,7 +84,9 @@ export function inferScope(files: string[]): string | undefined {
 /** The command to run again after a hook failure: the same call, without hook flags. */
 function againCommand(o: CommitOpts): string {
   const q = (s: string) => `"${s.replace(/"/g, '\\"')}"`;
-  return ["dpek commit", o.type ? `--type ${o.type}` : "", o.scope ? `--scope ${o.scope}` : "", o.subject?.trim() ? `--subject ${q(o.subject.trim())}` : "", o.story ? `--story ${o.story}` : "", o.asPr ? "--pr" : o.push ? "--push" : "", o.noAdd ? "--no-add" : ""]
+  return ["dpek commit", o.type ? `--type ${o.type}` : "", o.scope ? `--scope ${o.scope}` : "", o.subject?.trim() ? `--subject ${q(o.subject.trim())}` : "", o.story ? `--story ${o.story}` : "", o.asPr ? "--pr" : o.push ? "--push" : "",
+    o.asPr && o.draft ? "--draft" : "", o.asPr && o.bodyFile ? `--body-file ${q(o.bodyFile)}` : "",
+    o.asPr && o.summaryText ? `--summary-text ${q(o.summaryText)}` : "", o.asPr && o.target ? `--target ${q(o.target)}` : "", o.noAdd ? "--no-add" : ""]
     .filter(Boolean)
     .join(" ");
 }
@@ -358,6 +370,13 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
       const mine = fetchFirst ? undefined : originCommits(root, branch);
       if (mine?.same && !mine.theirs.length) throw new DpekError(`${lead}; not pushed: ${rewrittenText(branch)}${o.asPr ? `, then run again: ${againCommand({ ...o, push: true })}` : ""}`);
       throw new DpekError(`${lead}; ${originMovedText(branch, fetchFirst)}, then run again: ${againCommand({ ...o, push: true })}`);
+    }
+    // A definitive server rejection left this commit local. Keep all hooks
+    // and options. A lost response cannot be treated as a rejected push.
+    if (!signIn && /\[remote rejected\]/i.test(output)) {
+      const action = o.asPr ? "dpek commit --pr" : "dpek commit --push";
+      const where = ctx.allRepos ? "in this repository only, without --all-repos, keeping the other options" : "with all original options";
+      throw new DpekError(`${lead}; not pushed: ${firstLines(output)}\nIf temporary and retry is authorized: verify HEAD and a clean worktree, then repeat the same ${action} command once ${where}. It resumes the push without a new commit. Keep all hooks.`);
     }
     if (!pushHooks.length || REMOTE_REFUSAL.test(output)) throw new DpekError(`${lead}; not pushed: ${firstLines(output) || "git push failed"}${signIn}`);
     const digest = digestHookOutput(output);
@@ -702,11 +721,80 @@ export function noVenvHint(root: string): string {
   return `no virtual environment was found (looked for .venv and venv in ${folders.join(", ")}; no uv.lock with uv on the PATH), so the Python on the PATH ran the tests. Fix: create one in ${home} (python -m venv .venv, then install the project's packages there) or run 'uv sync' there, then run dpek test changed --run again`;
 }
 
-export interface CommitToPrOpts extends CommitOpts {
-  /** functional summary for the first template section (1-2 sentences); default: the subject */
-  summaryText?: string;
-  /** the PR's target; default: team.yaml, else the branch this one came from */
-  target?: string;
+export type CommitToPrOpts = CommitOpts;
+
+/** Read the author's file exactly once, before creating a branch, staging, running hooks or pushing. */
+function preparePrBody(root: string, cwd: string, path: string): string {
+  const full = resolve(cwd, path);
+  const outside = (base: string, file: string) => {
+    const rel = relative(base, file);
+    return rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel);
+  };
+  if (!existsSync(full) || !lstatSync(full).isFile()) throw new DpekError("--body-file must name a readable text file");
+  // A file in the checkout could be swept up by git add -A, including when a retry keeps left-out files.
+  if (!outside(root, full) || !outside(realpathSync(root), realpathSync(full)))
+    throw new DpekError("save --body-file outside this repository so it cannot be committed together with the code");
+  const body = readUtf8(full);
+  if (!body.trim() || body.includes("\0")) throw new DpekError("--body-file must contain non-empty pull request text");
+  return body;
+}
+
+/** Check predictable refusals before staging anything. The PR command still checks the final text and
+ * the current policy after the tests and hooks. No remote lookup for a draft or an ungated team. */
+async function checkPrBeforeCommit(ctx: Ctx, root: string, team: ReturnType<typeof loadTeam>, branch: string, o: CommitToPrOpts, reuse: PrCreateReuse, body?: string, target?: string): Promise<void> {
+  const { shellSafeText, checkNoise } = await import("./prNoise.js");
+  const { withoutTldr } = await import("./prTldr.js");
+  if (body === undefined) {
+    checkNoise(shellSafeText(o.summaryText ?? o.subject ?? "", "created"), "created");
+  } else {
+    const { prBodyWithSummary, checkedPrDescription } = await import("./prDescription.js");
+    const { refTemplateSource, resolvePrTemplate } = await import("./prTemplate.js");
+    const { emptyFor, parseSections } = await import("./templates.js");
+    const { targetHere } = await import("./baseBranch.js");
+    const { VagueActionsError, isActionHeading, isVagueActions } = await import("./prActions.js");
+    const authorBody = withoutTldr(body);
+    const check = (branchTarget: string) => {
+      const tpl = resolvePrTemplate(branchTarget, refTemplateSource(root, reuse.templates), team);
+      const headings = tpl ? parseSections(tpl.content).sections.map((s) => s.heading) : [];
+      const prepared = prBodyWithSummary(authorBody, headings, emptyFor(team), o.summaryText, o.subject);
+      const given = shellSafeText(prepared.given, "created");
+      checkedPrDescription(team, { tpl, given, code: {}, fallback: {} });
+    };
+    const candidate = target ?? targetHere(ctx, root, { branch, team }).target;
+    const actualTarget = async () => {
+      const { repoClientAt } = await import("./context.js");
+      const { findActivePr, shortBranch } = await import("./ado.js");
+      const { client } = repoClientAt(ctx, root);
+      const open = await findActivePr(client, branch);
+      return open?.targetRefName ? shortBranch(open.targetRefName) : candidate;
+    };
+    // A filled body may name an action that the inferred template omits. If it looks vague, use the actual PR target
+    // first so we do not miss it or refuse a section that would be dropped. Valid ordinary evidence needs no extra GET.
+    const actionLooksVague = parseSections(authorBody).sections.some((s) => isActionHeading(s.heading, team.pullRequest?.actionSections) && isVagueActions(s.body, emptyFor(team)));
+    if (!target && actionLooksVague) {
+      check(await actualTarget());
+    } else {
+      try {
+        check(candidate);
+      } catch (e) {
+        // A body heading may also map to a configured action section. Verify a different actual target before refusing.
+        if (target || !(e instanceof VagueActionsError)) throw e;
+        const actual = await actualTarget();
+        if (actual === candidate) throw e;
+        check(actual);
+      }
+    }
+  }
+  const story = o.story ?? workItemFromBranch(branch);
+  if (!story || o.draft || !team.pullRequest?.draftUntilCriteriaProven) return;
+  const { repoClientAt } = await import("./context.js");
+  const { client } = repoClientAt(ctx, root);
+  const { prCriteria, notProvenError } = await import("./e2e/prSection.js");
+  const criteria = await prCriteria(ctx, client, story, team.language as string | undefined, team);
+  if (!criteria || criteria.status.proven >= criteria.status.total) return;
+  // A retry can leave a draft open without publishing it, even when --draft was omitted.
+  if (o.draft === undefined && (await (await import("./ado.js")).findActivePr(client, branch))?.isDraft) return;
+  throw notProvenError(criteria.status, story, criteria.lang);
 }
 
 /** Branches that are a target, never the place for a fix: protected ones, origin's default branch and the usual names. */
@@ -723,12 +811,14 @@ function isTargetBranch(root: string, team: ReturnType<typeof loadTeam>, branch:
 export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   if (!o.subject?.trim()) throw new DpekError('what changed is required: dpek commit --pr --subject "<what changed>" [--summary-text "<functional, 1-2 sentences for the PR>"]');
   const root = repoRoot(ctx.cwd);
+  const preparedBody = o.bodyFile !== undefined ? preparePrBody(root, ctx.cwd, o.bodyFile) : undefined;
   const team = teamOrStop(root, "not committed");
   let branch = currentBranch(root);
   let target = o.target;
   const said: string[] = [];
   let note = "";
-  if (isTargetBranch(root, team, branch)) {
+  const fromTarget = isTargetBranch(root, team, branch);
+  if (fromTarget) {
     // nothing changed on the target: no branch is made for nothing
     if (!git(root, ["status", "--porcelain", "--untracked-files=normal"], { allowFail: true }).trim()) throw new DpekError(`nothing to commit on ${branch}: make the fix first, then dpek commit --pr`);
     // the fix starts on the target itself: a feature branch from here, the uncommitted changes come along
@@ -740,7 +830,6 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
     // --target, else team.yaml (the branches.targets rule for the new branch, then defaultTarget), else the branch the fix was made on
     const rule = target ? undefined : branchTargetFor(team, name);
     target ??= rule?.target ?? defaultTargetFor(team, repoNameOf(root)) ?? branch;
-    git(root, ["switch", "-q", "-c", name]);
     said.push(`on ${branch}: made ${name} for this fix (PR to ${target})`);
     // the rule sends the new branch somewhere else than where the fix was made: said once, the PR is made all the same
     if (rule && rule.target !== branch) {
@@ -750,6 +839,16 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
     }
     branch = name;
   }
+  if (target === branch) throw new DpekError(`you are on the target branch '${branch}'; check out a feature branch first`);
+  const reuse: PrCreateReuse = { templates: new Map() };
+  await checkPrBeforeCommit(ctx, root, team, branch, o, reuse, preparedBody, target);
+  if (o.target) {
+    const { repoClientAt } = await import("./context.js");
+    const { findActivePr } = await import("./ado.js");
+    const { checkExistingPrTarget } = await import("./pr.js");
+    checkExistingPrTarget(await findActivePr(repoClientAt(ctx, root).client, branch), o.target);
+  }
+  if (fromTarget) git(root, ["switch", "-q", "-c", branch]);
   for (const l of said) if (!o.json) ctx.out(l);
   // a commit format with {type} and no --type: a fix (or the team's first type)
   const types = team.commits?.types ?? [];
@@ -770,26 +869,31 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
     if (committed.leftOut) ctx.out(leftOutLine(committed.leftOut, `${againCommand({ ...o, type, asPr: true })} --skip-hooks ${SKIP_LEFT_OUT}`));
   }
   const { createPr } = await import("./pr.js");
-  const pr = JSON.parse(await createPr(ctx, { summaryText: o.summaryText ?? o.subject, target, anyway: true, json: true, ...(type ? { kind: type } : {}) })) as { id: number; url: string; action: string; target?: string; requiredEmpty?: string[]; note?: string };
+  const pr = JSON.parse(await createPr(ctx, { summaryText: o.summaryText, summaryFallback: o.subject, preparedBody, target, draft: o.draft, workItem: o.story, json: true, ...(type ? { kind: type } : {}) }, reuse)) as { id: number; url: string; action: string; target?: string; testsPending?: import("./prPendingTest.js").PendingTest; requiredEmpty?: string[]; note?: string };
+  if (ctx.allRepos) ctx.allRepos.prId = pr.id;
   // on a branch that was there already: createPr says when its branches.targets rule and its branch point differ
   if (pr.note && !note && !o.json) ctx.out(`note: ${pr.note}`);
   note ||= pr.note ?? "";
   const tested = committed.tested ?? "none: the tests were skipped (tell the user)";
   // the team's integration test for this branch (Robot or a functional pipeline in team.yaml): the agent offers it after the PR
-  const { pendingFunctionalTest } = await import("./prPendingTest.js");
+  const { pendingFunctionalTest, pendingHint } = await import("./prPendingTest.js");
   // what the PR is compared with: the target of this call, else the PR's, else the branch's target as every command names it
   const { targetHere } = await import("./baseBranch.js");
   const versus = target ?? pr.target ?? targetHere(ctx, root, { branch, team }).target;
-  const files = git(root, [...PLAIN_PATHS, "diff", "--name-only", `origin/${versus}...HEAD`], { allowFail: true }).split("\n").filter(Boolean);
+  const comparison = reuse.comparison;
+  // Recheck the refs after the PR operation; a hook, push or concurrent fetch may have changed either one.
+  const same = comparison && comparison.root === root && comparison.target === versus && canReuseGitObjects(root)
+    && comparison.head === freshRefSha(root, "HEAD") && comparison.targetSha === freshRefSha(root, `origin/${versus}`);
+  const files = same ? comparison.files : git(root, [...PLAIN_PATHS, "diff", "--name-only", `origin/${versus}...HEAD`], { allowFail: true }).split("\n").filter(Boolean);
   // the size of the PR's diff and its whitespace-only lines: the agent takes those out, the reviewer reads less
   const { diffSize, diffSizeLine } = await import("./diffSize.js");
-  const mb = git(root, ["merge-base", `origin/${versus}`, "HEAD"], { allowFail: true }).trim();
-  const size = mb ? diffSize(root, mb) : undefined;
+  const mb = same ? comparison.base : git(root, ["merge-base", `origin/${versus}`, "HEAD"], { allowFail: true }).trim();
+  const size = mb ? diffSize(root, mb, same ? comparison.head : undefined) : undefined;
   const integration = pendingFunctionalTest(root, team, { files, branch, nl: team.language === "nl" });
   const notTested = ["the whole suite (CI runs it)", ...(integration ? [integration.what] : []), ...(pr.requiredEmpty?.length ? [`template still empty: ${pr.requiredEmpty.join(", ")} (dpek pr fill)`] : [])].join("; ");
   const integrationPart = integration?.command ? `integration test: ${integration.command}` : "integration test: none set for this repository (team.yaml robot or pipelines)";
   if (o.json) return JSON.stringify({ ...pr, ...(note ? { note } : {}), branch, sha: committed.sha, ...(committed.paths ? { paths: committed.paths, added: committed.added ?? [] } : {}), ...(committed.leftOut ? { leftOut: committed.leftOut } : {}), tested, ruff: committed.ruff, notTested, ...(integration ? { integration } : {}), ...(size ? { diff: size } : {}) });
   const rules = await (await import("./guidelinesKeep.js")).prSummary(ctx);
   const wiki = [...(await wikiNotes(ctx.env, root, files)), ...(await errorNotes(ctx, branch))];
-  return `PR !${pr.id} ${pr.action}: ${pr.url} | tested: ${tested}${committed.ruff ? `; ${committed.ruff}` : ""} | not tested: ${notTested} | ${integrationPart}${size ? ` | ${diffSizeLine(size)}` : ""}${wiki.map((l) => ` | ${l}`).join("")}${rules.map((l) => `\n${l}`).join("")}`;
+  return `PR !${pr.id} ${pr.action}: ${pr.url} | tested: ${tested}${committed.ruff ? `; ${committed.ruff}` : ""} | not tested: ${notTested} | ${integrationPart}${pr.testsPending && !pr.testsPending.command ? ` | ${pendingHint(pr.testsPending)}` : ""}${size ? ` | ${diffSizeLine(size)}` : ""}${wiki.map((l) => ` | ${l}`).join("")}${rules.map((l) => `\n${l}`).join("")}`;
 }

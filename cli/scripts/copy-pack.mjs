@@ -1,5 +1,5 @@
 // Copies the repository's skills/ and commands/ into cli/pack/ so they ship in the npm tarball.
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { outDir } from "./out-dir.mjs";
@@ -8,7 +8,7 @@ const cli = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pack = outDir(cli, "pack");
 rmSync(pack, { recursive: true, force: true });
 mkdirSync(pack, { recursive: true });
-import { copyFileSync } from "node:fs";
+copyFileSync(join(cli, "..", "LICENSE"), join(pack, "LICENSE"));
 if (existsSync(join(cli, "..", "CHANGELOG.md"))) copyFileSync(join(cli, "..", "CHANGELOG.md"), join(pack, "CHANGELOG.md"));
 // the icon of dpek's toasts (the AppUserModelId's IconUri, lib/toast.ts)
 if (existsSync(join(cli, "..", "vscode", "resources", "icon.png"))) copyFileSync(join(cli, "..", "vscode", "resources", "icon.png"), join(pack, "dpek.png"));

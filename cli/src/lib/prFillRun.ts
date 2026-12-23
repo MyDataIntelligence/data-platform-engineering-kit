@@ -11,7 +11,7 @@ import { appliesTo, LEVEL_FIELD, levelInTitle, levelMarker, suggestLevel, titleL
 import { defaultTargetFor, loadTeam } from "./team.js";
 import { repoNameOf } from "./branch.js";
 import { prTitle } from "./prTitle.js";
-import { dpekPropsOf, dpekTitleOf, planTitle, rememberProps, TITLE_NOTE_PROPERTY, TITLE_PROPERTY, type TitlePlan } from "./prTitleCurrent.js";
+import { readPrProps, dpekTitleOf, planTitle, rememberProps, TITLE_NOTE_PROPERTY, TITLE_PROPERTY, type TitlePlan } from "./prTitleCurrent.js";
 import { emptyFor, headingsMatch, keepMarkedLast, LAST_MARK, markLast, parseSections, splitOverflow } from "./templates.js";
 import { fullDescription, writeDescription as writeToPr } from "./prWrite.js";
 
@@ -195,9 +195,10 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   if (levelKey) delete set[levelKey];
   // the stored title is read side by side with the facts (the story's title) when the title will be planned below
   const wantsTitle = !o.section || levelSet !== undefined;
-  const props = wantsTitle ? dpekPropsOf(client, pr.pullRequestId) : undefined;
-  // a field that may be filled: the description will be written, and its TL;DR on top (prTldr.ts) and the requeue after the
-  // write both need the build policies. Read here, side by side with the story and the stored title (no round trip of their own)
+  const snapshot = wantsTitle ? readPrProps(client, pr.pullRequestId) : undefined;
+  const props = snapshot?.then((s) => s.values);
+  // a field that may be filled: capture the build policies for the requeue after the write.
+  // Read side by side with the story and the stored title (no round trip of their own).
   const tl = await import("./prTldr.js");
   const mayWrite = !o.dryRun && (Object.keys(set).length > 0 || sectionsToFill(before, specs, emptyFor(loadTeam(root)), o.section).length > 0);
   const policiesP = mayWrite ? tl.policiesQuietly(client, pr) : undefined;
@@ -235,7 +236,7 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   // said once per PR: "title written by hand, kept" (remembered on the PR, also when nothing else is written)
   const noteSaid: Record<string, string> = title?.handNote && !o.dryRun ? { [TITLE_NOTE_PROPERTY]: "said" } : {};
   if (o.dryRun || (!writeDescription && !title?.changed)) {
-    if (!o.dryRun) await rememberProps(client, pr.pullRequestId, noteSaid);
+    if (!o.dryRun) await rememberProps(client, pr.pullRequestId, noteSaid, (await snapshot)?.stored);
     if (o.json) return JSON.stringify({ pr: pr.pullRequestId, dryRun: !!o.dryRun, results: filled.results, ...(title ? { title } : {}), description });
     // a field without a value is never "nothing to write": it is named with the command that sets it
     const open = filled.results.filter((r) => r.after === undefined && !r.before).map((r) => r.field);
@@ -244,17 +245,18 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   }
   const lang = prLanguage(loadTeam(root));
   // the TL;DR on top follows every write of the description (prTldr.ts)
-  if (writeDescription) description = tl.withFreshTldr(description, await tl.tldrFacts(ctx.env, client, loadTeam(root), { ...pr, title: title?.changed ? title.title : pr.title }, { files: facts.files, template: tpl.content, ...(policiesP ? { policies: await policiesP } : {}) }));
+  if (writeDescription) description = tl.withFreshTldr(description, await tl.descriptionFacts(ctx.env, client, loadTeam(root), { ...pr, title: title?.changed ? title.title : pr.title }, { files: facts.files, template: tpl.content }));
   const fit = writeDescription ? splitOverflow(description, lang) : { description, overflow: undefined };
   description = ps.withoutBrokenCriteria(fit.description);
   // the overflow comment first, then the PR: a comment that fails leaves the description as it was
   const newTitle = title?.changed ? { title: title.title } : {};
+  const policiesBeforeWrite = await policiesP;
   const overflow = writeDescription ? await writeToPr(client, pr.pullRequestId, { description, overflow: fit.overflow }, lang, newTitle) : (await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, newTitle), undefined);
   // after the write, side by side: the stored title and the checks
-  const rememberP = rememberProps(client, pr.pullRequestId, { ...(title?.owned ? { [TITLE_PROPERTY]: title.title } : {}), ...noteSaid });
+  const rememberP = rememberProps(client, pr.pullRequestId, { ...(title?.owned ? { [TITLE_PROPERTY]: title.title } : {}), ...noteSaid }, (await snapshot)?.stored);
   const { evaluations, prRequeue } = await import("./policy.js");
   // the policies as they stood before the write (read above), else read now
-  const failedP = (policiesP ? policiesP.then((all) => all ?? evaluations(client, pr.pullRequestId, projectIdOf(pr))) : evaluations(client, pr.pullRequestId, projectIdOf(pr))).then((all) => all.filter((p) => (p.status === "rejected" || p.status === "broken") && !p.manual)); // a manual build (an integration test) only runs on request
+  const failedP = (policiesBeforeWrite ? Promise.resolve(policiesBeforeWrite) : evaluations(client, pr.pullRequestId, projectIdOf(pr))).then((all) => all.filter((p) => (p.status === "rejected" || p.status === "broken") && !p.manual)); // a manual build (an integration test) only runs on request
   failedP.catch(() => undefined);
   await rememberP;
   const after: string[] = [];

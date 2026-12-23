@@ -18,7 +18,7 @@ export const TEAM_USAGE = [
   "dpek team setup [--refresh] [--json]   (detects what it can, writes a proposed team.yaml when there is none, lists only the open questions)",
   "dpek team set <key> <value>   (changes one key, keeps comments; lists: a,b)",
   "dpek team show [--missing] [--json [--no-detect]] [--repo <name>] [--refresh]   (effective values with their source; --json adds the Team settings page: which team.yaml applies, every key per repository, overrides, templates)",
-  "dpek team validate [--file <team.yaml>] [--json]   (YAML errors, unknown keys and wrong values with line and fix)",
+  "dpek team validate [--file <team.yaml>] [--json] [--fix-typos]   (YAML errors, unknown keys and wrong values with line and fix; --fix-typos explicitly renames one unambiguous key in this repository's own file and validates again; --dry-run previews)",
   "dpek team preview --template pr|story|bug|commit [--repo <name>] [--json]   (the template filled with the data of this branch; nothing is created)",
   "dpek team edit [--template pr|story|bug|commit] [--repo <name>] [--content-file f --branch <feature/...> [--title t] [--base-commit sha]] [--json]   (where the file lives; with --content-file: a new branch and a pull request in the team repository, never main)",
   "dpek team init --from-pack [--repo <name>] | --team-repo <project>/<repo>|<folder> [--everywhere] [--json]   (create team.yaml from the team pack as a pull request, or point this set to the team repository)",

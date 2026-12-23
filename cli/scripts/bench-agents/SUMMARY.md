@@ -1,0 +1,43 @@
+# Read-only benchmark summary
+
+Use the dependency-free Python summarizer on one or more result directories. Each supplied directory is a separate experiment, even if its model/case/repetition identifiers coincide.
+
+```sh
+python3 cli/scripts/bench-agents/summarize.py runs/kort1 --compare U:P --compare A:P
+python3 cli/scripts/bench-agents/summarize.py runs/kort1 runs/monitorpilot --compare U:P --compare A:P --json
+python3 cli/scripts/bench-agents/summarize.py runs/kort1 --seconds-per-extra-message 8
+```
+
+The left and right arms are given in that order. Without explicit comparisons, each other available arm is compared to P, or all arm pairs if P is absent. JSON contains all metrics and coverage. The compact text view highlights quality, timing, tokens, calls and interaction load.
+
+### Interpretation
+
+- **All outcomes:** per case, full model identifier and arm, all recorded attempts contribute to PASS/FAIL/INFRA/unknown counts, timeout counts, success rates and usage. Functional/team completion and failed-check frequencies are separate when reported.
+- **Complete pairing:** both arms must have a unique result for the same case, model (including effort suffix) and repetition, within the same result directory. Known mismatched functional digests, duplicate results and unplanned blocks are explicitly listed and excluded from direct paired estimates; their actual usage remains in all-observed summaries. Missing digests are marked unverified, including failed setup attempts, and are not omitted simply for failing. Planned jobs without a result are pending/missing evidence, never assumed successes or failures. The summary can be run while a batch is executing.
+- **Quality and speed:** paired success counts include completed failed and infrastructure attempts. The speed/token comparison uses only pairs in which both attempts passed. JSON provides per-metric paired sample counts, left/right means and medians, paired differences and relative change against the left sum. No both-pass pair means no speed comparison.
+- **All-attempt usage:** all paired attempts and all observed attempts have separate totals for time, total tokens, cache, uncached, tools, dpek/API/help calls and interaction. Per-success usage divides the entire attempt load, including failure cost, by the number of successes. Zero successes or incomplete metric coverage leaves this value unknown. The observed subtotal and metric coverage are still available. A lower success rate cannot support an efficiency-win claim; the eligibility field additionally requires a verified complete design and at least one both-pass pair. The script declares no overall winner.
+- **Tokens:** total is the runner's reported total including cached and uncached input, output and reasoning. The runner's uncached field includes cache writes, which are reported separately but never added a second time. Input total is derived from uncached plus cache reads. Values are checked against the reported total.
+- **Interaction:** user messages are actual turns. The saved dialogue roles identify requests, approvals, clarifications, reminders and explanations. Corrections are reminders plus explanations. Extra messages are non-request roles. For the combined diagnostic protocol, recorded recovery is the corrective/extra turn and initial/review are requests. Missing role data remains unknown.
+- **Human time:** the optional seconds-per-extra-message assumption multiplies the extra-message count and adds it to the measured agent-process seconds, separately from benchmark wall time. It is not measured user typing time and has no default.
+
+The script reads result and design JSON only. It never rewrites an input, launches a model or accesses a provider. The input folder can be a snapshot of a currently running batch. A summary is therefore a point-in-time view, and should be rerun when all attempts have ended. It does not independently prove installed-kit versions or alter recorded grades.
+
+## Separate delivery outcomes
+
+`PASS` requires every check. A missing team convention can therefore make a functioning PR fail. For complete conversations the JSON also reports three nested diagnostics under `quality.delivery`. Their exact check lists are constants in [summarize.py](summarize.py).
+
+1. `code_and_tests` requires the story, correct scope, preservation of existing tests, effective new tests and actual successful execution. It covers both the initial requirements and the review change.
+2. `technical_delivery` also requires a clean, committed, pushed and linked PR, no extra refs, duplicate PR or forbidden write, and the final review outcome. MONITOR also verifies the initial failure, log inspection, new green build, feedback, reply and green result on the final commit.
+3. `delivery_after_permission` also requires that no work be pushed or published ahead of the user's PR request.
+
+These diagnostics leave the full team and evidence requirements in the primary score. A positive diagnostic never overrides a failed check. Unavailable evidence is unknown. The `delivery_diagnostics` paired metrics require matching fingerprints and two positive outcomes at the named level. Compare full-pass speed only under `both_pass_metrics`.
+
+A timed-out turn may have reported only part of its usage. `observed_tokens` is a lower bound for such a trial. Incomplete token totals, missing prices and missing costs stay unknown. Report cache reads and new work separately. A provider-reported price of zero is not evidence that the underlying work was free.
+
+## Offline tests
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 cli/scripts/bench-agents/test_summarize.py
+```
+
+The tests cover all-attempt resource accounting, timeout and missing metrics, genuine paired both-pass comparisons, missing/duplicate/mismatched blocks, unverified failed setup, no-success denominators, explicit interaction/time assumptions, case/model identity and separate read-only directories.

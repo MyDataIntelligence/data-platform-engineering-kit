@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { hasRef } from "./git.js";
+import { canReuseGitObjects, freshRefSha, git } from "./git.js";
 import { packRoot } from "./pack.js";
 import { spawnSync } from "./proc.js";
 import { findTemplate, headingsMatch, parseSections, TEMPLATE_DIRS, type ResolvedTemplate, type TemplateSource } from "./templates.js";
@@ -27,22 +27,39 @@ export interface PrTemplate extends ResolvedTemplate {
 
 export const DPEK_DEFAULT = "dpek default";
 
+interface TemplateTree {
+  files: string[];
+  has: Set<string>;
+  contents: Map<string, string>;
+}
+
+/** A caller may share this only for the life of one command. Entries are immutable object ids, never branch names. */
+export type RefTemplateMemo = Map<string, TemplateTree>;
+
 /**
- * The template files of a target branch with few git processes (each costs about half a second on a laptop with antivirus):
- * the ref is resolved once (origin/<branch>, else <branch>), its file list read once, and only a file in that list is read.
- * Asking `git show` per candidate path cost 2-3 processes per path, about 18 for one `pr update`; this costs 3 or 4.
+ * Resolve the target again for every new source, then list/read its immutable tree. Before and after a commit or push, the
+ * caller may share successful object reads; if the branch moved, its new object is read. Working-tree fallbacks are always live.
  */
-export function refTemplateSource(root: string): TemplateSource {
-  const refs = new Map<string, { ref: string; files: string[]; has: Set<string> } | null>();
+export function refTemplateSource(root: string, memo?: RefTemplateMemo): TemplateSource {
+  const objects = memo && canReuseGitObjects(root) ? memo : new Map<string, TemplateTree>();
+  const refs = new Map<string, { sha: string; tree: TemplateTree } | null>();
   const of = (branch: string) => {
     if (!refs.has(branch)) {
-      let found: { ref: string; files: string[]; has: Set<string> } | null = null;
+      let found: { sha: string; tree: TemplateTree } | null = null;
       for (const ref of [`origin/${branch}`, branch]) {
-        if (!hasRef(root, ref)) continue;
-        const r = spawnSync("git", ["ls-tree", "-r", "--name-only", ref], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-        if (r.status !== 0) continue;
-        const files = r.stdout.split("\n").filter(Boolean);
-        found = { ref, files, has: new Set(files) };
+        // Ordinary PR commands keep the existing command-local ref memo; a cross-phase caller must resolve it anew.
+        const sha = memo ? freshRefSha(root, ref) : git(root, ["rev-parse", "--verify", "--quiet", ref], { allowFail: true }).trim();
+        if (!sha) continue;
+        const key = `${root}\0${sha}`;
+        let tree = objects.get(key);
+        if (!tree) {
+          const r = spawnSync("git", ["ls-tree", "-r", "--name-only", sha], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+          if (r.status !== 0) continue;
+          const files = r.stdout.split("\n").filter(Boolean);
+          tree = { files, has: new Set(files), contents: new Map() };
+          objects.set(key, tree);
+        }
+        found = { sha, tree };
         break;
       }
       refs.set(branch, found);
@@ -51,12 +68,17 @@ export function refTemplateSource(root: string): TemplateSource {
   };
   return {
     localRoot: root,
-    listRef: (b) => of(b)?.files,
+    listRef: (b) => of(b)?.tree.files,
     readRef: (b, p) => {
       const r = of(b);
-      if (!r?.has.has(p)) return undefined;
-      const s = spawnSync("git", ["show", `${r.ref}:${p}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-      return s.status === 0 ? s.stdout.replace(/^\uFEFF/, "") : undefined;
+      if (!r?.tree.has.has(p)) return undefined;
+      const cached = r.tree.contents.get(p);
+      if (cached !== undefined) return cached;
+      const s = spawnSync("git", ["show", `${r.sha}:${p}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+      if (s.status !== 0) return undefined;
+      const text = s.stdout.replace(/^\uFEFF/, "");
+      r.tree.contents.set(p, text);
+      return text;
     },
   };
 }

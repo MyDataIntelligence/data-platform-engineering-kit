@@ -6,7 +6,7 @@ import { repoRoot } from "../lib/git.js";
 import { neverTouchList } from "../lib/never-touch.js";
 import { loadTeamNear } from "../lib/team.js";
 import { diffClient } from "../lib/skillsDiff.js";
-import { clientHasAgents, clientHasInstall, installClients, parseClients, removedOldSkills, uninstallClients, updateClients, type ClientReport } from "../lib/install.js";
+import { clientHasAgents, clientHasInstall, installClients, installedNeverTouch, parseClients, removedOldSkills, uninstallClients, updateClients, type ClientReport } from "../lib/install.js";
 import { CLIENTS, opencodeAgentSource, opencodeVersion } from "../lib/clients.js";
 import { RETIRED_SKILLS } from "../lib/retiredSkills.js";
 
@@ -74,20 +74,26 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (!any) ctx.out("no differences: installed skills match the bundled pack");
     return;
   }
+  let defaultAgent: boolean | undefined;
   if (v["default-agent"] !== undefined) {
     const want = String(v["default-agent"]).toLowerCase();
     if (sub !== "install" || (want !== "on" && want !== "off")) throw new DpekError("--default-agent is on or off, with 'dpek skills install'");
     // remembered: a later install or update keeps the choice
-    writeUserSetting(ctx.env, DEFAULT_AGENT_SETTING, want === "off" ? false : undefined);
+    defaultAgent = want === "on";
+    if (trace.dryRun) trace.plan(`would set ${DEFAULT_AGENT_SETTING} ${want}`);
+    else writeUserSetting(ctx.env, DEFAULT_AGENT_SETTING, want === "off" ? false : undefined);
   }
   if (sub === "install") {
-    report(installClients(clients, ctx.env, { ...opts, agents: !v["no-agents"], neverTouch: neverTouchList(loadTeamNear(ctx.cwd)) }), ctx.out);
-    for (const line of installNotes(ctx, clients)) ctx.out(line);
+    const neverTouch = [...new Set([...neverTouchList(loadTeamNear(ctx.cwd)), ...(opts.global && clients.includes("opencode") ? installedNeverTouch(ctx.env) : [])])];
+    report(installClients(clients, ctx.env, { ...opts, agents: !v["no-agents"], neverTouch, defaultAgent }), ctx.out);
+    for (const line of installNotes(ctx, clients, defaultAgent)) ctx.out(line);
     // notifications on from the install, once (Windows; a choice of the user, on or off, stays): notifySetup.ts
     if (opts.global) {
       ctx.out("Personal preferences on this PC are available through dpek prefs profile. Use dpek prefs mode off to stop learning from chats.");
-      const on = (await import("../lib/notifySetup.js")).switchOnByDefault(ctx, {}, true);
-      if (on) ctx.out(on);
+      if (!trace.dryRun) {
+        const on = (await import("../lib/notifySetup.js")).switchOnByDefault(ctx, {}, true);
+        if (on) ctx.out(on);
+      }
     }
   }
   else if (sub === "uninstall") {
@@ -107,7 +113,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
 }
 /** Lines printed after `dpek skills install`: the old Hub still wins in the agents, and how each client auto-approves commands. */
-function installNotes(ctx: Ctx, clients: string[]): string[] {
+function installNotes(ctx: Ctx, clients: string[], defaultAgent?: boolean): string[] {
   const out: string[] = [];
   try {
     const old = legacyFootprint(ctx.env, ctx.cwd);
@@ -127,6 +133,7 @@ function installNotes(ctx: Ctx, clients: string[]): string[] {
   }
   if (clients.includes("opencode")) {
     const d = defaultAgentState(ctx.env);
+    if (defaultAgent !== undefined) d.wanted = defaultAgent;
     if (d.wanted && d.state === "dpek") out.push("note: a new opencode chat now starts with the dpek agent (Tab switches the agent; opencode's own agent as the default again: dpek skills install --default-agent off)");
     else if (!d.wanted) out.push("note: dpek is not the default agent of a new opencode chat (your setting; on: dpek skills install --default-agent on)");
   }

@@ -2,7 +2,7 @@ import { getPr, type AdoClient } from "./ado.js";
 import { prLanguage, teamLanguage } from "./language.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { editSection, headingsMatch, isEmptyText, overflowTitle, parseSections, splitOverflow } from "./templates.js";
+import { editSection, evidenceMarkup, headingsMatch, isEmptyText, overflowTitle, parseSections, splitOverflow, tableStarts } from "./templates.js";
 import { atCommit, columnRole, testSectionOf, UNIT_OR_LINT, type Outcome, type Role } from "./prTestRows.js";
 import { resolvePr } from "./pr.js";
 import { fullDescription, linkNotAdded, postOverflow, threadUrl, writeDescription } from "./prWrite.js";
@@ -31,10 +31,10 @@ export async function prCopy(ctx: Ctx, o: { from: string; to: string; json?: boo
   if (from.pullRequestId === to.pullRequestId) throw new DpekError("--from and --to are the same pull request");
   const lang = prLanguage(loadTeam(root));
   // the whole description of A: what its overflow comment holds is put back, then split again for B
-  // as it is, except a TL;DR on top (prTldr.ts): that must say what holds for B (B's own pipeline), never A's verdict
+  // as it is, except a TL;DR on top (prTldr.ts): its test evidence must refer to B's commit, never A's verdict
   const tl = await import("./prTldr.js");
   const whole = await fullDescription(client, from.pullRequestId, from.description);
-  const text = tl.hasTldr(whole) ? tl.withFreshTldr(whole, await tl.tldrFacts(ctx.env, client, loadTeam(root), to, { root })) : whole;
+  const text = tl.hasTldr(whole) ? tl.withFreshTldr(whole, await tl.descriptionFacts(ctx.env, client, loadTeam(root), to, { root })) : whole;
   const overflow = await writeDescription(client, to.pullRequestId, splitOverflow(text, lang), lang);
   const path = (id: number) => `${client.repoPath()}/pullrequests/${id}/threads`;
   const have = new Set((await client.list<{ comments?: { content?: string }[] }>(path(to.pullRequestId)).catch(() => [])).map((t) => (t.comments?.[0]?.content ?? "").trim()));
@@ -144,7 +144,6 @@ export function duration(ms?: number): string {
 
 const cell = (s: string): string => s.replace(/\|/g, "\\|").replace(/\n/g, " ").trim();
 const rowCells = (line: string): string[] => line.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim());
-const isSeparator = (line: string): boolean => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(line.trim());
 const isPlaceholderRow = (cells: string[]): boolean => cells.every((c) => isEmptyText(c));
 
 const NOT_RUN = /^(not run( yet)?|nog niet uitgevoerd)\.?$/i;
@@ -155,103 +154,191 @@ export const GOLD_HEADER: Record<"nl" | "en", string[]> = {
   en: ["Test", "What was checked", "Expected", "Actual", "Evidence"],
 };
 
+interface ResultTable {
+  first: number;
+  last: number;
+  header: string[];
+  roles: Role[];
+}
+
+/** Find a table of results, not just the first Markdown table in the section. */
+function resultTable(lines: string[], statusOnly: boolean): ResultTable | undefined {
+  const markup = evidenceMarkup(lines);
+  if (markup.unfinished) throw new DpekError("test evidence needs closed code blocks and comments: nothing written");
+  for (let first = 0; first < lines.length; first++) {
+    if (markup.protectedLines.has(first) || markup.protectedLines.has(first + 1) || !tableStarts(lines[first], lines[first + 1])) continue;
+    const header = rowCells(lines[first]);
+    const roles = header.map(columnRole);
+    let last = first + 1;
+    // The existing rows may carry an inline commit marker, but a row
+    // inside a multi-line code block or comment is never a real result.
+    while (last + 1 < lines.length && !markup.insideLines.has(last + 1) && lines[last + 1].trim().startsWith("|") && !tableStarts(lines[last + 1], lines[last + 2])) last++;
+    const criteria = header.some((h) => /^(?:criterion|criteria|criterium|criteria's|acceptance criteria)$/i.test(h));
+    const namedTest = header.some((h) => /^(?:test(?:s|naam| name| case)?|naam|name|scenario|check)$/i.test(h));
+    const result = roles.includes("result") || (!statusOnly && roles.includes("actual"));
+    const wellFormed = !markup.insideLines.has(last + 1) && lines.slice(first + 1, last + 1).every((line) => rowCells(line).length === header.length);
+    if (result && (roles.includes("name") || roles.includes("link")) && (!criteria || namedTest) && wellFormed) {
+      return { first, last, header, roles };
+    }
+    first = last;
+  }
+  return undefined;
+}
+
+const rowText = (cells: string[]): string => `| ${cells.join(" | ")} |`;
+const normalized = (text: string): string => text.replace(/<!--[^\n]*?-->/g, "").replace(/\\\|/g, "|").replace(/\s+/g, " ").trim().toLowerCase();
+const displayName = (text: string): string => normalized(text.replace(/^\[([^\]]*)\]\([^)]*\)/, "$1"));
+
+function testedScope(text: string): { checked: string; criterion: string } {
+  const match = /\s*\((?:criterion|criterium)\s+([^)]*)\)\s*$/i.exec(text);
+  return { checked: normalized(match ? text.slice(0, match.index) : text), criterion: normalized(match?.[1] ?? "") };
+}
+
+/** Same evidence source is not sufficient: a run can prove more than one test or criterion. */
+function sameResult(cells: string[], roles: Role[], ev: Evidence): boolean {
+  const by = (role: Role): string => cells[roles.indexOf(role)] ?? "";
+  const name = by("name");
+  const linkCell = by("link");
+  const source = /\]\(([^)]+)\)/.exec(linkCell)?.[1] ?? /\]\(([^)]+)\)/.exec(name)?.[1];
+  if (source !== ev.link) return false;
+  if (name && !isEmptyText(name) && displayName(name) !== normalized(ev.name)) return false;
+  const actual = testedScope(by("checked"));
+  const criterion = normalized(ev.criterion ?? "");
+  if (actual.criterion !== criterion) return false;
+  // Legacy status-only rows have no checked scope. Promote an unambiguous row
+  // of the same name/link; two explicit, different scopes must remain separate.
+  const checked = normalized(ev.checked ?? "");
+  return isEmptyText(actual.checked) || isEmptyText(checked) || actual.checked === checked;
+}
+
+/** Refresh the run marker but retain additional evidence links or handwritten notes. */
+function evidenceCell(ev: Evidence, prior = ""): string {
+  const marker = `](${ev.link})`;
+  const end = prior.indexOf(marker);
+  let value = linked("run", ev);
+  if (end >= 0) {
+    const after = end + marker.length;
+    value = ev.commit ? prior.slice(0, after) + atCommit(ev.commit)
+      + prior.slice(after).replace(/^<!-- dpek:at [a-f0-9]{7,40} -->/i, "") : prior;
+  }
+  if (ev.details && !value.includes(`](${ev.details})`)) value += ` · [details](${ev.details})`;
+  if (ev.durationMs !== undefined) {
+    const elapsed = duration(ev.durationMs);
+    value = / · (?:\d+h \d+m|\d+m \d+s|\d+s|-)$/.test(value)
+      ? value.replace(/ · (?:\d+h \d+m|\d+m \d+s|\d+s|-)$/, ` · ${elapsed}`) : `${value} · ${elapsed}`;
+  }
+  return value;
+}
+
+function withoutNotRun(lines: string[]): string[] {
+  const { protectedLines } = evidenceMarkup(lines);
+  return lines.filter((line, i) => protectedLines.has(i) || !NOT_RUN.test(line.trim()));
+}
+
 /**
- * Adds (or refreshes, matched by link) one row with what was checked and the real outcome to the test table: the gold-standard
- * columns (test · what was checked · expected · actual · evidence). An older table of the PR gets the missing columns ("-" in its
- * rows); a template placeholder row goes. The table lives in the team's test section, else a new "Tests" section.
+ * Adds or refreshes one fact row in the team's test section. An older result
+ * table gets the gold columns, retaining extra columns and the surrounding text.
  */
 export function addResultRow(description: string, ev: Evidence, lang: string | undefined): { description: string; heading: string; replaced: boolean } {
   const L = lang === "nl" ? "nl" : "en";
   const w = WORDS[L];
-  const parsed = parseSections(description);
-  const sec = testSectionOf(parsed.sections);
+  const sec = testSectionOf(parseSections(description).sections);
   const heading = sec?.heading ?? "Tests";
   const lines = (sec?.body ?? "").split("\n");
-  const first = lines.findIndex((line, index) => line.trim().startsWith("|") && isSeparator(lines[index + 1] ?? ""));
-  let last = first;
-  if (first >= 0) while (last + 1 < lines.length && lines[last + 1].trim().startsWith("|")) last++;
-  const oldHeader = first >= 0 ? rowCells(lines[first]) : [];
-  const oldRoles = oldHeader.map(columnRole);
-  // the gold columns, keeping the names the PR already uses for the roles it has
+  const old = resultTable(lines, false);
+  const oldHeader = old?.header ?? [];
+  const oldRoles = old?.roles ?? [];
   const want: Role[] = ["name", "checked", "expected", "actual", "link"];
-  const header = want.map((r, i) => (oldRoles.includes(r) ? oldHeader[oldRoles.indexOf(r)] : GOLD_HEADER[L][i]));
+  const indices = want.map((role) => oldRoles.indexOf(role));
+  const legacyResult = indices[3] < 0 ? oldRoles.indexOf("result") : -1;
+  const extras = oldHeader.map((_, i) => i).filter((i) => !indices.includes(i) && i !== legacyResult);
+  const header = [...indices.map((i, j) => i >= 0 ? oldHeader[i] : GOLD_HEADER[L][j]), ...extras.map((i) => oldHeader[i])];
+  const sameLayout = !!old && indices.every((i, position) => i === position) && extras.every((i, position) => i === want.length + position);
   const outcome = ev.result === "pass" ? "" : ` (${w[ev.result]})`;
-  const evidence = [linked("run", ev), ev.details ? `[details](${ev.details})` : "", ev.durationMs !== undefined ? duration(ev.durationMs) : ""].filter(Boolean).join(" · ");
   const checked = `${ev.checked ?? "-"}${ev.criterion ? ` (${L === "nl" ? "criterium" : "criterion"} ${ev.criterion})` : ""}`;
-  const row = `| ${[cell(ev.name), cell(checked), cell(ev.expected ?? "-"), cell(`${ev.actual ?? (ev.detail ?? w[ev.result])}${ev.actual ? outcome : ""}`), evidence].join(" | ")} |`;
-  // the rows of an older table, moved into the gold columns
-  const old = first >= 0 ? lines.slice(first + 2, last + 1) : [];
-  let replaced = false;
+  const make = (prior: string[] = []): string => {
+    const oldCell = (i: number): string => prior[indices[i]] ?? "-";
+    return rowText([
+      cell(ev.name), ev.checked || ev.criterion ? cell(checked) : oldCell(1),
+      ev.expected !== undefined ? cell(ev.expected) : oldCell(2),
+      cell(`${ev.actual ?? (ev.detail ?? w[ev.result])}${ev.actual ? outcome : ""}`), evidenceCell(ev, oldCell(4)),
+      ...extras.map((i) => {
+        const role = oldRoles[i];
+        if (oldRoles.indexOf(role) === i) {
+          if (role === "duration" && ev.durationMs !== undefined) return duration(ev.durationMs);
+          if (role === "result") return cell(w[ev.result]);
+        }
+        return prior[i] ?? "-";
+      }),
+    ]);
+  };
+  const priorRows = old ? lines.slice(old.first + 2, old.last + 1) : [];
+  const matches = priorRows.map(rowCells).map((cells) => sameResult(cells, oldRoles, ev));
+  // If legacy data already has ambiguous duplicate identities, preserve them
+  // instead of replacing all with the same new result.
+  const refresh = matches.filter(Boolean).length === 1 ? matches.indexOf(true) : -1;
   const rows: string[] = [];
-  for (const l of old) {
-    const cells = rowCells(l);
+  for (const [i, line] of priorRows.entries()) {
+    const cells = rowCells(line);
     if (isPlaceholderRow(cells)) continue;
-    if (l.includes(`](${ev.link})`)) {
-      rows.push(row);
-      replaced = true;
-      continue;
-    }
-    const by = (r: Role) => (oldRoles.includes(r) ? cells[oldRoles.indexOf(r)] ?? "-" : "-");
-    const actual = by("actual") !== "-" ? by("actual") : by("result");
-    rows.push(`| ${[by("name"), by("checked"), by("expected"), actual, by("link")].join(" | ")} |`);
+    if (i === refresh) rows.push(make(cells));
+    else if (sameLayout) rows.push(line);
+    else rows.push(rowText([...indices.map((index, role) => index >= 0 ? cells[index] : role === 3 && legacyResult >= 0 ? cells[legacyResult] : "-"), ...extras.map((index) => cells[index])]));
   }
-  if (!replaced) rows.push(row);
-  const table = [`| ${header.join(" | ")} |`, `|${header.map(() => "---").join("|")}|`, ...rows];
-  const before = (first >= 0 ? lines.slice(0, first) : lines).filter((l) => !NOT_RUN.test(l.trim()));
-  const after = first >= 0 ? lines.slice(last + 1) : [];
-  const body = [...before, ...(before.some((l) => l.trim()) ? [""] : []), ...table, ...after].join("\n").trim();
-  return { description: editSection(description, heading, { replace: body }), heading, replaced };
+  if (refresh < 0) rows.push(make());
+  const oldRule = old ? rowCells(lines[old.first + 1]) : [];
+  const rule = [...indices.map((i) => oldRule[i] ?? "---"), ...extras.map((i) => oldRule[i] ?? "---")];
+  const table = [...(sameLayout && old ? lines.slice(old.first, old.first + 2) : [rowText(header), `|${rule.join("|")}|`]), ...rows];
+  const before = withoutNotRun(old ? lines.slice(0, old.first) : lines);
+  const after = old ? lines.slice(old.last + 1) : [];
+  const body = [...before, ...(!old && before.at(-1)?.trim() ? [""] : []), ...table, ...after].join("\n").trim();
+  return { description: editSection(description, heading, { replace: body }), heading, replaced: refresh >= 0 };
 }
 
-/** Adds (or refreshes, matched by link) one evidence row in the test table of the description; creates the table when there is none. */
+/** Adds or refreshes one evidence row in the test table of the description. */
 export function addTestRow(description: string, ev: Evidence, lang: string | undefined): { description: string; heading: string; replaced: boolean } {
-  if (ev.checked || ev.actual) return addResultRow(description, ev, lang);
+  if (ev.checked || ev.actual || ev.criterion) return addResultRow(description, ev, lang);
   const w = WORDS[lang === "nl" ? "nl" : "en"];
   const nl = lang === "nl";
-  const parsed = parseSections(description);
-  const sec = testSectionOf(parsed.sections);
+  const sec = testSectionOf(parseSections(description).sections);
   const heading = sec?.heading ?? "Tests";
   const result = `${w[ev.result]}${ev.detail ? ` (${ev.detail})` : ""}`;
   const body = sec?.body ?? "";
   const lines = body.split("\n");
-  const first = lines.findIndex((line, index) => {
-    if (!line.trim().startsWith("|") || !isSeparator(lines[index + 1] ?? "")) return false;
-    const roles = rowCells(line).map(columnRole);
-    return roles.includes("result") && (roles.includes("name") || roles.includes("link"));
-  });
+  const old = resultTable(lines, true);
   const linkText = linked(cell(ev.name), ev);
-
-  if (first < 0) {
-    const kept = body.replace(/^\s*(?:not run(?: yet)?|nog niet uitgevoerd)\.?\s*$/i, "").trimEnd();
+  if (!old) {
+    const kept = withoutNotRun(lines).join("\n").trimEnd();
     const table = [`| Test | ${nl ? "Resultaat" : "Result"} | ${nl ? "Duur" : "Duration"} |`, "|---|---|---|", `| ${linkText} | ${cell(result)} | ${duration(ev.durationMs)} |`];
     return { description: editSection(description, heading, { replace: [...(kept ? [kept, ""] : []), ...table].join("\n") }), heading, replaced: false };
   }
-  let last = first;
-  while (last + 1 < lines.length && lines[last + 1].trim().startsWith("|")) last++;
-  const tableLines = lines.slice(first, last + 1);
-  const header = rowCells(tableLines[0]);
-  const roles = header.map(columnRole);
+  const { first, last, roles } = old;
   const hasLinkCol = roles.includes("link");
-  const make = (): string => {
-    const cells = roles.map((r) => (r === "name" ? (hasLinkCol ? cell(ev.name) : linkText) : r === "result" ? cell(result) : r === "link" ? linked("run", ev) : r === "duration" ? duration(ev.durationMs) : "-"));
+  const make = (prior: string[] = []): string => {
+    const cells = roles.map((r, i) => {
+      if (roles.indexOf(r) !== i) return prior[i] ?? "-";
+      if (r === "name") return hasLinkCol ? cell(ev.name) : linkText;
+      if (r === "result") return cell(result);
+      if (r === "link") return evidenceCell({ ...ev, durationMs: undefined, details: undefined }, prior[i]);
+      if (r === "duration" && ev.durationMs !== undefined) return duration(ev.durationMs);
+      return prior[i] ?? "-";
+    });
     if (!roles.includes("name")) cells[0] = linkText;
-    return `| ${cells.join(" | ")} |`;
+    return rowText(cells);
   };
-  const body2 = tableLines.slice(isSeparator(tableLines[1] ?? "") ? 2 : 1);
-  let replaced = false;
-  const out = [tableLines[0], ...(isSeparator(tableLines[1] ?? "") ? [tableLines[1]] : [`|${header.map(() => "---").join("|")}|`])];
-  for (const l of body2) {
-    const cells = rowCells(l);
-    if (isPlaceholderRow(cells)) continue; // the template's "<test that was really run>" row or a bare "-" row
-    if (l.includes(`](${ev.link})`)) {
-      out.push(make());
-      replaced = true;
-    } else out.push(l);
+  const body2 = lines.slice(first + 2, last + 1);
+  const matches = body2.map(rowCells).map((cells) => sameResult(cells, roles, ev));
+  const refresh = matches.filter(Boolean).length === 1 ? matches.indexOf(true) : -1;
+  const out = lines.slice(first, first + 2);
+  for (const [i, line] of body2.entries()) {
+    const cells = rowCells(line);
+    if (isPlaceholderRow(cells)) continue;
+    out.push(i === refresh ? make(cells) : line);
   }
-  if (!replaced) out.push(make());
-  const before = lines.slice(0, first).filter((l) => !NOT_RUN.test(l.trim()));
+  if (refresh < 0) out.push(make());
+  const before = withoutNotRun(lines.slice(0, first));
   const after = lines.slice(last + 1);
-  return { description: editSection(description, heading, { replace: [...before, ...out, ...after].join("\n").trim() }), heading, replaced };
+  return { description: editSection(description, heading, { replace: [...before, ...out, ...after].join("\n").trim() }), heading, replaced: refresh >= 0 };
 }
 
 // ---- evidence sources --------------------------------------------------------------------------------------------------------
@@ -371,8 +458,7 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
     }
   }
   const lang = prLanguage(team);
-  // the PR as it is now (a detail comment was just posted), and the pipeline as it stands: the TL;DR on top says what this
-  // row proves at once (prTldr.ts)
+  // the PR as it is now (a detail comment was just posted): the TL;DR on top says what this row proves at once (prTldr.ts)
   const now = await getPr(client, pr.pullRequestId);
   const tl = await import("./prTldr.js");
   // the commit this result is of: the run's own when it ran on this branch, else the one the pull request is at now. A push
@@ -380,7 +466,7 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
   const head = now.lastMergeSourceCommit?.commitId;
   if (!ev.commit && head) ev.commit = head;
   const out = addTestRow(await fullDescription(client, pr.pullRequestId, now.description), ev, lang);
-  const overflow = await writeDescription(client, pr.pullRequestId, splitOverflow(tl.withFreshTldr(out.description, await tl.tldrFacts(ctx.env, client, team, now, { root })), lang), lang);
+  const overflow = await writeDescription(client, pr.pullRequestId, splitOverflow(tl.withFreshTldr(out.description, await tl.descriptionFacts(ctx.env, client, team, now, { root })), lang), lang);
   return o.json
     ? JSON.stringify({ pr: pr.pullRequestId, section: out.heading, replaced: out.replaced, evidence: ev, ...(overflow ? { overflow } : {}) })
     : `PR !${pr.pullRequestId}: test row ${out.replaced ? "refreshed" : "added"} in '${out.heading}': ${ev.name}: ${ev.actual ? `${ev.checked} -> ${ev.actual}` : ev.result}${ev.detail ? ` (${ev.detail})` : ""}, ${duration(ev.durationMs)}, ${ev.link}${ev.details ? `; details: ${ev.details}` : ""}${overflow ? `; description over 4000 characters, the rest is in a PR comment: ${overflow}` : ""}`;

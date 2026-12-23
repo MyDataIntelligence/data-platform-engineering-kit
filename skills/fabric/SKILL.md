@@ -8,7 +8,7 @@ description: "Looks at, runs, explains, changes and commits Microsoft Fabric ite
 Anything in a Fabric workspace: look, run, explain a failure, change, commit. Names or ids work; without `--workspace` the branch default from `team.yaml` is used; none linked to the branch: the workspace of `fabric.branchWhenNoWorkspaceLinked` (never a reason to skip Fabric).
 
 ## Steps
-Run the ONE command for the task (plain text: no `--json`, `--help` or reference first) and answer from its output:
+One command, plain text. For a known job, use `dpek fabric status --workspace W --item I --job J` or `logs` for the cause.
 
 | Task | Command |
 |---|---|
@@ -23,7 +23,7 @@ Run the ONE command for the task (plain text: no `--json`, `--help` or reference
 | Deploy code (find/replace per environment, ids, connections, which items): fabric-cicd first | `dpek fabric cicd --need "<what>"`, then `parameter.yml`/flags; custom code only for a gap it names ([fabric-cicd](references/fabric-cicd.md)) |
 | Look up while testing: ids, columns, last error, a variable, notebook code | `dpek fabric items`, `lakehouse columns --lakehouse L --table T`, `jobs --item I --top 3`, `variables --item L`, `item definition --item I --part notebook-content.py` (all `--workspace W`; more: `dpek fabric help look`) |
 
-Example: "Zet in notebook nb_orders de regio op noord en draai hem opnieuw" -> `dpek fabric item edit --workspace DEV-test-project --item nb_orders --set regio=noord --run --wait`
+Example: `dpek fabric item edit --workspace DEV-test-project --item nb_orders --set regio=noord --run --wait`
 
 `run --wait` ends with the result and, on failure, the failed cell, the exception and the likely cause: no `status`, `logs` or `watch` after it. `item edit`: `--set` keeps the quotes; `--replace` needs text that occurs once. Leave double quotes out of the text (PowerShell drops them) or use `--replace-file F --with-file F`. 
 
@@ -33,6 +33,6 @@ Ids, the token, waiting, the root cause, a commit message.
 ## If it fails
 The error gives the one usage line or a "did you mean". ACC/PRD writes are refused without `--allow-env`. 403: no access. Not signed in: `az login`. No port 1433: `sql` uses Livy. Else: `dpek fabric help`, [reference](references/fabric-commands.md).
 
-Never ask the user to look something up in Fabric that dpek can read: you have the same rights (their az login). Only a look-up that really fails (403, not found): say so with the error line and what you tried.
+Look it up with dpek yourself (same login). If that fails, quote the error and say what you tried.
 
 Rules: 0 questions; ACC only on the user's explicit ask (one line what happens, then `--allow-env acc`); PRD never: show the command for their own terminal; a delete only after the user's "ga door" for it (`--override`); never create a workspace, identity, role assignment or connection unasked: name it, ask; test in the branch's feature workspace.

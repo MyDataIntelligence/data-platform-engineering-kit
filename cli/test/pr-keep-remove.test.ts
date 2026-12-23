@@ -369,6 +369,34 @@ describe("dpek pr create: the criteria in the PR text", () => {
     expect(patched[1].description).not.toMatch(/Acceptance criteria|Criterion/);
   });
 
+  it("commit --pr respects the same criteria gate as pr create and accepts an explicit draft", async () => {
+    const dir = setup({ branch: BRANCH, team: "pullRequest:\n  draftUntilCriteriaProven: true\n" });
+    const patched: any[] = [];
+    const gate = ctxFor(dir, fakeFetch(routes(patched)).fn);
+    const args = ["commit", "--pr", "--target", "staging", "--subject", "export per dag"];
+    write(dir, "pending.txt", "not yet published\n");
+    const state = () => [sh(dir, ["show-ref"]), sh(dir, ["status", "--porcelain"]), sh(dir, ["ls-remote", "--heads", "origin"])];
+    const before = state();
+    expect(await main(args, gate.ctx, commands)).toBe(5);
+    expect(state()).toEqual(before);
+    expect(patched).toEqual([]);
+    const draft = ctxFor(dir, fakeFetch(routes(patched)).fn);
+    expect(await main([...args, "--draft"], draft.ctx, commands)).toBe(0);
+    expect(patched[0].isDraft).toBe(true);
+  });
+
+  it("keeps the existing draft on a retry without repeating --draft, including the manual-test hint", async () => {
+    const dir = setup({ branch: BRANCH, team: "pullRequest:\n  draftUntilCriteriaProven: true\n" });
+    const patched: any[] = [];
+    const pr = { ...prOf(old, { branch: BRANCH }), isDraft: true };
+    const f = fakeFetch([story, { match: /pullRequests\/42\/workitems/, respond: () => ({ body: { value: [{ id: "77" }] } }) }, ...prRoutes(pr, patched, [])]);
+    const draft = ctxFor(dir, f.fn);
+    expect(await main(["commit", "--pr", "--target", "staging", "--subject", "export per dag"], draft.ctx, commands)).toBe(0);
+    expect(patched.every((patch) => patch.isDraft === undefined)).toBe(true);
+    expect(draft.lines.join("\n")).toContain("after a manual check");
+    expect(draft.lines.join("\n")).not.toContain("--from-run");
+  });
+
   it("team.yaml pullRequest.draftUntilCriteriaProven: true brings the stop back (exit 5; --draft makes the draft)", async () => {
     const dir = setup({ branch: BRANCH, team: "pullRequest:\n  draftUntilCriteriaProven: true\n" });
     const patched: any[] = [];

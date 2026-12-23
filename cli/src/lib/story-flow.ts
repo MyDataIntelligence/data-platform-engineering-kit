@@ -20,10 +20,12 @@ import {
   getWorkItem,
   isNeverStoryBranch,
   prArtifact,
+  readWorkItem,
   repoInfo,
   setWorkItemState,
   storyBranchName,
   storyStates,
+  workItemOf,
   workItemTypeStates,
   type StoryStates,
   type WorkItem,
@@ -143,6 +145,8 @@ export interface StartOpts {
   checkout?: boolean;
   noCheckout?: boolean;
   json?: boolean;
+  /** Include implementation context from the same work item read. */
+  context?: boolean;
   /** the state the user picked for this start (the choice list after a needsSetting answer); must exist for the type */
   activeState?: string;
   /** the state of the work item is left as it is (a rule of the process refuses the change) */
@@ -193,7 +197,11 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
     p.catch(() => undefined); // awaited in the loop below, where a failure stops the command as before
     return p;
   });
-  const wi = await getWorkItem(mainClient, o.id);
+  const raw = o.context ? await readWorkItem(mainClient, o.id) : undefined;
+  const wi = raw ? workItemOf(o.id, raw) : await getWorkItem(mainClient, o.id);
+  // addArtifactLink updates the in-memory work item, including in a dry run.
+  // Keep the original links for the read-only dry-run context.
+  const originalRelations = raw ? [...(raw.relations ?? [])] : [];
   if (!wi.title) throw new DpekError(`work item ${o.id} not found or has no title`);
   // the state first: a wrong or unclear state must stop before a branch is created, pushed or linked
   const needsState = !o.noState && !(await alreadyIn(ctx, root, team, wi, "active", mainClient)) && !(await alreadyIn(ctx, root, team, wi, "finished", mainClient));
@@ -262,9 +270,30 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
     if (!o.activeState && !(team.workItems as { states?: { active?: string } } | undefined)?.states?.active) stateText += ` (the active state of the process; to choose another: dpek team set workItems.states.active "<state>")`;
   }
   (moves ? act : (t: string) => lines.push(t))(`story ${o.id} '${wi.title}': ${stateText}`);
-  // "start" is only the start: implementing is a separate request of the user
-  if (!o.json && !dry) lines.push(`Done: story ${o.id} is started. Implementing is a separate request (the user says "pak story ${o.id} op"); end the answer here, without a question.`);
-  return o.json ? JSON.stringify({ story: o.id, title: wi.title, state: stateText, repos: results, ...(dry ? { dryRun: true } : {}) }) : lines.join("\n");
+  // Without --context, "start" is only the start: implementing is a separate request of the user.
+  if (!o.json && !dry) lines.push(o.context ? `Done: story ${o.id} is started.` : `Done: story ${o.id} is started. Implementing is a separate request (the user says "pak story ${o.id} op"); end the answer here, without a question.`);
+  let extra: Record<string, unknown> = {};
+  if (raw) {
+    // The branch, link and state operations have succeeded. Context is a read
+    // of their result and must not turn a successful start into a failed one
+    // (or make a caller retry its writes).
+    try {
+      const { collectStoryContext, formatStoryContext } = await import("./storyContext.js");
+      const details = await collectStoryContext(ctx, {
+        ...raw,
+        fields: { ...raw.fields, "System.State": !dry && moves && active ? active : wi.state },
+        relations: dry ? originalRelations : wi.relations,
+      }, { id: o.id, root, client: mainClient, storyClient: itemClient(mainClient, wi), team, dirs: repos });
+      extra = { context: { ...details.context, description: details.description, prLanguage: details.language } };
+      if (!o.json) lines.push("", dry ? "Current story context (read-only):" : "Implementation context:", formatStoryContext(details, { branches: dry ? [] : results.map((r) => String(r.branch)) }));
+    } catch (e) {
+      const error = (e instanceof Error ? e.message : String(e)).split("\n")[0];
+      const hint = `story context could not be collected: ${error}; read it with: dpek story context --id ${o.id}`;
+      extra = { contextError: hint };
+      if (!o.json) lines.push(hint);
+    }
+  }
+  return o.json ? JSON.stringify({ story: o.id, title: wi.title, state: stateText, repos: results, ...(dry ? { dryRun: true } : {}), ...extra }) : lines.join("\n");
 }
 
 /**

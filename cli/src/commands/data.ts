@@ -30,7 +30,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const T = TEXT[outputLanguage(ctx.cwd)];
   ctx.out(v.json ? JSON.stringify(report) : [
     `${T.title} ${report.passed ? T.passed : T.failed} (${report.identical ? T.identical : T.changed})`,
-    ...Object.entries(report.metrics).map(([name, count]) => name + ": " + count),
+    ...Object.entries(report.metrics)
+      .filter(([name, count]) => name === "beforeRows" || name === "afterRows" || count > 0)
+      .map(([name, count]) => name + ": " + count),
   ].join("\n"));
   if (!report.passed) throw new DpekError(T.error + ": " + report.failures.join(", "));
 }

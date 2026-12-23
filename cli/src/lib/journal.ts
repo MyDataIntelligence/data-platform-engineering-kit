@@ -24,7 +24,7 @@ export const READ_ONLY = new Set(["wait", "bar", "status", "doctor", "watch", "u
 
 export function isJournaled(name: string, args: string[]): boolean {
   if (args.includes("--help") || args.includes("--dry-run")) return false;
-  if (READ_ONLY.has(name)) return false;
+  if (READ_ONLY.has(name) || (name === "commit" && args.includes("--preview"))) return false;
   const sub = args[0];
   if (name === "note") return sub === "add";
   if (name === "session") return sub !== "status";

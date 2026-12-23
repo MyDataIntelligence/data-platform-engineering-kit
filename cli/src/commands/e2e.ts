@@ -15,6 +15,10 @@ export const PROMPT_USAGE = `usage: dpek prompt render <action> --id N [--json] 
   render without --json: the steps of the prompt (its "- [ ] <step> | <check>" lines) go onto the story's to-do list, once, and the list is printed in their place`;
 
 export const CRITERIA_USAGE = `usage: dpek criteria show|status --id N [--json] | record --id N --criterion K --result pass|fail|notrun [--evidence <link>] [--reason <text>]
+       dpek criteria record --id N --results-file results.yaml [--json]
+  YAML list or JSON array of {criterion: 1, result: pass|fail|notrun, evidence: "<proof>", reason: "<text>"}.
+  Pass needs evidence and fail needs reason. One row per criterion.
+  Work items only. Keep the file outside the worktrees or ignored (pass needs clean committed code).
        dpek criteria proposal-file --id N | proposal --id N [--json] | apply --id N --rev R --take 1,2,3
   criteria live in the criteria field of the work item, each with "Hoe getest:" and "Bewijs:" under it; the status is kept in the set or branch`;
 
@@ -99,8 +103,22 @@ export async function runPrompt(argv0: string[], ctx: Ctx): Promise<void> {
 export async function runCriteria(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   if (!["show", "status", "record", "proposal-file", "proposal", "apply"].includes(sub ?? "")) throw new DpekError(CRITERIA_USAGE);
-  const v = parse(rest, { ...COMMON, criterion: { type: "string" }, result: { type: "string" }, evidence: { type: "string" }, reason: { type: "string" }, rev: { type: "string" }, take: { type: "string" } }).values as V;
+  const v = parse(rest, { ...COMMON, "results-file": { type: "string" }, criterion: { type: "string" }, result: { type: "string" }, evidence: { type: "string" }, reason: { type: "string" }, rev: { type: "string" }, take: { type: "string" } }).values as V;
   const json = !!v.json;
+  if (v["results-file"] !== undefined) {
+    return answer(ctx, json, async () => {
+      if (sub !== "record") throw new BrowseError("badInput", "--results-file is for criteria record");
+      if (/^task-/.test(String(v.id ?? ""))) throw new BrowseError("badInput", "--results-file records work item criteria; for a free task use --criterion and --result");
+      if (["criterion", "result", "evidence", "reason"].some((key) => v[key] !== undefined)) throw new BrowseError("badInput", "use --results-file or --criterion with --result, --evidence and --reason");
+      const w = await import("../lib/e2e/workitem.js");
+      const results = w.parseCriteriaResults(fileText(need(v, "results-file")));
+      const id = idOf(v);
+      const { storiesOf } = await import("../lib/stories/core.js");
+      const s = storiesOf(ctx, { org: str(v, "org"), project: str(v, "project"), team: str(v, "team"), refresh: !!v.refresh }, false);
+      const st = await w.criteriaRecordBatch(ctx, s, id, results);
+      return { data: st, text: `story ${id}: recorded ${results.length} result${results.length === 1 ? "" : "s"}; ${st.proven}/${st.total} proven` };
+    });
+  }
   // a free task's goal (task-<slug>) has its criteria in the goal itself: record and status go there
   if (typeof v.id === "string" && /^task-[a-z0-9-]+$/.test(v.id) && (sub === "record" || sub === "status")) {
     const { run: goal } = await import("./goal.js");

@@ -42,6 +42,10 @@ export const PR_USAGE = [
   "    The story's acceptance criteria become the section Acceptatiecriteria with \"N/M bewezen\" on top (a neutral count; the answer names the open ones). Only when team.yaml says pullRequest.draftUntilCriteriaProven: true: not all proven is exit 5 with the choices (test first, --draft, --anyway).",
   "    On top comes the TL;DR: the first sentence of the summary (else the title; --tldr gives your own) for the reader of the pull request, and below it whether it was tested, as far as dpek has a fact for that: the integration test recorded with pr tests add and the story's criteria. Never unit tests or lint, never the pipeline or \"ready to merge\": the pull request's own checks show those, and the answer of this command says them to you. Off: pullRequest.tldr: false in team.yaml or settings.json.",
   "dpek pr update [--pr <url|N>] --section \"<heading>\" (--append-text \"<text>\" | --append-file f | --replace-text \"<text>\" | --replace-file f)",
+  "    --keep-rest edits one existing section in place. Keeps title, other sections and TL;DR as they are. No automatic notes or overflow. Pass just the content.",
+  "dpek pr update [--pr <url|N>] --evidence-file f.md [--evidence-for <label>] [--json]",
+  "    Add a real local functional observation (input and observed outcome, no heading) to the sole existing test section. Keeps all other text, title and state. No other update options.",
+  "    --evidence-for: append one observation on the existing exact labelled line (e.g. AC-12: or - AC-12:). Requires a single clear match and a single line of evidence.",
   "    Changes ONE section and keeps the rest. Short text inline, long prose from a file. --replace-text \"\" empties the section (it gets the team's empty-section text).",
   "dpek pr update [--pr <url|N>] --remove-section \"<heading>\" [--remove-section ...] | --no-criteria | --criteria",
   "    --remove-section takes a section out of the description (not there: one line, no error). --no-criteria takes out the acceptance-criteria table and its count line and keeps them out of this PR (--criteria allows them again); for every PR: pullRequest.criteriaInDescription: false in team.yaml or in the user's settings.json.",
@@ -156,6 +160,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       "no-criteria": { type: "boolean" },
       criteria: { type: "boolean" },
       section: { type: "string" },
+      "keep-rest": { type: "boolean" },
+      "evidence-file": { type: "string" },
+      "evidence-for": { type: "string", multiple: true },
       "append-file": { type: "string" },
       "append-text": { type: "string" },
       "replace-file": { type: "string" },
@@ -168,6 +175,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       json: { type: "boolean" },
     });
     const v = parsed.values;
+    const evidenceFor = v["evidence-for"] as string[] | undefined;
+    if (evidenceFor && evidenceFor.length !== 1) throw new DpekError("--evidence-for takes one label: nothing written");
+    if (v["evidence-file"] !== undefined && (parsed.positionals.length > 1 || (v.pr && parsed.positionals.length))) throw new DpekError("--evidence-file takes at most one PR reference");
     let draft: boolean | undefined;
     if (v.draft !== undefined) {
       if (v.draft !== "true" && v.draft !== "false") throw new DpekError("--draft must be true or false");
@@ -178,6 +188,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         pr: (v.pr as string | undefined) ?? parsed.positionals[0],
         bodyFile: v["body-file"] as string | undefined,
         section: v.section as string | undefined,
+        keepRest: v["keep-rest"] as boolean | undefined,
+        evidenceFile: v["evidence-file"] as string | undefined,
+        evidenceFor: evidenceFor?.[0],
         appendFile: v["append-file"] as string | undefined,
         appendText: v["append-text"] as string | undefined,
         replaceFile: v["replace-file"] as string | undefined,
@@ -195,7 +208,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     );
     // the summary is about this branch: not after an update of another pull request
     const given = String((v.pr as string | undefined) ?? parsed.positionals[0] ?? "");
-    if (!v.json && (!given || (await ownPr(ctx)) === Number(/(\d+)\D*$/.exec(given)?.[1]))) for (const l of await (await import("../lib/guidelinesKeep.js")).prSummary(ctx)) ctx.out(l);
+    if (!v.json && v["evidence-file"] === undefined && (!given || (await ownPr(ctx)) === Number(/(\d+)\D*$/.exec(given)?.[1]))) for (const l of await (await import("../lib/guidelinesKeep.js")).prSummary(ctx)) ctx.out(l);
     return;
   }
   throw new DpekError("usage: dpek pr create|update [flags] (see README)");

@@ -141,11 +141,17 @@ function ignoreHere(root: string, files: string[]): boolean {
   }
 }
 
+/** Of these new scratch or private files, which ones would git ignore unless the user force-added them? */
+export function forcedAdds(root: string, named: string[]): Set<string> {
+  if (!named.length) return new Set();
+  return new Set(tryGit(root, ["-c", "core.quotepath=false", "check-ignore", "--no-index", "--", ...named]).out.split("\n").filter(Boolean));
+}
+
 /** The new files named like no work (text files only when `prose`), without those git ignores: staged on purpose (`git add -f`). */
 function namedLikeNoWork(root: string, added: string[], here: string, prose: boolean): string[] {
   const named = added.filter((f) => looksLikeSecretFile(f, root) || (prose && isProseForCli(f, here)));
   if (!named.length) return [];
-  const forced = new Set(tryGit(root, ["-c", "core.quotepath=false", "check-ignore", "--no-index", "--", ...named]).out.split("\n").filter(Boolean));
+  const forced = forcedAdds(root, named);
   return named.filter((f) => !forced.has(f));
 }
 

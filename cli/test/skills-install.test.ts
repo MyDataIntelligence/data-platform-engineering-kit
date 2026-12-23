@@ -1,6 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
+import { clientDirs } from "../src/lib/clients.js";
+import { clientSkills, editedBehind, skillEntries } from "../src/lib/install.js";
+import { diffClient } from "../src/lib/skillsDiff.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, tmp } from "./helpers.js";
 
@@ -27,6 +31,67 @@ describe("dpek skills uninstall", () => {
     expect((await run(["skills", "uninstall"], e)).code).toBe(0);
     expect(existsSync(join(claude, "skills", "start-here", "SKILL.md"))).toBe(false);
     expect(existsSync(join(claude, "agents", "dpek.md"))).toBe(false);
+  });
+});
+
+describe("OpenCode 2 skill catalogue", () => {
+  it("shortens only the bundled descriptions and keeps the skill bodies and their references intact", () => {
+    const { env } = fakeHome();
+    env.DPEK_OPENCODE_VERSION = "2.6.1";
+    const original = skillEntries();
+    const compact = clientSkills(clientDirs("opencode", env, { global: true }), env);
+    expect(compact.map((e) => e.rel)).toEqual(original.map((e) => e.rel));
+    let before = 0;
+    let after = 0;
+    for (const [i, entry] of compact.entries()) {
+      const full = original[i];
+      if (!entry.rel.endsWith("/SKILL.md")) {
+        expect(entry.content, entry.rel).toBe(full.content);
+        continue;
+      }
+      const front = (s: string) => parseYaml(s.slice(4, s.indexOf("\n---\n"))) as { name: string; description: string };
+      const a = front(full.content);
+      const b = front(entry.content);
+      expect(b.name).toBe(a.name);
+      expect(b.description, entry.rel).toContain(a.description.split(". Use when ")[0]);
+      expect(b.description, entry.rel).toContain(". Use when ");
+      expect(entry.content.slice(entry.content.indexOf("\n---\n"))).toBe(full.content.slice(full.content.indexOf("\n---\n")));
+      before += a.description.length;
+      after += b.description.length;
+    }
+    expect(after).toBeGreaterThan(0);
+    expect(after).toBeLessThan(before / 3);
+    expect(compact.find((e) => e.rel === "pr/SKILL.md")!.content).toContain("one command: dpek pr create --summary-text");
+    for (const client of ["codex", "github-copilot", "claude"] as const) {
+      expect(clientSkills(clientDirs(client, env, { global: true }), env)).toEqual(original);
+    }
+    env.DPEK_OPENCODE_VERSION = "1.19.6";
+    expect(clientSkills(clientDirs("opencode", env, { global: true }), env)).toEqual(original);
+  });
+
+  it.each([true, false])("install, diff, restore and keep local edits (global %s)", async (global) => {
+    const { env } = fakeHome();
+    env.DPEK_OPENCODE_VERSION = "2.6.1";
+    const root = global ? tmp() : makeRepo().dir;
+    const opts = { global, root };
+    const dir = clientDirs("opencode", env, opts).skills;
+    const args = ["skills", "install", global ? "--global" : "--into-repo", "--client", "opencode"];
+    const full = { ...env, DPEK_OPENCODE_FULL_DESCRIPTIONS: "1" };
+    const read = () => readFileSync(join(dir, "pr", "SKILL.md"), "utf8");
+    expect((await run(args, full, root)).code).toBe(0);
+    const long = read();
+    expect((await run(args, env, root)).code).toBe(0);
+    expect(read().length).toBeLessThan(long.length);
+    expect(diffClient(env, "opencode", opts)).toEqual([]);
+    if (global) expect(editedBehind(env, "opencode")).toEqual([]);
+    expect((await run(args, full, root)).code).toBe(0);
+    expect(read()).toBe(long);
+    expect(diffClient(full, "opencode", opts)).toEqual([]);
+    const userText = long + "\nMy rule.\n";
+    writeFileSync(join(dir, "pr", "SKILL.md"), userText);
+    expect((await run(args, env, root)).code).toBe(0);
+    expect(read()).toBe(userText);
+    expect(diffClient(env, "opencode", opts)).toMatchObject([{ rel: "pr/SKILL.md", state: "edited" }]);
   });
 });
 

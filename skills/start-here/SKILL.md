@@ -5,19 +5,19 @@ description: "Routes an Azure DevOps team task, resumes earlier work, gives a st
 # Start here
 
 ## When
-Any Azure DevOps team request: route it at once. A question or small change: own tools, no skill chain. More or unsure: `dpek goal suggest --text "<request>"` (task: its rounds).
+Azure DevOps tasks. Clear? Act directly. Small? Own tools. Unclear? `dpek goal suggest --text "<request>"`.
 
 ## Steps
-A direct command needs no routing: "maak een PR" -> `dpek pr create --summary-text "..."`; "voeg onder <sectie> toe" with a PR link -> `dpek pr update --pr <url> --section "<heading>" --append-file add.md`. Otherwise map the intent:
+Committed? "maak een PR" -> `dpek pr create --summary-text "..."`. Only pending story edits? `dpek commit --pr`. "voeg onder <sectie> toe" with PR link -> `dpek pr update --pr <url> --section "<heading>" --append-file add.md`. Otherwise:
 
 | Intent or input | Skill |
 |---|---|
 | new story, bug or task, "verfijn", "start/rond af/run story 123", voice notes | story |
-| "implementeer", "commit", code rules | code |
+| "story 123 doen", "implementeer", "commit", code rules | code |
 | "maak een PR", "update de PR", PR link, "volg de build", screenshot | pr |
 | "verwerk de comments", review someone else's PR | review |
 | "build is rood", pipeline YAML | pipeline |
-| Fabric or Robot tests, "draai de CD lokaal" | test |
+| local test failure, Fabric or Robot tests, "draai de CD lokaal" | test |
 | anything in a Fabric workspace / a dbt project | fabric / dbt |
 | cherry-pick, "update branch", release, other or not-cloned repos | repos |
 | worktree set, "repo X on branch Y" | worktrees |
@@ -28,7 +28,7 @@ A direct command needs no routing: "maak een PR" -> `dpek pr create --summary-te
 | "kan dit?", Terraform | research |
 
 ## Where was I (new chat, compaction, "ga verder")
-One call: `dpek status` (story, PR, pipeline, threads, working tree, `Last time:` = the last dpek step on THIS branch, note, `Next step:`). Nothing else first. Answer in 2-3 lines: where it stands, the next step. Then stop; "ga verder": do that step.
+One call: `dpek status` (story, PR, pipeline, threads, working tree, `Last time:` = the last dpek step on THIS branch, note, `Next step:`). Nothing else first. Give branch, state and next step in 2-3 lines. Then stop; "ga verder": do that step.
 - Pasted `dpek resume --id N`: run that. Only on the user's "nieuw gesprek": `dpek handoff --new-chat`, its line. "budget 5%" (of my Copilot month): `dpek budget set 5%`; its "Budget bereikt" question: ask it, "ga door" = `dpek budget raise`, "zonder grens" = `dpek budget off`.
 - Offline or not signed in: `dpek status --resume` (local journal). A worktree set: `dpek status --all-repos`.
 - Only the story id: `dpek story recall --id 123`; only words: `dpek story search "<words>"`, then recall the fitting one.

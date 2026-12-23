@@ -357,23 +357,24 @@ export interface ParsedMarkdown {
   sections: Section[];
 }
 
+/** Line numbers also allow a single body to change without re-rendering the rest of the PR. */
+function sectionLines(lines: string[]): { headings: { heading: string; line: number }[]; fence: boolean } {
+  const headings: { heading: string; line: number }[] = [];
+  const markup = evidenceMarkup(lines);
+  for (const [i, line] of lines.entries()) {
+    const m = !markup.insideLines.has(i) ? /^##\s+(.+?)\s*#*\s*$/.exec(line) : null;
+    if (m && !line.startsWith("###")) headings.push({ heading: m[1].trim(), line: i });
+  }
+  return { headings, fence: markup.unfinished };
+}
+
 /** Split markdown at `## ` headings (outside code fences). */
 export function parseSections(md: string): ParsedMarkdown {
-  // a template or description aihub wrote: its markers are read as Data Platform Engineering Kit's own (aihubMarks.ts)
-  const lines = dpekMarks(md).replace(/^﻿/, "").replace(/\r\n/g, "\n").split("\n");
-  const sections: { heading: string; lines: string[] }[] = [];
-  const pre: string[] = [];
-  let fence = false;
-  for (const line of lines) {
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    const m = !fence ? /^##\s+(.+?)\s*#*\s*$/.exec(line) : null;
-    if (m && !line.startsWith("###")) sections.push({ heading: m[1].trim(), lines: [] });
-    else if (sections.length) sections[sections.length - 1].lines.push(line);
-    else pre.push(line);
-  }
+  const lines = dpekMarks(md).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
+  const { headings } = sectionLines(lines);
   return {
-    preamble: pre.join("\n").trim(),
-    sections: sections.map((s) => ({ heading: s.heading, body: s.lines.join("\n").trim() })),
+    preamble: lines.slice(0, headings[0]?.line).join("\n").trim(),
+    sections: headings.map(({ heading, line }, i) => ({ heading, body: lines.slice(line + 1, headings[i + 1]?.line).join("\n").trim() })),
   };
 }
 
@@ -617,15 +618,199 @@ export function withTeamMarkers(oldIn: string, text: string): string {
   return [head.join("\n"), text, tail.join("\n\n")].filter(Boolean).join("\n\n");
 }
 
+/** A --section file sometimes includes its own heading. Never insert a second
+ * top-level PR section by accident. Several sections belong in a body file. */
+export function sectionInput(text: string, requested: string, actual: string): string {
+  const parsed = parseSections(text);
+  if (!parsed.sections.length) return text;
+  const first = parsed.sections[0];
+  if (parsed.sections.length === 1 && !parsed.preamble && [requested, actual].some((h) => h.trim().toLowerCase() === first.heading.toLowerCase())) {
+    if (!first.body.trim()) throw new DpekError("the section file only contains its heading: nothing written");
+    return first.body;
+  }
+  throw new DpekError("the text for one section contains other headings: use --body-file for several sections, or pass only this section's content");
+}
+
+/** Preserve every character outside one existing, unambiguous heading. Refuse an
+ * overflow or broken fence instead of accidentally hiding or moving a later section. */
+export function editSectionInPlace(description: string, heading: string, change: { append?: string; replace?: string }): string {
+  const lines = description.split("\n");
+  const { headings, fence } = sectionLines(lines.map((line, i) => (i ? line : line.replace(/^\uFEFF/, "")).replace(/\r$/, "")));
+  const matches = headings.filter((h) => h.heading === heading);
+  if (matches.length !== 1) throw new DpekError(`--keep-rest needs one existing section named "${heading}": nothing written`);
+  const from = matches[0].line + 1;
+  const until = headings[headings.indexOf(matches[0]) + 1]?.line ?? lines.length;
+  const original = lines.slice(from, until).join("\n");
+  const text = (change.replace ?? change.append ?? "").trim();
+  if (fence || sectionLines(text.split(/\r?\n/)).fence) throw new DpekError("--keep-rest needs closed code fences and comments: nothing written");
+  if (!text) throw new DpekError("--keep-rest needs text: nothing written");
+  const nl = lines[from - 1].endsWith("\r") || (from === lines.length && description.includes("\r\n")) ? "\r\n" : "\n";
+  const old = original.trim();
+  const added = text.replace(/\r?\n/g, nl);
+  let body: string;
+  if (change.replace === undefined && !holdsNothing(old)) {
+    body = old + nl + nl + added;
+  } else {
+    body = withTeamMarkers(old, text).replace(/\r?\n/g, nl);
+    if (old.includes(LAST_MARK) && !body.includes(LAST_MARK)) body = LAST_MARK + nl + body;
+  }
+  const prefix = lines.slice(0, from).join("\n") + (from === lines.length ? nl : "\n");
+  const suffix = until < lines.length ? nl + nl + lines.slice(until).join("\n") : description.endsWith("\n") ? nl : "";
+  const result = prefix + nl + body + suffix;
+  if (result.length > MAX_DESCRIPTION || hasOverflowPointer(result))
+    throw new DpekError("--keep-rest cannot move text into a PR comment: shorten the new text or use a regular update");
+  return result;
+}
+
+/** Lines in code blocks or comments must not be interpreted as headings or pending-test markers.
+ * A line can have an inline remark (e.g. a test row's commit marker) without being inside a longer block. */
+export function evidenceMarkup(lines: string[]): { protectedLines: Set<number>; insideLines: Set<number>; unfinished: boolean } {
+  const protectedLines = new Set<number>();
+  const insideLines = new Set<number>();
+  let fence: string | undefined;
+  let comment = false;
+  let pre = false;
+  let code = false;
+  for (const [i, raw] of lines.entries()) {
+    const line = raw.replace(/\r$/, "");
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence || comment || pre || code) insideLines.add(i);
+    if (fence) {
+      protectedLines.add(i);
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = undefined;
+      continue;
+    }
+    if (comment || pre || code || /<!--|<(?:pre|code)(?:\s|>)/i.test(line)) {
+      protectedLines.add(i);
+      for (const token of line.match(/<!--|-->|<(?:pre|code)(?:\s[^>]*|)>|<\/(?:pre|code)>/gi) ?? []) {
+        if (token === "<!--") comment = true;
+        else if (token === "-->") comment = false;
+        else if (!comment) {
+          if (/^<\/?pre\b/i.test(token)) pre = !/^<\//.test(token);
+          else code = !/^<\//.test(token);
+        }
+      }
+      continue;
+    }
+    if (marker) {
+      fence = marker[1];
+      protectedLines.add(i);
+    }
+  }
+  return { protectedLines, insideLines, unfinished: !!fence || comment || pre || code };
+}
+
+/** Add to a single existing plain label without interpreting the test's status
+ * or replacing any earlier observation. Preserve even its trailing whitespace. */
+function appendLabelledEvidence(lines: string[], clean: string[], protectedLines: Set<number>, from: number, until: number, requested: string, text: string): string {
+  const label = requested.trim().replace(/:$/, "");
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(label) || /\s$/.test(label))
+    throw new DpekError("--evidence-for needs an exact plain-text label (e.g. AC-12): nothing written");
+  if (/[\r\n\u2028\u2029|]|\\$|<(?:!--|\/?[a-z][\w:-]*(?:\s|>))|-->/i.test(text) || evidenceMarkup([text]).protectedLines.size)
+    throw new DpekError("--evidence-for needs one plain line of evidence, without table, code block or HTML markup: nothing written");
+  const matches = clean.slice(from, until).flatMap((raw, offset) => {
+    const i = from + offset;
+    if (protectedLines.has(i)) return [];
+    const plain = /^ {0,3}((?:[-+*]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?(\S.*)$/.exec(raw.trimEnd());
+    if (!plain) return [];
+    const content = plain[2];
+    if (content.startsWith(label + ":")) return [{ i, body: content.slice(label.length + 1).trim(), colon: true }];
+    return plain[1] && content === label ? [{ i, body: "", colon: false }] : [];
+  });
+  if (matches.length !== 1) throw new DpekError(`--evidence-for needs one existing line labelled "${label}" (found ${matches.length}): nothing written`);
+  const { i, body, colon } = matches[0];
+  const tableLabel = clean.slice(from, until).some((raw, offset) => !protectedLines.has(from + offset) && raw.includes("|")
+    && raw.split("|").some((cell) => cell.trim() === label || cell.trim().startsWith(label + ":")));
+  if (tableLabel || /\||\\$/.test(clean[i].trimEnd()) || /^\s*(?:[-=:|]+)\s*$/.test(clean[i + 1] ?? ""))
+    throw new DpekError("--evidence-for cannot edit table rows or headings: nothing written");
+  const separator = " — ";
+  if ((separator + body + separator).includes(separator + text + separator)) return lines.join("\n");
+  const base = lines[i].trimEnd();
+  const addition = (!colon ? ": " : body ? separator : " ") + text;
+  return [...lines.slice(0, i), base + addition + lines[i].slice(base.length), ...lines.slice(i + 1)].join("\n");
+}
+
+/** A local observation is deliberately a raw, one-section addition. It preserves
+ * named pending tests, author prose, the title and generated sections. */
+export function appendEvidenceInPlace(description: string, input: string, genericPendingLines: readonly string[], label?: string): { description: string; heading: string } {
+  const help = 'use --section "<heading>" --keep-rest --append-file for an explicit section';
+  if (/\r(?!\n)/.test(description)) throw new DpekError("--evidence-file needs unambiguous PR line endings: nothing written");
+  const lines = description.split("\n");
+  const clean = lines.map((line, i) => (i ? line : line.replace(/^\uFEFF/, "")).replace(/\r$/, ""));
+  const markup = evidenceMarkup(clean);
+  const text = input.replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
+  const addedLines = text.split("\n");
+  const addedMarkup = evidenceMarkup(addedLines);
+  if (!text.trim() || isEmptyText(text) || genericPendingLines.includes(text.trim())) throw new DpekError("--evidence-file needs a concrete observation, not an empty or pending result: nothing written");
+  if (markup.unfinished || addedMarkup.unfinished) throw new DpekError("--evidence-file needs closed code fences and comments: nothing written");
+  if (addedLines.some((line, i) => !addedMarkup.protectedLines.has(i) && /^ {0,3}#{1,6}\s+/.test(line))) throw new DpekError("--evidence-file needs only the evidence text without headings: nothing written");
+  const headings = clean.flatMap((line, i) => {
+    if (markup.protectedLines.has(i)) return [];
+    const match = /^ {0,3}(#{1,2})\s+(.+?)\s*#*\s*$/.exec(line);
+    if (match) return [{ heading: match[2].trim(), line: i, testLevel: match[1] === "##" }];
+    // A setext heading ends the section too; the existing evidence route has
+    // always required an explicit level-two heading for a test section.
+    if (i > 0 && !markup.protectedLines.has(i - 1) && clean[i - 1].trim()
+        && !/^(?: {4}|\t| {0,3}(?:#{1,6}\s|[-+*]\s|\d+[.)]\s|>|\|))/.test(clean[i - 1])
+        && /^ {0,3}(?:-+|=+)[ \t]*$/.test(line))
+      return [{ heading: clean[i - 1].trim(), line: i - 1, testLevel: false }];
+    return [];
+  });
+  const tests = headings.filter((h) => resultKindOf(h.heading) === "tests");
+  const general = /^(?:tests?|testen|testing|(?:functional|functionele) tests?|test results|testresultaten|verification|verificatie|validation|validatie)(?:\s*\((?:optional|optioneel)\))?$/i;
+  if (tests.length !== 1 || !tests[0].testLevel || !general.test(tests[0].heading)) throw new DpekError(`--evidence-file needs exactly one clear existing test section (${tests.map((h) => h.heading).join(", ") || "none found"}); ${help}: nothing written`);
+  const heading = tests[0].heading;
+  const from = tests[0].line + 1;
+  const until = headings[headings.indexOf(tests[0]) + 1]?.line ?? lines.length;
+  if (hasOverflowPointer(description)) throw new DpekError("--evidence-file cannot edit a description split over a PR comment: nothing written");
+  if (label !== undefined) {
+    const result = appendLabelledEvidence(lines, clean, markup.protectedLines, from, until, label, text.trim());
+    if (result.length > MAX_DESCRIPTION || hasOverflowPointer(result)) throw new DpekError("--evidence-file cannot move evidence into a PR comment: shorten the new text or use an explicit update");
+    return { description: result, heading };
+  }
+  // An exact submitted block (including its own fences/comments) counts once. Text inside a pre-existing
+  // protected block is not an earlier visible observation, even when its bytes happen to match.
+  for (let i = from; i + addedLines.length <= until; i++) {
+    if (!markup.insideLines.has(i) && addedLines.every((line, j) => clean[i + j] === line)) return { description, heading };
+  }
+  const pending = clean.flatMap((line, i) => i >= from && i < until && !markup.protectedLines.has(i) && genericPendingLines.includes(line)
+    && (i === from || !clean[i - 1].trim()) && (i + 1 === until || !clean[i + 1].trim()) ? [i] : []);
+  // A generic line after existing content can refer to a named test, even
+  // if its label is plain prose rather than a Markdown subsection. Only the
+  // initial placeholder without any preceding content is removed.
+  const drop = pending.length === 1 && clean.slice(from, pending[0]).every((line) => !line.trim()) ? pending[0] : -1;
+  const body = lines.slice(from, until).filter((_, i) => from + i !== drop);
+  // Preserve all old bytes, including whitespace after the last result and before the next heading.
+  let last = body.length - 1;
+  while (last >= 0 && !body[last].trim()) last--;
+  const cr = lines[from - 1].endsWith("\r") ? "\r" : "";
+  const newLines = addedLines.map((line) => line + cr);
+  const before = body.slice(0, last + 1);
+  const after = body.slice(last + 1);
+  const finalSentinel = until === lines.length && description.endsWith("\n") && after.length === 1 && after[0] === "";
+  if (last < 0 && after.length && !finalSentinel) before.push(after.shift()!);
+  if (last >= 0 && cr && until === lines.length && !after.length && !description.endsWith("\n")) before[before.length - 1] += cr;
+  if (!before.length || before.at(-1)?.trim()) before.push(cr);
+  // The final physical line has no newline when the original document lacked one.
+  if (!after.length) {
+    if (until < lines.length) after.push(cr);
+    else if (description.endsWith("\n")) after.push("");
+    else newLines[newLines.length - 1] = addedLines[addedLines.length - 1];
+  }
+  const result = [...lines.slice(0, from), ...before, ...newLines, ...after, ...lines.slice(until)].join("\n");
+  if (result.length > MAX_DESCRIPTION || hasOverflowPointer(result)) throw new DpekError("--evidence-file cannot move evidence into a PR comment: shorten the new text or use an explicit update");
+  return { description: result, heading };
+}
+
 /** Replace/append content of one section in an existing description; other sections stay intact. */
 export function editSection(
   description: string,
   heading: string,
-  change: { append?: string; replace?: string },
+  change: { append?: string; replace?: string; exactHeading?: boolean },
 ): string {
   const parsed = parseSections(description);
-  const exact = parsed.sections.findIndex((s) => normHeading(s.heading) === normHeading(heading));
-  const idx = exact >= 0 ? exact : parsed.sections.findIndex((s) => headingsMatch(s.heading, heading));
+  const exact = parsed.sections.findIndex((s) => change.exactHeading ? s.heading === heading : normHeading(s.heading) === normHeading(heading));
+  const idx = exact >= 0 || change.exactHeading ? exact : parsed.sections.findIndex((s) => headingsMatch(s.heading, heading));
   if (idx < 0) {
     // a new section goes above the block that stays last (a branch template's block, see LAST_MARK)
     const last = parsed.sections.findIndex((s) => s.body.includes(LAST_MARK));

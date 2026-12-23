@@ -216,6 +216,24 @@ describe("dpek review and pr", () => {
     expect(r.out).toContain("auto-complete set, it merges when: Build (ci) is queued");
   });
 
+  it("pr complete reads blockers for the project of the latest PR without a separate repository query", async () => {
+    const { dir } = makeNamedRepo(newParent(), "test-repo");
+    const api = fakeFetch([
+      { match: /_apis\/connectionData\?/, respond: () => ({ body: { authenticatedUser: { id: "me-1" } } }) },
+      { method: "PATCH", match: /pullrequests\/5\?/, respond: () => ({ body: PR(5) }) },
+      { match: /pullrequests\/5\?/, respond: () => ({ body: PR(5, { repository: { name: "test-repo", project: { id: "current-project" } } }) }) },
+      { match: /_apis\/policy\/evaluations\?/, respond: () => ({ body: { value: [{ evaluationId: "e1", status: "rejected", configuration: { isEnabled: true, isBlocking: true, type: { displayName: "Build" } } }] } }) },
+    ]);
+    const { ctx, lines, errs } = ctxFor(dir, api.fn);
+    ctx.sleep = async () => {};
+    expect(await main(["pr", "complete", "--pr", "5", "--auto"], ctx, commands), errs).toBe(0);
+    expect(lines.join("\n")).toContain("Build is rejected");
+    expect(api.calls.some((c) => /\/git\/repositories\/test-repo\?/.test(c.url))).toBe(false);
+    const reads = api.calls.filter((c) => /\/policy\/evaluations\?/.test(c.url));
+    expect(reads).toHaveLength(1);
+    expect(new URL(reads[0].url).searchParams.get("artifactId")).toBe("vstfs:///CodeReview/CodeReviewId/current-project/5");
+  });
+
   it("pr complete without --auto completes with the source commit; refuses drafts", async () => {
     const { dir } = makeNamedRepo(newParent(), "test-repo");
     const patched: any[] = [];

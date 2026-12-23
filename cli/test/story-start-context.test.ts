@@ -1,0 +1,243 @@
+import { describe, expect, it, vi } from "vitest";
+import { commands, main } from "../src/router.js";
+import * as storyContext from "../src/lib/storyContext.js";
+import { ctxFor, fakeFetch, sh, write, type Route } from "./helpers.js";
+import { makeNamedRepo, newParent, storyRoutes } from "./parity-helpers.js";
+
+const ID = 731;
+const TITLE = "Zoekresultaten voor planners";
+const BRANCH = "feature/731-zoekresultaten-voor-planners";
+const DESCRIPTION = "Als planner wil ik de zoekresultaten controleren. " + "De zoekfunctie moet de juiste planning tonen. ".repeat(8) + "Behoud ook de laatste afspraak.";
+const ACCEPTANCE = "<ul><li>[ ] Toon de planning in volgorde.</li><li>[ ] Behoud de zoekresultaten.</li></ul>";
+const PR_LINK = { rel: "ArtifactLink", url: "vstfs:///Git/PullRequestId/proj%2Frepo%2F12" };
+const OLD_BRANCH = { rel: "ArtifactLink", url: "vstfs:///Git/Ref/proj%2Frepo%2FGBfeature%2F731-eerder" };
+
+function setup(options: { state?: string; project?: string; routes?: Route[]; template?: string } = {}) {
+  const parent = newParent();
+  const { dir, bare } = makeNamedRepo(parent, "test-repo");
+  write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\npullRequest:\n  language: nl\nworkItems:\n  states:\n    active: Active\n    finished: Done\n");
+  write(dir, ".agents/skills/_shared/assets/story-template.md", options.template ?? "## Description\n\n## Acceptance criteria\n\n## Technical notes\n\n## Out of scope\n");
+  write(dir, "src/planning/zoekresultaten.py", "def find_planning(): return []\n");
+  write(dir, "src/legacy.py", "old = 1\n");
+  write(dir, "src/unrelated.py", "weather = 1\n");
+  sh(dir, ["add", "."]);
+  sh(dir, ["commit", "-m", "fixture"]);
+  sh(dir, ["push", "origin", "main"]);
+  const patches: { ops: any[]; contentType: string }[] = [];
+  const routes: Route[] = [
+    ...(options.routes ?? []),
+    { match: /\/_apis\/wit\/workitems\/731\?/, respond: () => ({ body: {
+      id: ID,
+      fields: {
+        "System.Title": TITLE, "System.WorkItemType": "User Story", "System.State": options.state ?? "New",
+        ...(options.project ? { "System.TeamProject": options.project } : {}),
+        "System.Description": `<p>${DESCRIPTION}</p><h2>Technical notes</h2><p>Behoud het planning-contract.</p><h2>Out of scope</h2><p>Geen externe services.</p>`,
+        "Microsoft.VSTS.Common.AcceptanceCriteria": ACCEPTANCE,
+      },
+      relations: [PR_LINK, PR_LINK, OLD_BRANCH],
+    } }) },
+    { match: /wit\/workitemtypes\/User%20Story\/states/, respond: () => ({ body: { value: [
+      { name: "New", category: "Proposed" }, { name: "Active", category: "InProgress" }, { name: "Done", category: "Completed" },
+    ] } }) },
+    { match: /pullrequests\/12\/iterations\/2\/changes/, respond: () => ({ body: { changeEntries: [{ item: { path: "/src/legacy.py" } }] } }) },
+    { match: /pullrequests\/12\/iterations\?/, respond: () => ({ body: { value: [{ id: 2 }] } }) },
+    { match: /pullrequests\/12\?/, respond: () => ({ body: {
+      pullRequestId: 12, title: "Eerste planning", status: "completed", sourceRefName: "refs/heads/feature/731-eerder", targetRefName: "refs/heads/main",
+    } }) },
+    ...storyRoutes(ID, { title: TITLE }, patches),
+  ];
+  const f = fakeFetch(routes);
+  const { ctx, lines, errs } = ctxFor(dir, f.fn);
+  const run = (flags: string[]) => main(["story", "start", "--id", String(ID), ...flags], ctx, commands);
+  const storyReads = () => f.calls.filter((c) => c.method === "GET" && /\/_apis\/wit\/workitems\/731\?/.test(c.url));
+  const prReads = () => f.calls.filter((c) => c.method === "GET" && /pullrequests\/12(?:\/|\?)/.test(c.url));
+  const writes = () => f.calls.filter((c) => c.method === "PATCH" || c.method === "POST");
+  return { parent, dir, bare, ctx, lines, errs, patches, run, storyReads, prReads, writes };
+}
+
+describe("dpek story start --context", () => {
+  it("starts and reads implementation context from one work item, with no duplicate PR calls or repeated heading", async () => {
+    const t = setup();
+    expect(await t.run(["--context"])).toBe(0);
+    expect(t.errs).toEqual([]);
+    const out = t.lines.join("\n");
+    expect(out).toContain(`created '${BRANCH}' from main, pushed, linked to the story, checked out`);
+    expect(sh(t.dir, ["branch", "--show-current"])).toBe(BRANCH);
+    expect(sh(t.bare, ["branch", "--list"])).toContain(BRANCH);
+    expect(out).toContain("state New -> Active");
+    expect(out).toContain("Implementation context:");
+    expect(out).toContain("Behoud ook de laatste afspraak.");
+    expect(out).toContain("Behoud het planning-contract.");
+    expect(out).toContain("Geen externe services.");
+    expect(out).toContain("- [ ] Toon de planning in volgorde.");
+    expect(out).toContain("PR language: nl");
+    expect(out).toContain("- !12 [completed] Eerste planning");
+    expect(out).toContain("feature/731-eerder");
+    expect(out).toContain("src/planning/zoekresultaten.py");
+    expect(out).toContain("src/legacy.py");
+    expect(out).not.toContain("src/unrelated.py");
+    expect(out).not.toContain("Implementing is a separate request");
+    expect(out.split(TITLE).length - 1).toBe(1);
+    expect(out.split(BRANCH).length - 1).toBe(1);
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.prReads()).toHaveLength(3);
+    expect(t.writes()).toHaveLength(2);
+    expect(t.patches.flatMap((p) => p.ops).map((p) => p.path)).toEqual(["/relations/-", "/fields/System.State"]);
+  });
+
+  it("returns structured context, real preamble even without a Description heading, and the updated linked branch/state", async () => {
+    const t = setup({ template: "## Context\n## Acceptatiecriteria\n## Technical notes\n" });
+    expect(await t.run(["--context", "--json"])).toBe(0);
+    expect(t.errs).toEqual([]);
+    const j = JSON.parse(t.lines[0]);
+    expect(j).toMatchObject({
+      story: ID, title: TITLE, context: {
+        story: { id: ID, state: "Active", title: TITLE },
+        description: expect.stringContaining(DESCRIPTION),
+        acceptanceCriteria: "- [ ] Toon de planning in volgorde.\n- [ ] Behoud de zoekresultaten.",
+        prLanguage: "nl",
+        branches: ["feature/731-eerder", BRANCH],
+        prs: [{ id: 12, title: "Eerste planning", status: "completed" }],
+      },
+    });
+    expect(j.context.description).toContain("Behoud het planning-contract.");
+    expect(j.context.description).not.toContain("Toon de planning in volgorde.");
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.writes()).toHaveLength(2);
+  });
+
+  it("keeps context read-only in a dry run and reports actual state and links, not the planned writes", async () => {
+    const t = setup();
+    expect(await t.run(["--context", "--dry-run", "--json"])).toBe(0);
+    const j = JSON.parse(t.lines.find((l) => l.startsWith("{"))!);
+    expect(j).toMatchObject({ story: ID, dryRun: true, context: { story: { state: "New" }, branches: ["feature/731-eerder"] } });
+    expect(j.context.description).toContain(DESCRIPTION);
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.writes()).toEqual([]);
+    expect(sh(t.dir, ["branch", "--show-current"])).toBe("main");
+    expect(sh(t.bare, ["branch", "--list"])).not.toContain(BRANCH);
+  });
+
+  it("does not change the default output or fetch related PRs without the flag", async () => {
+    const t = setup();
+    expect(await t.run([])).toBe(0);
+    expect(t.lines.join("\n")).toContain("Implementing is a separate request");
+    expect(t.lines.join("\n")).not.toContain("Implementation context:");
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.prReads()).toEqual([]);
+    expect(t.writes()).toHaveLength(2);
+    const j = setup();
+    expect(await j.run(["--json"])).toBe(0);
+    expect(JSON.parse(j.lines[0])).not.toHaveProperty("context");
+    expect(j.prReads()).toEqual([]);
+  });
+
+  it("replaces the two work-item reads of separate start and context commands with one", async () => {
+    const separate = setup();
+    expect(await separate.run([])).toBe(0);
+    expect(await main(["story", "context", "--id", String(ID)], separate.ctx, commands)).toBe(0);
+    expect(separate.storyReads()).toHaveLength(2);
+    expect(separate.prReads()).toHaveLength(3);
+    expect(separate.writes()).toHaveLength(2);
+
+    const combined = setup();
+    expect(await combined.run(["--context"])).toBe(0);
+    expect(combined.storyReads()).toHaveLength(1);
+    expect(combined.prReads()).toHaveLength(3);
+    expect(combined.writes()).toHaveLength(2);
+    expect(await main(["story", "start", "--help"], combined.ctx, commands)).toBe(0);
+    expect(combined.lines.join("\n")).toContain("[--context]");
+  });
+
+  it("does not move the story with --no-state or check it out with --no-checkout", async () => {
+    const t = setup();
+    expect(await t.run(["--context", "--json", "--no-state", "--no-checkout"])).toBe(0);
+    expect(JSON.parse(t.lines[0]).context.story.state).toBe("New");
+    expect(sh(t.dir, ["branch", "--show-current"])).toBe("main");
+    expect(sh(t.bare, ["branch", "--list"])).toContain(BRANCH);
+    expect(t.writes()).toHaveLength(1);
+    expect(t.patches[0].ops[0].path).toBe("/relations/-");
+  });
+
+  it("uses the story's own project in context without repeating the work item read", async () => {
+    const t = setup({ project: "stories-project" });
+    expect(await t.run(["--context", "--json"])).toBe(0);
+    expect(JSON.parse(t.lines[0]).context.story.url).toContain("/stories-project/_workitems/edit/731");
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.writes()).toHaveLength(2);
+  });
+
+  it("ranks files in the same resolved repository set without making extra story writes", async () => {
+    const t = setup();
+    const other = makeNamedRepo(t.parent, "other-repo");
+    write(other.dir, "src/planning/zoekresultaten.py", "def find_planning(): return []\n");
+    sh(other.dir, ["add", "."]);
+    sh(other.dir, ["commit", "-m", "fixture"]);
+    sh(other.dir, ["push", "origin", "main"]);
+    expect(await t.run(["--context", "--json", "--repos", "test-repo,other-repo", "--no-checkout"])).toBe(0);
+    const j = JSON.parse(t.lines[0]);
+    expect(j.context.files.map((file: { repo: string }) => file.repo)).toEqual(expect.arrayContaining(["test-repo", "other-repo"]));
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.writes()).toHaveLength(3);
+    expect(sh(t.bare, ["branch", "--list"])).toContain(BRANCH);
+    expect(sh(other.bare, ["branch", "--list"])).toContain(BRANCH);
+  });
+
+  it("a rejected state write preserves the existing partial-start error and never fetches context afterward", async () => {
+    const t = setup({ routes: [{
+      method: "PATCH", match: /\/wit\/workitems\/731\?/, respond: (call) =>
+        (call.body as any[]).some((op) => op.path === "/fields/System.State")
+          ? { status: 403, body: { message: "state write denied" } }
+          : { body: { id: ID } },
+    }] });
+    expect(await t.run(["--context", "--json"])).toBe(1);
+    expect(t.errs.join("\n")).toContain("state write denied");
+    const j = JSON.parse(t.lines.find((l) => l.startsWith("{"))!);
+    expect(j).toHaveProperty("error");
+    expect(j).not.toHaveProperty("context");
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.prReads()).toEqual([]);
+    expect(t.writes()).toHaveLength(2);
+    expect(sh(t.bare, ["branch", "--list"])).toContain(BRANCH);
+  });
+
+  it("keeps the real story context if a linked PR is unavailable", async () => {
+    const t = setup({ routes: [{ match: /pullrequests\/12\?/, respond: () => ({ status: 404 }) }] });
+    expect(await t.run(["--context", "--json"])).toBe(0);
+    const j = JSON.parse(t.lines[0]);
+    expect(j.context.description).toContain(DESCRIPTION);
+    expect(j.context.acceptanceCriteria).toContain("Toon de planning");
+    expect(j.context.prs).toEqual([]);
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.prReads()).toHaveLength(1);
+    expect(t.writes()).toHaveLength(2);
+  });
+
+  it("a context-only failure after a successful start is reported without retrying the writes", async () => {
+    const spy = vi.spyOn(storyContext, "collectStoryContext").mockRejectedValueOnce(new Error("context unavailable"));
+    try {
+      const t = setup();
+      expect(await t.run(["--context", "--json"])).toBe(0);
+      expect(t.errs).toEqual([]);
+      const j = JSON.parse(t.lines[0]);
+      expect(j.contextError).toContain("context unavailable");
+      expect(j.contextError).toContain("dpek story context --id 731");
+      expect(j).not.toHaveProperty("context");
+      expect(t.storyReads()).toHaveLength(1);
+      expect(t.writes()).toHaveLength(2);
+      expect(sh(t.bare, ["branch", "--list"])).toContain(BRANCH);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("rejects --context for other story-flow subcommands and protected branches before writes", async () => {
+    const t = setup();
+    expect(await main(["story", "link", "--id", String(ID), "--context"], t.ctx, commands)).toBe(1);
+    expect(t.errs.join("\n")).toContain("does not use --context");
+    expect(await t.run(["--context", "--branch", "main"])).toBe(1);
+    expect(t.errs.join("\n")).toContain("protected branch");
+    expect(t.writes()).toEqual([]);
+    expect(t.prReads()).toEqual([]);
+  });
+});

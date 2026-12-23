@@ -8,6 +8,8 @@ description: "Builds, tests and explains dbt models with dpek. Use when the repo
 A `dbt_project.yml` is in the repository. Local dbt runs through `dpek dbt`; Fabric writes go through `dpek fabric dbt run --workspace <ws>`.
 
 ## Steps
+For a targeted YAML edit, use step 4 directly. No intake or model run.
+
 1. Orient: `dpek dbt detect` (project, adapter, versions, last run). Setup problems: `dpek dbt check`.
 2. Run only what changed: `dpek test changed --run`, or by hand:
 

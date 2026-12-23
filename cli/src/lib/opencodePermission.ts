@@ -1,11 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { spawnSync } from "./proc.js";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { clientDirs } from "./clients.js";
 import { configHome, readUserSettings } from "./configHome.js";
 import type { Result } from "./install.js";
 import { trace } from "./trace.js";
+import { renameInPlace, withFileLock } from "./fileLock.js";
+import { managedPathProblem } from "./installPath.js";
 
 /**
  * opencode asks for permission before a tool reads a file outside the project, and `opencode run` (no terminal)
@@ -21,6 +23,8 @@ export interface PermissionState {
   patterns: string[];
   /** allowed: our patterns (or a global allow) are in place; missing: not all yet; unreadable: the file has comments or invalid JSON */
   state: "allowed" | "missing" | "unreadable";
+  /** Reinstalling cannot override an explicit choice or repair an unknown policy. */
+  manual?: boolean;
 }
 
 const slash = (p: string) => p.replace(/\\/g, "/");
@@ -47,11 +51,16 @@ export function withRealPath(dir: string): string[] {
  * SKILL.md), and the proposals the agent writes for the story browser or the user to apply (/story-criteria,
  * /story-refine, a draft). Without these rules opencode asks for every write there, and `opencode run` refuses it.
  */
-export function dpekPatterns(env: NodeJS.ProcessEnv): string[] {
+function permissionDirectories(env: NodeJS.ProcessEnv): { skills: string; proposals: string } {
   // the dpek config folder of this env (HOME/USERPROFILE of the env, as clientDirs does, so an isolated home stays isolated)
   const home = env.HOME || env.USERPROFILE;
   const dpekHome = env.DPEK_CONFIG_HOME || env.XDG_CONFIG_HOME || !home ? configHome(env) : join(home, ".config", "dpek");
-  return [...withRealPath(clientDirs("opencode", env, { global: true }).skills).map(skillsPattern), ...withRealPath(join(dpekHome, "stories", "proposals")).map((d) => `${slash(d)}/**`)];
+  return { skills: clientDirs("opencode", env, { global: true }).skills, proposals: join(dpekHome, "stories", "proposals") };
+}
+
+export function dpekPatterns(env: NodeJS.ProcessEnv): string[] {
+  const { skills, proposals } = permissionDirectories(env);
+  return [skills, proposals].flatMap((dir) => withRealPath(dir).map(skillsPattern));
 }
 
 export function configFile(env: NodeJS.ProcessEnv): string {
@@ -112,7 +121,12 @@ function readConfigLoose(file: string): Json | undefined {
   }
 }
 
-const extOf = (cfg: Json): unknown => (cfg.permission as Json | undefined)?.external_directory;
+const isMap = (value: unknown): value is Json => !!value && typeof value === "object" && !Array.isArray(value);
+const isAction = (value: unknown): value is string => value === "ask" || value === "allow" || value === "deny";
+// OpenCode accepts a single action for all tools as well as a map. Spreading a
+// string into an object loses the policy and produces numeric keys.
+const generalAction = (cfg: Json): unknown => isMap(cfg.permission) ? cfg.permission["*"] : cfg.permission;
+const extOf = (cfg: Json): unknown => isMap(cfg.permission) ? cfg.permission.external_directory : undefined;
 
 export function permissionState(env: NodeJS.ProcessEnv): PermissionState {
   const file = configFile(env);
@@ -122,53 +136,161 @@ export function permissionState(env: NodeJS.ProcessEnv): PermissionState {
   // a config with comments is read as opencode reads it: the rules the user added count, only adding them is left to the user
   const read = cfg === "unreadable" ? readConfigLoose(file) : cfg;
   const ext = read ? extOf(read) : undefined;
-  const allowed = ext === "allow" || (!!ext && typeof ext === "object" && patterns.every((p) => (ext as Json)[p] === "allow"));
-  return { file, pattern, patterns, state: allowed ? "allowed" : cfg === "unreadable" ? "unreadable" : "missing" };
+  const allowed = ext === "allow" || (ext === undefined && !!read && generalAction(read) === "allow") ||
+    (isMap(ext) && patterns.every((p) => ext[p] === "allow"));
+  const manual = !allowed && !!read && (
+    (ext === undefined && isAction(generalAction(read))) ||
+    (read.permission !== undefined && !isMap(read.permission)) ||
+    (ext !== undefined && !isAction(ext) && !isMap(ext)) ||
+    (isMap(ext) && patterns.some((p) => Object.hasOwn(ext, p) && ext[p] !== "allow")));
+  return { file, pattern, patterns, state: allowed ? "allowed" : cfg === "unreadable" ? "unreadable" : "missing",
+    ...(manual ? { manual: true } : {}) };
 }
 
-/** Adds `permission.external_directory["<skills>/**"] = "allow"`, keeping every other key (a string value becomes the "*" rule). */
+/** Provenance of scoped allows added by this installer. Existing exact rules are not ours. */
+interface PermissionOwnership {
+  patterns: string[];
+  previousString?: string;
+}
+type PermissionLedger = Record<string, PermissionOwnership>;
+const ownershipFile = (file: string) => join(dirname(file), ".dpek-external-directory.json");
+
+function readOwnership(file: string): PermissionLedger | undefined {
+  const path = ownershipFile(file);
+  try {
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    if (!st) return {};
+    if (!st.isFile() || st.nlink !== 1) return undefined;
+    const value = JSON.parse(readFileSync(path, "utf8")) as unknown;
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+    const entries = Object.entries(value);
+    if (!entries.every(([name, v]) => FILES.includes(name) && v && Array.isArray(v.patterns) &&
+      v.patterns.every((p: unknown) => typeof p === "string") &&
+      (v.previousString === undefined || typeof v.previousString === "string"))) return undefined;
+    return Object.fromEntries(entries) as PermissionLedger;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeOwnership(file: string, ledger: PermissionLedger): void {
+  const path = ownershipFile(file);
+  if (!Object.keys(ledger).length) {
+    if (existsSync(path)) unlinkSync(path);
+    return;
+  }
+  const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  writeFileSync(tmp, JSON.stringify(ledger, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+  renameInPlace(tmp, path);
+}
+
+/** Adds allows for missing paths, keeping an explicit user's choice at an exact path. */
 export function ensureSkillsPermission(env: NodeJS.ProcessEnv): Result {
-  const s = permissionState(env);
-  const path = `${s.file} permission.external_directory`;
-  if (s.state === "allowed") return { action: "unchanged", path };
-  if (s.state === "unreadable") {
-    return { action: "skipped", path, reason: `${s.file} has comments or is not plain JSON; add "permission": {"external_directory": {${s.patterns.map((p) => `"${p}": "allow"`).join(", ")}}} yourself` };
-  }
-  if (trace.dryRun) {
-    trace.plan(`would allow external_directory ${s.patterns.join(", ")} in ${s.file}`);
-    return { action: "created", path };
-  }
-  const existed = existsSync(s.file);
-  const cfg = (readConfig(s.file) as Json | undefined) ?? { $schema: "https://opencode.ai/config.json" };
-  const perm: Json = { ...((cfg.permission as Json | undefined) ?? {}) };
-  const cur = perm.external_directory;
-  const rules: Json = typeof cur === "string" ? { "*": cur } : { ...((cur as Json | undefined) ?? {}) };
-  for (const p of s.patterns) rules[p] = "allow";
-  perm.external_directory = rules;
-  cfg.permission = perm;
-  writeFileSync(s.file, JSON.stringify(cfg, null, 2) + "\n", "utf8");
-  return { action: existed ? "updated" : "created", path };
+  const file = configFile(env);
+  const apply = (): Result => {
+    const { skills, proposals } = permissionDirectories(env);
+    const problem = managedPathProblem(skills) || managedPathProblem(dirname(proposals), basename(proposals), "directory");
+    if (problem) return { action: "skipped", path: `${file} permission.external_directory`, reason: `no grant for a managed linked directory: ${problem}` };
+    const s = permissionState(env);
+    const path = `${s.file} permission.external_directory`;
+    if (s.state === "allowed") return { action: "unchanged", path };
+    if (s.state === "unreadable") {
+      return { action: "skipped", path, reason: `${s.file} has comments or is not plain JSON; add "permission": {"external_directory": {${s.patterns.map((p) => `"${p}": "allow"`).join(", ")}}} yourself` };
+    }
+    const existed = existsSync(s.file);
+    const cfg = (readConfig(s.file) as Json | undefined) ?? { $schema: "https://opencode.ai/config.json" };
+    if (extOf(cfg) === undefined && isAction(generalAction(cfg)))
+      return { action: "skipped", path, reason: "your global permission stays; set the per-directory rules yourself to override it" };
+    if (cfg.permission !== undefined && !isMap(cfg.permission))
+      return { action: "skipped", path, reason: "unrecognised permission setting; config left alone" };
+    const perm: Json = { ...((cfg.permission as Json | undefined) ?? {}) };
+    const cur = perm.external_directory;
+    if (cur !== undefined && !isAction(cur) && !isMap(cur))
+      return { action: "skipped", path, reason: "unrecognised external_directory setting; config left alone" };
+    const rules: Json = typeof cur === "string" ? { "*": cur } : { ...((cur as Json | undefined) ?? {}) };
+    const restricted = s.patterns.filter((p) => Object.hasOwn(rules, p) && rules[p] !== "allow");
+    const added = s.patterns.filter((p) => !Object.hasOwn(rules, p));
+    const ledger = readOwnership(s.file);
+    if (!ledger) return { action: "skipped", path, reason: "permission ownership record is unreadable or linked; config left alone" };
+    const key = basename(s.file);
+    if (restricted.length) {
+      // The user changed a previously written allow: ownership of that rule ends.
+      const prior = ledger[key];
+      if (!trace.dryRun && prior?.patterns.some((p) => restricted.includes(p))) {
+        prior.patterns = prior.patterns.filter((p) => !restricted.includes(p));
+        if (!prior.patterns.length) delete ledger[key];
+        writeOwnership(s.file, ledger);
+      }
+      return { action: "skipped", path, reason: `your own permission for ${restricted.join(", ")} stays` };
+    }
+    if (trace.dryRun) {
+      trace.plan(`would allow external_directory ${added.join(", ")} in ${s.file}`);
+      return { action: "created", path };
+    }
+    const previous = ledger[key];
+    ledger[key] = {
+      patterns: [...new Set([...(previous?.patterns.filter((p) => rules[p] === "allow") ?? []), ...added])],
+      ...(previous?.previousString !== undefined ? { previousString: previous.previousString } :
+        typeof cur === "string" ? { previousString: cur } : {}),
+    };
+    for (const p of added) rules[p] = "allow";
+    perm.external_directory = rules;
+    cfg.permission = perm;
+    writeFileSync(s.file, JSON.stringify(cfg, null, 2) + "\n", "utf8");
+    // If writing provenance fails, the new rule is conservatively treated as unknown on uninstall.
+    writeOwnership(s.file, ledger);
+    return { action: existed ? "updated" : "created", path };
+  };
+  return trace.dryRun ? apply() : withFileLock(ownershipFile(file) + ".lock", "opencode skill permissions", apply);
 }
 
-/** Removes only the rule dpek added. */
+/** Removes only scopes that this installer actually added, and are still allows. */
 export function removeSkillsPermission(env: NodeJS.ProcessEnv): Result {
   const file = configFile(env);
-  const patterns = dpekPatterns(env);
-  const path = `${file} permission.external_directory`;
-  const cfg = readConfig(file);
-  if (!cfg || cfg === "unreadable") return { action: cfg === "unreadable" ? "skipped" : "unchanged", path, reason: cfg === "unreadable" ? "not plain JSON" : undefined };
-  if (trace.dryRun) return { action: "removed", path };
-  const ext = extOf(cfg);
-  if (!ext || typeof ext !== "object" || !patterns.some((p) => (ext as Json)[p] === "allow")) return { action: "unchanged", path };
-  const rules = { ...(ext as Json) };
-  for (const p of patterns) delete rules[p];
-  const perm = { ...(cfg.permission as Json) };
-  if (Object.keys(rules).length) perm.external_directory = rules;
-  else delete perm.external_directory;
-  if (Object.keys(perm).length) cfg.permission = perm;
-  else delete cfg.permission;
-  writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n", "utf8");
-  return { action: "removed", path };
+  const apply = (): Result => {
+    const path = `${file} permission.external_directory`;
+    const cfg = readConfig(file);
+    if (!cfg || cfg === "unreadable") return { action: cfg === "unreadable" ? "skipped" : "unchanged", path, reason: cfg === "unreadable" ? "not plain JSON" : undefined };
+    const ledger = readOwnership(file);
+    if (!ledger) return { action: "skipped", path, reason: "permission ownership record is unreadable or linked; config left alone" };
+    const key = basename(file);
+    const owned = ledger[key];
+    if (!owned) {
+      const ext = extOf(cfg);
+      const unknown = ext && typeof ext === "object" && dpekPatterns(env).some((p) => (ext as Json)[p] === "allow");
+      return { action: unknown ? "skipped" : "unchanged", path, ...(unknown ? { reason: "existing grants have no recorded dpek ownership; left alone" } : {}) };
+    }
+    const ext = extOf(cfg);
+    const rules = isMap(ext) ? { ...ext } : undefined;
+    const expected = new Set(dpekPatterns(env));
+    const removable = owned.patterns.filter((p) => expected.has(p) && rules?.[p] === "allow");
+    // Two DPEK_CONFIG_HOME values can share one OpenCode file. Keep the receipt
+    // for the other profile without touching an out-of-scope permission.
+    const retained = owned.patterns.filter((p) => !expected.has(p) && rules?.[p] === "allow");
+    const result: Result = {
+      action: removable.length ? "removed" : retained.length ? "skipped" : "unchanged", path,
+      ...(retained.length ? { reason: "grants from another profile kept; remove them from that profile" } : {}),
+    };
+    if (trace.dryRun) return result;
+    if (rules && removable.length) {
+      for (const p of removable) delete rules[p];
+      const perm = { ...(cfg.permission as Json) };
+      if (owned.previousString !== undefined && Object.keys(rules).length === 1 && rules["*"] === owned.previousString)
+        perm.external_directory = owned.previousString;
+      else if (Object.keys(rules).length) perm.external_directory = rules;
+      else delete perm.external_directory;
+      if (Object.keys(perm).length) cfg.permission = perm;
+      else delete cfg.permission;
+      writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n", "utf8");
+    }
+    if (retained.length) owned.patterns = retained;
+    else delete ledger[key];
+    writeOwnership(file, ledger);
+    return result;
+  };
+  // An uninstall of a client that was never installed must not create its config folder.
+  if (!existsSync(dirname(file))) return { action: "unchanged", path: `${file} permission.external_directory` };
+  return trace.dryRun ? apply() : withFileLock(ownershipFile(file) + ".lock", "opencode skill permissions", apply);
 }
 
 // ---- never-touch workspaces: a shell net around dpek -----------------------------------------------------------------------
@@ -212,8 +334,9 @@ export function defaultAgentState(env: NodeJS.ProcessEnv): DefaultAgentState {
  * A new opencode chat starts with the dpek agent: `default_agent: "dpek"` in the global config. Another agent the user named
  * there stays. Switched off (settings.json dpekIsDefaultAgent false): dpek's own line goes, nothing else is touched.
  */
-export function ensureDefaultAgent(env: NodeJS.ProcessEnv): Result {
+export function ensureDefaultAgent(env: NodeJS.ProcessEnv, wanted?: boolean): Result {
   const s = defaultAgentState(env);
+  if (wanted !== undefined) s.wanted = wanted;
   const path = `${s.file} default_agent`;
   if (!s.wanted) return s.state === "dpek" ? removeDefaultAgent(env) : { action: "unchanged", path };
   if (s.state === "dpek") return { action: "unchanged", path };
@@ -258,8 +381,15 @@ export function ensureNeverTouchShellDeny(env: NodeJS.ProcessEnv, workspaces: st
   if (!want.length) return { action: "unchanged", path };
   const cfg = readConfig(file);
   if (cfg === "unreadable") return { action: "skipped", path, reason: `${file} has comments or is not plain JSON; add "permission": {"bash": {${want.map((p) => `"${p}": "deny"`).join(", ")}}} yourself (last in that list)` };
-  const bash = (cfg?.permission as Json | undefined)?.bash;
-  const rules: Json = typeof bash === "string" ? { "*": bash } : { ...((bash as Json | undefined) ?? {}) };
+  const permission = cfg?.permission;
+  if (permission !== undefined && !isMap(permission) && !isAction(permission))
+    return { action: "skipped", path, reason: "unrecognised permission setting; check shell denies manually" };
+  const inherited = cfg && generalAction(cfg);
+  const bash = isMap(permission) ? permission.bash : undefined;
+  if (bash === undefined && inherited === "deny") return { action: "unchanged", path };
+  if (bash !== undefined && !isMap(bash) && !isAction(bash))
+    return { action: "skipped", path, reason: "unrecognised bash setting; check shell denies manually" };
+  const rules: Json = isMap(bash) ? { ...bash } : isAction(bash ?? inherited) ? { "*": bash ?? inherited } : {};
   const keys = Object.keys(rules);
   if (want.every((p) => rules[p] === "deny") && keys.slice(-want.length).every((k) => want.includes(k))) return { action: "unchanged", path };
   if (trace.dryRun) {
@@ -269,7 +399,7 @@ export function ensureNeverTouchShellDeny(env: NodeJS.ProcessEnv, workspaces: st
   for (const p of want) delete rules[p];
   for (const p of want) rules[p] = "deny";
   const out: Json = cfg ?? { $schema: "https://opencode.ai/config.json" };
-  out.permission = { ...((out.permission as Json | undefined) ?? {}), bash: rules };
+  out.permission = { ...(isAction(permission) ? { "*": permission } : permission), bash: rules };
   writeFileSync(file, JSON.stringify(out, null, 2) + "\n", "utf8");
   return { action: cfg ? "updated" : "created", path };
 }

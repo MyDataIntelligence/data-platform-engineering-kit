@@ -47,6 +47,8 @@ export interface ReviewSync {
   off?: boolean;
   added: number[];
   reopened: number[];
+  /** A reviewer can reopen the thread without writing another comment. */
+  reopenedWithoutReply?: number[];
   closed: number[];
   /** the points that are Sonar findings (added or reopened) */
   sonar?: number[];
@@ -113,7 +115,7 @@ export function syncReviewTodos(ctx: Ctx, pr: number, threads: ReviewThread[], r
           n: l.next++,
           text: reviewText(pr, t, repo, finding),
           state: "open",
-          review: { pr, thread: t.threadId, seen: t.comments.length, ...(repo ? { repo } : {}), ...(finding ? { sonar: finding.rule ?? "?" } : {}) },
+          review: { pr, thread: t.threadId, seen: t.comments.length, remoteStatus: t.status, ...(repo ? { repo } : {}), ...(finding ? { sonar: finding.rule ?? "?" } : {}) },
           addedAt: now,
         };
         l.items.push(added);
@@ -122,8 +124,15 @@ export function syncReviewTodos(ctx: Ctx, pr: number, threads: ReviewThread[], r
         noteSonar(added.n, t);
         continue;
       }
+      const previousStatus = item.review!.remoteStatus;
+      // Old lists recorded the observed closure in their note. A successful
+      // reply's requested status alone is not proof of what a lagging read saw.
+      const wasClosed = previousStatus !== undefined
+        ? !OPEN.has(previousStatus)
+        : /^thread \S+ on the PR$/.test(item.note ?? "");
       const fresh = t.comments.slice(item.review!.seen);
-      if (fresh.length) item.review = { ...item.review!, seen: t.comments.length };
+      if (fresh.length || previousStatus !== t.status)
+        item.review = { ...item.review!, ...(fresh.length ? { seen: t.comments.length } : {}), remoteStatus: t.status };
       if (!open) {
         if (item.state === "open" || item.state === "doing" || item.state === "waiting") {
           Object.assign(item, { state: "done", note: `thread ${t.status} on the PR`, closedAt: now });
@@ -132,10 +141,11 @@ export function syncReviewTodos(ctx: Ctx, pr: number, threads: ReviewThread[], r
         }
         continue;
       }
-      if (fresh.length && (item.state === "done" || item.state === "waiting")) {
-        const last = fresh[fresh.length - 1];
+      if ((fresh.length || wasClosed) && (item.state === "done" || item.state === "waiting")) {
+        const last = fresh.at(-1);
         item.state = "open";
-        item.note = cut(`new reply, ${last.author}: ${last.text}`, 300);
+        item.note = last ? cut(`new reply, ${last.author}: ${last.text}`, 300) : "thread reopened on the PR";
+        if (!last) (out.reopenedWithoutReply ??= []).push(item.n);
         delete item.closedAt;
         c.touched.push(item.n);
         out.reopened.push(item.n);
@@ -175,8 +185,10 @@ export function reviewLine(s: ReviewSync): string {
   const people = [...added, ...s.reopened.filter((n) => !isSonar.has(n))];
   if (people.length) {
     const ns = people.join(", ");
+    const reopenedWithoutReply = people.some((n) => s.reopenedWithoutReply?.includes(n));
+    const reopenLabel = reopenedWithoutReply ? "reopened review point(s)" : "new reply";
     parts.push(
-      `review: ${added.length ? `${added.length} open thread(s) of PR !${s.pr} are to-do point(s)` : `new reply on PR !${s.pr}`} ${ns} (the reviewer's words; dpek todo list). Work them down without asking: fix and commit, then reply with what changed and the commit and resolve: dpek comments reply --pr ${s.pr} --reply "<thread>:fixed:<what changed> (commit <sha>)". A question or disagreement: answer and leave it open (--reply "<thread>::<answer>"), or ask the user in one line. Take the reviewer's choice unless it clashes with the story or an earlier choice of the user.`,
+      `review: ${added.length ? `${added.length} open thread(s) of PR !${s.pr} are to-do point(s)` : `${reopenLabel} on PR !${s.pr}`} ${ns} (the reviewer's words; dpek todo list). Work them down without asking: fix and commit, then reply with what changed and the commit and resolve: dpek comments reply --pr ${s.pr} --reply "<thread>:fixed:<what changed> (commit <sha>)". A question or disagreement: answer and leave it open (--reply "<thread>::<answer>"), or ask the user in one line. Take the reviewer's choice unless it clashes with the story or an earlier choice of the user.`,
     );
   }
   if (s.closed.length) parts.push(`review: thread(s) resolved on PR !${s.pr}: point(s) ${s.closed.join(", ")} done`);
@@ -184,9 +196,9 @@ export function reviewLine(s: ReviewSync): string {
 }
 
 /** One read of the PR's threads (open and resolved), then the list: for `pr update` and `wait --pr`. Never fails the command. */
-export async function reviewTodosFor(ctx: Ctx, client: AdoClient, pr: number, repo?: string): Promise<string> {
+export async function reviewTodosFor(ctx: Ctx, client: AdoClient, pr: number, repo?: string, threads?: ReviewThread[]): Promise<string> {
   try {
-    return reviewLine(syncReviewTodos(ctx, pr, await getThreads(client, pr, undefined, true), repo));
+    return reviewLine(syncReviewTodos(ctx, pr, threads ?? await getThreads(client, pr, undefined, true), repo));
   } catch {
     return "";
   }

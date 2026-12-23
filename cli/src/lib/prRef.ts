@@ -22,6 +22,16 @@ export function prLinkOf(ref: string | undefined): { remote: AdoRemote; id: numb
   }
 }
 
+/** A monitoring target must name the exact PR path. Never reduce a malformed link to a local number. */
+export function monitoringPrLink(ref: string) {
+  const link = prLinkOf(ref);
+  if (!link || !Number.isSafeInteger(link.id) || link.id <= 0) return undefined;
+  try {
+    if (/\/pullrequest\/\d+\/?$/i.test(new URL(ref.trim()).pathname)) return link;
+  } catch { /* malformed URL */ }
+  return undefined;
+}
+
 export interface PrPlace {
   client: AdoClient;
   /** the repository of the current folder; undefined outside a repository (only possible with a link) */

@@ -161,7 +161,11 @@ guidelines:
 ```
 
 - On, `dpek guidelines show` and `check` (and so every subagent contract) add the topics whose files are changed; a guideline
-  of the repository with the same topic name (`.github/guidelines/python.md`) wins, and `show` says so.
+  linked or configured in the repository with the same topic name (`.github/guidelines/python.md`) wins on the files
+  it covers. A file with no active reference does not switch off the built-in topic. `show` says which source applies.
+- `show` keeps the overview short. `--full` gives longer explanations. The display limit never removes a check from
+  `guidelines check` or `commit`. For a rule inside a scoped file, both the source scope and the check's own file
+  patterns must match.
 - A rule names a thing with the team's value from `names`, else in general words ("the repository's shared JSON helper"). A
   check marker that needs a name the team did not give is left out; the logger module comes from `guidelines.logging` or is
   found in the repository. Every name is explained in the schema (`dpek team show` shows them).

@@ -108,7 +108,7 @@ export const USAGES: Record<string, Load> = {
       "dpek pr complete --pr <n|url> [--auto] [--squash] [--keep-branch] [--json] (deletes the source branch on origin, and the local branch when nothing is lost)",
     ),
   comments: async () =>
-    'dpek comments get [--pr <url|N>] [--json]\ndpek comments reply [--pr <url|N>] --reply "<threadId>:<status>:<text>" [--reply ...] | reply [--pr <url|N>] --replies-file replies.yaml\n    status: fixed|wontFix|closed|active; replies.yaml is a list of {threadId, text, status}; --return-threads --json gives the changed threads back. --pr <full link>: the PR of the repository the link names, from any folder.\ndpek comments threads [--pr <N|repo:N> ...]\n    for editors: every thread (also resolved) as JSON, positions tracked to the latest iteration, outdated, suggestions; one call for several pull requests.',
+    'dpek comments get [--pr <url|N>] [--include-resolved] [--context] [--json]   (--context: with the threads, read the linked work items of the PR: title, description, scope and criteria)\ndpek comments reply [--pr <url|N>] --reply "<threadId>:<status>:<text>" [--reply ...] | reply [--pr <url|N>] --replies-file replies.yaml\n    status: fixed|wontFix|closed|active; replies.yaml is a list of {threadId, text, status}; --return-threads --json gives the changed threads back. --pr <full link>: the PR of the repository the link names, from any folder.\ndpek comments threads [--pr <N|repo:N> ...]\n    for editors: every thread (also resolved) as JSON, positions tracked to the latest iteration, outdated, suggestions; one call for several pull requests.',
   init: async () => "dpek init [--repo .] [--no-pr] [--language nl|en] [--into-repo] [--no-instructions] [--no-agents-md]\n    No team.yaml yet: runs dpek team setup first. Then proposes the team pack as a pull request (--no-pr: only writes the files).",
   skills: async () => (await import("../commands/skills.js")).USAGE,
   doctor: async () => "dpek doctor [--json] [--fix] [--offline]   (sign-in and whether the organisation accepts it, remote, team.yaml, templates, skills per client; --offline skips the one request to the organisation; --fix puts back the dpek command a half-done npm update took off the PATH on Windows)\ndpek doctor --perf [--json] [--paths a,b] | --perf --apply <id> [--elevate] [--dry-run] | --perf --undo <id>",
@@ -132,7 +132,7 @@ export const USAGES: Record<string, Load> = {
   story: async () =>
     join(
       ...(await import("../commands/autopilot.js")).STORY_AUTOPILOT_USAGE,
-      "dpek story show --id <n> [--json] | create --title \"<title>\" --body-file story.md [--type T] [--parent N] [--project P] | refine --id <n> --body-file story.md [--title \"<t>\"] [--attachment <file>]... [--comment-file <file>]... [--replace] | template",
+      "dpek story show --id <n> [--draft-file] [--json]   (also return a fresh refinement path outside the worktree) | create --title \"<title>\" --body-file story.md [--type T] [--parent N] [--project P] | refine --id <n> --body-file story.md [--title \"<t>\"] [--attachment <file>]... [--comment-file <file>]... [--replace] | template",
       "dpek story refine with --attachment/--comment-file: {{attachment:<file name>}} and {{comment:<name without extension>}} in the text become their links; a check of the stored work item follows",
       "dpek story refine with the nu-straks build-up: a comment with the same heading is updated in place; someone else's story gets the text as a comment, --replace writes it and keeps the old text in a comment",
       "dpek story check --id <n> [--json]   (the nu-straks build-up read back: a line per part, what is too long, related stories; writes nothing, works on anyone's story)",
@@ -140,8 +140,9 @@ export const USAGES: Record<string, Load> = {
       "dpek story related --id <n> [--json]   (the team's stories before the work that share tables, files, repositories or terms with it; writes nothing)",
       "dpek story order --id <n> --after <m>|--before <m> [--json]   (sets the Predecessor/Successor link; only after the user's yes)",
       "dpek story build-up [nu-straks|team] [--json]   (the nu-straks story build-up for the stories you refine on this PC; team: what team.yaml says)",
+      "dpek story template [--draft-file [--name story.md]] [--json]   (headings and optionally the draft path in one call, never replaces an existing draft)",
       "dpek story draft-file [--name story.md]   (where to write the body file: dpek's stories folder, never the repository; --project P: the project of the stories, default team.yaml workItems.project or the repository's)",
-      "dpek story start --id <story> [--repos a,b] [--base <branch>] [--branch <name>] [--checkout | --no-checkout] [--no-state] [--dry-run] [--json]",
+      "dpek story start --id <story> [--repos a,b] [--base <branch>] [--branch <name>] [--checkout | --no-checkout] [--no-state] [--dry-run] [--json] [--context]   (--context: also read implementation context, criteria and relevant files for this story)",
       "dpek story link --id <story> [--branch <name>] [--dry-run] [--json]   (the branch you are on, or --branch, and its open pull request)",
       "dpek story finish --id <story> [--repos a,b] [--no-state] [--dry-run] [--json]",
       "dpek story progress --id <story> [--step k --total n --label t] [--steps a|b|c] [--done] [--stop] [--waiting plan|input|approval [--plan-file f]] [--resume] [--json]",
@@ -159,7 +160,7 @@ export const USAGES: Record<string, Load> = {
       "dpek story open --id <story> [--mode worktree|switch] [--window new|this|none] [--json]",
     ),
   worktree: async () =>
-    "dpek worktree create|list|remove --story <id> [--repos a,b] [--branch-for b=<branch>] [--root <folder>] | remove --branch <b> | --folder <set folder> | list --all [--refresh] [--json] (every set and repository on this PC) | look-in [add <folder>|remove <folder>|reset] | when-exists [ask|move|reuse|recreate] (what to do when the branch has a worktree elsewhere already; for you, not the team) | open --group <name>|--repos a,b --branch <b> [--from <target>] [--story <id>] [--branch-for b=<branch>,c=<branch>] [--from-for b=<target>] [--mode worktree|switch] [--window new|this] [--new-set [--title '<task>' [--instructions-file f]]] [--existing move|reuse|recreate [--discard-local-work]] | rename --folder <set> --name '<name>' | link-story --folder <set> --id <story> | add --repos d [--branch <b>] | drop --repos d | repair | branches --group <name>|--repos a,b | groups list [--json] | groups save <name> --repos a,b [--team] | groups remove <name> | cleanup [--json] [--repos a,b] [--remove p1,p2 [--delete-branch]] (branches whose PR is done: dpek branch cleanup)",
+    "dpek worktree create|list|remove --story <id> [--repos a,b] [--branch-for b=<branch>] [--root <folder>] | remove --branch <b> | --folder <set folder> | list --all [--refresh] [--json] (every set and repository on this PC) | look-in [add <folder>|remove <folder>|reset] | when-exists [ask|move|reuse|recreate] (what to do when the branch has a worktree elsewhere already; for you, not the team) | open --group <name>|--repos a,b --branch <b> [--from <target>] [--story <id>] [--branch-for b=<branch>,c=<branch>] [--from-for b=<target>] [--mode worktree|switch] [--root <folder>] [--window new|this|none] [--new-set [--title '<task>' [--instructions-file f]]] [--existing move|reuse|recreate [--discard-local-work]] | rename --folder <set> --name '<name>' | link-story --folder <set> --id <story> | add --repos d [--branch <b>] | drop --repos d | repair | branches --group <name>|--repos a,b | groups list [--json] | groups save <name> --repos a,b [--team] | groups remove <name> | cleanup [--json] [--repos a,b] [--remove p1,p2 [--delete-branch]] (branches whose PR is done: dpek branch cleanup)",
   recent: async () => "dpek recent [--json] | recent forget <path>",
   review: async () => "dpek review show|prepare [--pr <n|url>] [--max-files N] [--max-diff-lines N] [--json] (no --pr: the open PR of the current branch) | post --pr <n> [--pick 1,3,5] [--findings-file f] | post --pr <n> --comments-file <file.yaml>",
   wiki: async () => {
@@ -189,9 +190,11 @@ export const USAGES: Record<string, Load> = {
     "dpek hooks install|remove|status [--client claude,codex,copilot] [--project] [--dry-run]   (dpek's hooks in Claude Code, Codex and Copilot: user settings, or the repository with --project; the user's own hooks stay; opencode needs none, its dpek plugins do the same)",
   wait: async () =>
     join(
-      "dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name>   (each may repeat)",
-      "  [--first | --all] [--until done|comment|vote] [--max 90m] [--background] [--tests] [--json]",
-      "    One call waits at most 100 s, whatever --max says: 'still running: <what> (<state>, <how long in total>); next: <the same command>' (exit 0) means run that again; --background (a shell without a time limit) waits the whole --max.",
+      "dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n|link> | --branch <b> | --id <story> | --board <name>   (each may repeat)",
+      "  [--first | --all] [--until done|comment|vote] [--max 90m] [--background] [--tests] [--review [--failed-log]] [--json]",
+      "    One call waits at most 100 s: 'still running' (exit 0) means run that command again; --background waits the whole --max.",
+      "    --review: read-only latest pipeline result and open review threads. JSON: review.pipeline, review.head, review.open. Future comments: --until comment.",
+      "    --failed-log: with --review for PRs, include one compact redacted passage from a verified current failed run (JSON: review.failedLog).",
       "    Waits in the foreground and prints one line per outcome; several things side by side: --all (default) waits for every one, --first for the first; --id: every open PR of the story and every open job on its board; --pr: says why no build runs (a draft, queued, expired, no build policy) with the next command.",
     ),
   chat: async () => (await import("../commands/chat.js")).USAGE,

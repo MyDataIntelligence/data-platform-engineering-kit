@@ -44,5 +44,7 @@ export function notRunLine(nl: boolean, pending?: PendingTest): string {
 
 /** The one output line that tells the agent which functional test to run before the PR is ready, and how its result goes in. */
 export function pendingHint(pending: PendingTest): string {
+  if (!pending.command)
+    return `tests: not run yet: ${pending.what}; after a manual check, replace only its not-run line with input and actual outcome: dpek pr update --section "<test heading>" --replace-file tests.md (keep any other evidence)`;
   return `tests: not run yet: ${pending.what}${pending.command ? `; start it: ${pending.command}` : ""}; then put its result in: dpek pr tests add --from-run <id> --checked "<what>" --actual "<result>"`;
 }

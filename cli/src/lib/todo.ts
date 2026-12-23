@@ -34,7 +34,7 @@ export interface TodoItem {
   /** the job of the board that does it (a subagent) */
   job?: string;
   /** a review thread of a pull request (lib/reviewTodos.ts): which one, and how many comments it had when last seen */
-  review?: { pr: number; thread: number; seen: number; repo?: string; sonar?: string };
+  review?: { pr: number; thread: number; seen: number; repo?: string; sonar?: string; remoteStatus?: string };
   addedAt: string;
   closedAt?: string;
 }

@@ -12,12 +12,14 @@ import { findSet, reposWithBranch, type SetInfo } from "./setInfo.js";
 import { getStatus, type Status } from "./status.js";
 import { loadTeam } from "./team.js";
 import { targetHere } from "./baseBranch.js";
+import { trace } from "./trace.js";
 
 /** `--all-repos` is understood by these commands only (`search --all-repos` means something else). */
 export function wantsAllRepos(name: string, args: string[]): boolean {
   if (!args.includes("--all-repos")) return false;
   const sub = args.find((a) => !a.startsWith("--"));
-  if (name === "commit" || name === "status") return true;
+  if (name === "commit") return !args.includes("--preview");
+  if (name === "status") return true;
   if (name === "pr") return sub === "create" || sub === "update";
   if (name === "pipeline") return sub === "follow";
   return false;
@@ -48,6 +50,8 @@ interface Row {
   result: string;
   failed: boolean;
   status?: Status;
+  prId?: number;
+  uncertainCreate?: boolean;
   /** Everything the command said in this repository, and the whole error when it failed (the table shows one short line). */
   said: string[];
   error?: string;
@@ -93,11 +97,10 @@ function rowOf(name: string, dir: string, s: Status | undefined, result: string,
   };
 }
 
-/** The contexts of the commands runAllRepos runs: setHint stays quiet there. */
-const inAllRepos = new WeakSet<object>();
-
 /** Run one command in every repository of the set and print one table: skips repositories without changes, continues after an error. */
 export async function runAllRepos(name: string, args: string[], ctx: Ctx, registry: Record<string, CommandFn>): Promise<void> {
+  if (name === "commit" && args.some((a) => a === "--body-file" || a.startsWith("--body-file=")))
+    throw new DpekError("use --body-file per repository so each pull request gets its own evidence");
   const { dirs, set, story } = repoDirsFor(ctx);
   const rest = args.filter((a) => a !== "--all-repos");
   const sub = name === "pr" || name === "pipeline" ? rest.find((x) => !x.startsWith("--")) : undefined;
@@ -106,9 +109,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
   // the repositories at the same time (at most parallelRepos; worktrees of one clone one after the other); the table keeps their order
   const rows: Row[] = await perRepository(dirs, (d) => d.dir, parallelRepos(ctx.env), async (d) => {
     const lines: string[] = [];
-    const child: Ctx = { ...ctx, cwd: d.dir, out: (l) => lines.push(l), err: (l) => lines.push(l) };
-    // the table names every repository already: no "the other repositories have changes" line (a git status in each)
-    inAllRepos.add(child);
+    const child: Ctx = { ...ctx, cwd: d.dir, allRepos: {}, out: (l) => lines.push(l), err: (l) => lines.push(l) };
     let result = "";
     let failed = false;
     let error: string | undefined;
@@ -136,6 +137,8 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
       /* the table still shows what git knows */
     }
     const row = rowOf(d.name, d.dir, status, name === "status" ? (status?.next ?? "") : result.slice(0, 110), failed, lines, error);
+    row.prId = child.allRepos?.prId;
+    row.uncertainCreate = child.allRepos?.uncertainCreate;
     // every repository keeps its own journal line, made as the router makes it for one repository
     if (name !== "status") appendJournal(d.dir, name, rest, !failed, lines.some((l) => l.trim()) ? said(lines) : [result || (status?.next ?? "")], failed ? (error ?? result) : "", (ctx.now ?? Date.now)());
     return row;
@@ -156,10 +159,17 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     for (const n of r.said.filter((l) => /^note: .*(switch tests off|was cut from)/.test(l))) ctx.out(`${r.repo}: ${n}`);
     if (r.error) ctx.out([`${r.repo}:`, ...r.error.split("\n").map((l) => `  ${l}`)].join("\n"));
   }
+  // A story lookup can include the PR of a failed repository, even if its own status read failed.
+  // Stop the whole cross-link step. Never derive write targets from the command's display text.
+  const bad = rows.filter((r) => r.failed);
+  const uncertain = rows.some((r) => r.uncertainCreate);
+  const link = !trace.dryRun && !rest.includes("--dry-run") && !uncertain && !bad.length;
+  if ((name === "commit" && rest.includes("--pr") || name === "pr" && sub === "create") && (uncertain || bad.length))
+    ctx.out(`PRs not cross-linked: ${uncertain ? "a PR create response was uncertain" : "a repository failed"}. Check the PRs before linking them.`);
   // dpek commit --pr in several repositories: the PRs list each other, and one line holds every link
   if (name === "commit" && rest.includes("--pr")) {
-    const made = rows.map((r, i) => ({ dir: dirs[i].dir, id: Number(/^PR !(\d+) /m.exec(r.said.join("\n"))?.[1] ?? 0) })).filter((x) => x.id > 0);
-    if (made.length > 1) {
+    const made = rows.map((r, i) => ({ dir: dirs[i].dir, id: r.prId ?? 0 })).filter((x) => Number.isSafeInteger(x.id) && x.id > 0);
+    if (link && made.length > 1) {
       try {
         const { linkPrsInDirs } = await import("./crossRepoOps.js");
         ctx.out(`PRs (linked to each other): ${(await linkPrsInDirs(ctx, made)).join("; ")}`);
@@ -172,7 +182,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
       if (last) ctx.out(`${r.repo}: ${last}`);
     }
   }
-  if (name === "pr" && sub === "create" && story) {
+  if (link && name === "pr" && sub === "create" && story) {
     if (rows.filter((r) => r.status?.pr).length > 1) {
       try {
         const r = await linkPrs({ ...ctx, cwd: dirs[0].dir }, { story });
@@ -187,13 +197,12 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
       }
     }
   }
-  const bad = rows.filter((r) => r.failed);
   if (bad.length) throw new DpekError(`${name}${sub ? ` ${sub}` : ""} failed in ${bad.map((r) => r.repo).join(", ")} (the other repositories were done; details per repository above: ${bad.map((r) => `${r.repo}: ${r.result}`).join("; ")})`);
 }
 
 /** A line for the end of a single-repository commit or pr create inside a worktree set: the other repositories are not forgotten. */
-export function setHint(ctx: Pick<Ctx, "cwd">, kind: "commit" | "pr create"): string {
-  if (inAllRepos.has(ctx)) return "";
+export function setHint(ctx: Pick<Ctx, "cwd" | "allRepos">, kind: "commit" | "pr create"): string {
+  if (ctx.allRepos) return "";
   const cwd = ctx.cwd;
   const set = findSet(cwd);
   if (!set || set.repos.length < 2) return "";

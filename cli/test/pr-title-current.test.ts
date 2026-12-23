@@ -70,6 +70,35 @@ const routes = (title: string, stored: string | undefined, patched: any[], props
 const NEW = "De export geeft voor een lege dag nu een leeg bestand. Zo faalt de nachtelijke run niet meer.";
 
 describe("pr update / create keep the title in line with the PR", () => {
+  it("updates the test evidence without sending the same stored title back", async () => {
+    const dir = setup();
+    const patched: any[] = [];
+    const props: any[] = [];
+    const title = "De export maakt nu een bestand per dag";
+    const http = fakeFetch(routes(title, title, patched, props));
+    const { ctx } = ctxFor(dir, http.fn);
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--replace-text", "Resultaat voor dinsdag: één bestand."], ctx, commands)).toBe(0);
+    expect(patched).toHaveLength(1);
+    expect(patched[0].description).toContain("Resultaat voor dinsdag");
+    expect(patched[0].title).toBeUndefined();
+    expect(props).toEqual([]);
+    expect(http.calls.filter((c) => /\/properties\?/.test(c.url)).map((c) => c.method)).toEqual(["GET"]);
+  });
+
+  it.each(["legacy", "unknown", "different case"])("keeps a title write for a %s property", async (kind) => {
+    const dir = setup();
+    const patched: any[] = [];
+    const props: any[] = [];
+    const title = "De export maakt nu een bestand per dag";
+    const previous: Route = { match: /pullRequests\/42\/properties/, respond: () => kind === "unknown"
+      ? { status: 404 }
+      : { body: { count: 1, value: kind === "legacy" ? { "aihub.title": { $value: title } } : { "dpek.title": { $value: title.toUpperCase() } } } } };
+    const { ctx } = ctxFor(dir, fakeFetch([previous, ...routes(title, undefined, patched, props)]).fn);
+    expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--replace-text", "Resultaat voor dinsdag: één bestand."], ctx, commands)).toBe(0);
+    expect(patched).toHaveLength(1);
+    expect(props).toEqual([[{ op: "add", path: "/dpek.title", value: title }]]);
+  });
+
   it("pr update with a new summary: dpek's title follows it (old -> new) and is remembered", async () => {
     const dir = setup();
     const patched: any[] = [];

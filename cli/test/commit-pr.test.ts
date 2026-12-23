@@ -2,7 +2,7 @@ import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main, commands } from "../src/router.js";
-import { ctxFor, fakeFetch, makeRepo, sh, write, type Route } from "./helpers.js";
+import { ctxFor, fakeFetch, makeRepo, sh, tmp, write, type Route } from "./helpers.js";
 import { linkPrsInDirs } from "../src/lib/crossRepoOps.js";
 
 // the fast path "fix it quickly and make a PR": one dpek call from a fix on the target branch to a filled pull request
@@ -42,6 +42,99 @@ const routes = (posted: any[], existing?: any): Route[] => [
 ];
 
 describe("dpek commit --pr: from a fix to a filled PR in one call", () => {
+  it("creates a draft with the actual functional check in the team's section, without committing the body", async () => {
+    const { dir, bare } = setup();
+    write(dir, "src/export.py", "def per_day(rows):\n    return [r for r in rows if r]\n\n\ndef total(rows):\n    return len(rows)\n");
+    const location = tmp();
+    write(location, "check.md", "## Tests\n\nInput: Monday, blank, Tuesday. Result: Monday and Tuesday only.\n");
+    const posted: any[] = [];
+    const { ctx, errs } = ctxFor(dir, fakeFetch(routes(posted)).fn);
+    const code = await main(["commit", "--pr", "--draft", "--subject", "lege regels overslaan", "--body-file", join(location, "check.md")], ctx, commands);
+    expect(errs).toEqual([]);
+    expect(code).toBe(0);
+    const pr = posted.find((p) => p.sourceRefName);
+    expect(pr.isDraft).toBe(true);
+    expect(pr.description).toContain("Result: Monday and Tuesday only.");
+    expect(pr.description).not.toContain("Not run yet");
+    expect(sh(bare, ["show", "--format=", "--name-only", "feature/lege-regels-overslaan"])).toBe("src/export.py");
+  });
+
+  it("reads the new target template when a commit hook moves the tracking ref", async () => {
+    const { dir } = setup();
+    sh(dir, ["switch", "-c", "next-template"]);
+    write(dir, ".azuredevops/pull_request_template.md", "## Samenvatting\n\n## Tests\n\n## New release note\n");
+    sh(dir, ["commit", "-am", "change target template"]);
+    const next = sh(dir, ["rev-parse", "HEAD"]);
+    sh(dir, ["switch", "staging"]);
+    write(dir, ".git/hooks/post-commit", `#!/bin/sh\ngit update-ref refs/remotes/origin/staging ${next}\n`);
+    chmodSync(join(dir, ".git/hooks/post-commit"), 0o755);
+    write(dir, "src/export.py", "def per_day(rows):\n    return [r for r in rows if r]\n\n\ndef total(rows):\n    return len(rows)\n");
+    const location = tmp();
+    write(location, "check.md", "## Tests\n\nInput: Monday, blank, Tuesday. Result: Monday and Tuesday only.\n");
+    const posted: any[] = [];
+    const { ctx, errs } = ctxFor(dir, fakeFetch(routes(posted)).fn);
+    expect(await main(["commit", "--pr", "--draft", "--subject", "lege regels overslaan", "--body-file", join(location, "check.md")], ctx, commands), errs).toBe(0);
+    const pr = posted.find(p => p.sourceRefName);
+    expect(sh(dir, ["rev-parse", "origin/staging"])).toBe(next);
+    expect(pr.description).toContain("## New release note");
+    expect(pr.description).toContain("Result: Monday and Tuesday only.");
+  });
+
+  it("rechecks the comparison when the remote target ref moves during PR creation", async () => {
+    const { dir } = setup();
+    write(dir, "src/export.py", "def per_day(rows):\n    return [r for r in rows if r]\n\n\ndef total(rows):\n    return len(rows)\n");
+    const location = tmp();
+    write(location, "check.md", "## Tests\n\nInput: Monday, blank, Tuesday. Result: Monday and Tuesday only.\n");
+    const posted: any[] = [];
+    const changed = routes(posted);
+    const original = changed.find(r => r.method === "POST")!;
+    const respond = original.respond;
+    original.respond = (call) => {
+      // A concurrent fetch could have observed this new target as soon as the PR is submitted.
+      sh(dir, ["update-ref", "refs/remotes/origin/staging", sh(dir, ["rev-parse", "HEAD"])]);
+      return respond(call);
+    };
+    const { ctx, lines, errs } = ctxFor(dir, fakeFetch(changed).fn);
+    expect(await main(["commit", "--pr", "--draft", "--subject", "lege regels overslaan", "--body-file", join(location, "check.md"), "--json"], ctx, commands), errs).toBe(0);
+    expect(posted.find(p => p.sourceRefName)?.description).toContain("Result: Monday and Tuesday only.");
+    expect(JSON.parse(lines.at(-1)!).diff).toEqual({ files: 0, added: 0, deleted: 0, noise: [] });
+  });
+
+  it("rejects technical logs in the supplied text before creating a branch, staging, running hooks or pushing", async () => {
+    const { dir, bare } = setup();
+    write(dir, "pending.txt", "a pending change\n");
+    const location = tmp();
+    write(location, "check.md", "## Tests\n\npytest: 14 passed\n");
+    const posted: any[] = [];
+    const f = fakeFetch(routes(posted));
+    const before = [sh(dir, ["show-ref"]), sh(bare, ["show-ref"]), sh(dir, ["status", "--porcelain"])];
+    for (const tail of [["--body-file", join(location, "check.md")], ["--summary-text", "Ruff lint check"]]) {
+      const { ctx } = ctxFor(dir, f.fn);
+      expect(await main(["commit", "--pr", "--subject", "total per day", ...tail], ctx, commands)).toBe(4);
+      expect(sh(dir, ["branch", "--show-current"])).toBe("staging");
+      expect([sh(dir, ["show-ref"]), sh(bare, ["show-ref"]), sh(dir, ["status", "--porcelain"])]).toEqual(before);
+    }
+    expect(f.calls).toEqual([]);
+  });
+
+  it("refuses a missing, empty or in-checkout body and draft-only flags before a branch, commit or push", async () => {
+    const { dir, bare } = setup();
+    const temp = tmp();
+    write(temp, "empty.md", "   \n");
+    write(dir, "proof.md", "## Tests\nThe observed output.");
+    const before = sh(dir, ["status", "--porcelain"]);
+    const refs = sh(bare, ["show-ref"]);
+    for (const extra of [["--pr", "--body-file", join(temp, "missing.md")], ["--pr", "--body-file", join(temp, "empty.md")],
+        ["--pr", "--body-file", "proof.md"], ["--draft"], ["--body-file", "proof.md"]]) {
+      const fixture = ctxFor(dir, fakeFetch([]).fn);
+      expect(await main(["commit", "--subject", "nieuwe export", ...extra], fixture.ctx, commands)).toBe(1);
+      expect(fixture.errs.join(" ")).toContain("--body-file");
+      expect(sh(dir, ["branch", "--show-current"])).toBe("staging");
+      expect(sh(dir, ["status", "--porcelain"])).toBe(before);
+      expect(sh(bare, ["show-ref"])).toBe(refs);
+    }
+  });
+
   it("on staging: a feature branch, only the touched test, the suite hook skipped, the PR filled, without a release level (a feature PR to staging); one line back", async () => {
     const { dir, bare } = setup();
     write(dir, "src/export.py", "def per_day(rows):\n    return [r for r in rows if r]\n\n\ndef total(rows):\n    return len(rows)\n");
@@ -148,6 +241,43 @@ describe("dpek commit --pr: branches.targets", () => {
     expect(JSON.parse(again.lines[again.lines.length - 1])).toMatchObject({ id: 43, action: "updated", note: NOTE });
     expect(again.lines.filter((l) => l.startsWith("note: "))).toEqual([]);
   });
+});
+
+describe("continuing after a remote refusal", () => {
+  for (const combined of [true, false]) {
+    it(`keeps the original hook and commit on a second ${combined ? "--pr" : "--push"} attempt`, async () => {
+      const { dir, bare } = setup();
+      sh(dir, ["switch", "-c", "feature/read-rows"]);
+      write(bare, "hooks/pre-receive", "#!/bin/sh\ncat >> received\nif [ ! -f seen ]; then touch seen; echo 'Temporary rejection' >&2; exit 1; fi\n");
+      chmodSync(join(bare, "hooks/pre-receive"), 0o755);
+      write(dir, "src/export.py", "def per_day(rows):\n    return list(rows)\n\n\ndef total(rows):\n    return len(rows)\n");
+      const location = tmp();
+      write(location, "check.md", "## Tests\n\nInput: Monday, Tuesday. Observed: both days.\n");
+      const posted: any[] = [];
+      const args = ["commit", "--type", "fix", "--subject", "dagen weergeven", ...(combined ?
+        ["--pr", "--draft", "--body-file", join(location, "check.md")] : ["--push"])];
+      const { ctx, errs } = ctxFor(dir, fakeFetch(routes(posted)).fn);
+      expect(await main(args, ctx, commands)).toBe(1);
+      const message = errs.join("\n");
+      expect(message).toContain("If temporary and retry is authorized");
+      expect(message).toContain(combined ? "dpek commit --pr" : "dpek commit --push");
+      expect(message).not.toContain("--no-verify");
+      expect(posted).toEqual([]);
+      const head = sh(dir, ["rev-parse", "HEAD"]);
+      expect(readFileSync(join(bare, "received"), "utf8").trim().split("\n")).toHaveLength(1);
+      const retry = ctxFor(dir, fakeFetch(routes(posted)).fn);
+      expect(await main(args, retry.ctx, commands)).toBe(0);
+      expect(sh(dir, ["rev-parse", "HEAD"])).toBe(head);
+      expect(sh(bare, ["rev-parse", "feature/read-rows"])).toBe(head);
+      expect(readFileSync(join(bare, "received"), "utf8").trim().split("\n")).toHaveLength(2);
+      const drafts = posted.filter((p) => p.sourceRefName);
+      expect(drafts).toHaveLength(combined ? 1 : 0);
+      if (combined) {
+        expect(drafts[0].isDraft).toBe(true);
+        expect(drafts[0].description).toContain("Observed: both days.");
+      }
+    });
+  }
 });
 
 describe("dpek commit --pr: a push without a sign-in", () => {

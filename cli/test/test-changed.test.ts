@@ -235,6 +235,30 @@ describe("dpek test changed", () => {
     expect(lines.join("\n")).toContain("running: node check.js tests/unit/test_other.py");
   });
 
+  it("a clean branch selects nothing and does not dismiss an existing failure", async () => {
+    const dir = repo();
+    const r = await run(dir, ["changed", "--run"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("No tests selected by this diff.");
+    expect(r.out).toContain("run the affected test directly");
+    expect(r.out).toContain("tests/unit/test_discount.py");
+    expect(r.out).toContain("tests/unit/test_other.py");
+    expect(r.out).not.toContain("never the whole suite");
+    expect(r.out).not.toContain("running: ");
+    const plan = JSON.parse((await run(dir, ["changed", "--run", "--json"])).out);
+    expect(plan).toMatchObject({ ran: false, changed: [], tests: [], commands: [] });
+  });
+
+  it("does not point an agent to tests excluded from this machine when the diff is empty", async () => {
+    const dir = repo();
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["test", "skip-here", "add", "tests/unit/test_discount.py", "--reason", "runner unavailable"], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["test", "changed", "--run"], ctx)).toBe(0);
+    expect(lines.join("\n")).toContain("No tests selected by this diff");
+    expect(lines.join("\n")).not.toContain("test_discount.py");
+  });
+
   it("nothing mapped: prints that nothing runs locally and --run runs nothing", async () => {
     const dir = repo();
     write(dir, "README.md", "# docs\n");

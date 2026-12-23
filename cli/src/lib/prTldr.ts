@@ -629,10 +629,15 @@ export async function newPrFacts(
   return { on: true, lang, title: o.title, emptyText: emptyFor(team), ...(o.template ? { template: o.template } : {}), ...(o.sentence !== undefined ? { sentence: o.sentence } : {}), pipeline, integrationExpected: integrationExpected(team, { files: o.files, branch: o.branch }) };
 }
 
+/** Facts for persisted description text only. The reader's block excludes the pipeline and author verdict.
+ * Do not read their state here; callers that display a verdict or monitor a build use tldrFacts instead. */
+export function descriptionFacts(env: NodeJS.ProcessEnv, client: AdoClient, team: TeamConfig, pr: PullRequest, o: Omit<FactsOpts, "policies" | "runs"> = {}): Promise<TldrFacts> {
+  return tldrFacts(env, client, team, pr, { ...o, policies: null });
+}
+
 /** `changeDescription` (prWrite.ts) with the block made fresh after the edit: one edit of a pull request that exists. */
 export async function changeWithTldr(env: NodeJS.ProcessEnv, client: AdoClient, team: TeamConfig, pr: PullRequest, edit: (whole: string) => string, root?: string): Promise<{ written: boolean; overflow?: string }> {
-  // the edit comes first: a failed read of the checks never stops it
-  const facts = await tldrFacts(env, client, team, pr, { root }).catch((): TldrFacts => ({ on: true, lang: prLanguage(team), frozen: true }));
+  const facts = await descriptionFacts(env, client, team, pr, { root }).catch((): TldrFacts => ({ on: true, lang: prLanguage(team), frozen: true }));
   return changeDescription(client, pr.pullRequestId, pr.description, thenTldr(edit, facts), prLanguage(team));
 }
 

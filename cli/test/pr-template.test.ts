@@ -1,9 +1,12 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { dpekDefaultTemplate, DPEK_DEFAULT, resolvePrTemplate } from "../src/lib/prTemplate.js";
+import { dpekDefaultTemplate, DPEK_DEFAULT, resolvePrTemplate, refTemplateSource, type RefTemplateMemo } from "../src/lib/prTemplate.js";
 import { compose, templateSourceText } from "../src/lib/templates.js";
+import { makeRepo, sh, write } from "./helpers.js";
+import { observeSpawns } from "../src/lib/proc.js";
+import { beginGitMemo } from "../src/lib/gitMemo.js";
 
 const DEFAULT = "## Samenvatting\n<!-- wat en waarom -->\n\n## Wijzigingen\n\n## Testen\n";
 const METADATA = "## Release metadata (required for feature/* → staging)\n-\n";
@@ -74,5 +77,107 @@ describe("the pull request template of a target", () => {
   it("dpek's own default is the team pack's, in the team's language", () => {
     expect(dpekDefaultTemplate("nl")).toMatch(/^#|\n## /);
     expect(dpekDefaultTemplate("en")).toMatch(/## /);
+  });
+});
+
+describe("target-template object reads within one command", () => {
+  it("reuses the tree and blob for the same object but resolves the moved ref afresh", () => {
+    const { dir } = makeRepo();
+    const path = ".azuredevops/pull_request_template.md";
+    write(dir, path, DEFAULT);
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "old template"]);
+    sh(dir, ["push", "origin", "main"]);
+    const initial = sh(dir, ["rev-parse", "origin/main"]);
+    sh(dir, ["switch", "-c", "next-template"]);
+    write(dir, path, "## New template\n");
+    sh(dir, ["commit", "-am", "new template"]);
+    const next = sh(dir, ["rev-parse", "HEAD"]);
+    const calls: string[][] = [];
+    const memo: RefTemplateMemo = new Map();
+    const previous = process.env.DPEK_GIT_FROM_FILES;
+    // Force the fallback through actual Git, too: an outside fetch/update is not visible to gitMemoBeforeSpawn.
+    process.env.DPEK_GIT_FROM_FILES = "0";
+    const end = beginGitMemo();
+    observeSpawns((cmd, args) => { if (cmd === "git") calls.push(args); });
+    try {
+      const read = () => resolvePrTemplate("main", refTemplateSource(dir, memo), { language: "nl" });
+      expect(read()?.content).toBe(DEFAULT);
+      expect(read()?.content).toBe(DEFAULT);
+      expect(calls.filter(a => a[0] === "ls-tree")).toEqual([["ls-tree", "-r", "--name-only", initial]]);
+      expect(calls.filter(a => a[0] === "show")).toEqual([["show", initial + ":" + path]]);
+      sh(dir, ["update-ref", "refs/remotes/origin/main", next]);
+      expect(read()?.content).toBe("## New template\n");
+      expect(calls.filter(a => a[0] === "ls-tree").map(a => a.at(-1))).toEqual([initial, next]);
+      expect(calls.filter(a => a[0] === "show").map(a => a[1])).toEqual([initial + ":" + path, next + ":" + path]);
+      // A separate command gets no shared object memo.
+      expect(resolvePrTemplate("main", refTemplateSource(dir), { language: "nl" })?.content).toBe("## New template\n");
+      expect(calls.filter(a => a[0] === "ls-tree")).toHaveLength(3);
+    } finally {
+      observeSpawns(undefined);
+      end();
+      if (previous === undefined) delete process.env.DPEK_GIT_FROM_FILES;
+      else process.env.DPEK_GIT_FROM_FILES = previous;
+    }
+  });
+
+  it("rereads packed refs even when a ref file is rewritten with the same size and timestamp", () => {
+    const { dir } = makeRepo();
+    const path = ".azuredevops/pull_request_template.md";
+    write(dir, path, DEFAULT);
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "original template"]);
+    sh(dir, ["push", "origin", "main"]);
+    const original = sh(dir, ["rev-parse", "origin/main"]);
+    sh(dir, ["switch", "-c", "next"]);
+    write(dir, path, "## Next packed template\n");
+    sh(dir, ["commit", "-am", "next template"]);
+    const next = sh(dir, ["rev-parse", "HEAD"]);
+    sh(dir, ["pack-refs", "--all"]);
+    const packed = join(dir, ".git", "packed-refs");
+    const stamp = new Date("2025-01-01T00:00:00Z");
+    utimesSync(packed, stamp, stamp);
+    const memo: RefTemplateMemo = new Map();
+    const read = () => resolvePrTemplate("main", refTemplateSource(dir, memo), { language: "nl" });
+    expect(read()?.content).toBe(DEFAULT);
+    const text = readFileSync(packed, "utf8");
+    const changed = text.replace(original + " refs/remotes/origin/main", next + " refs/remotes/origin/main");
+    expect(changed).not.toBe(text);
+    expect(changed.length).toBe(text.length);
+    writeFileSync(packed, changed);
+    utimesSync(packed, stamp, stamp);
+    expect(read()?.content).toBe("## Next packed template\n");
+  });
+
+  it("does not reuse a tree after Git starts replacing that same object id", () => {
+    const { dir } = makeRepo();
+    const path = ".azuredevops/pull_request_template.md";
+    write(dir, path, DEFAULT);
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "original template"]);
+    sh(dir, ["push", "origin", "main"]);
+    const original = sh(dir, ["rev-parse", "origin/main"]);
+    sh(dir, ["switch", "-c", "replacement"]);
+    write(dir, path, "## Replacement template\n");
+    sh(dir, ["commit", "-am", "replacement"]);
+    const replacement = sh(dir, ["rev-parse", "HEAD"]);
+    const memo: RefTemplateMemo = new Map();
+    const read = () => resolvePrTemplate("main", refTemplateSource(dir, memo), { language: "nl" });
+    expect(read()?.content).toBe(DEFAULT);
+    sh(dir, ["replace", original, replacement]);
+    expect(sh(dir, ["rev-parse", "origin/main"])).toBe(original);
+    expect(read()?.content).toBe("## Replacement template\n");
+  });
+
+  it("never caches the working-tree fallback even when the target tree is unchanged", () => {
+    const { dir } = makeRepo();
+    const path = ".azuredevops/pull_request_template.md";
+    const memo: RefTemplateMemo = new Map();
+    write(dir, path, DEFAULT);
+    expect(resolvePrTemplate("main", refTemplateSource(dir, memo), { language: "nl" })?.content).toBe(DEFAULT);
+    write(dir, path, "## Local replacement\n");
+    const updated = resolvePrTemplate("main", refTemplateSource(dir, memo), { language: "nl" });
+    expect(updated?.from).toBe("local");
+    expect(updated?.content).toBe("## Local replacement\n");
   });
 });

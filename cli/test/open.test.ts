@@ -120,11 +120,13 @@ describe("watch records where to come back to", () => {
     expect(s).toMatchObject({ client: "codex", session: "sess-1" });
     expect(s.repo?.replace(/\\/g, "/")).toBe(dir.replace(/\\/g, "/"));
 
+    const head = "2".repeat(40), merge = "3".repeat(40);
     const routes = [
       { match: /pullrequests\/5\/threads/, respond: () => ({ body: { value: [] } }) },
-      { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main" } }) },
+      { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", lastMergeSourceCommit: { commitId: head }, lastMergeCommit: { commitId: merge } } }) },
+      { match: /\/refs\?/, respond: () => ({ body: { value: [{ name: "refs/heads/f", objectId: head }] } }) },
       { match: /build\/builds\/9\/timeline/, respond: () => ({ body: { records: [{ id: "s", type: "Stage", name: "Test" }, { id: "t", parentId: "s", type: "Task", name: "Run tests", result: "failed", order: 1 }] } }) },
-      { match: /build\/builds\?/, respond: () => ({ body: { value: [{ id: 9, buildNumber: "1.9", status: "completed", result: "failed", definition: { id: 1, name: "ci" } }] } }) },
+      { match: /build\/builds\?/, respond: () => ({ body: { value: [{ id: 9, buildNumber: "1.9", status: "completed", result: "failed", sourceBranch: "refs/pull/5/merge", sourceVersion: merge, definition: { id: 1, name: "ci" } }] } }) },
     ];
     const c2 = ctxFor(dir, fakeFetch(routes).fn);
     const seen: { m: string; url?: string }[] = [];

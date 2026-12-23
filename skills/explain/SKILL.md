@@ -1,6 +1,6 @@
 ---
 name: explain
-description: "Explains changes, pull requests and repositories. Use when a change must be understood: 'leg deze wijziging uit', 'leg deze PR uit', 'wat doet deze branch', 'wat is er veranderd', 'leer me deze repo', 'explain this change', 'walk me through it', '/leer'; 'check of ik het snap', '/check'; a PR: 'leg PR 42 uit', 'explain this PR', 'waar gaat deze PR over', 'samenvatting van de PR', '/explain'."
+description: "Explains changes, PRs and repos, creates iDiagram Learn lessons. Use when a change must be understood: 'leg deze wijziging uit', 'leg deze PR uit', 'wat doet deze branch', 'wat is er veranderd', 'leer me deze repo', 'explain this change', 'walk me through it', '/leer'; 'check of ik het snap', '/check'; a PR: 'leg PR 42 uit', 'explain this PR', 'waar gaat deze PR over', 'samenvatting van de PR', '/explain'."
 ---
 # Explain: a change, a PR, the repository
 
@@ -8,6 +8,8 @@ description: "Explains changes, pull requests and repositories. Use when a chang
 The user wants to understand what a branch, a PR or the repository does and why. The CLI gives the facts. Writing it down for others is another skill: a wiki page `wiki`, a hands-on lesson `workshop`.
 
 ## Steps
+For an iDiagram Learn file ("leerbestand", "lesson.json"): `dpek learn lesson --out lesson.json` (optional `--range a..b`). Use the generated nodes, edges and tour. Never invent a graph or replace the schema.
+
 ### A change or the repository ("leg deze wijziging uit", /leer)
 1. One call for the facts: `dpek learn change --json` (add `--pr 42` or `--range a..b`; the base branch is found), or `dpek learn repo --json`. No `git diff`, `git log` or `team.yaml` first.
 2. Answer in the chat from those facts, in the team language: what changed, why (story, commits), who is affected (callers, tests), one Mermaid before/after picture if it helps. Read a file only if the facts leave it unclear. Never invent a file, function or number: `niet geverifieerd`. Then stop: one call in total.

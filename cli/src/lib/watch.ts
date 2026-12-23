@@ -3,16 +3,19 @@ import { deliver } from "./notifyPolicy.js";
 import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { uptime } from "node:os";
 import { join } from "node:path";
-import { findActivePr, getPr, type AdoClient, type AdoRemote, type PullRequest } from "./ado.js";
+import { findActivePr, getPr, type AdoClient, type AdoRemote } from "./ado.js";
 import { configHome } from "./configHome.js";
 import { dpekDir, ensureDir } from "./dpekDir.js";
-import { getThreads } from "./comments.js";
+import { getThreads, type ThreadView } from "./comments.js";
 import { repoClient, repoClientAt, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { currentBranch } from "./git.js";
 import { actUrl, detectClient, storeEvent, toastOf, type Client, type Verb } from "./open.js";
 import { AUMID, clearScript, psQuote, tagOf, toastScript, type ToastSpec } from "./toast.js";
-import { commitOf, failedSteps, headCommit, isEarlierRun, latestPerDefinition, NO_RUN_FOR_HEAD_MS, parseDuration, policyRunPending, runCommit, selectBuilds, sha7, type Build } from "./pipeline.js";
+import {
+  currentBuildPolicy, currentBuildSelection, failedSteps, NO_RUN_FOR_HEAD_MS,
+  parseDuration, selectBuilds, sha7, type Build, type BuildPolicyState, type CurrentSelection, type PipelinePr, type RunFreshness,
+} from "./pipeline.js";
 import { parsePrRef } from "./pr.js";
 
 export type Until = "done" | "comment" | "vote";
@@ -51,10 +54,21 @@ export interface WatchSpec {
 export interface Snapshot {
   prId?: number;
   prStatus?: string;
+  draft?: boolean;
+  policy?: BuildPolicyState;
+  /** IDs, not user text. A removal and a new comment can leave the same count. */
+  commentIds?: string[];
+  openThreads?: number[];
   /** `commit`: the commit the run was started for, when it says; `earlier`: it is not the commit that was pushed last (`head`) */
-  builds: { id: number; name: string; number: string; state: string; done: boolean; bad: boolean; failed?: string; commit?: string; earlier?: boolean }[];
-  /** the commit that was pushed last, read when every run has ended and the runs must be of it */
+  builds: { id: number; name: string; number: string; state: string; done: boolean; bad: boolean; failed?: string; commit?: string; earlier?: boolean; freshness?: RunFreshness }[];
+  /** The current source commit when verifying which results can count. */
   head?: string;
+  /** The merge can change when the target moves, even with no new source commit. */
+  merge?: string;
+  target?: string;
+  mergeTarget?: string;
+  targetRef?: string;
+  projectId?: string;
   /** the branch the runs are of (a pull request's source branch) */
   source?: string;
   comments: number;
@@ -62,7 +76,7 @@ export interface Snapshot {
 }
 
 export interface WatchEvent {
-  kind: "build" | "comment" | "vote" | "pr" | "timeout";
+  kind: "build" | "comment" | "vote" | "pr" | "timeout" | "no-run" | "policy";
   message: string;
   /** a run that ended red: the toast is level 1 with Herstart and Logs of this run */
   bad?: boolean;
@@ -281,28 +295,51 @@ export const osNotify: Notifier = (title, message, action, toast) => {
 
 const stateOf = (b: Build) => (b.status === "completed" ? (b.result ?? "completed") : (b.status ?? "unknown"));
 
-/** `checkHead`: the caller waits for the runs to end, so a finished run must be of the commit that was pushed last. */
-export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<WatchSpec, "pr" | "branch">, checkHead = false): Promise<Snapshot> {
+/** Transient foreground data only. The persisted watcher and event records never receive the PR body or thread text. */
+export interface SnapshotReads {
+  pr?: PipelinePr;
+  threads?: ThreadView[];
+  snapshot?: Snapshot;
+  /** Only the foreground opt-in keeps the first known failed step's log locator, never its text. */
+  wantFailedLog?: boolean;
+  failedLogTarget?: { client: AdoClient; run: number; log: number };
+}
+
+/** Read the comments after the result for a foreground wait so feedback on the successful build is visible. */
+export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<WatchSpec, "pr" | "branch">, reads?: SnapshotReads): Promise<Snapshot> {
   let prId = spec.pr;
   const branch = spec.branch ?? (prId ? undefined : currentBranch(root));
-  type Pr = PullRequest & { reviewers?: { displayName?: string; vote?: number }[] };
+  type Pr = PipelinePr & { reviewers?: { displayName?: string; vote?: number }[] };
   if (!prId && branch) prId = (await findActivePr(client, branch))?.pullRequestId;
-  // with the pull request known: the pull request, its builds and its threads side by side
+  // Share the complete PR with the concurrent build query and with foreground consumers.
   const id = prId;
-  const [pr, sel, threads] = await Promise.all([
-    id ? (getPr(client, id) as Promise<Pr>) : Promise.resolve(undefined),
-    selectBuilds(client, root, id ? { pr: String(id) } : { branch }),
-    id ? getThreads(client, id, undefined, true) : Promise.resolve([]),
+  const detail = id ? (getPr(client, id) as Promise<Pr>) : undefined;
+  const [pr, sel, concurrentThreads] = await Promise.all([
+    detail,
+    selectBuilds(client, root, id ? { pr: String(id) } : { branch }, detail),
+    id && !reads ? getThreads(client, id, undefined, true) : undefined,
   ]);
-  // the failed step of every failing build, ADO_PARALLEL at a time; the builds keep their order
-  const latest = latestPerDefinition(sel.builds);
-  const builds: Snapshot["builds"] = await pool(latest, ADO_PARALLEL, async (b) => {
-    const bad = b.status === "completed" && b.result !== "succeeded" && b.result !== "partiallySucceeded";
+  // A watch for replies or votes may emit build notifications too. Apply the same proof to those events.
+  // A closed PR is a terminal observation, not a current pipeline target.
+  // Avoid ref and policy calls (its source branch may already be gone).
+  const selected: CurrentSelection = pr?.status && pr.status !== "active" ? { runs: [] } : await currentBuildSelection(client, sel);
+  const relevant = selected.runs.filter((r) => r.freshness !== "foreign");
+  const isBad = (b: Build) => b.status === "completed" && b.result !== "succeeded" && b.result !== "partiallySucceeded";
+  const current = relevant.filter((r) => r.freshness === "current");
+  const verifyPolicy = pr?.status === "active" && (!relevant.length ||
+    current.length > 0 && current.every((r) => r.build.status === "completed" && !isBad(r.build)));
+  const policy = verifyPolicy ? await currentBuildPolicy(client, sel, relevant) : undefined;
+  const failedLogs: (number | undefined)[] = [];
+  const builds: Snapshot["builds"] = await pool(relevant, ADO_PARALLEL, async ({ build: b, freshness, commit }, index) => {
+    const bad = isBad(b) && freshness === "current";
     let failed: string | undefined;
-    if (bad) {
+    if (bad && Number.isSafeInteger(b.id) && b.id > 0) {
       try {
-        const s = (await failedSteps(client, b.id))[0];
+        const steps = await failedSteps(client, b.id);
+        const s = steps[0];
         if (s) failed = s.stage ? `${s.stage} / ${s.step}` : s.step;
+        if (reads?.wantFailedLog && b.result === "failed")
+          failedLogs[index] = steps.find((step) => Number.isSafeInteger(step.logId) && step.logId! > 0)?.logId;
       } catch {
         /* the message just has no stage */
       }
@@ -315,26 +352,45 @@ export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<W
       done: b.status === "completed",
       bad,
       failed,
-      // a pull request run of Azure Repos names only its merge commit: one read of that commit, kept per process
-      commit: checkHead ? await runCommit(client, b) : commitOf(b),
+      commit,
+      freshness,
+      ...(freshness === "earlier" ? { earlier: true } : {}),
     };
   });
-  // right after a push the newest run in the list is still the one of the commit before: it is not the outcome of what was
-  // pushed (one read of the branch, and only when every run has ended)
-  let head: string | undefined;
-  if (checkHead && builds.length && builds.every((b) => b.done)) {
-    head = await headCommit(client, sel);
-    builds.forEach((b, i) => void (isEarlierRun(latest[i], head, client.remote.repo, b.commit) && (b.earlier = true)));
-  }
-  let comments = 0;
-  for (const t of threads) comments += t.comments.length;
+  const threads = concurrentThreads ?? (id ? await getThreads(client, id, undefined, true) : []);
+  const commentIds = threads.flatMap((t) => t.comments.map((c) => `${t.threadId}:${c.id}`));
+  const openThreads = threads.filter((t) => ["active", "pending", ""].includes(t.status)).map((t) => t.threadId);
   const votes: Record<string, number> = {};
   for (const r of pr?.reviewers ?? []) votes[r.displayName ?? "?"] = r.vote ?? 0;
-  return { prId, prStatus: pr?.status, builds, ...(head ? { head } : {}), ...(sel.source ? { source: sel.source } : {}), comments, votes };
+  const snapshot = { prId, prStatus: pr?.status, draft: pr?.isDraft, builds,
+    merge: pr?.lastMergeCommit?.commitId, target: selected.target, mergeTarget: pr?.lastMergeTargetCommit?.commitId, targetRef: pr?.targetRefName, projectId: pr?.repository?.project?.id, ...(selected.head ? { head: selected.head } : {}),
+    ...(sel.source ? { source: sel.source } : {}), ...(policy ? { policy } : {}), comments: commentIds.length, commentIds, openThreads, votes };
+  if (reads) {
+    Object.assign(reads, { pr, threads, snapshot });
+    if (reads.wantFailedLog) {
+      const index = failedLogs.findIndex((id) => id !== undefined);
+      reads.failedLogTarget = index < 0 ? undefined : { client, run: builds[index].id, log: failedLogs[index]! };
+    }
+  }
+  return snapshot;
 }
 
-/** The runs that count for the outcome: not the ones of an earlier commit. */
-export const currentRuns = (s: Snapshot): Snapshot["builds"] => s.builds.filter((b) => !b.earlier);
+/** Backwards-compatible with snapshots from before freshness was recorded. */
+export const currentRuns = (s: Snapshot): Snapshot["builds"] =>
+  s.builds.filter((b) => !b.earlier && (!b.freshness || b.freshness === "current"));
+
+const awaitingProof = (s: Snapshot): boolean =>
+  s.builds.some((b) => b.freshness === "unknown") || s.policy?.state === "pending" || s.policy?.state === "unknown";
+
+/** A green subset does not complete another definition whose newest run is still from an older source or merge. */
+export const unconfirmed = (s: Snapshot): boolean =>
+  awaitingProof(s) || currentRuns(s).length > 0 && s.builds.some((b) => b.earlier || b.freshness === "earlier");
+
+function newComments(prev: Snapshot, cur: Snapshot): number {
+  if (!prev.commentIds || !cur.commentIds) return Math.max(0, cur.comments - prev.comments);
+  const before = new Set(prev.commentIds);
+  return cur.commentIds.filter((id) => !before.has(id)).length;
+}
 
 /** " (commit abc1234)" when the run says which commit it is of: the answer names what it is about. */
 const ofCommit = (b: { commit?: string }): string => (b.commit ? ` (commit ${sha7(b.commit)})` : "");
@@ -342,30 +398,53 @@ const ofCommit = (b: { commit?: string }): string => (b.commit ? ` (commit ${sha
 const runText = (b: Snapshot["builds"][number]): string => `${b.name} ${b.state}${b.failed ? ` in ${b.failed}` : ""}${ofCommit(b)}`;
 
 /** The answer when the pushed commit got no run: the runs of the commit before, named as such. */
-export const noRunForHead = (s: Snapshot): string =>
-  `${s.prId ? `PR !${s.prId}` : "branch"}: no pipeline run was started for the pushed commit ${sha7(s.head ?? "")}; the newest: ${s.builds.filter((b) => b.earlier).map(runText).join(", ")}`;
+export const staleMerge = (s: Snapshot): boolean =>
+  !!s.head && s.builds.some((b) => b.earlier && b.commit?.toLowerCase() === s.head?.toLowerCase());
+
+export const noRunForHead = (s: Snapshot): string => {
+  const label = s.prId ? `PR !${s.prId}` : "branch";
+  const old = s.builds.filter((b) => b.earlier || b.freshness === "earlier").map(runText).join(", ");
+  if (s.target && s.mergeTarget && s.target.toLowerCase() !== s.mergeTarget.toLowerCase())
+    return `${label}: no verified pipeline run for current target ${sha7(s.target)}; the PR merge still names target ${sha7(s.mergeTarget)}`;
+  if (currentRuns(s).length) return `${label}: not all pipeline runs were verified for commit ${sha7(s.head ?? "")}; earlier runs: ${old}`;
+  if (staleMerge(s)) return `${label}: no pipeline run was listed for the current merge${s.merge ? ` ${sha7(s.merge)}` : ""} of commit ${sha7(s.head ?? "")}; the latest result is for a previous merge`;
+  return `${label}: no pipeline run was started for the pushed commit ${sha7(s.head ?? "")}; the newest: ${old}`;
+};
 
 /** What changed between two snapshots. On the first look only an already finished state counts (until done). */
 export function diffSnapshots(prev: Snapshot | undefined, cur: Snapshot, until: Until = "done"): WatchEvent[] {
   const ev: WatchEvent[] = [];
   const label = cur.prId ? `PR !${cur.prId}` : "branch";
+  if (cur.prStatus && cur.prStatus !== "active") {
+    return prev?.prStatus === cur.prStatus ? [] : [{ kind: "pr", message: `${label} is ${prev ? "now " : ""}${cur.prStatus}` }];
+  }
   const runs = currentRuns(cur);
+  const blocked = cur.policy?.state === "blocked";
+  if (blocked && prev?.policy?.state !== "blocked") ev.push({ kind: "policy", bad: true, message: `${label}: ${cur.policy?.summary ?? "build policy blocked"}` });
   if (!prev) {
-    if (until === "done" && runs.length && runs.every((b) => b.done)) {
+    if (until === "done" && !blocked && (!unconfirmed(cur) || runs.some((b) => b.bad)) && runs.length && runs.every((b) => b.done)) {
       const red = runs.find((b) => b.bad);
       ev.push({ kind: "build", message: `${label}: pipelines already finished: ${runs.map(runText).join(", ")}`, ...(red ? { bad: true, run: red.id } : {}) });
     }
     return ev;
   }
   for (const b of runs) {
-    const was = prev.builds.find((x) => x.id === b.id);
-    if (b.done && !was?.done) ev.push({ kind: "build", message: `${label}: ${b.name} #${b.number} finished: ${b.state}${b.failed ? ` in ${b.failed}` : ""}${ofCommit(b)}`, ...(b.bad ? { bad: true, run: b.id } : {}) });
+    const was = currentRuns(prev).find((x) => x.id === b.id);
+    // A queued policy or an unverifiable run keeps a positive notification pending.
+    if (!b.bad && (blocked || unconfirmed(cur))) continue;
+    if (b.done && (!was?.done || (unconfirmed(prev) && !b.bad))) ev.push({ kind: "build", message: `${label}: ${b.name} #${b.number} finished: ${b.state}${b.failed ? ` in ${b.failed}` : ""}${ofCommit(b)}`, ...(b.bad ? { bad: true, run: b.id } : {}) });
   }
-  if (cur.comments > prev.comments) ev.push({ kind: "comment", message: `${label}: ${cur.comments - prev.comments} new comment(s)` });
+  const added = newComments(prev, cur);
+  if (added) ev.push({ kind: "comment", message: `${label}: ${added} new comment(s)` });
+  if (prev.openThreads && cur.openThreads && prev.commentIds) {
+    const known = new Set(prev.commentIds.map((id) => Number(id.split(":")[0])));
+    const open = new Set(prev.openThreads);
+    const reopened = cur.openThreads.filter((id) => known.has(id) && !open.has(id));
+    if (reopened.length) ev.push({ kind: "comment", message: `${label}: reopened thread(s): ${reopened.join(", ")}` });
+  }
   for (const [who, vote] of Object.entries(cur.votes)) {
-    if ((prev.votes[who] ?? 0) !== vote) ev.push({ kind: "vote", message: `${label}: ${who} voted ${VOTE_NAME[vote] ?? vote}` });
+    if ((prev.votes[who] ?? 0) !== vote) ev.push({ kind: "vote", ...(vote === -10 ? { bad: true } : {}), message: `${label}: ${who} voted ${VOTE_NAME[vote] ?? vote}` });
   }
-  if (prev.prStatus === "active" && cur.prStatus && cur.prStatus !== "active") ev.push({ kind: "pr", message: `${label} is now ${cur.prStatus}` });
   return ev;
 }
 
@@ -374,7 +453,7 @@ export function reachedUntil(until: Until, events: WatchEvent[], cur: Snapshot):
   if (until === "comment") return events.some((e) => e.kind === "comment");
   if (until === "vote") return events.some((e) => e.kind === "vote");
   const runs = currentRuns(cur);
-  return runs.length > 0 && runs.every((b) => b.done);
+  return runs.length > 0 && runs.every((b) => b.done) && (!unconfirmed(cur) || cur.policy?.state === "blocked" || runs.some((b) => b.bad));
 }
 
 // ---- the poller -------------------------------------------------------------------
@@ -416,10 +495,15 @@ export const errorLine = (e: unknown): string => String((e as Error)?.message ??
 
 export interface RunDeps {
   notifier?: Notifier;
+  /** The caller already checked this exact PR for an empty set of build policies. */
+  initial?: Snapshot;
+  reads?: SnapshotReads;
   /** false (`dpek wait`): events are only returned, not logged, stored or notified. */
   record?: boolean;
   /** `dpek wait`: a PR or branch without any pipeline run this long is not waited for (reason "no-checks"). */
   noChecksAfterMs?: number;
+  /** A background foreground-wait keeps polling an explicitly pending policy until --max. */
+  waitPending?: boolean;
   /** `dpek wait` with several things: the PR's repository when it is not this checkout's. */
   client?: AdoClient;
   /** `dpek wait --first`: another thing already answered; stop after the current poll. */
@@ -435,7 +519,7 @@ export interface RunDeps {
  * `lastError` when the last look before the time was up failed.
  */
 export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): Promise<{ reason: string; events: WatchEvent[]; last?: Snapshot; error?: string; lastError?: string }> {
-  const { root, client: own } = repoClient(ctx);
+  const { root, client: own } = deps.client && deps.record === false ? { root: spec.repo ?? ctx.cwd, client: deps.client } : repoClient(ctx);
   let client = deps.client ?? own;
   const now = ctx.now ?? Date.now;
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -443,6 +527,7 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
   const all: WatchEvent[] = [];
   const start = now();
   let prev: Snapshot | undefined;
+  let first = deps.initial;
   let failures = 0;
   let failingSince = 0;
   // the polls to skip after a failed look in the background
@@ -450,8 +535,6 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
   let lastLooks = 0;
   let lastError: string | undefined;
   let seq = 0;
-  // a run that was of an earlier commit stays that, also in a poll where the head could not be read
-  const earlier = new Set<number>();
   // since when no run of the pushed commit is listed (no run at all, or only runs of the commit before), and when the build
   // policies were last asked whether one is coming (at most once a minute)
   let quietSince: number | undefined;
@@ -489,8 +572,18 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
     if (deps.beat && !deps.beat()) return { reason: "stopped", events: all };
     if (skip > 0) skip--;
     else try {
-      const cur = await takeSnapshot(client, root, spec, spec.until === "done");
-      for (const b of cur.builds) b.earlier ? earlier.add(b.id) : earlier.has(b.id) && (b.earlier = true);
+      const cur = first ?? await takeSnapshot(client, root, spec, deps.reads);
+      first = undefined;
+      const changed = prev && (cur.prId !== prev.prId || cur.head !== prev.head || cur.merge !== prev.merge || cur.target !== prev.target || cur.mergeTarget !== prev.mergeTarget);
+      const freshPolicy = cur.policy;
+      if (changed) {
+        quietSince = undefined;
+        policiesAsked = -Infinity;
+      } else if (!cur.policy && prev?.policy && (prev.policy.state === "pending" || prev.policy.state === "unknown")) {
+        // Stale-only selections check the policies at most once a minute.
+        // Keep the last known uncertainty between those checks.
+        cur.policy = prev.policy;
+      }
       if (failures && deps.record !== false) logEvent(root, now(), label, `the watch of ${what} reads Azure DevOps again (after ${Math.round((now() - failingSince) / 60_000)} min)`);
       failures = 0;
       lastError = undefined;
@@ -498,19 +591,30 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
       for (const e of events) await emit(e, label);
       prev = cur;
       if (reachedUntil(spec.until, events, cur)) return { reason: events.length ? events[events.length - 1].message : "done", events: all, last: cur };
-      quietSince = currentRuns(cur).length ? undefined : (quietSince ?? now());
+      const runs = currentRuns(cur);
+      const stale = cur.builds.some((b) => b.earlier || b.freshness === "earlier");
+      const active = runs.some((b) => !b.done);
+      quietSince = active || (runs.length && (!stale || awaitingProof(cur))) ? undefined : (quietSince ?? now());
       const quiet = quietSince === undefined ? 0 : now() - quietSince;
-      // a minute without a run of the pushed commit (a path filter, [skip ci], a pipeline without a trigger): unless a build
-      // policy of the pull request still starts or runs one, the runs of the commit before are the answer, named as such
-      if (spec.until === "done" && cur.head && cur.builds.some((b) => b.earlier) && quiet >= NO_RUN_FOR_HEAD_MS && now() - policiesAsked >= NO_RUN_FOR_HEAD_MS) {
+      // Give a missing current definition the same grace as a totally absent
+      // run; never pass along the green subset as the complete outcome.
+      if (spec.until === "done" && quietSince !== undefined && cur.head && stale && quiet >= NO_RUN_FOR_HEAD_MS && now() - policiesAsked >= NO_RUN_FOR_HEAD_MS) {
         policiesAsked = now();
-        if ((cur.prId ? await policyRunPending(client, cur.prId) : false) === false) {
-          const e: WatchEvent = { kind: "build", message: noRunForHead(cur) };
+        const state = freshPolicy ?? (cur.prId
+          ? await currentBuildPolicy(client, { prId: cur.prId, pr: { isDraft: cur.draft, targetRefName: cur.targetRef ?? "", repository: cur.projectId ? { project: { id: cur.projectId } } : undefined } }, [])
+          : { state: "ready" as const });
+        cur.policy = state;
+        if ((state.state === "ready" || state.state === "blocked") && !cur.builds.some((b) => b.freshness === "unknown")) {
+          const message = noRunForHead(cur) + (state.state === "blocked" && state.summary ? `; ${state.summary}` : "");
+          const e: WatchEvent = { kind: "no-run", message };
           await emit(e, label);
           return { reason: e.message, events: all, last: cur };
         }
       }
-      if (deps.noChecksAfterMs !== undefined && spec.until === "done" && quiet >= deps.noChecksAfterMs) return { reason: "no-checks", events: all, last: cur };
+      if (deps.noChecksAfterMs !== undefined && quietSince !== undefined && spec.until === "done" && quiet >= deps.noChecksAfterMs) {
+        if (!deps.waitPending && (cur.policy?.state === "pending" || cur.policy?.state === "unknown")) return { reason: "pending", events: all, last: cur };
+        if (!unconfirmed(cur)) return { reason: "no-checks", events: all, last: cur };
+      }
     } catch (e) {
       const waiting = deps.record === false;
       if (waiting && cannotHeal(e)) throw e;
@@ -549,13 +653,13 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
         // a comment or a vote is in the PR itself, not in its runs
         const look = spec.pr && spec.until !== "done" ? `dpek pr show --pr ${spec.pr}` : `dpek pipeline status ${spec.pr ? `--pr ${spec.pr}` : `--branch ${spec.branch ?? currentBranch(root)}`}`;
         await emit({ kind: "timeout", message: `watch timed out after ${Math.round(spec.timeoutMs / 60000)} min; ${what} could not be read at the end (${lastError}); look with: ${look}` }, label);
-        return { reason: "timeout", events: all, lastError };
+        return { reason: "timeout", events: all, last: prev, lastError };
       }
       // still only runs of the commit before: the line says which commit got no run
       const old = prev?.head ? prev.builds.find((b) => b.earlier) : undefined;
-      const why = old ? `; no run of the pushed commit ${sha7(prev!.head!)} was listed (the newest run, ${old.name} ${old.state}, is of commit ${sha7(old.commit ?? "")})` : "";
+      const why = old && prev && staleMerge(prev) ? "; no run of the current PR merge was listed" : old ? `; no run of the pushed commit ${sha7(prev!.head!)} was listed (the newest run, ${old.name} ${old.state}, is of commit ${sha7(old.commit ?? "")})` : "";
       await emit({ kind: "timeout", message: `watch timed out after ${Math.round(spec.timeoutMs / 60000)} min without the expected event${why}` }, label);
-      return { reason: "timeout", events: all, lastError };
+      return { reason: "timeout", events: all, last: prev, lastError };
     }
     // `dpek wait`: the job of the subagent that waits stays fresh on the board (see watchRun.ts)
     if (deps.record === false) heartbeat(ctx, `waiting for ${spec.pr ? `PR !${spec.pr}` : `branch ${spec.branch ?? "current"}`}`);
@@ -807,7 +911,7 @@ export const finishedRuns = (s: Snapshot | undefined): { id: number; ok: boolean
  * now, also when nobody is in the chat. Never stops the watch from ending.
  */
 async function tldrAfter(ctx: Ctx, r: { reason: string; last?: Snapshot }): Promise<void> {
-  if (!r.last?.prId || r.reason === "stopped" || r.reason === "error") return;
+  if (!r.last?.prId || r.last.prStatus !== "active" || ["timeout", "pending", "stopped", "error"].includes(r.reason) || unconfirmed(r.last)) return;
   try {
     const { root, client } = repoClient(ctx);
     await (await import("./prTldr.js")).refreshTldr(ctx, client, r.last.prId, { root, runs: finishedRuns(r.last) });

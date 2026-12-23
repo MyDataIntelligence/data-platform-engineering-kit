@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { clientDirs, type Client } from "./clients.js";
-import { cliVersion } from "./pack.js";
-import { readManifest, readNorm, skillEntries } from "./install.js";
+import { clientSkills, MANIFEST, readManifest, readNorm } from "./install.js";
+import { managedPathProblem } from "./installPath.js";
 import { withOwnSkills } from "./own.js";
 import { sha256 } from "./pack.js";
 
@@ -59,13 +59,22 @@ export interface FileDiff {
 
 /** Compare the installed copy of one client with the bundled pack. Only files dpek installed (manifest) are looked at. */
 export function diffClient(env: NodeJS.ProcessEnv, client: Client, opts: { global: boolean; root?: string }): FileDiff[] {
-  const dir = clientDirs(client, env, opts).skills;
+  const dirs = clientDirs(client, env, opts);
+  const dir = dirs.skills;
+  const manifestProblem = managedPathProblem(dir, MANIFEST);
+  if (manifestProblem) return [{ rel: MANIFEST, state: "edited", diff: [manifestProblem] }];
   const man = readManifest(dir);
   const out: FileDiff[] = [];
-  for (const e of opts.global ? withOwnSkills(skillEntries(cliVersion()), env) : skillEntries(cliVersion())) {
+  const bundled = clientSkills(dirs, env);
+  for (const e of opts.global ? withOwnSkills(bundled, env) : bundled) {
     const recorded = man.files[e.rel];
     if (!recorded) continue;
     const abs = join(dir, e.rel);
+    const problem = managedPathProblem(dir, e.rel);
+    if (problem) {
+      out.push({ rel: e.rel, state: "edited", diff: [problem] });
+      continue;
+    }
     if (!existsSync(abs)) {
       out.push({ rel: e.rel, state: "missing", diff: [] });
       continue;

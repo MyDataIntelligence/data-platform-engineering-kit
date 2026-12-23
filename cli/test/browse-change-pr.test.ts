@@ -150,7 +150,7 @@ describe("Create Pull Request from a change: the description by the one rule of 
     changeSummary(w.ctx.env, s.id, Array.from({ length: 60 }, (_, i) => `Alinea ${i + 1}: de export van de orders gaat voortaan per dag in plaats van per week.`).join("\n\n"));
     const r = await changePush(w.b(), s.id, { pr: true });
     expect(r).toMatchObject({ status: "pushed", prError: null, pr: { id: 77 } });
-    expect((r as { pr: { restError?: string } }).pr.restError).toMatch(/NOT in a PR comment: .*\(503\)/);
+    expect((r as { pr: { restError?: string } }).pr.restError).toMatch(/could not be verified in a PR comment: .*\(503\)/);
     expect(w.prs[0].description.length).toBeLessThanOrEqual(4000);
   });
 });

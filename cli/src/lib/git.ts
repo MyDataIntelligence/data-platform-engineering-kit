@@ -1,11 +1,12 @@
 import { spawnSync } from "./proc.js";
 import { healOnce } from "./worktreeHeal.js";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DpekError } from "./errors.js";
 import { gitGate } from "./trace.js";
 import { detachedText } from "./gitOperation.js";
+import { answerFromFiles, gitFolders } from "./gitFiles.js";
 import { gitErrorLine, gitStartError } from "./gitError.js";
 
 /** Runs git; throws with the cause in git's error output (gitErrorLine) unless `allowFail`. Fixed answers are remembered per command (gitMemo.ts). */
@@ -47,6 +48,33 @@ export function originDefaultBranch(cwd: string): string {
 
 export function hasRef(cwd: string, ref: string): boolean {
   return git(cwd, ["rev-parse", "--verify", "--quiet", ref], { allowFail: true }).trim() !== "";
+}
+
+/** Resolve an object id now, bypassing the command's volatile memo. A normal loose/packed ref takes no child process. */
+export function freshRefSha(cwd: string, ref: string): string | undefined {
+  const args = ["rev-parse", "--verify", "--quiet", ref];
+  const local = process.env.DPEK_GIT_FROM_FILES === "0" ? undefined : answerFromFiles(cwd, args, process.env, true);
+  // An explicit environment prevents proc.ts from serving a remembered answer when Git itself is needed.
+  const result = local ?? spawnSync("git", args, { cwd, encoding: "utf8", env: process.env });
+  if ("error" in result && result.error) throw new DpekError(gitStartError(cwd, result.error));
+  const sha = result.status === 0 ? result.stdout.trim() : "";
+  return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha) ? sha : undefined;
+}
+
+/** Object reads may be shared across phases only in a normal complete repository. A shallow boundary, graft or
+ * replacement ref can change a tree or ancestry even when HEAD and the target object ids have not moved. */
+export function canReuseGitObjects(cwd: string): boolean {
+  const folders = gitFolders(cwd);
+  if (!folders || process.env.GIT_REPLACE_REF_BASE || process.env.GIT_GRAFT_FILE || process.env.GIT_SHALLOW_FILE
+    || answerFromFiles(cwd, ["rev-parse", "--verify", "--quiet", "HEAD"], process.env, true)?.status !== 0) return false;
+  const { commonDir, gitDir } = folders;
+  if (existsSync(join(commonDir, "shallow")) || existsSync(join(gitDir, "shallow"))
+    || existsSync(join(commonDir, "info", "grafts")) || existsSync(join(commonDir, "refs", "replace"))) return false;
+  try {
+    return !/ refs\/replace\//.test(readFileSync(join(commonDir, "packed-refs"), "utf8"));
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT";
+  }
 }
 
 export function mergeBase(cwd: string, target: string): string {
@@ -114,6 +142,9 @@ export function listRefFiles(cwd: string, branch: string): string[] | undefined 
  */
 export const originSha = (cwd: string, branch: string): string => git(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], { allowFail: true }).trim();
 
+/** Align a local branch with an existing tracking ref. No transport or pre-push hook is needed. */
+export const trackOrigin = (branch: string): string[] => ["branch", `--set-upstream-to=refs/remotes/origin/${branch}`, "--", branch];
+
 /** Push the branch when origin does not have it or is behind. Returns true if a push happened. */
 export function pushIfNeeded(cwd: string, branch: string, noVerify = false): boolean {
   const remoteSha = originSha(cwd, branch);
@@ -122,7 +153,7 @@ export function pushIfNeeded(cwd: string, branch: string, noVerify = false): boo
     // already on origin (a push before, from another tool): still make origin/<branch> the upstream, or the branch keeps
     // tracking its base (origin/main) and every editor shows its commits as "1 to push" after the pull request is made
     const upstream = git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { allowFail: true }).trim();
-    if (upstream !== `origin/${branch}`) git(cwd, ["push", ...(noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`]);
+    if (upstream !== `origin/${branch}`) git(cwd, trackOrigin(branch));
     return false;
   }
   git(cwd, ["push", ...(noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`]);

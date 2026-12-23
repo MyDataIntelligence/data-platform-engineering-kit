@@ -4,11 +4,14 @@ import { getPr, shortBranch, type AdoClient } from "./ado.js";
 import { findStoryBranchNames } from "./branches.js";
 import { repoClient, type Ctx } from "./context.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
-import { fieldsToSections, isGap, loadStoryTemplate, storyOf } from "./story.js";
+import { fieldFor, fieldsToSections, htmlToMd, isAcceptanceHeading, isGap, loadStoryTemplate, storyOf } from "./story.js";
 import { clientForDir, resolveRepoDirs, type RepoDir } from "./repos.js";
 import { tryGit } from "./gitx.js";
+import { ACCEPTANCE_FIELD } from "./fieldLayout.js";
 import { emptyFor, headingsMatch, parseSections } from "./templates.js";
-import { loadTeam } from "./team.js";
+import { loadTeam, type TeamConfig } from "./team.js";
+import { readWorkItem, type WorkItemRead } from "./workitems.js";
+import { prLanguage } from "./language.js";
 
 export const CONTEXT_FILES = 15;
 const MAX_FILES_SCANNED = 20_000;
@@ -126,28 +129,71 @@ export async function storyContext(ctx: Ctx, o: { id: number; repos?: string[]; 
   // the story may live in another project than the repository: --project, else team.yaml workItems.project
   const storyProject = o.project ?? team.workItems?.project?.trim();
   const storyClient = storyProject && storyProject.toLowerCase() !== client.remote.project.toLowerCase() ? client.forProject(storyProject) : client;
-  // one read of the work item with its links: the story and the linked pull requests and branches below
-  const raw = await storyClient.get<{ id: number; fields: Record<string, any>; relations?: { rel: string; url: string }[] }>(`wit/workitems/${o.id}`, { $expand: "relations" });
-  const story = storyOf(storyClient, o.id, raw);
-  const sections = fieldsToSections(team, story.fields, parseSections(loadStoryTemplate(root, team)).sections.map((s) => s.heading));
-  const ac = sections.find((s) => headingsMatch(s.heading, "Acceptance criteria"))?.body.trim() ?? "";
+  const raw = await readWorkItem(storyClient, o.id);
+  const dirs: RepoDir[] = o.repos?.length ? resolveRepoDirs(o.repos, root, team) : [{ name: client.remote.repo, dir: root }];
+  const details = await collectStoryContext(ctx, raw, { id: o.id, root, client, storyClient, team, dirs, top: o.top });
+  return o.json ? JSON.stringify(details.context) : formatStoryContext(details);
+}
+
+export interface StoryContextDetails {
+  context: StoryContext;
+  /** Filled, real story sections apart from acceptance criteria. */
+  description: string;
+  /** The old context view's short goal line. */
+  intro?: string;
+  language: string;
+  multi: boolean;
+}
+
+interface CollectOpts {
+  id: number;
+  root: string;
+  client: AdoClient;
+  storyClient: AdoClient;
+  team: TeamConfig;
+  dirs: RepoDir[];
+  top?: number;
+}
+
+/** Context from an already read work item; no second story request or mutation. */
+export async function collectStoryContext(ctx: Ctx, raw: WorkItemRead, o: CollectOpts): Promise<StoryContextDetails> {
+  const { root, client, storyClient, team, dirs } = o;
+  const story = storyOf(storyClient, o.id, { ...raw, fields: raw.fields ?? {} });
+  const heads = parseSections(loadStoryTemplate(root, team)).sections.map((s) => s.heading);
+  const isCriteria = (heading: string) => isAcceptanceHeading(heading) || fieldFor(team, heading) === ACCEPTANCE_FIELD;
+  // A local template need not mention the separate ADO criteria field.
+  if (!heads.some(isCriteria)) heads.push("Acceptance criteria");
+  const sections = fieldsToSections(team, story.fields, heads);
   // the story's own words: the template's headings, an empty section's text and hints like <the user> are the same in every story
   const empty = emptyFor(team, team.workItems?.emptySection);
-  const rest = sections.filter((s) => !isGap(s.body, empty)).map((s) => s.body.replace(/<[^<>\n]*>/g, " ")).join("\n");
+  const filled = sections.filter((s) => !isGap(s.body, empty));
+  const ac = (filled.find((s) => isCriteria(s.heading)) ??
+    filled.find((s) => headingsMatch(s.heading, "Acceptance criteria") || headingsMatch(s.heading, "Acceptatiecriteria")))?.body.trim() ?? "";
+  // A local template can omit Description even though the work item has a
+  // real preamble. Include those words too; never replace actual story text
+  // with the template's prompts.
+  const preamble = parseSections(htmlToMd(String(story.fields["System.Description"] ?? ""))).preamble;
+  const hasPreamble = preamble && !isGap(preamble, empty) && !filled.some((s) => s.body.trim() === preamble);
+  const rest = [...(hasPreamble ? [preamble] : []), ...filled.map((s) => s.body.replace(/<[^<>\n]*>/g, " "))].join("\n");
   const keywords = keywordsOf(story.title, rest);
 
-  const prIds: number[] = [];
+  const prIds = new Set<number>();
   const linkedBranches = new Set<string>();
   for (const rel of raw.relations ?? []) {
     if (rel.rel !== "ArtifactLink") continue;
-    const u = decodeURIComponent(rel.url);
+    let u: string;
+    try {
+      u = decodeURIComponent(rel.url);
+    } catch {
+      continue; // a malformed artifact link is not a reason to lose the story text
+    }
     const pm = /PullRequestId\/.*?(\d+)$/i.exec(u);
-    if (pm) prIds.push(Number(pm[1]));
+    if (pm) prIds.add(Number(pm[1]));
     const bm = /Git\/Ref\/.*?GB(.+)$/i.exec(u);
     if (bm) linkedBranches.add(bm[1]);
   }
 
-  const dirs: RepoDir[] = o.repos?.length ? resolveRepoDirs(o.repos, root, team) : [{ name: client.remote.repo, dir: root }];
+  const linkedPrs = [...prIds];
   const prs: StoryContext["prs"] = [];
   const ranked: RankedFile[] = [];
   const seenPr = new Set<number>();
@@ -156,8 +202,8 @@ export async function storyContext(ctx: Ctx, o: { id: number; repos?: string[]; 
     const rc = r.dir === root ? client : clientForDir(ctx, r.dir);
     const touched = new Map<string, string[]>();
     // the linked pull requests side by side (each its PR, iterations and changes one after the other); used in link order
-    const infos = await pool(prIds, ADO_PARALLEL, (id) => prFiles(rc, id));
-    for (const [i, id] of prIds.entries()) {
+    const infos = await pool(linkedPrs, ADO_PARALLEL, (id) => prFiles(rc, id));
+    for (const [i, id] of linkedPrs.entries()) {
       const info = infos[i];
       if (!info) continue;
       if (!seenPr.has(id)) (seenPr.add(id), prs.push({ id, title: info.title, status: info.status }));
@@ -197,13 +243,36 @@ export async function storyContext(ctx: Ctx, o: { id: number; repos?: string[]; 
     const hint=preventionHint(ctx.env,[story.title,...keywords].join(" "));
     if(hint) result.prevention=hint;
   } catch { /* local knowledge may be unavailable */ }
-  if (o.json) return JSON.stringify(result);
-  const multi = dirs.length > 1;
-  const L = [`Story ${story.id} [${story.type}, ${story.state}] ${story.title}`, story.url];
-  if(result.prevention) L.push("Before editing, check "+result.prevention.count+" local matches: dpek insights prevent "+result.prevention.matched.join(" "));
+  const goal = filled.find((s) => /^(?:description|omschrijving|beschrijving|user story|gebruikersverhaal|doel|goal|context)$/i.test(s.heading.trim()));
+  const intro = goal?.body.replace(/<!--[^]*?-->/g, "").replace(/\s+/g, " ").trim();
+  const descriptionSections = filled
+    .filter((s) => !isCriteria(s.heading) && !headingsMatch(s.heading, "Acceptance criteria") && !headingsMatch(s.heading, "Acceptatiecriteria"))
+    .map((s) => {
+      const body = s.body.replace(/<!--[^]*?-->/g, "").trim();
+      return body ? `## ${s.heading}\n${body}` : "";
+    })
+    .filter(Boolean);
+  if (hasPreamble) descriptionSections.unshift(`## Description\n${preamble}`);
+  const description = descriptionSections.join("\n\n");
+  return { context: result, description, intro, language: prLanguage(team), multi: dirs.length > 1 };
+}
+
+/** The standalone view retains its compact goal line. The start view includes the real story sections and no repeated heading. */
+export function formatStoryContext(details: StoryContextDetails, start?: { branches: string[] }): string {
+  const { context: result, description, intro, language, multi } = details;
+  const { story, acceptanceCriteria: ac, prs, keywords, files } = result;
+  const L = start ? [story.url] : [`Story ${story.id} [${story.type}, ${story.state}] ${story.title}`, story.url];
+  if (start) {
+    if (description) L.push("", "Story text:", description);
+  } else if (intro) {
+    L.push(`Story text: ${intro.length > 300 ? intro.slice(0, 299) + "…" : intro}`);
+  }
+  L.push(`PR language: ${language}`);
+  if (result.prevention) L.push("Before editing, check " + result.prevention.count + " local matches: dpek insights prevent " + result.prevention.matched.join(" "));
   L.push("", "Acceptance criteria:", ac || "(none written)");
   if (prs.length) L.push("", "Linked PRs:", ...prs.map((p) => `- !${p.id} [${p.status}] ${p.title}`));
-  if (result.branches.length) L.push("", "Linked branches:", ...result.branches.map((b) => `- ${b}`));
+  const otherBranches = start ? result.branches.filter((b) => !start.branches.includes(b)) : result.branches;
+  if (otherBranches.length) L.push("", "Linked branches:", ...otherBranches.map((b) => `- ${b}`));
   L.push("", `Keywords: ${keywords.join(", ") || "(none)"}`, "", `Most relevant files (top ${files.length}, no contents):`);
   if (!files.length) L.push("(no file matched; read the repository map with your own tools)");
   files.forEach((f, i) => L.push(`${String(i + 1).padStart(2)}. ${multi ? `${f.repo}:` : ""}${f.path}  (${f.reason})`));

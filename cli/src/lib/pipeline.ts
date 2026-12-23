@@ -3,13 +3,16 @@ import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { GENERIC_ERROR } from "./errorSignature.js";
-import { clampLines, WINDOW_BYTES } from "./fabric-digest.js";
+import { clampLines, errorExcerpt, WINDOW_BYTES } from "./fabric-digest.js";
+import { redact } from "./fabric-redact.js";
+import { cleanUntrusted } from "./untrusted.js";
 import { parse } from "yaml";
-import { branchRef, findActivePr, getPr, shortBranch, type AdoClient } from "./ado.js";
+import { branchRef, findActivePr, getPr, shortBranch, type AdoClient, type PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError, WaitAgain } from "./errors.js";
 import { currentBranch, git } from "./git.js";
 import { parsePrRef } from "./pr.js";
+import { prClient, monitoringPrLink } from "./prRef.js";
 import { readUtf8, refuseNeverTouchPipelineAt } from "./team.js";
 import { trace } from "./trace.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
@@ -40,6 +43,7 @@ interface TimelineRecord {
   result?: string | null;
   state?: string;
   order?: number;
+  attempt?: number;
   log?: { id: number } | null;
 }
 
@@ -80,16 +84,26 @@ async function buildsFor(client: AdoClient, branchName: string | undefined, def:
 }
 
 /** The runs of a selection, with the branch they are of (`source`) and the pull request's own head, for `headCommit`. */
+export type PipelinePr = PullRequest & {
+  lastMergeCommit?: { commitId: string };
+  lastMergeTargetCommit?: { commitId: string };
+  repository?: { id?: string; name?: string; project?: { id?: string } };
+  forkSource?: unknown;
+};
+
 export interface Selection {
   builds: Build[];
   label: string;
   source?: string;
   prHead?: string;
   prId?: number;
+  pr?: PipelinePr;
+  /** The exact branch filter of this list, including a PR merge ref or its source-branch fallback. */
+  queriedBranch?: string;
 }
 
 /** Builds for the selection (newest first). Without flags: the current branch, through its active PR when there is one. */
-export async function selectBuilds(client: AdoClient, root: string, o: SelectOpts): Promise<Selection> {
+export async function selectBuilds(client: AdoClient, root: string, o: SelectOpts, knownPr?: PipelinePr | Promise<PipelinePr>): Promise<Selection> {
   const top = o.top ?? 20;
   if (o.run) return { builds: [await client.get<Build>(`build/builds/${o.run}`)], label: `run ${o.run}` };
   const def = o.definition ? await definitionId(client, o.definition) : undefined;
@@ -102,80 +116,132 @@ export async function selectBuilds(client: AdoClient, root: string, o: SelectOpt
     if (active) prId = active.pullRequestId;
   }
   if (prId) {
-    const pr = await getPr(client, prId);
-    let builds = await buildsFor(client, `refs/pull/${prId}/merge`, def, top);
-    if (!builds.length) builds = await buildsFor(client, branchRef(shortBranch(pr.sourceRefName)), def, top);
+    let queriedBranch = `refs/pull/${prId}/merge`;
+    // A caller which already read the complete PR (watch) can share that snapshot.
+    const [pr, mergeBuilds] = await Promise.all([
+      knownPr ? Promise.resolve(knownPr).then((pr) => pr.pullRequestId === prId ? pr : getPr(client, prId) as Promise<PipelinePr>) : getPr(client, prId) as Promise<PipelinePr>,
+      buildsFor(client, queriedBranch, def, top),
+    ]);
+    let builds = mergeBuilds;
+    if (!builds.length && !hasFork(pr) && typeof pr.sourceRefName === "string") {
+      queriedBranch = branchRef(shortBranch(pr.sourceRefName));
+      builds = await buildsFor(client, queriedBranch, def, top);
+    }
     // a pull request from a fork: its branch is not in this repository
-    return { builds, label: `PR !${prId}`, source: (pr as { forkSource?: unknown }).forkSource ? undefined : shortBranch(pr.sourceRefName), prHead: pr.lastMergeSourceCommit?.commitId, prId };
+    return { builds, label: `PR !${prId}`, source: hasFork(pr) || typeof pr.sourceRefName !== "string" ? undefined : shortBranch(pr.sourceRefName), prHead: pr.lastMergeSourceCommit?.commitId, prId, pr, queriedBranch };
   }
-  return { builds: await buildsFor(client, branchRef(branch!), def, top), label: `branch ${branch}`, source: branch };
+  const queriedBranch = branchRef(branch!);
+  return { builds: await buildsFor(client, queriedBranch, def, top), label: `branch ${branch}`, source: shortBranch(branch!), queriedBranch };
 }
+
+const mergeRef = (ref: unknown): boolean => typeof ref === "string" && ref.startsWith("refs/pull/");
+const hasFork = (pr?: PipelinePr): boolean => pr?.forkSource !== undefined && pr.forkSource !== null;
+const identity = (value: unknown): string | undefined => typeof value === "string" && value.length > 0 && value.trim() === value ? value.toLowerCase() : undefined;
+const malformedIdentity = (value: unknown): boolean => value !== undefined && !identity(value);
 
 /**
  * The commit of the branch a run was started for, as far as the run itself says: a branch run the commit it built, a pull
  * request run of GitHub its `pr.sourceSha`. An Azure Repos pull request run names only its merge commit: see runCommit.
  */
-export const commitOf = (b: Build): string | undefined => (b.sourceBranch?.startsWith("refs/pull/") ? b.triggerInfo?.["pr.sourceSha"] : b.sourceVersion) || undefined;
+export const commitOf = (b: Build): string | undefined => {
+  const sha = mergeRef(b.sourceBranch) ? b.triggerInfo?.["pr.sourceSha"] : b.sourceVersion;
+  return typeof sha === "string" ? sha || undefined : undefined;
+};
 
-/** merge commit -> commit of the source branch; a commit never changes, so one read per merge commit per process */
-const mergeSource = new Map<string, string | undefined>();
-
-/**
- * commitOf, and for an Azure Repos pull request run the second parent of the merge commit it built (Azure DevOps merges the
- * source into the target: [target, source]). Undefined when that commit is gone or cannot be read (403, 404); any other
- * read error is thrown, so the caller looks again instead of taking an unknown run for the outcome.
- */
-export async function runCommit(client: AdoClient, b: Build): Promise<string | undefined> {
-  const said = commitOf(b);
-  if (said || !b.sourceBranch?.startsWith("refs/pull/") || !b.sourceVersion) return said;
+/** Merge commit parents are immutable. Reuse successful reads and in-flight reads within this client, but not missing
+ * results: a merge commit that was briefly not readable may become available on the next poll. */
+const mergeParents = new WeakMap<AdoClient, Map<string, Promise<string[] | undefined>>>();
+async function runMergeParents(client: AdoClient, b: Build): Promise<string[] | undefined> {
   const merge = b.sourceVersion;
-  if (!mergeSource.has(merge)) {
-    try {
-      const repo = b.repository?.id ? `git/repositories/${encodeURIComponent(b.repository.id)}` : client.repoPath();
-      const c = await client.get<{ parents?: string[] }>(`${repo}/commits/${merge}`);
-      mergeSource.set(merge, c.parents?.length === 2 ? c.parents[1] : undefined);
-    } catch (e) {
-      if (!/\((403|404)\)/.test((e as Error)?.message ?? "")) throw e;
-      mergeSource.set(merge, undefined);
-    }
+  if (typeof merge !== "string" || !merge || !mergeRef(b.sourceBranch) || malformedIdentity(b.repository?.id)) return undefined;
+  const repo = b.repository?.id ? `git/repositories/${encodeURIComponent(b.repository.id)}` : client.repoPath();
+  const key = `${repo}|${merge}`.toLowerCase();
+  let cache = mergeParents.get(client);
+  if (!cache) mergeParents.set(client, (cache = new Map()));
+  let pending = cache.get(key);
+  if (!pending) {
+    pending = client.get<{ parents?: string[] }>(`${repo}/commits/${merge}`).then(
+      (c) => c.parents?.length === 2 ? c.parents : undefined,
+      (e) => {
+        if (!/\((403|404)\)/.test((e as Error)?.message ?? "")) throw e;
+        return undefined;
+      },
+    );
+    cache.set(key, pending);
   }
-  return mergeSource.get(merge);
+  try {
+    const parents = await pending;
+    if (!parents && cache.get(key) === pending) cache.delete(key);
+    return parents;
+  } catch (e) {
+    if (cache.get(key) === pending) cache.delete(key);
+    throw e;
+  }
+}
+
+/** commitOf, or the second parent of the merge commit an Azure Repos pull request run built. */
+export async function runCommit(client: AdoClient, b: Build): Promise<string | undefined> {
+  return commitOf(b) ?? (await runMergeParents(client, b))?.[1];
 }
 
 /**
  * Whether a build policy of the pull request still has a run to start or runs one (queued, running): then a run of the
  * pushed commit is coming. Undefined when the policies cannot be read.
  */
-export async function policyRunPending(client: AdoClient, prId: number): Promise<boolean | undefined> {
+export async function policyRunPending(client: AdoClient, prId: number, projectId?: string): Promise<boolean | undefined> {
   try {
     const { evaluations } = await import("./policy.js");
-    return (await evaluations(client, prId)).some((p) => p.kind === "build" && (p.status === "queued" || p.status === "running"));
+    return (await evaluations(client, prId, projectId)).some((p) => p.kind === "build" && (p.status === "queued" || p.status === "running"));
   } catch {
     return undefined;
   }
 }
 
-/** After a push, how long no run of the pushed commit may be listed before the newest run counts again (a CI trigger needs seconds). */
+/** How long after a push the CI trigger may take to list a run of the pushed commit. */
 export const NO_RUN_FOR_HEAD_MS = 60_000;
 
 /** A commit in a line: its first seven characters. */
 export const sha7 = (c: string): string => c.slice(0, 7);
 
-/**
- * The commit that was pushed last: the branch as the server has it (a pull request follows a push a moment later), else the
- * pull request's own head. Undefined when neither can be read: then no run counts as one of an earlier commit.
- */
-export async function headCommit(client: AdoClient, sel: Pick<Selection, "source" | "prHead">): Promise<string | undefined> {
-  if (sel.source) {
-    try {
-      const refs = await client.list<{ name?: string; objectId?: string }>(`${client.repoPath()}/refs`, { filter: `heads/${sel.source}` });
-      const head = refs.find((r) => r.name === branchRef(sel.source!))?.objectId;
-      if (head) return head;
-    } catch {
-      /* the branch cannot be read: the pull request's own head */
-    }
+const validSha = (value: string | undefined): value is string =>
+  typeof value === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value) && !/^0+$/.test(value);
+
+/** Azure DevOps's ref filter is a single prefix. The exact requested ref is selected from that bounded response. */
+async function refCommit(client: AdoClient, ref: string, forkRepoId?: string): Promise<string | undefined> {
+  if (typeof ref !== "string" || !/^refs\/(?:heads|tags)\/.+/.test(ref)) return undefined;
+  const tag = ref.startsWith("refs/tags/");
+  try {
+    type Refs = { value?: { name?: string; objectId?: string; peeledObjectId?: string }[] };
+    const query = { filter: ref.replace(/^refs\//, ""), $top: 100, ...(tag ? { peelTags: true } : {}) };
+    // Azure supports repository UUIDs at organization scope, including a fork in another project.
+    const refs = forkRepoId
+      ? (await client.request<Refs>("GET", `git/repositories/${forkRepoId}/refs`, { query, orgLevel: true })).data
+      : await client.get<Refs>(`${client.repoPath()}/refs`, query);
+    const hits = (refs.value ?? []).filter((r) => r.name === ref);
+    const hit = hits.length === 1 ? hits[0] : undefined;
+    // An annotated tag refers to a tag object; the build sourceVersion is the commit it peels to.
+    const sha = (tag ? hit?.peeledObjectId : undefined) || hit?.objectId;
+    return validSha(sha) ? sha : undefined;
+  } catch {
+    return undefined;
   }
-  return sel.prHead;
+}
+
+/** The live branch or tag. LastMergeSourceCommit records the last PR merge, including for forks, so it cannot
+ * substitute for a live fork ref. Use only a repository UUID in the trusted organization's own refs API. */
+export async function headCommit(client: AdoClient, sel: Pick<Selection, "source" | "prHead" | "pr">): Promise<string | undefined> {
+  if (hasFork(sel.pr)) {
+    const fork = sel.pr?.forkSource as { name?: unknown; repository?: { id?: unknown } };
+    const id = fork?.repository?.id;
+    const source = sel.pr?.sourceRefName;
+    if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id) ||
+      /^0{8}-(?:0{4}-){3}0{12}$/.test(id) || typeof source !== "string" ||
+      !source.startsWith("refs/heads/") || fork.name !== source ||
+      identity(id) === identity(sel.pr?.repository?.id)) return undefined;
+    return refCommit(client, source, id);
+  }
+  if (!sel.source) return sel.pr ? undefined : validSha(sel.prHead) ? sel.prHead : undefined;
+  return refCommit(client, branchRef(sel.source));
 }
 
 /**
@@ -199,6 +265,168 @@ export function latestPerDefinition(builds: Build[]): Build[] {
   return out;
 }
 
+export type RunFreshness = "current" | "earlier" | "unknown" | "foreign";
+export interface CurrentRun {
+  build: Build;
+  freshness: RunFreshness;
+  /** The source-branch commit, when known. A PR merge SHA is verified separately. */
+  commit?: string;
+}
+export interface BuildPolicyState {
+  state: "ready" | "pending" | "blocked" | "unknown";
+  summary?: string;
+  /** False only when the policy evaluation confirms there are no build policies. */
+  hasBuildPolicies?: boolean;
+}
+export interface CurrentSelection {
+  head?: string;
+  /** Current target ref when a PR merge supplied a target commit to verify. */
+  target?: string;
+  runs: CurrentRun[];
+  policy?: BuildPolicyState;
+}
+
+const equalSha = (a: string | undefined, b: string | undefined): boolean => validSha(a) && validSha(b) && a.toLowerCase() === b.toLowerCase();
+
+/** Policy states are read only when a caller could otherwise conclude that the current runs are finished. A policy which
+ * still names the very run already observed finished may be a little behind that run; a different or unnamed run is not. */
+export async function currentBuildPolicy(client: AdoClient, sel: { prId?: number; pr?: Pick<PipelinePr, "isDraft" | "targetRefName" | "repository"> }, runs: CurrentRun[]): Promise<BuildPolicyState> {
+  if (!sel.prId) return { state: "ready" };
+  try {
+    const { evaluations, noBuildReason } = await import("./policy.js");
+    const policies = await evaluations(client, sel.prId, sel.pr?.repository?.project?.id);
+    const builds = policies.filter((p) => p.kind === "build");
+    const finished = new Set(runs.filter((r) => r.freshness === "current" && r.build.status === "completed").map((r) => r.build.id));
+    const pending = builds.filter((p) => !p.expired && (p.status === "running" || (p.status === "queued" && (!!p.buildId || !p.manual && !sel.pr?.isDraft))) && (!p.buildId || !finished.has(p.buildId)));
+    if (pending.length) return { state: "pending", hasBuildPolicies: true, summary: noBuildReason({ id: sel.prId, draft: sel.pr?.isDraft }, policies) ?? pending.map((p) => `${p.name} is ${p.status}`).join("; ") };
+    const blocked = builds.filter((p) => p.expired || p.status === "rejected" || p.status === "broken" || (p.blocking && p.status !== "approved" && p.status !== "notApplicable" && (!p.buildId || !finished.has(p.buildId))));
+    if (blocked.length) return { state: "blocked", hasBuildPolicies: true, summary: noBuildReason({ id: sel.prId, draft: sel.pr?.isDraft }, policies) ?? blocked.map((p) => `${p.name} is ${p.expired ? "expired" : p.status}`).join("; ") };
+    // An approved required policy may still name the build of an older merge.
+    // An absent or different completed run does not prove the current commit.
+    // An approval without an id cannot vouch for a different finished validation. With no
+    // current result to mistake for it, report the missing run instead of polling indefinitely.
+    const unverified = builds.filter((p) => p.blocking && p.status === "approved" && (p.buildId ? !finished.has(p.buildId) : finished.size > 0));
+    if (unverified.length) return { state: "pending", hasBuildPolicies: true, summary: unverified.map((p) => p.buildId
+      ? `${p.name} approved run ${p.buildId}, not yet verified for the current commit`
+      : `${p.name} approved without a run id to verify for the current commit`).join("; ") };
+    const summary = runs.some((r) => r.freshness === "current") ? undefined : noBuildReason({ id: sel.prId, draft: sel.pr?.isDraft, target: sel.pr?.targetRefName && shortBranch(sel.pr.targetRefName) }, policies);
+    return { state: "ready", hasBuildPolicies: builds.length > 0, ...(summary ? { summary } : {}) };
+  } catch {
+    return { state: "unknown", summary: "the build policies could not be read" };
+  }
+}
+
+/** Resolve a current selection without allowing a newer historical run (or another repository's matching branch name)
+ * to masquerade as the latest run of the pushed commit. Exact PR merge SHA is preferred: an unchanged source SHA does
+ * not make an older merge against a different target current. A newest unknown run must remain unknown until verified. */
+export async function currentBuildSelection(client: AdoClient, sel: Selection, o: { explicitRun?: boolean; checkPolicy?: boolean } = {}): Promise<CurrentSelection> {
+  if (o.explicitRun) return { runs: sel.builds.map((build) => ({ build, freshness: "current", commit: commitOf(build) })) };
+  const expectedTarget = sel.pr?.lastMergeTargetCommit?.commitId;
+  const fork = hasFork(sel.pr);
+  const verifyTarget = (fork || !!sel.pr?.lastMergeTargetCommit) && sel.builds.some((b) =>
+    mergeRef(b.sourceBranch ?? sel.queriedBranch));
+  // A move on either branch invalidates an old merge. Use exact, bounded
+  // ref reads rather than a repository-wide list; when the source cannot be
+  // verified, an additional target read cannot prove this result anyway.
+  const head = await headCommit(client, sel);
+  const target = head && verifyTarget && sel.pr?.targetRefName ? await refCommit(client, sel.pr.targetRefName) : undefined;
+  if (!sel.builds.length) return { head, runs: [], ...(o.checkPolicy ? { policy: await currentBuildPolicy(client, sel, []) } : {}) };
+  const ownName = client.remote.repo.toLowerCase();
+  const ownId = identity(sel.pr?.repository?.id);
+  let resolvedId: Promise<string | undefined> | undefined;
+  const belongs = async (b: Build): Promise<boolean | undefined> => {
+    // A project-scoped branch query may also return the branch of another repository. A fork's source branch cannot
+    // be substituted by a same-named branch in the target repository if its PR merge has no runs.
+    if (b.sourceBranch !== undefined && typeof b.sourceBranch !== "string") return undefined;
+    if (sel.queriedBranch && b.sourceBranch && b.sourceBranch !== sel.queriedBranch) return false;
+    if (fork && !mergeRef(b.sourceBranch)) return false;
+    if (malformedIdentity(sel.pr?.repository?.id) || malformedIdentity(b.repository?.id) || malformedIdentity(b.repository?.name)) return undefined;
+    const name = identity(b.repository?.name);
+    const id = identity(b.repository?.id);
+    if (fork && (!ownId || !id)) return undefined;
+    if (ownId && id) return ownId === id;
+    if (id === ownName) return true;
+    if (name && name !== ownName) return false;
+    // A branch name may occur across repositories. If the run names a repository id, a matching
+    // display name alone cannot vouch for it. Share the id lookup across build definitions.
+    if (!id) {
+      if (name || (sel.prId && b.sourceBranch === `refs/pull/${sel.prId}/merge`)) return true;
+      return undefined;
+    }
+    resolvedId ??= client.get<{ id?: string }>(client.repoPath()).then((r) => identity(r?.id), () => undefined);
+    const actual = await resolvedId;
+    return actual ? id === actual : undefined;
+  };
+  const classify = async (row: Build): Promise<CurrentRun> => {
+    // The branch filter itself identifies the response when an abbreviated build omits sourceBranch.
+    const build = row.sourceBranch === undefined && sel.queriedBranch ? { ...row, sourceBranch: sel.queriedBranch } : row;
+    const own = await belongs(build);
+    if (own === false) return { build, freshness: "foreign" };
+    if (own === undefined) return { build, freshness: "unknown", commit: commitOf(build) };
+    const mergeRun = mergeRef(build.sourceBranch);
+    const merge = sel.pr?.lastMergeCommit?.commitId;
+    if ((sel.pr?.pullRequestId !== undefined && sel.prId !== undefined && sel.pr.pullRequestId !== sel.prId) ||
+      (fork && (!validSha(head) || !validSha(sel.prHead) || !validSha(merge) || !validSha(expectedTarget)))) {
+      return { build, freshness: "unknown", commit: commitOf(build) };
+    }
+    if (mergeRun && verifyTarget) {
+      // The PR snapshot can lag a target push even when its source and
+      // lastMergeCommit still match a successful old validation.
+      if (!validSha(target) || !validSha(expectedTarget)) return { build, freshness: "unknown", commit: commitOf(build) };
+      if (!equalSha(target, expectedTarget)) return { build, freshness: "earlier", commit: commitOf(build) };
+    }
+    if (mergeRun && ((merge && !validSha(merge)) || !validSha(build.sourceVersion))) return { build, freshness: "unknown", commit: commitOf(build) };
+    // The full PR's merge SHA represents both target and source. If it differs, the run cannot prove this merge.
+    if (mergeRun && merge && build.sourceVersion) {
+      if (!equalSha(merge, build.sourceVersion)) return { build, freshness: "earlier", commit: commitOf(build) };
+      // The merge snapshot still names the previous push. A trigger hint for a later source
+      // commit must never turn this particular merge into a validation of that push.
+      if (head && sel.prHead && !equalSha(head, sel.prHead))
+        return { build, freshness: validSha(sel.prHead) ? "earlier" : "unknown", commit: sel.prHead };
+      if (head && equalSha(head, sel.prHead)) {
+        const said = commitOf(build);
+        return { build, freshness: said && !equalSha(said, head) ? "unknown" : "current", commit: said ?? sel.prHead };
+      }
+    }
+    const commit = await runCommit(client, build);
+    if (!validSha(head) || !validSha(commit)) return { build, freshness: "unknown", commit };
+    if (!equalSha(head, commit)) return { build, freshness: "earlier", commit };
+    // Some PR responses omit lastMergeCommit but carry the expected target SHA. Verify the other parent too.
+    if (mergeRun && !merge && sel.pr?.lastMergeTargetCommit?.commitId) {
+      const parents = await runMergeParents(client, build);
+      if (!parents) return { build, freshness: "unknown", commit };
+      if (!validSha(parents[0]) || !validSha(parents[1])) return { build, freshness: "unknown", commit };
+      if (!equalSha(sel.pr.lastMergeTargetCommit.commitId, parents[0]) || !equalSha(head, parents[1]))
+        return { build, freshness: "earlier", commit: parents[1] };
+    }
+    return { build, freshness: "current", commit };
+  };
+  const groups = new Map<number | string, Build[]>();
+  for (const build of sel.builds) {
+    const definition = build.definition?.id ?? `run:${build.id}`;
+    const rows = groups.get(definition);
+    if (rows) rows.push(build);
+    else groups.set(definition, [build]);
+  }
+  const picked = await pool([...groups.values()], ADO_PARALLEL, async (group) => {
+    let firstEarlier: CurrentRun | undefined;
+    let firstForeign: CurrentRun | undefined;
+    for (const build of group) {
+      const row = await classify(build);
+      if (row.freshness === "current" || row.freshness === "unknown") return row;
+      if (row.freshness === "earlier") firstEarlier ??= row;
+      else firstForeign ??= row;
+    }
+    // Every different merge SHA is already known stale. Read only the representative's immutable parent for the
+    // diagnostic line, not all older merge commits in the history.
+    if (firstEarlier) return { ...firstEarlier, commit: firstEarlier.commit ?? await runCommit(client, firstEarlier.build).catch(() => undefined) };
+    return firstForeign!;
+  });
+  const result: CurrentSelection = { head, ...(verifyTarget ? { target } : {}), runs: picked };
+  if (o.checkPolicy) result.policy = await currentBuildPolicy(client, sel, picked);
+  return result;
+}
+
 // ---- timeline and logs ------------------------------------------------------
 
 export async function failedSteps(client: AdoClient, buildId: number): Promise<{ stage: string; step: string; logId?: number }[]> {
@@ -208,7 +436,9 @@ export async function failedSteps(client: AdoClient, buildId: number): Promise<{
   const stageOf = (r: TimelineRecord): string => {
     let p = r.parentId ? byId.get(r.parentId) : undefined;
     let name = "";
-    while (p) {
+    const seen = new Set([r.id]);
+    while (p && !seen.has(p.id)) {
+      seen.add(p.id);
       if (p.type === "Stage") return p.name;
       if (!name && p.type === "Job") name = p.name;
       p = p.parentId ? byId.get(p.parentId) : undefined;
@@ -240,6 +470,29 @@ export async function stepLog(client: AdoClient, buildId: number, logId: number)
   return cleanLog(await client.getText(`build/builds/${buildId}/logs/${logId}`));
 }
 
+/** One foreground log read from the verified timeline. Redact and clean the whole input before selecting a bounded
+ * passage. The raw log never becomes part of a watch snapshot, persisted event or returned JSON. */
+export async function failedLogExcerpt(client: AdoClient, run: number, log: number): Promise<string | undefined> {
+  if (!Number.isSafeInteger(run) || run <= 0 || !Number.isSafeInteger(log) || log <= 0) return undefined;
+  try {
+    const response = await client.request<string>("GET", `build/builds/${run}/logs/${log}`, { raw: true });
+    if (response.headers.get("content-type")?.includes("text/html")) return undefined;
+    const lines = cleanLog(redact(cleanUntrusted(response.data.replace(/\r(?!\n)/g, "\n")).text));
+    if (!lines.some((line) => line.trim())) return undefined;
+    const failure = errorExcerpt(lines, 12);
+    // Azure's error marker is sometimes well before cleanup output, so a plain tail can hide the actual failure.
+    let marker = lines.length - 1;
+    while (marker >= 0 && !/##\[error\]/i.test(lines[marker])) marker--;
+    const window = marker < 0 ? lines : lines.slice(Math.max(0, marker - 2), marker + 10);
+    const passage = (failure.length ? failure : excerpt(window, 12)).map((line) => line.length > 200 ? line.slice(0, 199) + "…" : line);
+    // Reserve room for the truncation notice so output is below 3 KB even for wide Unicode and huge individual lines.
+    return clampLines(passage, 2_800, "inspect the run's full log if needed").join("\n");
+  } catch {
+    // Diagnostic data is optional. Do not copy an exception body, which can include a raw log or authorization details.
+    return undefined;
+  }
+}
+
 // ---- commands -----------------------------------------------------------------
 
 /** "90s", "30m", "1h". A bare number means minutes, unless `unitRequired` (then it is refused with a hint). */
@@ -268,24 +521,68 @@ async function failureReport(client: AdoClient, b: Build, tail = 30): Promise<st
   return out;
 }
 
+/** The number in a PR link is meaningful only in the linked repository. A remote read
+ * neither needs a local clone nor gives permission to refresh its PR description. */
+function pipelinePlace(ctx: Ctx, o: SelectOpts) {
+  if (!o.pr || /^!?\d+$/.test(o.pr.trim())) return { ...repoClient(ctx), linked: false };
+  if (o.run) throw new DpekError("choose a pull request or a pipeline run");
+  if (!monitoringPrLink(o.pr)) throw new DpekError("pass a PR number or a full pull request link with its repository");
+  const { client } = prClient(ctx, o.pr);
+  return { client, root: ctx.cwd, linked: true };
+}
+
 export async function pipelineStatus(ctx: Ctx, o: SelectOpts & { json?: boolean }): Promise<string> {
-  const { root, client } = repoClient(ctx);
-  const { builds, label } = await selectBuilds(client, root, o);
-  const latest = o.run ? builds : latestPerDefinition(builds);
-  if (o.json) return JSON.stringify(latest.map((b) => ({ id: b.id, name: defName(b), number: b.buildNumber, state: stateOf(b) })));
-  if (!latest.length) return `${label}: no pipeline runs found`;
+  const { root, client } = pipelinePlace(ctx, o);
+  // A one-shot status must describe the state now, not a recently cached result before the push.
+  (await import("./adoCache.js")).readLiveState();
+  const sel = await selectBuilds(client, root, o);
+  const { label } = sel;
+  const closed = !o.run && sel.pr?.status && sel.pr.status !== "active";
+  const snapshot: CurrentSelection = closed ? { runs: sel.builds.map((build): CurrentRun => ({ build, freshness: "unknown", commit: commitOf(build) })) } : await currentBuildSelection(client, sel, { explicitRun: !!o.run });
+  const rows = snapshot.runs.filter((r) => r.freshness !== "foreign");
+  const latest = rows.map((r) => r.build);
+  const policy = !closed && !o.run && !o.definition && rows.every((r) => isDone(r.build))
+    ? await currentBuildPolicy(client, sel, rows)
+    : undefined;
+  const shownState = (r: CurrentRun): string => {
+    if (closed) return "closed";
+    if (r.freshness === "earlier") return "stale";
+    if (r.freshness === "unknown") return "unknown";
+    if (policy && policy.state !== "ready" && isDone(r.build) && !isBad(r.build)) return `policy${policy.state[0].toUpperCase()}${policy.state.slice(1)}`;
+    return stateOf(r.build);
+  };
+  if (o.json) return JSON.stringify(rows.map((r) => {
+    const b = r.build;
+    const state = shownState(r);
+    return {
+      id: b.id, name: defName(b), number: b.buildNumber, state,
+      ...(closed ? { prStatus: sel.pr?.status } : {}),
+      ...(r.freshness !== "current" || state !== stateOf(b) ? { runState: stateOf(b), freshness: r.freshness, ...(r.commit ? { commit: r.commit } : {}), ...(snapshot.head ? { head: snapshot.head } : {}), ...(mergeRef(b.sourceBranch) && b.sourceVersion && sel.pr?.lastMergeCommit?.commitId ? { merge: b.sourceVersion, prMerge: sel.pr.lastMergeCommit.commitId } : {}) } : {}),
+      ...(snapshot.target ? { target: snapshot.target, ...(sel.pr?.lastMergeTargetCommit?.commitId ? { mergeTarget: sel.pr.lastMergeTargetCommit.commitId } : {}) } : {}),
+      ...(policy && policy.state !== "ready" ? { policyState: policy.state, ...(policy.summary ? { policySummary: policy.summary } : {}) } : {}),
+    };
+  }));
+  if (closed) return `${label} is ${sel.pr?.status}: no active current pipeline result; inspect an historical run explicitly with dpek pipeline status --run <id>`;
+  const policyLine = policy && policy.state !== "ready" ? `Build policies: ${policy.state}${policy.summary ? ` — ${policy.summary}` : ""}` : undefined;
+  if (!latest.length) return [`${label}: no pipeline runs found`, ...(policyLine ? [policyLine] : [])].join("\n");
   const out = [label];
-  // the failed steps of the failing runs ADO_PARALLEL at a time; the lines keep the order of the runs
-  const steps = await pool(latest, ADO_PARALLEL, async (b) => (isBad(b) ? (await failedSteps(client, b.id)).slice(0, 3) : []));
+  const steps = await pool(rows, ADO_PARALLEL, async (r) => (r.freshness === "current" && isBad(r.build) ? (await failedSteps(client, r.build.id)).slice(0, 3) : []));
   const style = presentation(ctx, "pipeline");
+  const targetMoved = snapshot.target && sel.pr?.lastMergeTargetCommit?.commitId && !equalSha(snapshot.target, sel.pr.lastMergeTargetCommit.commitId);
+  const describe = (r: CurrentRun): string => r.freshness === "earlier"
+    ? `stale (run: ${stateOf(r.build)}, ${targetMoved ? `PR merge target ${sha7(sel.pr!.lastMergeTargetCommit!.commitId)}, current target ${sha7(snapshot.target!)}` : equalSha(snapshot.head, r.commit) && r.build.sourceVersion && sel.pr?.lastMergeCommit?.commitId ? `merge ${sha7(r.build.sourceVersion)}, current PR merge ${sha7(sel.pr.lastMergeCommit.commitId)}` : `${r.commit ? `commit ${sha7(r.commit)}, ` : ""}pushed commit ${snapshot.head ? sha7(snapshot.head) : "unknown"}`})`
+    : r.freshness === "unknown" ? `unknown current commit (run: ${stateOf(r.build)})${hasFork(sel.pr) && !snapshot.head ? "; check read access to the exact fork source ref and try again" : ""}`
+      : stateOf(r.build);
   if (style.format) {
-    const rows = latest.map((b, i) => [defName(b), String(b.buildNumber ?? b.id), String(b.id), stateOf(b), steps[i].map((l) => [l.stage, l.step].filter(Boolean).join(" / ")).join(", ") || "-"]);
-    return label + "\n" + style.table(["Pipeline", "Build", "Run", "Status", "Failed"], rows, "");
+    const tableRows = rows.map((r, i) => [defName(r.build), String(r.build.buildNumber ?? r.build.id), String(r.build.id), describe(r), steps[i].map((l) => [l.stage, l.step].filter(Boolean).join(" / ")).join(", ") || "-"]);
+    return [label, style.table(["Pipeline", "Build", "Run", "Status", "Failed"], tableRows, ""), ...(policyLine ? [policyLine] : [])].join("\n");
   }
-  latest.forEach((b, i) => {
-    out.push(`  ${line(b)}`);
+  rows.forEach((r, i) => {
+    const b = r.build;
+    out.push(`  ${defName(b)} #${b.buildNumber ?? b.id} (run ${b.id}): ${describe(r)}`);
     for (const l of steps[i]) out.push(`    failed: ${l.stage ? `${l.stage} / ` : ""}${l.step}`);
   });
+  if (policyLine) out.push(policyLine);
   return out.join("\n");
 }
 
@@ -298,104 +595,96 @@ const FOLLOW_DEFAULT = "85m";
 const FOLLOW_DEFAULT_MS = 85 * 60_000;
 
 export async function pipelineFollow(ctx: Ctx, o: SelectOpts & { timeout?: string; interval?: number }): Promise<void> {
-  const { root, client } = repoClient(ctx);
+  const { root, client, linked } = pipelinePlace(ctx, o);
+  (await import("./adoCache.js")).readLiveState();
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = ctx.now ?? Date.now;
   const timeout = parseDuration(o.timeout, FOLLOW_DEFAULT_MS);
+  const selectionOpts = !o.run && o.definition ? { ...o, definition: String(await definitionId(client, o.definition)) } : o;
   const interval = o.interval ?? 15_000;
   const start = now();
   const shown = new Map<number, string>();
-  let empty = 0;
-  // the commit of every run looked at (runCommit), for the lines that say which commit an answer is about
-  const commits = new Map<number, string | undefined>();
-  const commitOfRun = async (b: Build) => {
-    if (!commits.has(b.id)) commits.set(b.id, await runCommit(client, b));
-    return commits.get(b.id);
-  };
+  let quietSince: number | undefined;
+  let previousGeneration: string | undefined;
   for (;;) {
-    const sel = await selectBuilds(client, root, o);
+    const sel = await selectBuilds(client, root, selectionOpts);
     const { builds, label } = sel;
-    let latest = o.run ? builds : latestPerDefinition(builds);
-    // right after a push the newest run in the list is still the one of the commit before: it is not the outcome of what
-    // was pushed (one read of the branch, and only when every run has ended)
-    let head: string | undefined;
-    let earlier: Build[] = [];
-    // set when the runs of the commit before are the answer after all: the pushed commit got no run
-    let noRunFor: string | undefined;
-    if (!o.run && latest.length && latest.every(isDone)) {
-      head = await headCommit(client, sel);
-      const of = head ? await pool(latest, ADO_PARALLEL, commitOfRun) : [];
-      earlier = latest.filter((b, i) => isEarlierRun(b, head, client.remote.repo, of[i]));
-      latest = latest.filter((b) => !earlier.includes(b));
-      for (const b of earlier) {
-        if (shown.get(b.id) === "earlier") continue;
-        shown.set(b.id, "earlier");
-        ctx.out(`[${stamp(new Date(now()).toISOString()).slice(11)}] ${line(b)} is the run of commit ${sha7(commits.get(b.id)!)}, not of the pushed commit ${sha7(head!)}: waiting for a run of ${sha7(head!)}`);
-      }
+    if (!o.run && sel.pr?.status && sel.pr.status !== "active")
+      throw new DpekError(`${label} is ${sel.pr.status}: no active pull request to follow; use --run for an historical build`);
+    const snapshot = await currentBuildSelection(client, sel, { explicitRun: !!o.run });
+    const head = snapshot.head;
+    const generation = [head, sel.pr?.lastMergeCommit?.commitId, snapshot.target ?? sel.pr?.lastMergeTargetCommit?.commitId].join("|");
+    const targetMoved = snapshot.target && sel.pr?.lastMergeTargetCommit?.commitId && !equalSha(snapshot.target, sel.pr.lastMergeTargetCommit.commitId);
+    if (generation !== previousGeneration) quietSince = undefined;
+    previousGeneration = generation;
+    const rows = snapshot.runs.filter((r) => r.freshness !== "foreign");
+    const current = rows.filter((r) => r.freshness === "current");
+    const earlier = rows.filter((r) => r.freshness === "earlier");
+    const unknown = rows.filter((r) => r.freshness === "unknown");
+    const latest = current.map((r) => r.build);
+    for (const r of rows) {
+      const b = r.build;
+      const st = stateOf(b);
+      const signature = `${r.freshness}:${st}:${generation}`;
+      if (shown.get(b.id) === signature) continue;
+      shown.set(b.id, signature);
+      const detail = r.freshness === "earlier"
+        ? targetMoved ? ` is for the previous target ${sha7(sel.pr!.lastMergeTargetCommit!.commitId)}, not the current target ${sha7(snapshot.target!)}: waiting for a current merge run` : ` is the run of ${r.commit ? `commit ${sha7(r.commit)}` : `merge ${sha7(b.sourceVersion ?? "")}`}, not of the ${head && equalSha(head, r.commit) ? "current PR merge" : `pushed commit ${head ? sha7(head) : "unknown"}`}: waiting for a current run${head ? ` of ${sha7(head)}` : ""}`
+        : r.freshness === "unknown" ? ` (cannot verify the current commit${hasFork(sel.pr) && !head ? "; check read access to the exact fork source ref" : ""})` : "";
+      ctx.out(`[${stamp(new Date(now()).toISOString()).slice(11)}] ${line(b)}${detail}`);
     }
-    if (!latest.length && ++empty > 4) {
-      // the pushed commit got no run (a path filter, [skip ci], a pipeline without a trigger): unless a build policy of the
-      // pull request still starts or runs one, the runs of the commit before are the answer, and the line says so
-      const pending = earlier.length ? (sel.prId ? await policyRunPending(client, sel.prId) : false) : undefined;
-      if (pending === false) {
-        latest = earlier;
-        noRunFor = head;
-      } else {
-        // a pull request without a run: its policy evaluations say why (a draft, a queued build, an expired one, no build policy)
-        const why = sel.prId ? await (await import("./policy.js")).whyNoBuild(client, sel.prId).catch(() => undefined) : undefined;
-        const newest = earlier.length ? ` (the newest run, ${line(earlier[0])}, is of commit ${sha7(commits.get(earlier[0].id)!)})` : "";
-        if (why) throw new DpekError(`${label}: no pipeline run${earlier.length ? ` for commit ${sha7(head!)}` : ""}${newest}: ${why}`);
-        if (pending) throw new WaitAgain(`${label}: a build policy runs, but no run of commit ${sha7(head!)} is listed yet${newest}; no failure: run the same dpek pipeline follow again`);
-        if (earlier.length) throw new DpekError(`${label}: no pipeline run for commit ${sha7(head!)}${newest}, and the build policies of the pull request could not be read: whether one is coming is not known; run the same dpek pipeline follow again`);
-        throw new DpekError(`${label}: no pipeline run found after waiting; is a pipeline configured for it?`);
+
+    const done = latest.length > 0 && latest.every(isDone);
+    const bad = done ? latest.filter(isBad) : [];
+    const allVerified = rows.length > 0 && earlier.length === 0 && unknown.length === 0;
+    const active = latest.some((b) => !isDone(b)) || unknown.some((r) => !isDone(r.build));
+    quietSince = active ? undefined : (quietSince ?? now());
+    const grace = quietSince !== undefined && now() - quietSince >= NO_RUN_FOR_HEAD_MS;
+    // A concrete red result is actionable even when another build policy has yet to start. A green result can only close
+    // the whole selection when every relevant run is verified and no separate PR build policy is still pending.
+    let policy: BuildPolicyState | undefined;
+    const draftWithoutRun = !!sel.pr?.isDraft && rows.length === 0;
+    if (!bad.length && !o.run && !o.definition && (done && allVerified || grace || draftWithoutRun)) policy = await currentBuildPolicy(client, sel, rows);
+    const verifiedGreen = done && allVerified && (!policy || policy.state === "ready");
+    if (bad.length || verifiedGreen) {
+      if (sel.prId && !linked) await (await import("./prTldr.js")).refreshTldr(ctx, client, sel.prId, { root, runs: latest.map((b) => ({ id: b.id, ok: !isBad(b) })) });
+      for (const b of bad) {
+        ctx.out(line(b));
+        const report = await failureReport(client, b);
+        for (const l of report) ctx.out(l);
+        const rounds = o.pr ? builds.filter((x) => x.definition?.id === b.definition?.id && isBad(x)).length : 0;
+        if (rounds >= 2) ctx.out(`note: red round ${rounds} of ${defName(b)} on this pull request: prove the cause with the cheapest check (one scenario, an existing test) before the next full run`);
+        const seen = errorLines(report.join("\n")).map((message) => ({ source: "pipeline" as const, message, repo: client.remote.repo || undefined, branch: b.sourceBranch ? shortBranch(b.sourceBranch) : undefined, ref: `run ${b.id}` }));
+        if (!linked && seen.length) for (const l of await (await import("./workErrors.js")).noteWorkErrors(ctx, seen)) ctx.out(l);
       }
+      const named = new Set(current.map((r) => r.commit?.toLowerCase()));
+      const one = named.size === 1 && !named.has(undefined) ? sha7([...named][0]!) : undefined;
+      const of = one ? ` (commit ${one})` : "";
+      if (bad.length) throw new DpekError(`${bad.length} of ${latest.length} pipeline run(s) did not succeed${of}`);
+      ctx.out(`${label}: all ${latest.length} pipeline run(s) finished green${of}`);
+      return;
     }
-    if (latest.length) {
-      for (const b of latest) {
-        const st = stateOf(b);
-        if (shown.get(b.id) !== st) {
-          shown.set(b.id, st);
-          ctx.out(`[${stamp(new Date(now()).toISOString()).slice(11)}] ${line(b)}`);
-        }
-      }
-      if (latest.every(isDone)) {
-        const bad = latest.filter(isBad);
-        // the runs of a pull request ended: the TL;DR on top of its description says so now (prTldr.ts). Runs of the commit
-        // before say nothing of what the pull request is at: then only its build policies count
-        if (sel.prId) await (await import("./prTldr.js")).refreshTldr(ctx, client, sel.prId, { root, ...(noRunFor ? {} : { runs: latest.map((b) => ({ id: b.id, ok: !isBad(b) })) }) });
-        for (const b of bad) {
-          ctx.out(`${line(b)}`);
-          const report = await failureReport(client, b);
-          for (const l of report) ctx.out(l);
-          // the second red round of one pipeline on one pull request: a note, never a stop (seven full rounds of an hour each,
-          // none green, were waited on for one pull request)
-          const rounds = o.pr ? builds.filter((x) => x.definition?.id === b.definition?.id && isBad(x)).length : 0;
-          if (rounds >= 2) ctx.out(`note: red round ${rounds} of ${defName(b)} on this pull request: prove the cause with the cheapest check (one scenario, an existing test) before the next full run`);
-          const seen = errorLines(report.join("\n")).map((message) => ({ source: "pipeline" as const, message, repo: client.remote.repo || undefined, branch: b.sourceBranch ? shortBranch(b.sourceBranch) : undefined, ref: `run ${b.id}` }));
-          if (seen.length) for (const l of await (await import("./workErrors.js")).noteWorkErrors(ctx, seen)) ctx.out(l);
-        }
-        // which commit the answer is about, when every run names the same one
-        const named = new Set((await pool(latest, ADO_PARALLEL, (b) => commitOfRun(b).catch(() => undefined))).map((c) => c?.toLowerCase()));
-        const one = named.size === 1 && !named.has(undefined) ? sha7([...named][0]!) : undefined;
-        const of = noRunFor ? ` (${one ? `run of commit ${one}` : "runs of an earlier commit"}: no run was started for the pushed commit ${sha7(noRunFor)})` : one ? ` (commit ${one})` : "";
-        if (bad.length) throw new DpekError(`${bad.length} of ${latest.length} pipeline run(s) did not succeed${of}`);
-        ctx.out(`${label}: all ${latest.length} pipeline run(s) finished green${of}`);
-        return;
-      }
+    const missing = [...earlier, ...unknown].map((r) => `${line(r.build)}${r.commit ? ` (commit ${sha7(r.commit)})` : ""}`).join("; ");
+    if (!active && (grace || (done && allVerified || draftWithoutRun) && policy?.state === "blocked")) {
+      const observed = latest.length ? `current runs: ${latest.map(line).join("; ")}; not all required runs are verified` : head ? `no verified pipeline result for commit ${sha7(head)}` : "no verified current pipeline result";
+      const detail = !rows.length && policy?.summary
+        ? `${label}: no pipeline run${head ? ` for commit ${sha7(head)}` : ""}: ${policy.summary}`
+        : `${label}: ${observed}${missing ? ` (the newest: ${missing})` : ""}${policy?.summary ? `; ${policy.summary}` : ""}`;
+      if (policy?.state === "pending" || policy?.state === "unknown") throw new WaitAgain(`${detail}; no failure: run the same dpek pipeline follow again`);
+      // A terminal no-run/blocked answer names the absence explicitly; an older green or red outcome is not today's result.
+      throw new DpekError(`${detail}; no current run result to report`);
     }
     if (now() - start >= timeout) {
-      // a run that outlasts the limit is no failure: exit 6, and the agent waits again
-      const open = latest.filter((b) => !isDone(b)).map(line);
-      throw new WaitAgain(`still running after ${o.timeout ?? FOLLOW_DEFAULT}: ${open.join("; ") || (earlier.length ? `no run of commit ${sha7(head!)} yet` : "no run yet")}; no failure: run the same dpek pipeline follow again`);
+      const open = rows.filter((r) => r.freshness !== "earlier" && !isDone(r.build)).map((r) => line(r.build));
+      throw new WaitAgain(`still running after ${o.timeout ?? FOLLOW_DEFAULT}: ${open.join("; ") || policy?.summary || (head ? `no verified run of commit ${sha7(head)} yet` : "no verified run yet")}; no failure: run the same dpek pipeline follow again`);
     }
-    // the job of the subagent that follows stays fresh on the board (jobs.ts)
-    (await import("./jobs.js")).heartbeat(ctx, `pipeline follow: ${label}`);
+    if (!linked) (await import("./jobs.js")).heartbeat(ctx, `pipeline follow: ${label}`);
     await sleep(interval);
   }
 }
 
 export async function pipelineRuns(ctx: Ctx, o: SelectOpts & { json?: boolean }): Promise<string> {
-  const { root, client } = repoClient(ctx);
+  const { root, client } = pipelinePlace(ctx, o);
   const { builds, label } = await selectBuilds(client, root, { ...o, top: o.top ?? 10 });
   const rows = builds.slice(0, o.top ?? 10);
   if (o.json) return JSON.stringify(rows.map((b) => ({ id: b.id, result: stateOf(b), branch: b.sourceBranch && shortBranch(b.sourceBranch), time: b.queueTime, reason: b.reason, pipeline: defName(b) })));
@@ -419,10 +708,18 @@ export const LOGS_BYTES = WINDOW_BYTES / 2;
 /** Lines (or, with --search, matches) per step when `--tail` is not given. */
 const LOGS_TAIL = 40;
 
+/** The retry numbers of the task and its actual containing job and stage, when the timeline says them. */
+interface StepLocation {
+  stage?: { name: string; attempt?: number };
+  job?: { name: string; attempt?: number };
+  taskAttempt?: number;
+}
+
 /** One step of a run with its whole log. */
 export interface StepLog {
   step: string;
   result: string;
+  location?: StepLocation;
   lines: string[];
 }
 
@@ -430,7 +727,37 @@ export interface StepLog {
 export interface LogSearch {
   pattern: string;
   matches: number;
-  steps: { step: string; result: string; matches: number; lines: { n: number; text: string; match: boolean }[] }[];
+  steps: { step: string; result: string; location?: StepLocation; matches: number; lines: { n: number; text: string; match: boolean }[] }[];
+}
+
+const attemptOf = (r: TimelineRecord): number | undefined =>
+  typeof r.attempt === "number" && Number.isInteger(r.attempt) && r.attempt > 0 ? r.attempt : undefined;
+
+function stepLocation(task: TimelineRecord, byId: Map<string, TimelineRecord>): StepLocation | undefined {
+  const location: StepLocation = { taskAttempt: attemptOf(task) };
+  const seen = new Set([task.id]);
+  let parent = task.parentId ? byId.get(task.parentId) : undefined;
+  while (parent && !seen.has(parent.id)) {
+    seen.add(parent.id);
+    if (parent.type === "Job" && !location.job) location.job = { name: parent.name, attempt: attemptOf(parent) };
+    if (parent.type === "Stage") {
+      location.stage = { name: parent.name, attempt: attemptOf(parent) };
+      break;
+    }
+    parent = parent.parentId ? byId.get(parent.parentId) : undefined;
+  }
+  // Old timelines with no attempt information keep their compact output. Never assume that an omitted attempt is 1.
+  return location.stage?.attempt || location.job?.attempt || location.taskAttempt ? location : undefined;
+}
+
+function stepHead(s: Pick<StepLog, "step" | "result" | "location">): string {
+  const { stage, job, taskAttempt } = s.location ?? {};
+  const where = [
+    stage ? `stage ${stage.name}${stage.attempt ? ` attempt ${stage.attempt}` : ""}` : "",
+    job ? `job ${job.name}${job.attempt ? ` attempt ${job.attempt}` : ""}` : "",
+    taskAttempt ? `task attempt ${taskAttempt}` : "",
+  ].filter(Boolean).join(", ");
+  return `== ${s.step} [${s.result}]${where ? ` (${where})` : ""}`;
 }
 
 const bytesOf = (lines: string[]) => lines.reduce((n, l) => n + Buffer.byteLength(l) + 1, 0);
@@ -448,10 +775,11 @@ function shares(sizes: number[], bytes: number): number[] {
 }
 
 /** The steps of a run whose logs are asked for, failed ones first, with their logs; `none` says why there are none. */
-async function readSteps(ctx: Ctx, o: { run: number; step?: string; all?: boolean; project?: string; org?: string }): Promise<{ steps: StepLog[]; none?: string }> {
-  const { client } = await runClientFor(ctx, o);
+async function readSteps(client: AdoClient, o: { run: number; step?: string; all?: boolean }): Promise<{ steps: StepLog[]; none?: string }> {
   const t = await client.get<{ records?: TimelineRecord[] }>(`build/builds/${o.run}/timeline`);
-  const tasks = (t.records ?? []).filter((r) => r.type === "Task" && r.log?.id);
+  const records = t.records ?? [];
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const tasks = records.filter((r) => r.type === "Task" && r.log?.id);
   const rank = (r: TimelineRecord) => (r.result === "failed" ? 0 : r.result === "canceled" ? 1 : 2);
   let sel = tasks.sort((a, b) => rank(a) - rank(b) || (a.order ?? 0) - (b.order ?? 0));
   if (o.step) sel = sel.filter((r) => r.name.toLowerCase().includes(o.step!.toLowerCase()));
@@ -460,7 +788,7 @@ async function readSteps(ctx: Ctx, o: { run: number; step?: string; all?: boolea
   // the logs of the steps ADO_PARALLEL at a time; the output keeps the order of the steps
   const logs = await pool(sel, ADO_PARALLEL, (r) => stepLog(client, o.run, r.log!.id));
   // a log ends with a line end: that is no line of its own
-  return { steps: sel.map((r, i) => ({ step: r.name, result: r.result ?? r.state ?? "", lines: logs[i][logs[i].length - 1] === "" ? logs[i].slice(0, -1) : logs[i] })) };
+  return { steps: sel.map((r, i) => ({ step: r.name, result: r.result ?? r.state ?? "", location: stepLocation(r, byId), lines: logs[i][logs[i].length - 1] === "" ? logs[i].slice(0, -1) : logs[i] })) };
 }
 
 /**
@@ -481,9 +809,9 @@ export function tailLogs(steps: StepLog[], tail: number, budget?: number): strin
       }
       cut += body.length - keep;
       body = body.slice(-keep);
-      return [`== ${s.step} [${s.result}] last ${keep} lines`, ...body];
+      return [`${stepHead(s)} last ${keep} lines`, ...body];
     }
-    return [`== ${s.step} [${s.result}] last ${Math.min(tail, s.lines.length)} lines`, ...body];
+    return [`${stepHead(s)} last ${Math.min(tail, s.lines.length)} lines`, ...body];
   });
   return cut ? [...out, `... ${cut} earlier line(s) left out to stay under ${Math.round(budget! / 1000)} KB; all of it: add --out <file> (or --tail N)`] : out;
 }
@@ -504,7 +832,7 @@ export function searchLog(lines: string[], pattern: string, context = 0, max = I
 /** Every `--search` text over the same step logs: one read of the run for all of them. */
 export function searchLogs(steps: StepLog[], patterns: string[], context = 0, max = Infinity): LogSearch[] {
   return patterns.map((pattern) => {
-    const found = steps.map((s) => ({ step: s.step, result: s.result, ...searchLog(s.lines, pattern, context, max) })).filter((s) => s.matches);
+    const found = steps.map((s) => ({ step: s.step, result: s.result, ...(s.location ? { location: s.location } : {}), ...searchLog(s.lines, pattern, context, max) })).filter((s) => s.matches);
     return { pattern, matches: found.reduce((n, s) => n + s.matches, 0), steps: found };
   });
 }
@@ -516,7 +844,7 @@ const searchHead = (s: LogSearch) => (s.matches ? `'${s.pattern}': ${s.matches} 
 function searchLines(s: LogSearch, context: number): string[] {
   return s.steps.flatMap((st) => {
     const shown = st.lines.filter((l) => l.match).length;
-    const out = [`== ${st.step} [${st.result}] ${st.matches} match(es)${shown < st.matches ? `, first ${shown} shown` : ""}`];
+    const out = [`${stepHead(st)} ${st.matches} match(es)${shown < st.matches ? `, first ${shown} shown` : ""}`];
     let prev = 0;
     for (const l of st.lines) {
       if (context && prev && l.n > prev + 1) out.push("   --");
@@ -560,15 +888,21 @@ export interface LogsOptions {
  * that contain a text, in every step, one section per text. All texts are searched in one read of the run.
  */
 export async function pipelineLogs(ctx: Ctx, o: LogsOptions): Promise<string> {
+  const { client } = await runClientFor(ctx, o);
+  return pipelineLogsWithClient(client, o);
+}
+
+/** For callers that already resolved the run's project (such as since-green). */
+export async function pipelineLogsWithClient(client: AdoClient, o: LogsOptions): Promise<string> {
   const patterns = [o.search ?? []].flat().filter((p) => p !== "");
-  const { steps, none } = await readSteps(ctx, { ...o, all: patterns.length > 0 });
+  const { steps, none } = await readSteps(client, { ...o, all: patterns.length > 0 });
   if (none) return o.json ? JSON.stringify({ run: o.run, steps: [], note: none }) : none;
   const cap = o.tail ?? (o.out ? Infinity : LOGS_TAIL);
   const budget = o.tail === undefined && !o.out ? o.budget : undefined;
   if (!patterns.length) {
     const whole = o.out ? writeWhole(o.out, tailLogs(steps, cap)) : undefined;
-    if (o.json) return JSON.stringify({ run: o.run, steps: steps.map((s) => ({ step: s.step, result: s.result, totalLines: s.lines.length, ...(whole ? {} : { lines: s.lines.slice(-cap) }) })), ...(whole ? { out: { file: whole.file, lines: whole.lines, bytes: whole.bytes } } : {}) });
-    if (whole) return [...steps.map((s) => `== ${s.step} [${s.result}] ${s.lines.length} lines`), ...errorLines(steps.flatMap((s) => s.lines).join("\n")).map((e) => `error: ${e}`), whole.line].join("\n");
+    if (o.json) return JSON.stringify({ run: o.run, steps: steps.map((s) => ({ step: s.step, result: s.result, ...(s.location ? { location: s.location } : {}), totalLines: s.lines.length, ...(whole ? {} : { lines: s.lines.slice(-cap) }) })), ...(whole ? { out: { file: whole.file, lines: whole.lines, bytes: whole.bytes } } : {}) });
+    if (whole) return [...steps.map((s) => `${stepHead(s)} ${s.lines.length} lines`), ...errorLines(steps.flatMap((s) => s.lines).join("\n")).map((e) => `error: ${e}`), whole.line].join("\n");
     return tailLogs(steps, cap, budget).join("\n");
   }
   const context = o.context ?? 0;
@@ -577,7 +911,7 @@ export async function pipelineLogs(ctx: Ctx, o: LogsOptions): Promise<string> {
   const one = found.length === 1;
   const sections = found.map((s) => (one ? (s.matches ? searchLines(s, context) : [`run ${o.run}: no log line contains '${s.pattern}'`]) : [searchHead(s), ...searchLines(s, context)]));
   const whole = o.out ? writeWhole(o.out, sections.flat()) : undefined;
-  if (o.json) return JSON.stringify({ run: o.run, searches: whole ? found.map((s) => ({ ...s, steps: s.steps.map((st) => ({ step: st.step, result: st.result, matches: st.matches })) })) : found, ...(whole ? { out: { file: whole.file, lines: whole.lines, bytes: whole.bytes } } : {}) });
+  if (o.json) return JSON.stringify({ run: o.run, searches: whole ? found.map((s) => ({ ...s, steps: s.steps.map((st) => ({ step: st.step, result: st.result, ...(st.location ? { location: st.location } : {}), matches: st.matches })) })) : found, ...(whole ? { out: { file: whole.file, lines: whole.lines, bytes: whole.bytes } } : {}) });
   if (whole) return [...found.map(searchHead), whole.line].join("\n");
   if (budget === undefined) return sections.flat().join("\n");
   const room = shares(sections.map(bytesOf), budget);
@@ -639,25 +973,43 @@ export function errorLines(log: string, max = 3): string[] {
 export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number; json?: boolean; out?: string; budget?: number; project?: string; org?: string }, protectedPatterns: string[] = []): Promise<string> {
   const { client, root } = o.run ? await runClientFor(ctx, o) : repoClient(ctx);
   let build: Build | undefined;
+  let selection: Selection | undefined;
   if (o.run) build = await client.get<Build>(`build/builds/${parseRunRef(o.run)}`);
   else {
-    const { builds } = await selectBuilds(client, root!, {});
-    build = builds.find((b) => b.status === "completed" && b.result === "failed");
+    selection = await selectBuilds(client, root!, {});
+    build = selection.builds.find((b) => b.status === "completed" && b.result === "failed");
     if (!build) return "no failed run on this branch";
   }
   const branch = shortBranch(build.sourceBranch ?? "");
   const isProt = !!branch && isProtectedBranch([...PROTECTED_DEFAULT, ...protectedPatterns], branch);
-  const history = build.sourceBranch && !build.sourceBranch.startsWith("refs/pull/") ? await buildsFor(client, build.sourceBranch, undefined, 10) : [];
+  const warnings: string[] = [];
+  let history: Build[] | undefined = [];
+  if (build.sourceBranch && !build.sourceBranch.startsWith("refs/pull/")) {
+    try {
+      // The unfiltered selection already read the same branch's newest 20 runs; count the newest 10 as before.
+      history = selection?.queriedBranch === build.sourceBranch
+        ? selection.builds.slice(0, 10)
+        : await buildsFor(client, build.sourceBranch, undefined, 10);
+    } catch (e) {
+      // An explicit run and its actual logs can be available even when the optional branch list is absent.
+      // AdoClient emits this exact DpekError for a 404 on this endpoint; do not mask sign-in, access or other failures.
+      if (!o.run || !(e instanceof DpekError) || !/^Azure DevOps: not found \(404\) for GET build\/builds(?::|$)/.test(e.message)) throw e;
+      history = undefined;
+      warnings.push(`branch history not read: ${e.message}`);
+    }
+  }
   let red = 0;
-  for (const b of history) {
+  for (const b of history ?? []) {
     if (b.status !== "completed") continue;
     if (b.result === "failed") red++;
     else break;
   }
-  const rounds = red || 1;
-  const head = `run ${build.id} ${stateOf(build)} on ${branch || "(unknown branch)"}; protected: ${isProt ? "yes" : "no"}; red runs in a row: ${rounds}`;
+  // An absent optional history is unknown. A successfully read empty history or a PR merge ref keeps the established
+  // fallback of one for the explicitly selected failed run, whose result is already known.
+  const rounds = history === undefined ? null : red || 1;
+  const head = `run ${build.id} ${stateOf(build)} on ${branch || "(unknown branch)"}; protected: ${isProt ? "yes" : "no"}; red runs in a row: ${rounds ?? "unknown"}`;
   const note = isProt ? "note: protected branch; a fix goes through a pull request from a topic branch." : "";
-  const { steps, none } = await readSteps(ctx, { run: build.id, project: o.project, org: o.org });
+  const { steps, none } = await readSteps(client, { run: build.id });
   const logs = none ?? tailLogs(steps, o.tail ?? LOGS_TAIL).join("\n");
   // the cause in the words of the log, first: quote it, do not paraphrase it
   const errors = errorLines(logs);
@@ -665,12 +1017,13 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   const failedRun = `run ${build.id}`;
   const known = errors.length ? await (await import("./workErrors.js")).noteWorkErrors(ctx, errors.map((message) => ({ source: "pipeline" as const, message, repo: client.remote.repo || undefined, branch: branch || undefined, ref: failedRun }))) : [];
   // the first step of a fix: what changed since the last green run (an integration test: read now; another pipeline: the command)
-  const sinceGreen = await sinceGreenPart(ctx, build, o);
+  const sinceGreen = await sinceGreenPart(ctx, client, build, steps);
   const cause = errors.length ? `error (quote it as is): ${errors.join(" | ")}` : "";
-  const top = [head, cause, ...known, note, sinceGreen.text].filter(Boolean);
+  const top = [head, cause, ...known, note, ...warnings.map((w) => `warning: ${w}`), sinceGreen.text].filter(Boolean);
+  if (sinceGreen.warning) warnings.push(sinceGreen.warning);
   // --out: the facts and every line of the failed steps (or the last --tail N) go to the file
   const whole = o.out ? writeWhole(o.out, [...top, ...(none ? [none] : tailLogs(steps, o.tail ?? Infinity))]) : undefined;
-  if (o.json) return JSON.stringify({ run: build.id, branch, protected: isProt, red: rounds, note: note || undefined, errors, ...(known.length ? { known } : {}), ...(sinceGreen.data ? { sinceGreen: sinceGreen.data } : {}), logs, ...(whole ? { out: { file: whole.file, lines: whole.lines, bytes: whole.bytes } } : {}) });
+  if (o.json) return JSON.stringify({ run: build.id, branch, protected: isProt, red: rounds, note: note || undefined, ...(warnings.length ? { warnings } : {}), errors, ...(known.length ? { known } : {}), ...(sinceGreen.data ? { sinceGreen: sinceGreen.data } : {}), logs, ...(whole ? { out: { file: whole.file, lines: whole.lines, bytes: whole.bytes } } : {}) });
   if (whole) return [...top, whole.line].join("\n");
   // the facts are always whole; the step logs get the rest of the budget, at least a quarter of it
   const fits = none || o.budget === undefined || o.tail !== undefined;
@@ -681,19 +1034,22 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
 export const INTEGRATION_TEST = /robot|integrati|e2e|end[-_ ]?to[-_ ]?end|acceptance|regressi/i;
 
 /** For `logs --failed`: the diff since the last green run of an integration test, or the command for another pipeline. */
-async function sinceGreenPart(ctx: Ctx, build: Build, o: { project?: string; org?: string }): Promise<{ text: string; data?: unknown }> {
+async function sinceGreenPart(ctx: Ctx, client: AdoClient, build: Build, steps: StepLog[]): Promise<{ text: string; data?: unknown; warning?: string }> {
   const cmd = `dpek pipeline since-green --run ${build.id}`;
   if (!INTEGRATION_TEST.test(build.definition?.name ?? "")) return { text: `what changed since the last green run: ${cmd}` };
   try {
-    const { pipelineSinceGreen, formatSinceGreen } = await import("./pipelineSinceGreen.js");
-    const d = await pipelineSinceGreen(ctx, { run: String(build.id), project: o.project, org: o.org });
+    const { compareSinceGreen, formatSinceGreen } = await import("./pipelineSinceGreen.js");
+    // Match standalone since-green's default error window, even when logs --failed was given an explicit --tail.
+    const errors = errorLines(tailLogs(steps, LOGS_TAIL).join("\n"), 5);
+    const d = await compareSinceGreen(ctx, client, build, errors);
     // its first line and the error repeat the head: from the comparison on
     const text = formatSinceGreen(d)
       .split("\n")
       .filter((l) => !/^run \d+ of |^error \(quote/.test(l));
     return { text: [`since the last green run (${cmd}):`, ...text.map((l) => `  ${l}`)].join("\n"), data: d };
   } catch (e) {
-    return { text: `what changed since the last green run: ${cmd} (not read now: ${String((e as Error).message).split("\n")[0]})` };
+    const warning = `what changed since the last green run: ${cmd} (not read now: ${String((e as Error).message).split("\n")[0]})`;
+    return { text: warning, warning };
   }
 }
 

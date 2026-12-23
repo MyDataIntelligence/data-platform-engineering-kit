@@ -110,7 +110,7 @@ export function compareData(before: unknown, after: unknown, o: DataOptions): Da
   const metrics = {
     beforeRows: a.length, afterRows: b.length, addedColumns: 0, removedColumns: 0, typeChanges: 0,
     incompleteRows: 0, nullKeys: 0, duplicateKeys: 0, addedKeys: 0, removedKeys: 0, changedKeys: 0,
-    nullRegressions: 0, invalidCurrent: 0, closedKeys: 0, invalidIntervals: 0, overlappingIntervals: 0,
+    nullRegressions: 0, nullRegressionPairs: 0, invalidCurrent: 0, closedKeys: 0, invalidIntervals: 0, overlappingIntervals: 0,
     missingVersions: 0, nullStarts: 0, nullWatermarks: 0, watermarkRegressions: 0,
   };
   for (const [col, types] of left.types) {
@@ -158,7 +158,10 @@ export function compareData(before: unknown, after: unknown, o: DataOptions): Da
     else if (signature(prev) !== signature(versions)) metrics.changedKeys++;
     if (prev) {
       for (const col of left.types.keys()) {
-        if (col !== o.to && right.types.has(col) && nullShare(versions, col) > nullShare(prev, col)) regressed.add(col);
+        if (col !== o.to && right.types.has(col) && nullShare(versions, col) > nullShare(prev, col)) {
+          regressed.add(col);
+          metrics.nullRegressionPairs++;
+        }
       }
     }
     if (o.watermark) {
@@ -194,6 +197,7 @@ export function compareData(before: unknown, after: unknown, o: DataOptions): Da
       for (const r of prev ?? []) if (r[o.from] !== null && !starts.has(versionTime(r[o.from]))) metrics.missingVersions++;
     }
   }
+  // Preserve the distinct-column count for existing JSON clients, alongside the number of affected key/column pairs.
   metrics.nullRegressions = regressed.size;
   for (const key of old.keys()) if (!next.has(key)) metrics.removedKeys++;
   const identical = !metrics.nullKeys && !metrics.addedKeys && !metrics.removedKeys && !metrics.changedKeys;

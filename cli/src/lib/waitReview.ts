@@ -1,0 +1,67 @@
+import type { SnapshotReads } from "./watch.js";
+import { currentRuns, unconfirmed } from "./watch.js";
+import { isOpenThread } from "./reviewTodos.js";
+import { cleanUntrusted, untrustedBlock } from "./untrusted.js";
+import { failedLogExcerpt } from "./pipeline.js";
+
+type FailedLog = { run?: number; log?: number; text?: string; untrusted?: true; unavailable?: string };
+
+/** A log is optional evidence from a current failed build, addressed by the same snapshot's client and timeline. */
+export async function reviewFailedLog(reads: SnapshotReads): Promise<FailedLog | undefined> {
+  const snapshot = reads.snapshot;
+  if (!snapshot || snapshot.prStatus !== "active" || !snapshot.builds.some((b) =>
+    b.freshness === "current" && b.done && b.state === "failed")) return undefined;
+  const target = reads.failedLogTarget;
+  if (!target) return { unavailable: "no readable failed step log in the current run's timeline" };
+  const { client, run, log } = target;
+  if (!snapshot.builds.some((b) => b.id === run && b.freshness === "current" && b.done && b.state === "failed")) return undefined;
+  const text = await failedLogExcerpt(client, run, log);
+  return text ? { run, log, text, untrusted: true } : { run, log, unavailable: "the failed step log was empty or could not be read" };
+}
+
+const compact = (value: string, limit: number): string => {
+  const clean = cleanUntrusted(value).text.replace(/\s+/g, " ").trim();
+  return clean.length <= limit ? clean : clean.slice(0, limit - 1) + "…";
+};
+
+/** A foreground review is a read. No todo, notification, PR description or thread is written. */
+export function reviewSummary(reads: SnapshotReads, prRef?: string, failedLog?: FailedLog) {
+  const { snapshot, threads } = reads;
+  if (!snapshot?.prId || !threads) return undefined;
+  const runs = currentRuns(snapshot);
+  const pipeline = snapshot.prStatus && snapshot.prStatus !== "active" ? "closed"
+    : runs.some((b) => b.bad) ? "failed"
+    : snapshot.policy?.state === "blocked" ? "blocked"
+    : unconfirmed(snapshot) ? "unconfirmed"
+    : runs.some((b) => !b.done) ? "running"
+    : !runs.length ? "no-current-run"
+    : runs.every((b) => b.state === "succeeded") ? "succeeded" : "check-result";
+  const open = threads.filter(isOpenThread);
+  const shown = open.slice(0, 10).map((t) => {
+    const comment = t.comments.at(-1)!;
+    return {
+      threadId: t.threadId, ...(t.file ? { file: compact(t.file, 160), line: t.line } : {}),
+      author: compact(comment.author, 80), text: compact(comment.text, 360), comments: t.comments.length,
+    };
+  });
+  return {
+    pr: snapshot.prId, ...(prRef ? { url: prRef } : {}), status: snapshot.prStatus, draft: snapshot.draft, head: snapshot.head, merge: snapshot.merge, target: snapshot.target, mergeTarget: snapshot.mergeTarget,
+    pipeline, runs: runs.map((r) => ({ id: r.id, state: r.state })), open: open.length, threads: shown,
+    ...(failedLog ? { failedLog } : {}),
+    ...(open.length > shown.length || shown.some((t) => t.comments > 1 || t.text.endsWith("…"))
+      ? { more: `dpek comments get --pr ${prRef ? `"${prRef}"` : snapshot.prId}` } : {}),
+  };
+}
+
+export function reviewText(r: NonNullable<ReturnType<typeof reviewSummary>>): string {
+  const head = r.head ? ` at ${r.head.slice(0, 7)}` : "";
+  const lines = [`PR !${r.pr}${head} (${r.status ?? "unknown"}${r.draft ? ", draft" : ""}): pipeline ${r.pipeline}, ${r.open} open review thread(s)${r.url ? ` (${r.url})` : ""}`];
+  for (const t of r.threads) {
+    const location = t.file ? ` ${t.file}${t.line ? `:${t.line}` : ""}` : "";
+    lines.push(...untrustedBlock(`Thread ${t.threadId}${location}`, t.author, t.text));
+  }
+  if (r.more) lines.push(`Full discussion: ${r.more}`);
+  if (r.failedLog?.text) lines.push(...untrustedBlock(`Failed log (run ${r.failedLog.run}, log ${r.failedLog.log})`, "pipeline", r.failedLog.text));
+  else if (r.failedLog?.unavailable) lines.push(`Failed log unavailable: ${r.failedLog.unavailable}`);
+  return lines.join("\n");
+}

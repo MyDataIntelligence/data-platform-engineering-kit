@@ -393,7 +393,9 @@ describe("a chat that waited for the user's answer when the opencode server rest
     ev("session.moved", home, { sessionID: "ses_top", location: { directory: wt } });
     ev("form.created", wt, { form: { sessionID: "ses_top", fields: [{ description: "Which branch?", options: [] }] } });
     expect(out.map((s) => [s.directory === home ? "home" : "worktree", s.state])).toEqual([["home", "working"], ["home", "done"], ["worktree", "working"], ["worktree", "waiting"]]);
-    expect(out[1]).toMatchObject({ last: `moved to ${wt}`, movedTo: wt });
+    // The short status line has a 120-character budget, even in a deeply nested temp folder.
+    // Always retain the full path in movedTo for the action that opens the worktree.
+    expect(out[1]).toMatchObject({ last: `moved to ${wt}`.slice(0, 120), movedTo: wt });
     // the chat's size and its budget (the bar shows both) move along; the CLI then reads them with the new folder's key
     const sizePlugin = (await import(pathToFileURL(join(dirname(plugin), "dpek-session-size.js")).href)) as { tracker: (d: string, env: NodeJS.ProcessEnv) => { onEvent: (e: unknown) => void; file: string }; budgetFile: (d: string, env: NodeJS.ProcessEnv) => string; sizeFile: (d: string, env: NodeJS.ProcessEnv) => string };
     const sizeEnv = { DPEK_CONFIG_HOME: tmp("dpek-cfg-size-") } as NodeJS.ProcessEnv;

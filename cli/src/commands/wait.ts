@@ -2,7 +2,9 @@ import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError, WAIT_AGAIN_EXIT } from "../lib/errors.js";
 import { parseDuration } from "../lib/pipeline.js";
-import type { AdoClient } from "../lib/ado.js";
+import type { AdoClient, AdoRemote, PullRequest } from "../lib/ado.js";
+import type { SnapshotReads } from "../lib/watch.js";
+import type { reviewSummary } from "../lib/waitReview.js";
 import type { Board } from "../lib/jobs.js";
 import type { RunTarget } from "../lib/watchRun.js";
 
@@ -12,7 +14,7 @@ export { WAIT_AGAIN_EXIT };
 /** One thing to wait for. */
 type Thing =
   | { kind: "run"; target: RunTarget; place?: { org?: string; project?: string } }
-  | { kind: "pr"; pr: number; repo?: string }
+  | { kind: "pr"; pr: number; repo?: string; link?: { ref: string; remote: AdoRemote; foreign: boolean } }
   | { kind: "branch"; branch: string }
   | { kind: "job"; board: Board; id: string; task: string }
   | { kind: "tests"; root: string };
@@ -28,17 +30,20 @@ interface Result {
   failed: boolean;
   /** with "timeout": where the thing stands now (queued, preparing, tests running, why no build runs) */
   state?: string;
+  /** A bounded wait can explain a pending build policy without reporting a completed outcome. */
+  notice?: string;
   /** a pull request (or a branch that has one) whose runs ended: for the TL;DR on top of its description */
   prId?: number;
   runs?: { id: number; ok: boolean }[];
+  review?: ReturnType<typeof reviewSummary>;
 }
 
 const USAGE =
-  "usage: dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n> | --branch <b> | --id <story> | --board <name> | --tests (each may repeat) [--first | --all] [--until done|comment|vote] [--max 90m] [--background]";
+  "usage: dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n|link> | --branch <b> | --id <story> | --board <name> | --tests (each may repeat) [--first | --all] [--until done|comment|vote] [--review [--failed-log]] [--max 90m] [--background]";
 
 /**
  * dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr N | --branch B | --id <story> (each may repeat)
- * [--first | --all] [--until done|comment|vote] [--max 100s] [--interval 30s] [--json]: waits in the foreground until there is an
+ * [--first | --all] [--until done|comment|vote] [--review] [--max 100s] [--interval 30s] [--json]: waits in the foreground until there is an
  * outcome the agent can act on (a run ended, a Fabric job ended, a comment or vote on the PR, a job on the story's board ended)
  * and prints it in one line. With several things (or --id: every open pull request of the story and every open job on its
  * board) they are followed side by side: one line per outcome as it comes; --all (the default) waits for every one, --first
@@ -62,6 +67,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     first: { type: "boolean" },
     all: { type: "boolean" },
     until: { type: "string" },
+    review: { type: "boolean" },
+    "failed-log": { type: "boolean" },
     max: { type: "string" },
     interval: { type: "string" },
     background: { type: "boolean" },
@@ -70,6 +77,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const list = (x: unknown) => (Array.isArray(x) ? (x as string[]) : typeof x === "string" ? [x] : []);
   const runs = list(v.run), robots = list(v.robot), fabric = list(v["fabric-job"]), prs = list(v.pr), branches = list(v.branch);
   if (!runs.length && !robots.length && !fabric.length && !prs.length && !branches.length && !v.id && !v.board && !v.tests) throw new DpekError(USAGE);
+  if (v["failed-log"] && !v.review) throw new DpekError("--failed-log requires --review and only PR targets");
+  if (v.review && (!prs.length || runs.length || robots.length || fabric.length || branches.length || v.id || v.board || v.tests)) throw new DpekError("--review requires --pr and only PR targets");
   if (v.first && v.all) throw new DpekError("--first or --all, not both");
   if (v.until && !prs.length && !branches.length && !v.id) throw new DpekError("--until is for --pr and --branch; a run waits until it ends");
   const until = (v.until ?? "done") as "done" | "comment" | "vote";
@@ -98,11 +107,28 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const wr = await import("../lib/watchRun.js");
   const { parseRunRef, runLinkPlace } = await import("../lib/pipeline.js");
   const { parsePrRef } = await import("../lib/pr.js");
+  const { monitoringPrLink } = await import("../lib/prRef.js");
+  let localRemote: AdoRemote | undefined;
+  if (prs.some(monitoringPrLink)) {
+    // Identify same-repository links without requiring a clone for external link waits.
+    try { localRemote = (await import("../lib/context.js")).repoClient(ctx).client.remote; } catch { /* a full link is enough */ }
+  }
+  const prThing = (ref: string): Thing => {
+    const link = monitoringPrLink(ref);
+    if (link) {
+      const r = link.remote;
+      const canonical = `${r.orgUrl}/${encodeURIComponent(r.project)}/_git/${encodeURIComponent(r.repo)}/pullrequest/${link.id}`;
+      return { kind: "pr", pr: link.id, link: { ref: canonical, remote: r, foreign: !localRemote || remoteKey(r) !== remoteKey(localRemote) } };
+    }
+    // Never strip a malformed/non-Azure link to a local PR number.
+    if (!/^!?\d+$/.test(ref.trim())) throw new DpekError("--pr needs a number or a full Azure DevOps pull request link");
+    return { kind: "pr", pr: parsePrRef(ref.trim()) };
+  };
   const things: Thing[] = [
     ...runs.map((r): Thing => ({ kind: "run", target: { kind: "run", build: parseRunRef(r) }, place: runLinkPlace(r) })),
     ...robots.map((r): Thing => ({ kind: "run", target: { kind: "robot", build: parseRunRef(r) } })),
     ...fabric.map((f): Thing => ({ kind: "run", target: wr.parseFabricJob(f) })),
-    ...prs.map((p): Thing => ({ kind: "pr", pr: parsePrRef(p) })),
+    ...prs.map(prThing),
     ...branches.map((b): Thing => ({ kind: "branch", branch: b })),
   ];
   if (v.id) things.push(...(await storyThings(ctx, v.id)));
@@ -120,7 +146,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   // the same pull request named twice (by --pr and by --id) is followed once
   const seen = new Set<string>();
   const todo = things.filter((t) => {
-    const k = keyOf(t);
+    const k = keyOf(t, localRemote);
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
@@ -130,7 +156,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
 
   // the calls of one wait add up: when it started, and the line that says it still runs (exit 0: time passing is no error)
   const now = ctx.now ?? Date.now;
-  const waitKey = [ctx.cwd, until, ...todo.map(keyOf).sort()].join("|");
+  const waitKey = [ctx.cwd, until, ...(v.review ? ["review"] : []), ...(v["failed-log"] ? ["failed-log"] : []), ...todo.map((t) => keyOf(t, localRemote)).sort()].join("|");
   const since = wm.waitStart(ctx.env, waitKey, now());
   const again = wm.againCommand("wait", argv);
   const stillRunning = (open: Result[]) => {
@@ -141,7 +167,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const long = sliced && total >= askedMs ? `; longer than --max ${v.max}: say so in your report` : "";
     // a wait started in a background shell (the opencode plugin advises that) has no time limit: there the whole --max in one call
     const tip = sliced ? " (in a background shell: add --background, it then waits the whole --max in one call)" : "";
-    if (v.json) for (const r of open) ctx.out(JSON.stringify({ done: false, what: r.what, state: r.state ?? "running", waitedSeconds: Math.round(total / 1000), next: again }));
+    if (v.json) for (const r of open) ctx.out(JSON.stringify({ done: false, what: r.what, state: r.state ?? "running", review: r.review, waitedSeconds: Math.round(total / 1000), next: again }));
+    else if (open.length === 1 && open[0].notice) ctx.out(open[0].notice);
     else ctx.out(`still running: ${open.map((r) => `${r.what} (${r.state ?? "running"}, ${wm.elapsedText(total)})`).join(", ")}${long}; next: ${again}${tip}`);
   };
 
@@ -168,14 +195,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     throw new DpekError(`${list.map((r) => r.message).join("; ")}; next: ${again}`);
   };
   if (todo.length === 1) {
-    const r = await waitOne(ctx, todo[0], { maxMs, endsAt, intervalMs, until });
+    const r = await waitOne(ctx, todo[0], { maxMs, endsAt, intervalMs, until, review: v.review, failedLog: v["failed-log"], json: v.json, background: v.background });
     if (r.reason === "timeout") {
       stillRunning([r]);
       return void (await card());
     }
     if (r.reason === "error") unread([r]);
     wm.waitEnded(ctx.env, waitKey, now());
-    ctx.out(v.json ? JSON.stringify({ done: true, what: r.what, failed: r.failed, outcome: r.reason === "no-checks" ? "no checks" : r.message }) : r.message);
+    ctx.out(v.json ? JSON.stringify({ done: true, what: r.what, failed: r.failed, outcome: r.reason === "no-checks" ? "no checks" : r.message, review: r.review }) : r.message);
     await card();
     return;
   }
@@ -202,19 +229,19 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const wctx: Ctx = { ...ctx, sleep };
   const answered: Result[] = [];
   const print = (r: Result) => {
-    if (v.json) ctx.out(JSON.stringify({ done: true, what: r.what, failed: r.failed, outcome: r.reason === "no-checks" ? "no checks" : r.message }));
+    if (v.json) ctx.out(JSON.stringify({ done: true, what: r.what, failed: r.failed, outcome: r.reason === "no-checks" ? "no checks" : r.message, review: r.review }));
     else ctx.out(r.message.toLowerCase().includes(r.what.toLowerCase()) ? r.message : `${r.what}: ${r.message}`);
   };
   const results = await Promise.all(
     todo.map(async (t) => {
       let r: Result;
       try {
-        r = await waitOne(wctx, t, { maxMs, endsAt, intervalMs, until, stop: () => stopped });
+        r = await waitOne(wctx, t, { maxMs, endsAt, intervalMs, until, review: v.review, failedLog: v["failed-log"], json: v.json, background: v.background, stop: () => stopped });
       } catch (e) {
         // one pull request this account cannot read (another project, no access) never stops the wait for the others
-        if (t.kind === "pr" && (await import("../lib/crossRepo.js")).cannotRead(e)) {
-          ctx.err(`warning: PR !${t.pr}${t.repo ? ` (${t.repo})` : ""} cannot be read (another project or no access): skipped`);
-          return { what: `PR !${t.pr}`, reason: "stopped" as const, message: "", failed: false };
+        if (t.kind === "pr" && !t.link && (await import("../lib/crossRepo.js")).cannotRead(e)) {
+          ctx.err(`warning: ${whatOf(t, wr.targetLabel)} cannot be read (another project or no access): skipped`);
+          return { what: whatOf(t, wr.targetLabel), reason: "stopped" as const, message: "", failed: false };
         }
         // anything else that cannot be read ends the whole wait now: the others stop too, so nothing polls on after the answer
         stopAll();
@@ -294,15 +321,21 @@ async function runStateNow(ctx: Ctx, client: AdoClient, t: RunTarget, lastError?
 
 /** A thing in a line, as its answers name it. */
 function whatOf(t: Thing, label: (r: RunTarget) => string): string {
-  if (t.kind === "pr") return `PR !${t.pr}${t.repo ? ` (${t.repo})` : ""}`;
+  if (t.kind === "pr") return `PR !${t.pr}${t.link?.foreign ? ` (${t.link.ref})` : t.repo ? ` (${t.repo})` : ""}`;
   if (t.kind === "branch") return `branch ${t.branch}`;
   if (t.kind === "job") return `job ${t.id} (${t.task})`;
   if (t.kind === "tests") return "the background tests";
   return label(t.target);
 }
 
-function keyOf(t: Thing): string {
-  if (t.kind === "pr") return `pr:${t.pr}`;
+const remoteKey = (r: AdoRemote): string => JSON.stringify([r.org.toLowerCase(), r.project.toLowerCase(), r.repo.toLowerCase()]);
+
+function keyOf(t: Thing, local?: AdoRemote): string {
+  if (t.kind === "pr") {
+    const remote = t.link?.foreign ? t.link.remote : t.repo && local ? { ...local, repo: t.repo } : undefined;
+    // A numeric PR and its own-repository link share the original wait key, also across consecutive slices.
+    return remote ? `pr:${remoteKey(remote)}:${t.pr}` : t.repo ? `pr:${t.repo.toLowerCase()}:${t.pr}` : `pr:${t.pr}`;
+  }
   if (t.kind === "branch") return `branch:${t.branch}`;
   if (t.kind === "job") return `job:${t.id}`;
   if (t.kind === "tests") return `tests:${t.root}`;
@@ -335,6 +368,11 @@ interface WaitOpts {
   endsAt?: number;
   intervalMs: number;
   until: "done" | "comment" | "vote";
+  review?: boolean;
+  failedLog?: boolean;
+  json?: boolean;
+  background?: boolean;
+  reads?: SnapshotReads;
   stop?: () => boolean;
 }
 
@@ -344,21 +382,47 @@ const left = (o: WaitOpts): number => (o.endsAt === undefined ? o.maxMs : Math.m
 /** Follows one thing until its outcome, --max, or (with several things and --first) another answer. */
 async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   // a pull request whose TL;DR still says green while a new run started (a push after it) says so before the wait
-  if (t.kind === "pr" || t.kind === "branch") await tldrFresh(ctx, t, t.kind === "pr" ? t.pr : undefined, undefined, true);
-  let r = await waitOnce(ctx, t, o);
+  const foreign = t.kind === "pr" && t.link?.foreign;
+  if (!foreign && !o.review && (t.kind === "branch" || (t.kind === "pr" && o.until !== "done")))
+    await tldrFresh(ctx, t, t.kind === "pr" ? t.pr : undefined, undefined, true);
+  const reads: SnapshotReads | undefined = t.kind === "pr" ? o.failedLog ? { wantFailedLog: true } : {} : undefined;
+  let r = await waitOnce(ctx, t, { ...o, reads });
+  if (t.kind === "pr" && t.link?.foreign) {
+    // Policy messages often contain local-repo "next:" commands. Never suggest applying one to the wrong PR.
+    const ref = t.link.ref;
+    const hint = (text: string) => text.replace(/; next:[^\n]*/g, `; next: dpek pr checks --pr "${ref}"`);
+    const message = hint(r.message);
+    r = { ...r, message: message.includes(r.what) ? message : `${r.what}: ${message}`, ...(r.notice ? { notice: hint(r.notice) } : {}), ...(r.state ? { state: hint(r.state) } : {}) };
+  }
+  if (o.review && reads) {
+    // Read-only: the caller gets the same poll's outcome and open threads, without editing the PR or a to-do list.
+    const { reviewSummary, reviewText, reviewFailedLog } = await import("../lib/waitReview.js");
+    if (r.reason === "error" || r.reason === "stopped" || r.reason === "timeout" && reads.snapshot === undefined) return r;
+    // Only fetch the optional passage once at a completed foreground answer; never delay a pending wait slice.
+    const failedLog = o.failedLog && r.reason !== "timeout" && !o.stop?.() ? await reviewFailedLog(reads) : undefined;
+    const review = reviewSummary(reads, t.kind === "pr" ? t.link?.ref : undefined, failedLog);
+    if (!review) return r;
+    if (o.json) return { ...r, review };
+    return r.reason === "timeout"
+      ? { ...r, state: `${r.state ?? "running"}\n${reviewText(review)}` }
+      : { ...r, message: `${r.message}\n${reviewText(review)}` };
+  }
+  // A linked foreign PR has no local team/board context for these side effects.
+  if (foreign) return r;
   // ... and what came out once its runs ended: the block is dpek's, and this is where dpek learns the outcome
   const ended = r.reason !== "timeout" && r.reason !== "stopped" && r.reason !== "error";
   const prId = t.kind === "pr" ? t.pr : t.kind === "branch" ? r.prId : undefined;
-  if (ended && prId) {
-    const line = await tldrFresh(ctx, t, prId, r.runs);
+  if (ended && prId && (!reads?.snapshot?.prStatus || reads.snapshot.prStatus === "active")) {
+    const line = await tldrFresh(ctx, t, prId, r.runs, false, reads?.pr);
     if (line) r = { ...r, message: `${r.message}\n${line}` };
   }
-  if (t.kind !== "pr" || r.reason === "timeout" || r.reason === "stopped" || r.reason === "error") return r;
+  if (t.kind !== "pr" || r.reason === "timeout" || r.reason === "stopped" || r.reason === "error" ||
+      (reads?.snapshot?.prStatus && reads.snapshot.prStatus !== "active")) return r;
   // an outcome on a pull request: its new review threads become to-do points (one read of the threads)
   const { repoClient } = await import("../lib/context.js");
   let client: AdoClient = repoClient(ctx).client;
   if (t.repo) client = (await import("../lib/crossRepo.js")).clientForRepo(ctx, client.remote, t.repo);
-  const review = await (await import("../lib/reviewTodos.js")).reviewTodosFor(ctx, client, t.pr, t.repo);
+  const review = await (await import("../lib/reviewTodos.js")).reviewTodosFor(ctx, client, t.pr, t.repo, reads?.threads);
   return review ? { ...r, message: `${r.message}\n${review}` } : r;
 }
 
@@ -367,7 +431,7 @@ async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
  * when it changed. `prId` undefined: the open pull request of the branch that is waited for. Returns one line for the answer
  * when the block changed; never fails the wait, and asks Azure DevOps nothing when the team switched the block off.
  */
-async function tldrFresh(ctx: Ctx, t: Thing, prId: number | undefined, runs?: { id: number; ok: boolean }[], takeBackGreen = false): Promise<string> {
+async function tldrFresh(ctx: Ctx, t: Thing, prId: number | undefined, runs?: { id: number; ok: boolean }[], takeBackGreen = false, observed?: PullRequest): Promise<string> {
   try {
     const { repoClient } = await import("../lib/context.js");
     const { root, client: own } = repoClient(ctx);
@@ -378,8 +442,9 @@ async function tldrFresh(ctx: Ctx, t: Thing, prId: number | undefined, runs?: { 
     // the branch's open pull request: the list gives the start of its description, enough to see that it has no block
     const open = prId === undefined && t.kind === "branch" ? await (await import("../lib/ado.js")).findActivePr(client, t.branch) : undefined;
     const id = prId ?? (open && tl.hasTldr(open.description) ? open.pullRequestId : undefined);
-    if (!id) return "";
-    return tl.refreshedLine(id, await tl.refreshTldr(ctx, client, id, { root, team, takeBackGreen, ...(runs?.length ? { runs } : {}) }));
+    if (!id || (observed && !tl.hasTldr(observed.description))) return "";
+    // A previous refresh may have edited the block. When present, read it afresh before any later change.
+    return tl.refreshedLine(id, await tl.refreshTldr(ctx, client, id, { root, team, takeBackGreen, ...(takeBackGreen ? { pr: observed } : {}), ...(runs?.length ? { runs } : {}) }));
   } catch {
     return "";
   }
@@ -438,7 +503,8 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   }
 
   const { repoClient } = await import("../lib/context.js");
-  const { root, client: own } = repoClient(ctx);
+  const linked = t.kind === "pr" && t.link?.foreign ? await import("../lib/prRef.js").then(({ prClient }) => prClient(ctx, t.link!.ref)) : undefined;
+  const { root, client: own } = linked ? { root: linked.root ?? ctx.cwd, client: linked.client } : repoClient(ctx);
   const base = { id: "wait", notify: false, intervalMs: o.intervalMs, started: (ctx.now ?? Date.now)(), repo: root };
 
   if (t.kind === "run") {
@@ -451,54 +517,88 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
     return { what, reason: r.reason === "failed" ? "failed" : "done", message: r.outcome ?? what, failed: r.reason === "failed" };
   }
 
-
-
   const pr = t.kind === "pr" ? t.pr : undefined;
   const branch = t.kind === "branch" ? t.branch : undefined;
-  const what = pr ? `PR !${pr}${t.kind === "pr" && t.repo ? ` (${t.repo})` : ""}` : `branch ${branch}`;
+  const what = whatOf(t, (r) => String(r));
   let client: AdoClient = own;
   if (t.kind === "pr" && t.repo) client = (await import("../lib/crossRepo.js")).clientForRepo(ctx, own.remote, t.repo);
   // a PR without any pipeline run and without a build policy: nothing will run, so nothing to wait for (at once)
   const policy = await import("../lib/policy.js");
+  let initial: import("../lib/watch.js").Snapshot | undefined;
   if (pr && o.until === "done") {
-    const [snap, policies] = await Promise.all([watch.takeSnapshot(client, root, { pr }), policy.evaluations(client, pr).catch(() => undefined)]);
-    if (!snap.builds.length && policies && !policies.some((x) => x.kind === "build")) return { what, reason: "no-checks", message: `${what}: no checks or build policies, ready for review`, failed: false };
-    // a draft: its build validation starts when the PR is published, so there is nothing to wait for (said at once, with the command)
-    if (!snap.builds.length && policies) {
-      const info = await (await import("../lib/ado.js")).getPr(client, pr).catch(() => undefined);
-      const why = info?.isDraft ? policy.noBuildReason({ id: pr, draft: true }, policies) : undefined;
-      if (why) return { what, reason: "no-checks", message: `${what}: no build runs: ${why}`, failed: false };
+    initial = await watch.takeSnapshot(client, root, { pr }, o.reads);
+    if (initial.prStatus && initial.prStatus !== "active")
+      return { what, reason: "done", message: `${what} is ${initial.prStatus}`, failed: false };
+    if (!linked && !o.review) await tldrFresh(ctx, t, pr, undefined, true, o.reads?.pr);
+    if (!initial.builds.length) {
+      const currentPolicy = initial.policy;
+      if (currentPolicy?.state === "ready" && currentPolicy.hasBuildPolicies === false)
+        return { what, reason: "no-checks", message: `${what}: no checks or build policies, ready for review`, failed: false };
+      if (initial.draft && currentPolicy?.summary && currentPolicy.state === "blocked")
+        return { what, reason: "no-run", message: `${what}: no build runs: ${currentPolicy.summary}`, failed: false };
     }
   }
   // no pipeline run at all after a minute (a build policy that has not started yet, a branch): nothing to wait for; only runs
   // of the commit before after a minute: those are the answer, unless a build policy still starts one (runWatch)
-  const w = await watch.runWatch(ctx, { ...base, timeoutMs: left(o), pr, branch, until: o.until }, { record: false, noChecksAfterMs: 60_000, client, stop: o.stop });
+  // The local job/board belongs to the current checkout, not to an arbitrary foreign PR.
+  const pollCtx = linked ? { ...ctx, env: { ...ctx.env, DPEK_BOARD: undefined, DPEK_JOB: undefined, OPENCODE_SESSION_ID: undefined } } : ctx;
+  const w = await watch.runWatch(pollCtx, { ...base, timeoutMs: left(o), pr, branch, until: o.until }, { record: false, noChecksAfterMs: 60_000, waitPending: o.background, client, initial, reads: o.reads, stop: o.stop });
   const { sha7 } = await import("../lib/pipeline.js");
   // the newest run is of an earlier commit than the one that was pushed: its outcome is not the answer, the line names both
   const earlierRun = (snap: typeof w.last) => {
     const b = snap?.head ? snap.builds.find((x) => x.earlier) : undefined;
-    return b && snap?.head ? { head: sha7(snap.head), name: b.name, text: `the newest run, ${b.name} ${b.state}, is of commit ${sha7(b.commit ?? "")}` } : undefined;
+    if (!b || !snap?.head) return undefined;
+    const head = sha7(snap.head);
+    const sameSource = b.commit?.toLowerCase() === snap.head.toLowerCase();
+    const mixed = watch.currentRuns(snap).length > 0;
+    const text = `the newest run, ${b.name} ${b.state}, is ${sameSource ? "for an earlier PR merge" : `of commit ${sha7(b.commit ?? "")}`}`;
+    const waiting = mixed ? `not all current runs for commit ${head} are verified yet; ${text}`
+      : sameSource && snap.target && snap.mergeTarget && snap.target !== snap.mergeTarget ? `no run for current target ${sha7(snap.target)} yet; the PR merge still names target ${sha7(snap.mergeTarget)}`
+      : sameSource ? `no run for the current PR merge yet; ${text}` : `no run for commit ${head} yet; ${text}`;
+    return { head, name: b.name, text, mixed, sameSource, waiting };
   };
+  if (w.last?.prStatus && w.last.prStatus !== "active")
+    return { what, reason: "done", message: `${what} is ${w.last.prStatus}`, failed: false };
+  if (w.events.at(-1)?.kind === "no-run") return { what, reason: "no-run", message: w.reason, failed: false };
+  if (w.reason === "pending") {
+    const old = earlierRun(w.last);
+    const why = w.last?.policy?.summary ?? "a current build is not yet verified";
+    const next = pr ? `dpek pr checks --pr ${pr}` : `dpek wait --branch ${branch}`;
+    const missing = old?.mixed ? "not all pipeline runs verified" : old?.sameSource ? "no pipeline run for the current PR merge" : `no pipeline run${old ? ` for commit ${old.head}` : ""}`;
+    const detail = `${missing} on ${what} after 1 min${old ? ` (${old.text})` : ""}: ${why}${why.includes("; next:") ? "" : `; next: ${next}`}`;
+    const state = `${old ? `${old.waiting}; ` : ""}${why.split("; next:")[0]}`;
+    return { what, reason: "timeout", message: what, failed: false, state, notice: detail };
+  }
   if (w.reason === "no-checks") {
     // the PR's policy evaluations say why nothing runs (queued without an agent, a manual trigger, expired), with the command
-    const why = pr ? await policy.whyNoBuild(client, pr) : undefined;
+    const why = w.last?.policy?.summary ?? (pr ? await policy.whyNoBuild(client, pr) : undefined);
     // only runs of the commit before, and a build policy still has a run to start (or the policies could not be read)
     const old = earlierRun(w.last);
     const next = pr ? `dpek pr checks --pr ${pr}` : `dpek pipeline run --name "${old?.name}"${w.last?.source ? ` --branch ${w.last.source}` : ""}`;
+    if (w.last && watch.staleMerge(w.last)) return { what, reason: "no-run", message: watch.noRunForHead(w.last), failed: false };
     if (old) return { what, reason: "no-run", message: `no pipeline run for commit ${old.head} on ${what} after 1 min (${old.text}): ${why ?? `none is listed yet; next: ${next}`}`, failed: false };
-    return { what, reason: "no-checks", message: why ? `no pipeline run on ${what} after 1 min: ${why}` : `no pipeline run or check on ${what} after 1 min: nothing to wait for`, failed: false };
+    return { what, reason: w.last?.policy?.hasBuildPolicies ? "no-run" : "no-checks", message: why ? `no pipeline run on ${what} after 1 min: ${why}` : `no pipeline run or check on ${what} after 1 min: nothing to wait for`, failed: false };
   }
   if (w.reason === "stopped") return { what, reason: w.reason, message: what, failed: false };
   if (w.reason === "timeout") {
     // where it stands: the runs of the PR or branch that have not ended, else why no build runs
     let state = o.until === "done" ? "no run ended yet" : `no new ${o.until} yet`;
-    if (w.lastError) return { what, reason: "timeout", message: what, failed: false, state: notRead(w.lastError) };
+    if (w.lastError) {
+      if (o.reads) o.reads.snapshot = undefined;
+      return { what, reason: "timeout", message: what, failed: false, state: notRead(w.lastError) };
+    }
     try {
-      const snap = await watch.takeSnapshot(client, root, { pr, branch }, o.until === "done");
-      const open = snap.builds.filter((b) => !b.done);
+      const snap = w.last ?? await watch.takeSnapshot(client, root, { pr, branch });
+      const open = watch.currentRuns(snap).filter((b) => !b.done);
       const old = earlierRun(snap);
       if (open.length) state = open.map((b) => `${b.name} run ${b.id} ${b.state}`).join(", ");
-      else if (old) state = `no run for commit ${old.head} yet; ${old.text}`;
+      else if (snap.policy?.state && snap.policy.state !== "ready") {
+        const why = (snap.policy.summary ?? snap.policy.state).split("; next:")[0];
+        state = `${old ? `${old.waiting}; ` : ""}${why}`;
+      }
+      else if (snap.builds.some((b) => b.freshness === "unknown")) state = "could not verify which run belongs to the latest commit";
+      else if (old) state = old.waiting;
+      else if (watch.staleMerge(snap)) state = "no run for the current PR merge yet";
       else if (pr && o.until === "done") state = (await policy.whyNoBuild(client, pr))?.split("; next:")[0] ?? state;
     } catch {
       /* the state is a convenience: the line still says that it runs */
@@ -507,6 +607,9 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   }
   if (w.reason === "error") return { what, reason: "error", message: `could not read ${what} (${w.error ?? "error"})`, failed: false };
   const last = w.events.filter((e) => e.kind !== "timeout").map((e) => e.message);
-  const failed = w.events.some((e) => /fail|rejected/i.test(e.message));
+  // A pipeline name (for instance "failover") and a previous run are not the outcome of this wait.
+  const failed = (o.until === "done" && w.last
+    ? watch.currentRuns(w.last).some((b) => b.done && b.bad) || w.last.policy?.state === "blocked"
+    : w.events.some((e) => e.kind === "vote" && e.bad));
   return { what, reason: failed ? "failed" : "done", message: last.length ? last.join("; ") : w.reason, failed, ...(w.last?.prId ? { prId: w.last.prId, runs: watch.finishedRuns(w.last) } : {}) };
 }

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { getWorkItemTitle } from "../ado.js";
 import { resolveTemplate, splitOverflow, templateCandidates } from "../templates.js";
-import { postOverflow } from "../prGold.js";
+import { overflowNotVerified, postOverflow } from "../prWrite.js";
 import { describePr, notRunYet } from "../prDescription.js";
 import { noisyLines } from "../prNoise.js";
 import { prTitle } from "../prTitle.js";
@@ -336,7 +336,7 @@ export async function createRemotePr(
     ...(o.story ? { workItemRefs: [{ id: String(o.story) }] } : {}),
   });
   // a comment that fails never hides the new pull request: it is returned with what is missing
-  const restError = fit.overflow ? await postOverflow(rc, pr.pullRequestId, fit.overflow, lang).then(() => undefined, (e: Error) => `the rest of the description (over 4000 characters) is NOT in a PR comment: ${e.message.split("\n")[0]}`) : undefined;
+  const restError = fit.overflow ? await postOverflow(rc, pr.pullRequestId, fit.overflow, lang).then(() => undefined, overflowNotVerified) : undefined;
   return {
     ...(restError ? { restError } : {}),
     id: pr.pullRequestId,

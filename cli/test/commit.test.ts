@@ -1,7 +1,9 @@
-import { chmodSync } from "node:fs";
+import { chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
+import { isJournaled } from "../src/lib/journal.js";
+import { isNaturalPoint } from "../src/lib/newChat.js";
 import { formatCommit, inferScope } from "../src/lib/commit.js";
 import { hasWorkToCommit } from "../src/lib/gitx.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
@@ -30,6 +32,124 @@ describe("formatCommit", () => {
     expect(inferScope(["bench/a.py", "bench/b.py", "docs/x.md", "README.md"])).toBe("bench");
     expect(inferScope(["README.md"])).toBeUndefined();
     expect(inferScope([".dpek-jobs-7/T1.json", ".dpek-jobs-7/T2.json", "src/a.py"])).toBe("src");
+  });
+});
+
+describe("dpek commit --preview", () => {
+  it("reports only the current working changes, their names and language, without staging or running hooks", async () => {
+    const { dir } = setup(TEAM + "language: nl\npullRequest:\n  language: en\n");
+    write(dir, "lib/orders.py", "def existing(): pass\n");
+    sh(dir, ["add", "lib"]);
+    sh(dir, ["commit", "-m", "Earlier work"]);
+    const head = sh(dir, ["rev-parse", "HEAD"]);
+    write(dir, "lib/orders.py", "def existing(): pass\ndef total_with_discount(): return 'private text'\n");
+    sh(dir, ["add", "lib"]);
+    write(dir, "lib/new file.py", "import csv\ndef export_invoice(): pass\n");
+    write(dir, ".env.local", "password=private\n");
+    write(dir, "lib/__pycache__/cached.pyc", "no");
+    const before = sh(dir, ["status", "--porcelain"]);
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--preview"], ctx)).toBe(0);
+    const text = lines.join("\n");
+    expect(text).toContain("Commit language: nl. PR language: en");
+    expect(text).toContain("M lib/orders.py +total_with_discount");
+    expect(text).toContain("A lib/new file.py +export_invoice, +csv");
+    expect(text).not.toMatch(/existing|private|\.env|__pycache__/);
+    expect(sh(dir, ["status", "--porcelain"])).toBe(before);
+    expect(sh(dir, ["rev-parse", "HEAD"])).toBe(head);
+  });
+
+  it("uses the current folder for new CLI prose and preserves tracked prose and sample file names", async () => {
+    const { dir } = setup(TEAM);
+    write(dir, "report.md", "old");
+    write(dir, "known.code-workspace", "{}");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "docs"]);
+    write(dir, "report.md", "new");
+    write(dir, "known.code-workspace", "{ }");
+    write(dir, "new.code-workspace", "{}");
+    write(dir, ".env.example", "DO_NOT_DISPLAY=example");
+    write(dir, "docs/report.md", "scratch");
+    write(dir, "pr.md", "scratch");
+    const { ctx, lines } = ctxFor(join(dir, "docs"), fakeFetch([]).fn);
+    expect(await main(["commit", "--preview", "--json"], ctx)).toBe(0);
+    expect(lines[0]).not.toContain("DO_NOT_DISPLAY");
+    const view = JSON.parse(lines[0]);
+    expect(view.files).toBe(3);
+    expect(view.changes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: ".env.example", status: "A" }),
+      expect.objectContaining({ path: "report.md", status: "M" }),
+      expect.objectContaining({ path: "known.code-workspace", status: "M" }),
+    ]));
+  });
+
+  it("names staged artefacts and force-added prose but keeps staged private files out", async () => {
+    const { dir } = setup(TEAM);
+    write(dir, ".gitignore", "report.md\n*.pyc\n.env\n");
+    write(dir, "report.md", "manual");
+    write(dir, "foo.pyc", "artifact");
+    write(dir, ".env", "private");
+    sh(dir, ["add", "-f", "report.md", "foo.pyc", ".env"]);
+    const before = sh(dir, ["diff", "--cached", "--name-status"]);
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--preview"], ctx)).toBe(0);
+    const result = lines.join("\n");
+    expect(result).toContain("A report.md");
+    expect(result).toContain("A foo.pyc");
+    expect(result).not.toMatch(/\.env|private/);
+    expect(result).toContain("Partial list");
+    expect(sh(dir, ["diff", "--cached", "--name-status"])).toBe(before);
+  });
+
+  it("distinguishes unchanged and modified files removed from the index but still present", async () => {
+    const { dir } = setup(TEAM);
+    write(dir, "demo.py", "def old(): pass\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "demo"]);
+    sh(dir, ["rm", "--cached", "demo.py"]);
+    const before = sh(dir, ["status", "--porcelain"]);
+    const first = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--preview", "--json"], first.ctx)).toBe(0);
+    expect(JSON.parse(first.lines[0]).files).toBe(0);
+    write(dir, "demo.py", "def replacement(): pass\n");
+    const second = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--preview"], second.ctx)).toBe(0);
+    expect(second.lines.join("\n")).toContain("M demo.py +replacement, -old");
+    expect(second.lines.join("\n")).toContain("Partial list");
+    expect(sh(dir, ["status", "--porcelain"])).toBe(before);
+  });
+
+  it("does not journal or suggest a new chat for a preview, and never fans out a local preview", async () => {
+    const { dir } = setup(TEAM);
+    for (const extra of [[], ["--json"], ["--all-repos"]]) {
+      const fixture = ctxFor(dir, fakeFetch([]).fn);
+      expect(isJournaled("commit", ["--preview", ...extra])).toBe(false);
+      expect(isNaturalPoint("commit", ["--preview", ...extra])).toBe(false);
+      expect(await main(["commit", "--preview", ...extra], fixture.ctx)).toBe(extra.includes("--all-repos") ? 1 : 0);
+      expect(existsSync(join(dir, ".git/dpek/journal.md"))).toBe(false);
+    }
+    for (const args of [["--body-file", "proof.md"], ["--body-file=proof.md"]]) {
+      const fixture = ctxFor(dir, fakeFetch([]).fn);
+      expect(await main(["commit", "--pr", "--all-repos", ...args], fixture.ctx)).toBe(1);
+      expect(fixture.errs.join(" ")).toContain("per repository");
+    }
+  });
+
+  it("bounds large previews and rejects write options", async () => {
+    const { dir } = setup(TEAM);
+    for (let i = 0; i < 20; i++) write(dir, `src/${i}.py`, "def addition(): pass\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["commit", "--preview", "--json"], ctx)).toBe(0);
+    const preview = JSON.parse(lines[0]);
+    expect(preview).toMatchObject({ files: 20, limited: true });
+    expect(preview.changes).toHaveLength(12);
+    const before = sh(dir, ["status", "--porcelain"]);
+    for (const extra of [["--push"], ["--subject", "something"], ["--pr"], ["--no-verify"]]) {
+      const fixture = ctxFor(dir, fakeFetch([]).fn);
+      expect(await main(["commit", "--preview", ...extra], fixture.ctx)).toBe(1);
+      expect(fixture.errs.join(" ")).toContain("--preview accepts only");
+    }
+    expect(sh(dir, ["status", "--porcelain"])).toBe(before);
   });
 });
 

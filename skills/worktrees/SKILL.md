@@ -8,7 +8,7 @@ description: "Manages worktree sets: several repositories on one branch, per sto
 Several repositories for one story; the main checkout stays untouched.
 
 ## Steps
-0. A new branch ("nieuwe branch vanaf staging in repo-a"): `dpek worktree open --repos repo-a --branch feature/<name> --from staging` (the base is the target the user names, else the team's; never HEAD of another branch). A story: `dpek story start --id 123`. No name: propose one. Never `git worktree add` or `git branch` yourself.
+0. A new branch ("nieuwe branch vanaf staging in repo-a"): `dpek worktree open --repos repo-a --branch feature/<name> --from staging` (the base is the target the user names, else the team's; never HEAD of another branch). Requested parent folder: add `--root <folder>`. No editor: `--window none`. A story: `dpek story start --id 123`. No name: propose one. Never `git worktree add` or `git branch` yourself.
 1. A set for a story: `dpek worktree create --story 123 --repos repo-a,repo-b`.
 2. Several repositories on one branch, one VS Code window:
 

@@ -643,6 +643,11 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       const head = plan.tests.some((t) => t.only) ? `tests to run (${plan.tests.length} file(s)${n ? `, ${n} test(s) picked by the changed functions` : ""}):` : `tests to run (${plan.tests.length}):`;
       lines.push(head, ...plan.tests.map((t) => `  ${t.file}${t.only ? ` -> ${t.only.map((id) => id.slice(t.file.length + 2)).join(", ")}` : ""}  (for ${t.for.join(", ")})`));
       lines.push(...plan.commands.map((c) => `command: ${c}`));
+    } else if (!dbt.length && !changed.length) {
+      // An empty selection says nothing about a failure that was already present before this change.
+      const candidates = skipRules.length ? [] : all.filter(isTest);
+      const files = candidates.length && candidates.length <= 3 ? ` Test files: ${candidates.join(", ")}.` : "";
+      lines.push(`No tests selected by this diff. To investigate an existing failure, run the affected test directly.${files}`);
     } else if (!dbt.length) lines.push(`no test belongs to these ${changed.length} changed file(s): run no tests now, and never the whole suite (the pipeline runs it)`);
     for (const d of dbt) {
       lines.push(d.notTested ? `dbt project ${d.project}: not tested: ${d.notTested}` : `dbt project ${d.project} (${d.route === "other" ? "local adapter" : `Fabric ${d.route}`}): ${d.changed.length} changed node(s), ${d.downstream} downstream model(s)`);

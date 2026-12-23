@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { opencodeServiceRuns } from "../src/lib/opencodePermission.js";
+import { ensureNeverTouchShellDeny, ensureSkillsPermission, opencodeServiceRuns, removeSkillsPermission } from "../src/lib/opencodePermission.js";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, tmp } from "./helpers.js";
@@ -94,6 +94,53 @@ describe("dpek skills install --client opencode sets a scoped external_directory
     expect(read(t.cfg).permission.external_directory).toBe("allow");
   });
 
+  it.each(["deny", "ask", "allow"])("respects a single top-level %s action without spelling it out as keys", (action) => {
+    const t = fakeHome();
+    mkdirSync(t.cfgDir, { recursive: true });
+    const original = JSON.stringify({ model: "openai/x", permission: action });
+    writeFileSync(t.cfg, original);
+    expect(ensureSkillsPermission(t.env).action).toBe(action === "allow" ? "unchanged" : "skipped");
+    expect(permissionState(t.env).state).toBe(action === "allow" ? "allowed" : "missing");
+    expect(readFileSync(t.cfg, "utf8")).toBe(original);
+    ensureNeverTouchShellDeny(t.env, ["restricted"]);
+    const cfg = read(t.cfg);
+    expect(cfg.model).toBe("openai/x");
+    expect(cfg.permission).toEqual(action === "deny" ? action : {
+      "*": action, bash: { "*": action, "*restricted*": "deny" },
+    });
+    expect(ensureNeverTouchShellDeny(t.env, ["restricted"]).action).toBe("unchanged");
+    ensureSkillsPermission(t.env);
+    expect(read(t.cfg)).toEqual(cfg);
+  });
+
+  it("does not convert unsupported permission structures into a different policy", () => {
+    const t = fakeHome();
+    mkdirSync(t.cfgDir, { recursive: true });
+    for (const permission of [false, null, ["deny"], { external_directory: [1], bash: ["ask"] }]) {
+      const original = JSON.stringify({ permission });
+      writeFileSync(t.cfg, original);
+      expect(ensureSkillsPermission(t.env).action).toBe("skipped");
+      expect(ensureNeverTouchShellDeny(t.env, ["restricted"]).action).toBe("skipped");
+      expect(readFileSync(t.cfg, "utf8")).toBe(original);
+    }
+  });
+
+  it("keeps the ownership of a grant outside today's profile until its own profile uninstalls it", () => {
+    const t = fakeHome();
+    const moved = { ...t.env, DPEK_CONFIG_HOME: join(t.h, "other") };
+    const user = "/someone-else/**";
+    mkdirSync(t.cfgDir, { recursive: true });
+    writeFileSync(t.cfg, JSON.stringify({ permission: { external_directory: { [user]: "allow" } } }));
+    ensureSkillsPermission(t.env);
+    ensureSkillsPermission(moved);
+    const result = removeSkillsPermission(moved);
+    expect(result.reason).toMatch(/another profile/);
+    expect(read(t.cfg).permission.external_directory).toEqual({ [user]: "allow", [t.proposals]: "allow" });
+    expect(removeSkillsPermission(t.env).action).toBe("removed");
+    expect(read(t.cfg).permission.external_directory).toEqual({ [user]: "allow" });
+    expect(existsSync(join(t.cfgDir, ".dpek-external-directory.json"))).toBe(false);
+  });
+
   it("uninstall removes only our rule", async () => {
     const t = fakeHome();
     mkdirSync(t.cfgDir, { recursive: true });
@@ -144,6 +191,17 @@ describe("dpek doctor reports the opencode permission", () => {
   it("no opencode skills installed: no permission check", async () => {
     const t = fakeHome();
     expect(await doctor(t.env)).not.toContain("permission:opencode");
+  });
+
+  it("reports an explicit denial without proposing an install that would leave it unchanged", async () => {
+    const t = fakeHome();
+    await router(["skills", "install", "--client", "opencode"], t.env);
+    for (const permission of ["deny", { external_directory: { [t.pattern]: "deny" } }]) {
+      writeFileSync(t.cfg, JSON.stringify({ permission }));
+      const line = (await doctor(t.env)).split("\n").find((s) => s.includes("permission:opencode"));
+      expect(line).toContain("review permission.external_directory");
+      expect(line).not.toContain("skills install");
+    }
   });
 });
 
@@ -304,6 +362,30 @@ describe("i-have-adhd (third party, MIT): on for everyone in opencode, always on
     writeFileSync(join(t.h, ".config", "dpek", "settings.json"), JSON.stringify({ iHaveAdhd: false }));
     expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
     expect(existsSync(join(vendor, "skills", "i-have-adhd", "SKILL.md"))).toBe(false);
+    expect(existsSync(join(t.cfgDir, "plugin", "i-have-adhd.js"))).toBe(false);
+    expect(existsSync(join(t.cfgDir, ".i-have-adhd-always"))).toBe(false);
+  });
+
+  it("reinstall and turning off keep local additions to the full skill and user extension files", async () => {
+    const t = fakeHome();
+    const env = { ...t.env, DPEK_OPENCODE_VERSION: "2.4.2", DPEK_OPENCODE_MODEL_LIST: "" };
+    expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
+    const vendor = join(t.cfgDir, "vendor", "i-have-adhd");
+    const skill = join(vendor, "skills", "i-have-adhd", "SKILL.md");
+    const local = readFileSync(skill, "utf8") + "\n## Local preference\nKeep headings in Dutch.\n";
+    writeFileSync(skill, local);
+    const extension = join(vendor, "local.md");
+    writeFileSync(extension, "User extension");
+    expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
+    expect(readFileSync(skill, "utf8")).toBe(local);
+    expect(readFileSync(extension, "utf8")).toBe("User extension");
+    expect(existsSync(join(t.cfgDir, ".i-have-adhd-always"))).toBe(true);
+
+    mkdirSync(join(t.h, ".config", "dpek"), { recursive: true });
+    writeFileSync(join(t.h, ".config", "dpek", "settings.json"), JSON.stringify({ iHaveAdhd: false }));
+    expect((await router(["skills", "install", "--client", "opencode"], env)).code).toBe(0);
+    expect(readFileSync(skill, "utf8")).toBe(local);
+    expect(readFileSync(extension, "utf8")).toBe("User extension");
     expect(existsSync(join(t.cfgDir, "plugin", "i-have-adhd.js"))).toBe(false);
     expect(existsSync(join(t.cfgDir, ".i-have-adhd-always"))).toBe(false);
   });

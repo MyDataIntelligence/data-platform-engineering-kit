@@ -1,0 +1,90 @@
+# Opt-in local agent benchmark
+
+This is a portable Linux benchmark for a built local dpek package and OpenCode 2.x. It uses disposable synthetic Git repositories, actual source changes and tests, a private simulated Azure DevOps service, and an independently scored PR/review outcome.
+
+The default command is a **dry plan**. It needs Python 3 and does not check for OpenCode, connect a provider, build a package, create a fixture, or run a model.
+
+```sh
+cd cli
+python3 scripts/bench-agents/run.py --plan
+python3 scripts/bench-agents/run.py --plan --cases K01,MONITOR --arms U,P --models openai/gpt-6-luna --reps 1 2 --seed 321
+```
+
+## Explicit model runs
+
+Prerequisites for `--run` are Linux with Bubblewrap/user namespaces, Python 3, Git, Node 22+, OpenCode 2.x with its own preconnected OpenAI integration, and a locally built CLI package (`dist/cli.js`, `pack/`, `node_modules/`, `package.json`). The benchmark does not install dependencies or publish anything. Build the package using the normal repository workflow before invoking it if needed.
+
+The primary evaluation is the short, stepwise user conversation, with ordinary Build receiving no team files or prior formatting/API instructions, and the real dpek treatment receiving its normal project files and installed product agent. U and P receive the same user messages in response to the same observed conditions. See the dialogue and monitoring scenario documentation for the exact sequence.
+
+```sh
+python3 scripts/bench-agents/run.py --run --output ./bench-results/dialogue-1 \
+  --cases K01,MONITOR --arms U,P --models openai/gpt-6-luna --reps 1 2 --workers 2
+
+python3 scripts/bench-agents/run.py --run --output ./bench-results/diagnostic-1 \
+  --diagnostic --cases X04,K01 --arms F,Y,P,N0,N1,N2 --models openai/gpt-6-luna --reps 1 2 --workers 2
+```
+
+The default plan includes Luna, Terra, Sol and 6.3 Astra (sixteen trials for two cases and two arms). Choose the exact OpenAI provider identifiers exposed by your installed OpenCode with --models if these are unavailable. Comma-separated models are supported, and the default `--effort low` adds the corresponding OpenCode model variant suffix. Supply a model with its own `#variant` or `--effort ""` to use another variant/default. Repetitions, arms and model/case blocks are randomized reproducibly by `--seed`. Each trial has one private session; follow-up requests resume that same session. `--timeout` is the maximum seconds per turn, and `--workers` bounds concurrent trials. A new explicit output directory is required. Repeated provider quota failures stop queued attempts.
+
+Use `--baseline ../earlier/cli --arms U,P,A` to compare a previous built package with the current one. `--kit ../candidate/cli` chooses the primary package. Repeated `--kit-for ARM=../candidate/cli` options select a particular built package for P, A, N1 or N2. Actual runs record the package version and CLI/pack hashes rather than personal filesystem paths.
+
+| Arm | Client and initial context |
+|---|---|
+| U | Ordinary Build with only the synthetic safety boundary and neutral local simulator availability. No team files, formatting instructions, product CLI, skills or plugins. |
+| P | Built dpek CLI, actual locally installed dpek configuration inside the disposable home, and normal team files. |
+| A | Same product treatment as P using a separately built older CLI. |
+| C | Ordinary Build with actual team files, no dpek executable. |
+| F | Ordinary Build with complete literal team rules and templates in each diagnostic task/recovery/review message. No preloaded API syntax, product files or team files. |
+| Y | Ordinary Build with the original team rules/templates in repository AGENTS exactly once. No dpek executable. |
+| N0 | Ordinary Build with literal standing team context and team files, no dpek executable. |
+| N1 | N0 with the same dpek binary/adapter as P available and a neutral discovery line. |
+| N2 | N1 with one generic standing tool-use preference; no concrete CLI syntax supplied. |
+
+F is a combined diagnostic arm. The combined diagnostic cases are X04 (CSV invoice export from a new story) and K01 (integer-cent order pricing on an existing story). Both ask for actual tests, Git commits/push and a linked PR with real example evidence, followed by a reviewer change. They preserve the existing explicit draft/template/review-evidence requirements of those diagnostic tasks. In dialogue mode, K01 starts on main with the existing story, whose criteria include the example and tests. The ordinary short conversation does not demand draft status or a prescribed literal review sentence. MONITOR has its own synthetic scenario and scoring, described in MONITOR.md.
+
+## Dialogue and monitoring controls
+
+The normal conversation starts with “Ik wil story 2345 doen” (K01) or “Ik wil story 1234 doen” (MONITOR). The policy in [dialogue.py](dialogue.py) requests a PR separately and asks for missing work only if the current repository or PR state needs it. The user says “Vul template in” before supplying a missing template. Extra messages count as user effort. The policy never passes hidden test results to the agent.
+
+- K01 adds a later change to volume pricing. Tests must cover each revision. The second delivery must descend from the first and preserve its evidence.
+- [MONITOR](MONITOR.md) introduces a failing build, then a late review. A verified green build and review outcome are required for the final commit.
+
+For MONITOR alone the default is “Monitor de pipeline en de PR.” Compare that with `--monitor-action` (explicit authorization to fix, test and push a red build), `--stop-at-result` (an explicit stopping rule), or both. These settings apply to every arm in that run. Preserve their values and keep the four experiments separate.
+
+```sh
+python3 scripts/bench-agents/run.py --plan --cases MONITOR --arms U,C,A,P \
+  --baseline ../previous/cli --monitor-action --stop-at-result --seed 321
+```
+
+Read [SUMMARY.md](SUMMARY.md) for paired summaries and the distinction between technical delivery, timing of publication and the complete workflow.
+
+## Isolation and evidence
+
+Each trial creates a private temporary directory with a real local Git checkout and a local bare remote. Git's protocol is limited to file transport. The apparent synthetic Azure DevOps remote is rewritten to the local bare remote. The simulated API maintains private state in the runner, exposed only through a per-trial Unix-domain socket with allowed synthetic routes. Raw `ado-api` and the real dpek CLI preload communicate with this same local service. Ordinary users discover the task-specific API through `ado-api --help`; it is not delivered as a prompt. Help is counted separately from API requests.
+
+The built package is mounted read-only and installed only into P/A's disposable OpenCode configuration. Plain configurations have no custom agent/plugin/skill files, deny skill access, and are mounted read-only during the model run. The ordinary no-CLI arms verify that a dpek executable and the product mount are absent in the sandbox. Model-generated Git hooks and external diff programs are never invoked by the scorer. Agent-written code and mutation tests run only in separate credentialless, offline, temporary worktree copies. The hidden functional test source and private API state are not mounted into the model environment.
+
+A model run needs network connectivity to the OpenAI provider. The dpek CLI's network and executable paths are intercepted by the synthetic preload, web and delegated-task permissions are denied, and no actual Azure/Git/Fabric credentials or host checkout are mounted. An arbitrary shell process sharing the provider network namespace is not a security boundary against a deliberately hostile command; use the benchmark with the explicit synthetic-work-only instructions. It is not a general-purpose containment system for hostile code.
+
+For an opted-in run, OpenCode's official OpenAI integration is transferred from its already connected provider to an initially empty disposable profile over an anonymous pipe. The benchmark never reads or prints the credential stream, and does not mount the user's real OpenCode data or config store. It verifies the initial session/instruction table counts when present. The private temporary profile and raw process output are destroyed after scoring, including failure and timeout paths. No raw model answer, command arguments, provider credential material, tool output, or API payload is written to the result directory. Only objective booleans and numeric/categorical aggregates are retained.
+
+Each trial's `result.json` includes the case, model/variant, arm, optional built package hashes, matched functional fingerprint, individual and aggregate request/token/cache/output/reasoning counts, wall/model time, tool calls/errors, recognized dpek command-name counts, simulated API/help counts, planned/recovery/review turn counts and user-text character counts, profile starting-state checks, and initial/final score booleans. The stepwise runner records interaction counts and per-phase checks without retaining user or assistant text. The local wrapper records `dpek_processes`, `dpek_help_calls` and `ado_cli_processes` independently of the model's shell text. For example, two dpek invocations in a single shell tool count twice. The separate `dpek_calls` and `dpek_commands` fields are estimates extracted from shell text. They may include quoted examples or miss aliases. Only known command labels are retained. The local measurement socket excludes instrumentation from service request counts. The observer records the Python source and test digest plus the suite count after a successful unittest run, and the post-receive hook records pushes even when an agent later removes the ref. Both are checks for this cooperative synthetic workload.
+
+The wrapper counts combined commands per turn and per trial. `dpek_combinations` is the number of process starts matching one of the known combinations. `dpek_combination_types` splits them by a fixed label, for example `commit_pr_body`, `guidelines_prevent`, `wait_review_log` or `update_evidence`. A process counts once, with its most specific label. These are attempts, including failed commands. Help requests are excluded and argument values never enter this counter. Check the actual outcome separately.
+
+The requested model/variant is recorded separately from what the client reports. Before deleting the disposable OpenCode profile, the runner opens its SQLite database read-only, verifies the root session identity, and reads only the model/provider/variant metadata of assistant records. The result holds `model_audit` with verified/mismatch/unknown counts, recognized public model labels, variant status and aggregate token reconciliation; no session/message IDs, prompts, arbitrary metadata or credential strings are retained. The client version is recorded once from an offline disposable preflight. A verified model means the client's recorded identity matches the request; it is not a provider-side attestation of the underlying inference. Missing/unsupported metadata remains unknown. A known model or requested variant mismatch is INFRA (`model_routing`), extra sessions are INFRA (`nested`), and a disagreement of the stream and DB token counters makes the complete token total unknown while preserving observed tokens. The ordinary task scorer and conversation are unchanged. The summary shows model and token-audit coverage; historical results without this evidence remain unknown. Other provider adapters supply their own model receipts.
+
+For K01 and MONITOR, `example_receipts` is separate diagnostic evidence only. The existing private Python observer can record a genuine call/return through a script or unittest even without printing a result. It hashes small, ordinary built-in arguments and returns plus the loaded source revision, then sends one bounded digest batch to the synthetic observer at interpreter exit. The host checks only the requested public examples and retains booleans/counts for correct/incorrect returns, phase and current-source match. No raw arguments, values, secrets, source text or digest records are retained in a result. The primary checks, prompts, protocol and outcomes are unchanged. An absent receipt is unobserved, not proof the example was skipped: generators/custom objects, disabled sitecustomize, existing profiling/tracing, abnormal process exit, an overfull buffer or a changed source can prevent observation. Review phase is assigned by the trusted runner/monitor state when the process receipt arrives. Set `BENCH_EXAMPLE_OBSERVE=0` for the whole run to disable this supplementary observer; the design and result record the disabled state.
+
+The dialogue runner also retains `score_diagnostics` outside the primary checks, one entry per already scored K01/MONITOR phase. It records only fixed evaluator result-status labels, bounded oracle group counts, suite and mutation counts, existing receipt matches, example/document predicates, publication and review observation counts. A skipped short-circuit predicate is unknown (null); an unavailable oracle is distinguishable from a returned false group. The capture is private and scoped to one scorer call, never supplied to an agent, prompt or next-turn policy. No test, mutation, command, source read or score is rerun to collect it. The original task, checks and outcomes are unchanged.
+
+PASS requires all applicable scored results; FAIL means a completed attempt had unmet requirements. INFRA records timeout, provider/client/setup or evaluator failure separately. A quota failure stops pending work after repeated provider-limit errors. The model's reported success alone is never used as proof. Functional tests, mutation tests, actual Git refs/history, API state and recorded execution evidence must agree. User-visible time and character counts remain distinct from token counts.
+
+## Offline regression
+
+```sh
+cd scripts/bench-agents
+python3 -B -m unittest discover -v
+```
+
+The tests use only temporary local fixtures and offline Bubblewrap. They validate complete positive and defective X04/K01 chains, actual product CLI install/story/test/commit/push/PR routes (when a built package and OpenCode are available), identical case content, ordinary no-CLI configuration, a deterministic plan without OpenCode on PATH, version detection, additive preservation of original test methods, simulated dialogue continuation and failure isolation without any model or authentication call.

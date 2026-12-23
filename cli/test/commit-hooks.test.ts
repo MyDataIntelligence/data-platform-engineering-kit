@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { activeHooks } from "../src/lib/commit.js";
 import { main } from "../src/router.js";
 import { digestHookOutput, filesNamedBy } from "../src/lib/hookDigest.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
@@ -23,6 +24,13 @@ const hook = (dir: string, name: string, body: string) => {
   write(dir, `.git/hooks/${name}`, `#!/bin/sh\n${body}\n`);
   chmodSync(join(dir, ".git", "hooks", name), 0o755);
 };
+it("a non-directory hooksPath contains no active hooks", () => {
+  const { dir } = setup();
+  write(dir, ".git/no-hooks", "");
+  sh(dir, ["config", "core.hooksPath", ".git/no-hooks"]);
+  expect(activeHooks(dir, ["pre-commit", "pre-push"])).toEqual([]);
+});
+
 const dots = ".".repeat(40);
 const COMMIT = ["commit", "--type", "feat", "--subject", "a"];
 

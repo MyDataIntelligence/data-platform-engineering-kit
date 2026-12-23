@@ -1,13 +1,14 @@
 import { snapshot, validity, type Snapshot } from "./freshness.js";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { BrowseError } from "../browse/core.js";
 import { configHome } from "../configHome.js";
 import { ACCEPTANCE_FIELD, DESCRIPTION } from "../fieldLayout.js";
 import { emptyFor, parseSections } from "../templates.js";
 import type { Ctx } from "../context.js";
 import { fieldsToSections, htmlToMd } from "../story.js";
-import { F, type Stories } from "../stories/core.js";
+import { F, storiesOf, type Stories } from "../stories/core.js";
 import { partOf, templateOf } from "../stories/template.js";
 import { storyEdit, type Conflict, type Saved } from "../stories/write.js";
 import { criterionKey, parseCriteria, renderCriteria, vagueness, type Criterion, type Lang } from "./criteria.js";
@@ -46,9 +47,14 @@ export function plainCriteria(fields: Record<string, unknown> | undefined, empty
   return parseCriteria(fromDesc, empty).length ? fromDesc : ac;
 }
 
+type WorkItem = { id: number; rev: number; fields: Record<string, any> };
+
 /** The criteria of a work item: the template section whose heading is the criteria, else the type's criteria field. */
 export async function readCriteria(s: Stories, id: number): Promise<ItemCriteria> {
-  const w = await s.c.get<{ id: number; rev: number; fields: Record<string, any> }>(`wit/workitems/${id}`);
+  return itemCriteria(s, id, await s.c.get<WorkItem>(`wit/workitems/${id}`));
+}
+
+async function itemCriteria(s: Stories, id: number, w: WorkItem): Promise<ItemCriteria> {
   const type = String(w.fields[F.type] ?? "");
   // a bug has no acceptance criteria: it is proven by its Repro Steps (Reproduce, Fix End to End)
   if (isBug(type)) throw new BrowseError("badInput", `${id} is a ${type}: bugs have no acceptance criteria; use Reproduce or Fix End to End`);
@@ -205,22 +211,94 @@ const NO_SNAPSHOT = {
   en: "commit first: a passed criterion counts for the commit it was tested on. Commit the changes in every repository of the story (no uncommitted files, every worktree of the set present), then record the result",
 } as const;
 
-export async function criteriaRecord(ctx: Ctx, s: Stories, o: { id: number; criterion: number; result: Result; evidence?: string; reason?: string }): Promise<CriteriaStatus> {
+export interface CriterionResult {
+  criterion: number;
+  result: Result;
+  evidence?: string;
+  reason?: string;
+}
+
+/** Like replies files, results files are YAML lists (JSON arrays are valid YAML too). */
+export function parseCriteriaResults(text: string): CriterionResult[] {
+  let list: unknown;
+  try {
+    list = parseYaml(text);
+  } catch (e) {
+    throw new BrowseError("badInput", `invalid results file: ${(e as Error).message}`);
+  }
+  if (!Array.isArray(list) || !list.length) throw new BrowseError("badInput", "results file must be a non-empty list of {criterion, result, evidence?, reason?}");
+  return list.map((row: unknown, i) => {
+    const at = `results[${i + 1}]`;
+    if (!row || typeof row !== "object" || Array.isArray(row)) throw new BrowseError("badInput", `${at}: expected an object`);
+    const r = row as Record<string, unknown>;
+    const stray = Object.keys(r).find((key) => !["criterion", "result", "evidence", "reason"].includes(key));
+    if (stray) throw new BrowseError("badInput", `${at}: unknown key '${stray}'`);
+    if (typeof r.criterion !== "number" || !Number.isSafeInteger(r.criterion) || r.criterion <= 0) throw new BrowseError("badInput", `${at}: criterion must be a positive integer`);
+    for (const key of ["evidence", "reason"]) {
+      if (r[key] !== undefined && typeof r[key] !== "string") throw new BrowseError("badInput", `${at}: ${key} must be text`);
+    }
+    return { criterion: r.criterion, result: r.result as Result, evidence: r.evidence as string | undefined, reason: r.reason as string | undefined };
+  });
+}
+
+function validateResult(o: CriterionResult): void {
   if (!["pass", "fail", "notrun"].includes(o.result)) throw new BrowseError("badInput", "--result is pass, fail or notrun");
   if (o.result === "pass" && !o.evidence?.trim()) throw new BrowseError("badInput", "a passed criterion needs --evidence (a run link, a query and its outcome, a test name)");
   if (o.result === "fail" && !o.reason?.trim()) throw new BrowseError("badInput", "a failed criterion needs --reason");
-  const cur = await readCriteria(s, o.id);
-  const c = cur.criteria[o.criterion - 1];
-  if (!c) throw new BrowseError("badInput", `story ${o.id} has ${cur.criteria.length} criteria; there is no criterion ${o.criterion}`);
-  const file = stateFile(ctx, o.id, "criteria");
-  const current = snapshot(ctx,o.id);
+}
+
+export async function criteriaRecord(ctx: Ctx, s: Stories, o: { id: number } & CriterionResult): Promise<CriteriaStatus> {
+  validateResult(o);
+  return storeResults(ctx, s, await readCriteria(s, o.id), [o]);
+}
+
+/** One full item read, including its project: the same item determines the template and every recorded criterion. */
+export async function criteriaRecordBatch(ctx: Ctx, s: Stories, id: number, results: CriterionResult[]): Promise<CriteriaStatus> {
+  if (!results.length) throw new BrowseError("badInput", "results file must contain at least one result");
+  const seen = new Set<number>();
+  for (const r of results) {
+    try {
+      if (!Number.isSafeInteger(r.criterion) || r.criterion <= 0) throw new BrowseError("badInput", "criterion must be a positive integer");
+      if (seen.has(r.criterion)) throw new BrowseError("badInput", "duplicate criterion");
+      validateResult(r);
+      seen.add(r.criterion);
+    } catch (e) {
+      throw new BrowseError("badInput", `criterion ${r.criterion}: ${(e as Error).message}`);
+    }
+  }
+  const { data: w } = await s.b.client.request<WorkItem>("GET", `wit/workitems/${id}`, { orgLevel: true });
+  const project = String(w.fields[F.project] ?? "");
+  if (!project && !s.project) throw new BrowseError("needsSetting", `work item ${id} has no project that can be read; pass --project <project>`);
+  if (project && project.toLowerCase() !== s.project.toLowerCase()) s = storiesOf(ctx, { org: s.b.org, project, refresh: s.b.refresh });
+  const cur = await itemCriteria(s, id, w);
+  // Results are keyed by normalised criterion text. A repeated criterion text cannot have two independent proofs.
+  const keys = cur.criteria.map((c) => criterionKey(c.text));
+  for (const r of results) {
+    const key = keys[r.criterion - 1];
+    if (key !== undefined && keys.indexOf(key) !== keys.lastIndexOf(key)) throw new BrowseError("badInput", `criterion ${r.criterion} has duplicate text; make the acceptance criteria distinct before recording results`);
+  }
+  return storeResults(ctx, s, cur, results);
+}
+
+function storeResults(ctx: Ctx, s: Stories, cur: ItemCriteria, results: CriterionResult[]): CriteriaStatus {
+  const id = cur.id;
+  const rows = results.map((o) => {
+    const c = cur.criteria[o.criterion - 1];
+    if (!c) throw new BrowseError("badInput", `story ${id} has ${cur.criteria.length} criteria; there is no criterion ${o.criterion}`);
+    return { o, c };
+  });
+  const file = stateFile(ctx, id, "criteria");
+  const current = snapshot(ctx,id);
   // a pass counts for the commits it was tested on: without them (uncommitted changes, a missing worktree) it would be
   // stored and never count, without a word
-  if (o.result === "pass" && !current) throw new BrowseError("badInput", NO_SNAPSHOT[langOf(s)]);
+  if (results.some((o) => o.result === "pass") && !current) throw new BrowseError("badInput", NO_SNAPSHOT[langOf(s)]);
   withStateLock(file, () => {
-    const st = readState<CriteriaState>(file, { schema: 1, id: o.id, records: {} });
-    st.records[criterionKey(c.text)] = { snapshot: current, definition: JSON.stringify([c.how,c.proof]), n: c.n, text: c.text, result: o.result, ...(o.evidence ? { evidence: o.evidence.trim() } : {}), ...(o.reason ? { reason: o.reason.trim() } : {}), at: new Date((ctx.now ?? Date.now)()).toISOString() };
+    const st = readState<CriteriaState>(file, { schema: 1, id, records: {} });
+    const at = new Date((ctx.now ?? Date.now)()).toISOString();
+    for (const { o, c } of rows) {
+      st.records[criterionKey(c.text)] = { snapshot: current, definition: JSON.stringify([c.how,c.proof]), n: c.n, text: c.text, result: o.result, ...(o.evidence ? { evidence: o.evidence.trim() } : {}), ...(o.reason ? { reason: o.reason.trim() } : {}), at };
+    }
     writeState(file, st);
   });
-  return statusOf(file, o.id, cur.criteria, current);
+  return statusOf(file, id, cur.criteria, current);
 }

@@ -1,5 +1,6 @@
+import { stripSignature } from "./noSignature.js";
 import { pushIfNeededAsync } from "./parallel.js";
-import { closedPrLine,
+import { AdoWriteUncertain, closedPrLine,
   type AdoClient,
   branchRef,
   findActivePr,
@@ -12,6 +13,7 @@ import { closedPrLine,
 } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
+import { trace } from "./trace.js";
 import {
   commitsSince,
   currentBranch,
@@ -19,9 +21,11 @@ import {
   workItemFromBranch,
   git,
   originSha,
+  freshRefSha,
+  canReuseGitObjects,
 } from "./git.js";
-import { refTemplateSource, resolvePrTemplate } from "./prTemplate.js";
-import { compose, DEFAULT_EMPTY, emptyFor, codeKindOf, LAST_MARK, LOOSE_TEXT, looseText, splitOverflow, editSection, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, removeSection, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
+import { refTemplateSource, resolvePrTemplate, type RefTemplateMemo } from "./prTemplate.js";
+import { compose, DEFAULT_EMPTY, emptyFor, codeKindOf, LAST_MARK, LOOSE_TEXT, looseText, splitOverflow, editSection, editSectionInPlace, appendEvidenceInPlace, sectionInput, hasOverflowPointer, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, removeSection, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
 import { CRITERIA_PROPERTY, TITLE_NOTE_PROPERTY, TITLE_PROPERTY } from "./prTitleCurrent.js";
 import { notesHeading, notesText, readNotes, unwovenNotes, weaveNotes, type Note } from "./notes.js";
 import { isProtected, loadTeam, protectedRefusal, readUtf8, teamOrStop } from "./team.js";
@@ -30,20 +34,26 @@ import { checkActionSections } from "./prActions.js";
 import { checkNoise, FROM_COMMITS_MARK, isNoisyLine, noisyLines, shellSafeText } from "./prNoise.js";
 import { notRunLine, pendingFunctionalTest, pendingHint } from "./prPendingTest.js";
 import { devOnlyUserActions } from "./prUserActions.js";
-import { describePr } from "./prDescription.js";
+import { describePr, prBodyWithSummary } from "./prDescription.js";
 import { prLanguage, teamLanguage } from "./language.js";
 import { impactWarning } from "./prImpact.js";
 import { cutElsewhereNote, derivedNote, targetFor } from "./baseBranch.js";
 import { knownPrTarget, rememberPrTarget } from "./prTarget.js";
-import { fullDescription, lostRestLine, postOverflow, writeDescription } from "./prWrite.js";
+import { fullDescription, lostRestLine, overflowNotVerified, postOverflow, writeDescription } from "./prWrite.js";
+import { PLAIN_PATHS } from "./gitx.js";
+import { spawnSync } from "./proc.js";
 
 export interface CreateOpts {
   title?: string;
   /** Short prose for the first template section (the summary/context), inline instead of a body file. */
   summaryText?: string;
+  /** Commit subject used when neither an explicit summary nor the body supplies one. */
+  summaryFallback?: string;
   /** the author's own sentence for the TL;DR on top (default: the first sentence of the summary, else the title) */
   tldr?: string;
   bodyFile?: string;
+  /** A snapshot taken before commit --pr starts staging. */
+  preparedBody?: string;
   target?: string;
   draft?: boolean;
   workItem?: number;
@@ -85,7 +95,20 @@ export function commitList(commits: { sha: string; subject: string }[]): string 
   return commits.map((c) => `- ${c.subject} (${c.sha})`).join("\n");
 }
 
-export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
+/** Updating the contents of an existing PR never changes its target; retarget explicitly first. */
+export function checkExistingPrTarget(pr: PullRequest | undefined, target?: string): void {
+  if (!pr || !target || branchRef(target) === pr.targetRefName) return;
+  const current = pr.targetRefName ? shortBranch(pr.targetRefName) : "(unknown)";
+  throw new DpekError(`PR !${pr.pullRequestId} targets '${current}', not '${shortBranch(branchRef(target))}'. To change its target, use dpek pr update --pr ${pr.pullRequestId} --target "${shortBranch(branchRef(target))}" first; then run the original command again. Nothing changed in the PR.`);
+}
+
+/** Internal hand-off from commit --pr. No metadata is added to the public PR result. */
+export interface PrCreateReuse {
+  templates: RefTemplateMemo;
+  comparison?: { root: string; target: string; head: string; targetSha: string; base: string; files: string[] };
+}
+
+export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): Promise<string> {
   const { root, client } = repoClient(ctx);
   const branch = currentBranch(root);
   const team = teamOrStop(root, "no pull request made or changed", "pull request targets and template");
@@ -107,6 +130,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   // the story and the branch's open pull request side by side (two round trips became one)
   const existingP = o.dryRun ? Promise.resolve(undefined) : findActivePr(client, branch);
   existingP.catch(() => undefined); // awaited below, after the work item: its failure still stops the command there
+  if (o.target && !o.dryRun) checkExistingPrTarget(await existingP, o.target);
   // the TL;DR on top (prTldr.ts) of a new pull request must know whether its target starts a build: asked here, side by side
   // with the story and the open pull request (no round trip of its own), unless this clone knows the branch has one already
   const tl = await import("./prTldr.js");
@@ -118,7 +142,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   const wiTitle = wi ? await getWorkItemTitle(client, wi) : undefined;
   // the branch's open pull request goes where it goes: its own target, before the branch point (the user: "moet in staging":
   // a pull request to staging was "updated" with main's template and compared with main). A dry run asks nothing: what
-  // dpek last saw of it on this PC. --target still changes it (pr update --target moves an open pull request)
+  // dpek last saw of it on this PC. An explicit different --target requires pr update --target first.
   const open = o.dryRun ? undefined : await existingP;
   const ofPr = o.target ? undefined : open?.targetRefName ? shortBranch(open.targetRefName) : o.dryRun ? knownPrTarget(root, branch)?.target : undefined;
   if (unclear && !ofPr) throw unclear;
@@ -130,13 +154,28 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   const elsewhere = cutElsewhereNote(ctx, root, branch, team, derived);
   if (elsewhere && !o.json) o.notes?.push(`note: ${elsewhere}`);
   // the branch point once: the commits, the changed files and the impact warning all start from it
-  const base = mergeBase(root, target);
+  // The combined command will need this comparison after the PR operation. Pin both objects before using it, and
+  // only reuse a unique merge-base (Git's three-dot diff may choose another base in a criss-cross history).
+  const share = reuse && canReuseGitObjects(root);
+  const headSha = share ? freshRefSha(root, "HEAD") : undefined;
+  const targetSha = share ? freshRefSha(root, `origin/${target}`) : undefined;
+  const bases = headSha && targetSha
+    ? git(root, ["merge-base", "--all", headSha, targetSha], { allowFail: true }).split("\n").filter(Boolean)
+    : [];
+  const base = bases.length === 1 ? bases[0] : mergeBase(root, target);
   const commits = commitsSince(root, base);
   // the summary's first sentence names what the PR does: the title when there is no story (and for a {summary} pattern)
-  const summaryLine = o.summaryText?.trim() ? (await import("./prFill.js")).summarySentence(`## s\n${o.summaryText}`, []) : undefined;
+  const tpl = resolvePrTemplate(target, refTemplateSource(root, reuse?.templates), team);
+  const tplHeadings = tpl ? parseSections(tpl.content).sections.map((s) => s.heading) : [];
+  // A body file copied from the PR holds dpek's own TL;DR block; it is written anew below.
+  const bodyInput = tl.withoutTldr(o.preparedBody ?? (o.bodyFile ? readUtf8(o.bodyFile) : ""));
+  const prepared = prBodyWithSummary(bodyInput, tplHeadings, emptyFor(team), o.summaryText, o.summaryFallback);
+  const summaryLine = (o.summaryText || o.summaryFallback) && prepared.summary ? (await import("./prFill.js")).summarySentence(`## s\n${prepared.summary}`, []) : undefined;
   let title = prTitle({ given: o.title, pattern: team?.pullRequest?.title, storyId: wi, storyTitle: wiTitle, branch, firstCommit: commits[0]?.subject, summary: summaryLine });
 
   const existing = await existingP;
+  // A retry that leaves an existing draft alone does not publish it. Explicitly making it ready still checks the gate.
+  const staysDraft = o.draft ?? existing?.isDraft;
   // what dpek remembers on the existing PR (one read, beside the story's links): the criteria block taken out of this PR stays out
   const propsP = existing ? (await import("./prTitleCurrent.js")).dpekPropsOf(client, existing.pullRequestId) : Promise.resolve({} as Record<string, string>);
   // ... and its build policies, for the TL;DR on top
@@ -159,23 +198,19 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     linked: linkedIds.length ? linkedIds.map((i) => `- !${i}`).join("\n") : undefined,
   };
 
-  const tpl = resolvePrTemplate(target, refTemplateSource(root), team);
   const tplSource = templateSourceText(tpl, target);
   // Private branch notes (dpek note add) are woven into the context section as plain prose.
   const notesRead = o.noNotes ? [] : readNotes(root, branch);
   const { notes, dropped: noteNoise } = withoutNoise(notesRead);
-  const tplHeadings = tpl ? parseSections(tpl.content).sections.map((s) => s.heading) : [];
-  // a body file copied from the PR holds dpek's own TL;DR block: it is written anew below, never woven into a section
-  let given = o.bodyFile ? tl.withoutTldr(readUtf8(o.bodyFile)) : "";
-  if (o.summaryText?.trim()) {
-    const first = tplHeadings[0];
-    given = first ? `## ${first}\n${o.summaryText.trim()}\n\n${given}` : `${o.summaryText.trim()}\n\n${given}`;
-  }
-  given = shellSafeText(given, "created", o.asIs);
+  const given = shellSafeText(prepared.given, "created", o.asIs);
   const body = weaveNotes(given, tplHeadings, notes);
   // an empty test section names the functional test this branch still needs (Robot suite, integration pipeline, the story)
   const nlTeam = prLanguage(team) === "nl";
-  const files = changedSince(root, base);
+  const compared = reuse && headSha && targetSha && bases.length === 1
+    ? spawnSync("git", [...PLAIN_PATHS, "diff", "--name-only", base, headSha], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+    : undefined;
+  const files = compared?.status === 0 ? compared.stdout.replace(/\r\n/g, "\n").trimEnd().split("\n").filter(Boolean) : changedSince(root, base);
+  if (reuse && headSha && targetSha && compared?.status === 0) reuse.comparison = { root, target, head: headSha, targetSha, base, files };
   // whether the story has acceptance criteria (its work item was read above, once per client): none, no promise to test them
   const criteria = wi ? (await (await import("./e2e/prSection.js")).prCriteria(ctx, client, wi, team.language as string | undefined, team).catch(() => undefined))?.status.total : undefined;
   const pending = pendingFunctionalTest(root, team, { files, branch, storyId: wi, nl: nlTeam, criteria });
@@ -191,7 +226,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     fallback: { changes: changesText(commits), tests: notRunLine(nlTeam, pending) },
     asIs: o.asIs,
     storyId: wi,
-    draft: o.draft,
+    draft: staysDraft,
     anyway: o.anyway,
     ...(criteriaOff ? { criteriaInDescription: false } : {}),
     plainExtra: [code.story, code.commits && `## Commits\n\n${code.commits}`].filter(Boolean).join("\n\n"),
@@ -279,7 +314,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     const open = ps.openCriteriaNote(crit.status, wi!);
     if (open) summary = [summary, open].join("; ");
     // held back (test first, --draft or --anyway) only when the team asks for it: pullRequest.draftUntilCriteriaProven
-    if (ps.criteriaGateOn(team) && crit.status.proven < crit.status.total && !o.dryRun && !o.draft && !o.anyway) throw ps.notProvenError(crit.status, wi!, crit.lang);
+    if (ps.criteriaGateOn(team) && crit.status.proven < crit.status.total && !o.dryRun && !staysDraft && !o.anyway) throw ps.notProvenError(crit.status, wi!, crit.lang);
   }
   // the TL;DR on top (prTldr.ts), from the text as it is written: the result in one sentence, and what is proven now. A
   // PR that exists: its build policies as they stand; a new one: whether the target starts a build (then it is not ready yet)
@@ -291,7 +326,8 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   const tlLine = tlFacts.on ? tl.tldrLine(tl.tldrOf(description, tlFacts)) : "";
   if (tlLine) summary = [summary, tlLine].filter(Boolean).join("; ");
   if (noteNoise.length) summary = [summary, `left out of the branch notes (technical detail, not for the reviewer): ${noteNoise.length} line(s)`].filter(Boolean).join("; ");
-  if (pending && testsNotRun(description)) summary = [summary, pendingHint(pending)].filter(Boolean).join("; ");
+  const testsPending = pending && testsNotRun(description) ? pending : undefined;
+  if (testsPending) summary = [summary, pendingHint(testsPending)].filter(Boolean).join("; ");
   const devOnly = o.asIs ? undefined : devOnlyUserActions(description, files, emptyText);
   if (devOnly) summary = [summary, devOnly].filter(Boolean).join("; ");
   const note = derivedNote(derived);
@@ -325,18 +361,46 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
     // the fixes written down on this branch (dpek errors learn): their section again, the description was written anew
     const fixed = o.dryRun ? "" : await (await import("./errorsWiki.js")).attachToPr(client, ctx.env, branch, nlTeam, existing.pullRequestId);
     if (fixed) summary = [summary, `fixed errors: ${fixed}`].join("; ");
-    return line(o, { id: existing.pullRequestId, url: client.prUrl(existing.pullRequestId), action: "updated", target: shortBranch(existing.targetRefName ?? target), summary, requiredEmpty, ...(kept.length ? { kept } : {}), ...(elsewhere ? { note: elsewhere } : {}) }, `PR !${existing.pullRequestId} updated`, client, summary);
+    return line(o, { id: existing.pullRequestId, url: client.prUrl(existing.pullRequestId), action: "updated", target: shortBranch(existing.targetRefName ?? target), summary, ...(testsPending ? { testsPending } : {}), requiredEmpty, ...(kept.length ? { kept } : {}), ...(elsewhere ? { note: elsewhere } : {}) }, `PR !${existing.pullRequestId} updated`, client, summary);
   }
 
+  const recovery = await import("./prRecover.js");
+  const head = trace.dryRun ? undefined : recovery.expectedPrHead(root);
   await pushIfNeededAsync(root, branch);
-  const created = await client.post<PullRequest>(`${client.repoPath()}/pullrequests`, {
+  const request = {
     sourceRefName: branchRef(branch),
     targetRefName: branchRef(target),
     title,
     description,
     isDraft: !!o.draft,
     ...(wi ? { workItemRefs: [{ id: String(wi) }] } : {}),
-  });
+  };
+  let created: PullRequest;
+  try {
+    created = await client.post<PullRequest>(`${client.repoPath()}/pullrequests`, request);
+    // A successful HTTP status with a missing id also leaves the write outcome unconfirmed.
+    if (!trace.dryRun && (!created || !Number.isSafeInteger(created.pullRequestId) || created.pullRequestId <= 0)) throw new AdoWriteUncertain("Azure DevOps did not return the new pull request id", "POST", `${client.repoPath()}/pullrequests`);
+  } catch (e) {
+    if (trace.dryRun || !(e instanceof AdoWriteUncertain)) throw e;
+    // Even successful recovery only verifies the original request. The batch must not amend its description.
+    if (ctx.allRepos) ctx.allRepos.uncertainCreate = true;
+    const verified = await recovery.recoverCreatedPr(client, e, request, head);
+    const pending = [
+      ...(fit.overflow ? ["the remainder of the description must still be added as a PR comment (inspect and use the original text to update the PR sections)"] : []),
+      ...(team.pullRequest?.afterCreate?.storyState && wi ? [`the configured story state for AB#${wi} must still be checked (dpek workitem state --id ${wi} --to <state>)`] : []),
+      ...(team.pullRequest?.afterCreate?.autoComplete ? [`configured auto-completion has not been requested (dpek pr checks --pr ${verified.pullRequestId} first)`] : []),
+    ];
+    try {
+      if ((await import("./errorsWiki.js")).fixedOnBranch(ctx.env, branch).length) pending.push("the fixed-error section has not been attached");
+    } catch {
+      pending.push("the fixed-error section could not be checked");
+    }
+    if (pending.length) throw recovery.incompleteRecoveredPr(client, verified.pullRequestId, pending);
+    const recoveryNote = "creation verified after the uncertain response; no create request or additional PR write was sent after that response" + (o.title ? "" : "; automatic title ownership metadata was not recorded (best effort)");
+    const note = [elsewhere, recoveryNote].filter(Boolean).join("; ");
+    const result = [summary, recoveryNote].filter(Boolean).join("; ");
+    return line(o, { id: verified.pullRequestId, url: client.prUrl(verified.pullRequestId), action: "recovered", target, summary: result, ...(testsPending ? { testsPending } : {}), requiredEmpty, note }, `PR !${verified.pullRequestId} recovered`, client, result);
+  }
   // side by side on the new PR: the story link (Azure DevOps can drop it when several PRs link the same story at once,
   // --all-repos; checked, else added), dpek's own title (not --title: remembered, so pr update/fill keep it in line with the
   // PR later) and the overflow comment
@@ -344,7 +408,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   const { rememberTitle } = await import("./prTitleCurrent.js");
   // a comment that fails never hides the new PR: the answer names it, says what is missing and ends as a failure
   let restFailed: string | undefined;
-  const postRest = fit.overflow ? postOverflow(client, created.pullRequestId, fit.overflow, lang).then(inComment, (e) => ((restFailed = (e as Error).message.split("\n")[0]), `the rest of the description is NOT in a PR comment: ${restFailed}`)) : undefined;
+  const postRest = fit.overflow ? postOverflow(client, created.pullRequestId, fit.overflow, lang).then(inComment, (e) => (restFailed = overflowNotVerified(e))) : undefined;
   const [linkNote, , rest] = await Promise.all([wi ? ensureStoryLink(client, created, wi, ctx.sleep) : undefined, o.title ? undefined : rememberTitle(client, created.pullRequestId, title), postRest]);
   // the fixed errors wait for that rerun: it writes them with the rest, on a description that is whole again
   const fixed = restFailed === undefined ? await (await import("./errorsWiki.js")).attachToPr(client, ctx.env, branch, nlTeam, created.pullRequestId) : "";
@@ -352,10 +416,10 @@ export async function createPr(ctx: Ctx, o: CreateOpts): Promise<string> {
   // the size of the diff and its whitespace-only lines, so the agent takes those out (commit --pr says it in its own line)
   const { diffSize, diffSizeLine } = await import("./diffSize.js");
   const size = o.json ? "" : `; ${diffSizeLine(diffSize(root, base))}`;
-  const answer = line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", target, summary, afterCreate: after, requiredEmpty, ...(elsewhere ? { note: elsewhere } : {}) }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : "") + size);
+  const answer = line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", target, summary, ...(testsPending ? { testsPending } : {}), afterCreate: after, requiredEmpty, ...(elsewhere ? { note: elsewhere } : {}) }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : "") + size);
   if (restFailed === undefined) return answer;
   ctx.out(answer);
-  throw new DpekError(`PR !${created.pullRequestId} is created, but the rest of its description (over 4000 characters) is not in a PR comment: ${restFailed}. Run dpek pr create again with the same text: it writes the shortened sections and the comment anew.`);
+  throw new DpekError(`PR !${created.pullRequestId} is created, but ${restFailed} After checking the existing comment, run dpek pr create again with the same text if repair is needed.`);
 }
 
 /**
@@ -387,7 +451,7 @@ export async function ensureStoryLink(client: AdoClient, pr: PullRequest, story:
   return `story AB#${story} not linked after 3 tries; link it with dpek story link --id ${story}`;
 }
 
-function line(o: { json?: boolean }, j: { id: number; url: string; action: string; /** the branch the pull request goes to */ target?: string; summary: string; afterCreate?: string[]; requiredEmpty?: string[]; kept?: string[]; note?: string }, text: string, c: AdoClient, summary: string): string {
+function line(o: { json?: boolean }, j: { id: number; url: string; action: string; /** the branch the pull request goes to */ target?: string; summary: string; testsPending?: ReturnType<typeof pendingFunctionalTest>; afterCreate?: string[]; requiredEmpty?: string[]; kept?: string[]; note?: string }, text: string, c: AdoClient, summary: string): string {
   return o.json ? JSON.stringify(j) : `${text}: ${c.prUrl(j.id)} (${summary})`;
 }
 
@@ -431,7 +495,10 @@ async function runAfterCreate(ctx: Ctx, team: ReturnType<typeof loadTeam>, id: n
 export interface UpdateOpts {
   pr?: string;
   bodyFile?: string;
+  evidenceFile?: string;
+  evidenceFor?: string;
   section?: string;
+  keepRest?: boolean;
   appendFile?: string;
   appendText?: string;
   replaceFile?: string;
@@ -450,14 +517,14 @@ export interface UpdateOpts {
   criteria?: boolean;
 }
 
-export async function resolvePr(ctx: Ctx, client: AdoClient, root: string, ref?: string): Promise<PullRequest> {
+export async function resolvePr(ctx: Ctx, client: AdoClient, root: string, ref?: string, rawDescription = false): Promise<PullRequest> {
   if (ref) {
     // a number that is not in this repository: the message says to pass the link. A link of another repository than the
     // client's: this command works on the clone (template, branch), so it says where to run it
     const { prLinkOf, notHereError } = await import("./prRef.js");
     const id = parsePrRef(ref);
     try {
-      return await getPr(client, id);
+      return await getPr(client, id, rawDescription);
     } catch (e) {
       if (!/\(404\)/.test((e as Error).message)) throw e;
       const link = prLinkOf(ref);
@@ -470,22 +537,75 @@ export async function resolvePr(ctx: Ctx, client: AdoClient, root: string, ref?:
   const branch = currentBranch(root);
   const pr = await findActivePr(client, branch);
   if (!pr) throw new DpekError(`no active pull request for branch '${branch}'; pass --pr <number|url> or run 'dpek pr create'`);
-  return getPr(client, pr.pullRequestId);
+  return getPr(client, pr.pullRequestId, rawDescription);
+}
+
+const testAlias = (heading: string): string | undefined => {
+  const name = heading.trim().toLowerCase();
+  return name === "tests" ? "testen" : name === "testen" ? "tests" : undefined;
+};
+
+/** The optional marker describes whether a section is needed, not a kind of test. Other qualifications stay distinct. */
+const generalTestHeading = (heading: string): boolean =>
+  !!testAlias(heading.trim().replace(/\s*\((?:optional|optioneel)\)$/i, ""));
+
+/** A bare Tests/Testen request prefers the actual PR heading, then the target template. No prefix or same-kind guesses. */
+function testUpdateHeading(request: string, existing: string[], template: string[]): string | undefined {
+  const key = request.trim().toLowerCase();
+  for (const headings of [existing, template]) {
+    const direct = headings.filter((h) => h.trim().toLowerCase() === key);
+    let matches = direct.length ? direct : headings.filter(generalTestHeading);
+    // The old normalised match for an optional heading was safe only when it was unique. A qualified test heading
+    // such as "Tests (integration)" is never an alias, but it does make that normalised fallback ambiguous.
+    if (matches.length === 1 && !testAlias(matches[0]))
+      matches = headings.filter((h) => !!testAlias(normHeading(h)));
+    if (matches.length > 1) throw new DpekError(`section "${request}" is ambiguous: ${matches.map((h) => `"${h}"`).join(", ")}; specify the section uniquely`);
+    if (matches.length === 1) return matches[0];
+  }
+  return undefined;
 }
 
 export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
+  if (o.evidenceFor !== undefined && o.evidenceFile === undefined) throw new DpekError("--evidence-for requires --evidence-file: nothing written");
+  if (o.evidenceFile !== undefined) {
+    if (!o.evidenceFile.trim() || [o.section, o.bodyFile, o.appendFile, o.appendText, o.replaceFile, o.replaceText, o.title, o.draft, o.target, o.removeSection].some((v) => v !== undefined) || o.keepRest || o.asIs || o.noCriteria || o.criteria || o.noNotes)
+      throw new DpekError("--evidence-file needs a file and cannot be combined with other update options; pass --pr and optionally --json");
+    const text = shellSafeText(readUtf8(o.evidenceFile).replace(/\r/g, "\n"), "updated");
+    checkNoise(text, "updated");
+    const { root, client } = repoClient(ctx);
+    const pr = await resolvePr(ctx, client, root, o.pr, true);
+    const closed = closedPrLine(pr.pullRequestId, pr.status);
+    if (closed) throw new DpekError(`PR !${pr.pullRequestId} is ${closed}`);
+    const before = pr.description ?? "";
+    const result = appendEvidenceInPlace(before, text, [notRunLine(false), notRunLine(true)], o.evidenceFor);
+    if (stripSignature(result.description) !== result.description) throw new DpekError("--evidence-file cannot remove an author signature: nothing written");
+    const url = client.prUrl(pr.pullRequestId);
+    if (result.description === before) return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed: [], notes: ["evidence already present"] }) : `PR !${pr.pullRequestId}: evidence already present in '${result.heading}'`;
+    const team = loadTeam(root);
+    checkActionSections({ description: result.description, only: [result.heading], configured: team.pullRequest?.actionSections, emptyText: emptyFor(team), verb: "updated" });
+    await writeDescription(client, pr.pullRequestId, { description: result.description }, prLanguage(team));
+    const changed = [`section ${result.heading}`];
+    return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed }) : `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})`;
+  }
+  if (o.keepRest) {
+    const edits = [o.appendFile, o.appendText, o.replaceFile, o.replaceText].filter((v) => v !== undefined);
+    if (!o.section || edits.length !== 1 || o.bodyFile !== undefined || o.draft !== undefined || o.title !== undefined || o.target !== undefined || o.removeSection || o.noCriteria || o.criteria || o.asIs)
+      throw new DpekError("--keep-rest needs --section with one append or replace option and no other PR changes");
+  }
   const { root, client } = repoClient(ctx);
-  const pr = await resolvePr(ctx, client, root, o.pr);
+  const pr = await resolvePr(ctx, client, root, o.pr, !!o.keepRest);
   const closed = closedPrLine(pr.pullRequestId, pr.status);
   if (closed) throw new DpekError(`PR !${pr.pullRequestId} is ${closed}`);
   // the whole text: what an earlier write moved to the overflow comment is put back before anything changes
   const noRest: string[] = [];
-  const before = await fullDescription(client, pr.pullRequestId, pr.description, noRest);
+  if (o.keepRest && hasOverflowPointer(pr.description ?? "")) throw new DpekError("--keep-rest cannot change a description split over a PR comment: nothing written");
+  const before = o.keepRest ? pr.description ?? "" : await fullDescription(client, pr.pullRequestId, pr.description, noRest);
   let description = before;
   const changed: string[] = [];
   // the headings the team template of the target has, plus those the PR already has: nothing else is added (no own headings)
   const tplOfTarget = resolvePrTemplate(shortBranch(pr.targetRefName), refTemplateSource(root), loadTeam(root));
-  const knownHeadings = [...parseSections(description).sections.map((s) => s.heading), ...(tplOfTarget ? parseSections(tplOfTarget.content).sections.map((s) => s.heading) : [])];
+  const templateHeadings = tplOfTarget ? parseSections(tplOfTarget.content).sections.map((s) => s.heading) : [];
+  const knownHeadings = [...parseSections(description).sections.map((s) => s.heading), ...templateHeadings];
   // the team's own heading for a section of the same kind ("Functionele tests" -> the template's "Testen"), else the heading itself
   const teamHeading = (h: string) => knownHeadings.find((k) => headingsMatch(k, h)) ?? (resultKindOf(h) ? knownHeadings.find((k) => resultKindOf(k) === resultKindOf(h)) : undefined);
   const known = (h: string) => teamHeading(h) !== undefined;
@@ -551,7 +671,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
       changed.push("body");
     }
   }
-  if (!o.noNotes && (o.bodyFile || o.section)) {
+  if (!o.noNotes && !o.keepRest && (o.bodyFile || o.section)) {
     // private branch notes join the context section as plain prose, once
     const fresh = unwovenNotes(description, withoutNoise(readNotes(root, shortBranch(pr.sourceRefName))).notes);
     if (fresh.length) {
@@ -563,12 +683,25 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
       changed.push("context");
     }
   }
+  let updatedSection: string | undefined;
+  const exactTestHeading = !!o.section && !o.asIs && !!testAlias(o.section);
   if (o.section) {
-    if (!o.asIs && !known(o.section)) throw new DpekError(`section "${o.section}" is not in the team template or in this PR; use one of its headings (or --as-is)`);
+    const heading = exactTestHeading
+      ? testUpdateHeading(o.section, parseSections(description).sections.map((s) => s.heading), templateHeadings)
+      : o.section;
+    if (!o.asIs && (!heading || (!exactTestHeading && !known(o.section))))
+      throw new DpekError(`section "${o.section}" is not in the team template or in this PR; use one of its headings (or --as-is)`);
     if (appendText === undefined && replaceText === undefined) throw new DpekError("--section needs --append-text, --append-file, --replace-text or --replace-file");
+    updatedSection = heading!;
     // --replace-text "": the section is emptied, so it gets the team's empty-section text (take it out: --remove-section)
-    description = editSection(description, o.section, replaceText !== undefined ? { replace: replaceText.trim() ? replaceText : emptyFor(loadTeam(root)) } : { append: appendText! });
-    changed.push(`section ${o.section}`);
+    const input = replaceText ?? appendText!;
+    const content = o.asIs ? input : sectionInput(input, o.section, updatedSection);
+    const change = replaceText !== undefined ? { replace: content.trim() ? content : emptyFor(loadTeam(root)) } : { append: content };
+    description = o.keepRest
+      ? editSectionInPlace(description, updatedSection, change)
+      : editSection(description, updatedSection, { ...change, exactHeading: exactTestHeading });
+    if (o.keepRest && stripSignature(description) !== description) throw new DpekError("--keep-rest cannot remove an author signature: nothing written");
+    changed.push(`section ${updatedSection}`);
   } else if (appendText !== undefined || replaceText !== undefined) {
     throw new DpekError("--append-*/--replace-* need --section <heading>");
   }
@@ -577,7 +710,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   const said: string[] = [];
   const remember: Record<string, string> = {};
   // a section that was shortened while no comment holds its rest, and that this call does not write anew: said with the way out
-  const rewritten = (h: string) => (!!o.section && replaceText !== undefined && headingsMatch(o.section, h)) || (bodyText !== undefined && (!h || parseSections(bodyText).sections.some((s) => headingsMatch(s.heading, h))));
+  const rewritten = (h: string) => (!!updatedSection && replaceText !== undefined && (exactTestHeading ? updatedSection === h : headingsMatch(updatedSection, h))) || (bodyText !== undefined && (!h || parseSections(bodyText).sections.some((s) => headingsMatch(s.heading, h))));
   for (const h of noRest) if (!rewritten(h)) said.push(lostRestLine(h));
   const ps = await import("./e2e/prSection.js");
   let noCriteria = !!o.noCriteria;
@@ -600,54 +733,56 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   } else if (o.criteria) {
     remember[CRITERIA_PROPERTY] = "on";
     said.push("the criteria block is allowed in this PR again: dpek pr create writes it");
-  } else if (changed.length && !ps.criteriaInDescription(loadTeam(root), (await import("./configHome.js")).readUserSettings(ctx.env))) {
+  } else if (!o.keepRest && changed.length && !ps.criteriaInDescription(loadTeam(root), (await import("./configHome.js")).readUserSettings(ctx.env))) {
     const w = ps.withoutCriteria(description);
     if (w.removed) (description = w.description), changed.push("criteria block removed (pullRequest.criteriaInDescription: false)");
   }
 
   if (!o.asIs && changed.length) {
     const team = loadTeam(root);
-    const touched = [...(o.section ? [o.section] : []), ...(bodyText !== undefined ? parseSections(bodyText).sections.map((s) => s.heading) : [])];
+    const touched = [...(updatedSection ? [updatedSection] : []), ...(bodyText !== undefined ? parseSections(bodyText).sections.map((s) => s.heading) : [])];
     checkActionSections({ description, only: touched, configured: team.pullRequest?.actionSections, emptyText: emptyFor(team), verb: "updated" });
   }
   const patch: Record<string, unknown> = {};
-  if (changed.length) {
+  if (!o.keepRest && changed.length) {
     // the block of the target's branch template stays last, also in a PR made before this rule (it gets its marker now)
     description = tplOfTarget?.blockHeadings?.length ? markLast(description, tplOfTarget.blockHeadings) : keepMarkedLast(description);
   }
   // what this call changes in the text itself: the title follows that, not a TL;DR that was made fresh
   const edited = changed.length > 0;
   // the TL;DR on top follows every write of the description (prTldr.ts); a PR that has the block also when only its title,
-  // draft state or target changes (the pipeline of a draft that is published starts now)
+  // draft state or target changes
   const wantsTldr = edited || ((!!o.title || o.draft !== undefined || !!o.target) && tl.hasTldr(description));
-  // one read of the build policies, side by side with the title's reads below: for that block, and to name a check that
-  // failed on the old description after the write
+  // one read of the build policies, side by side with the title's reads below, to name a check that failed on the old
+  // description after the write. Pipeline state does not belong in the persisted block.
   const policiesP = wantsTldr ? tl.policiesQuietly(client, pr) : undefined;
   // over the Azure DevOps cap: shortened, the rest goes to one PR comment (written before the description)
   const lang = prLanguage(loadTeam(root));
   let fit: { description: string; overflow?: string } = changed.length ? splitOverflow(description, lang) : { description };
   // a criteria table without rows (cut, or left by an older version) is no table: that section goes
-  if (changed.length) patch.description = ps.withoutBrokenCriteria(fit.description);
+  if (changed.length) patch.description = o.keepRest ? fit.description : ps.withoutBrokenCriteria(fit.description);
   if (o.title) (patch.title = o.title), changed.push("title");
   // the title follows what the PR does now: dpek's own title is written again (team pattern, story, summary, release
   // level); a title written by hand keeps its words (only the level is added, and dpek says what it would give)
   let ownTitle: string | undefined;
-  if (!o.asIs && edited && !o.title) try {
+  let stored: Record<string, string> | undefined;
+  if (!o.keepRest && !o.asIs && edited && !o.title) try {
     const { titleForPr } = await import("./prFillRun.js");
     const source = shortBranch(pr.sourceRefName);
     const storyId = workItemFromBranch(source);
     // three reads side by side: the PR's commits from Azure DevOps (one HTTP call, oldest first: no extra git process per
     // update, pr-update-speed), the story's title and the title dpek stored on the PR
-    const { dpekPropsOf } = await import("./prTitleCurrent.js");
-    const [commitList, storyTitle, props] = await Promise.all([
+    const { readPrProps } = await import("./prTitleCurrent.js");
+    const [commitList, storyTitle, snapshot] = await Promise.all([
       client.list<{ comment?: string }>(`${client.repoPath()}/pullRequests/${pr.pullRequestId}/commits`).catch(() => []),
       storyId ? getWorkItemTitle(client, storyId).catch(() => undefined) : undefined,
-      dpekPropsOf(client, pr.pullRequestId),
+      readPrProps(client, pr.pullRequestId),
     ]);
+    stored = snapshot.stored;
     const commits = commitList.map((c) => String(c.comment ?? "").split("\n")[0]).filter(Boolean).reverse();
     const local = { commits, files: [] as string[] };
     const team = loadTeam(root);
-    const t = await titleForPr(client, root, { pr, tpl: tplOfTarget, target: shortBranch(pr.targetRefName), oldDescription: before, props, facts: { branch: source, ...local, storyId, storyTitle, prTitle: pr.title, description: String(patch.description ?? description), nl: lang === "nl", emptyText: emptyFor(team) } });
+    const t = await titleForPr(client, root, { pr, tpl: tplOfTarget, target: shortBranch(pr.targetRefName), oldDescription: before, props: snapshot.values, facts: { branch: source, ...local, storyId, storyTitle, prTitle: pr.title, description: String(patch.description ?? description), nl: lang === "nl", emptyText: emptyFor(team) } });
     if (t.changed) patch.title = t.title;
     if (t.note) changed.push(t.note);
     if (t.owned) ownTitle = t.title;
@@ -660,8 +795,8 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   if (o.draft !== undefined) (patch.isDraft = o.draft), changed.push(o.draft ? "draft" : "ready");
   if (o.target) (patch.targetRefName = branchRef(o.target)), changed.push(`target ${shortBranch(branchRef(o.target))}`);
   // the block itself, last: with the title and the draft state as this call leaves them
-  if (wantsTldr) {
-    const facts = await tl.tldrFacts(ctx.env, client, loadTeam(root), { ...pr, title: String(patch.title ?? pr.title), ...(o.draft !== undefined ? { isDraft: o.draft } : {}) }, { policies: await policiesP, template: tplOfTarget?.content, old: oldBlock });
+  if (wantsTldr && !o.keepRest) {
+    const facts = await tl.descriptionFacts(ctx.env, client, loadTeam(root), { ...pr, title: String(patch.title ?? pr.title), ...(o.draft !== undefined ? { isDraft: o.draft } : {}) }, { template: tplOfTarget?.content, old: oldBlock });
     const topped = tl.withFreshTldr(description, facts);
     if (topped.trim() !== description.trim()) {
       description = topped;
@@ -681,16 +816,17 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
 
   // the overflow comment first, then the PR: a comment that fails leaves the description as it was
   const { description: shortened, ...fields } = patch as { description?: string };
+  const policiesBeforeWrite = shortened !== undefined ? await policiesP : undefined;
   const overflow = shortened === undefined ? (await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch), undefined) : await writeDescription(client, pr.pullRequestId, { description: shortened, overflow: fit.overflow }, lang, fields);
   // after the write, side by side: what dpek remembers on the PR, the checks and the review threads
-  const rememberP = rememberProps(client, pr.pullRequestId, { ...(ownTitle ? { [TITLE_PROPERTY]: ownTitle } : {}), ...remember });
+  const rememberP = rememberProps(client, pr.pullRequestId, { ...(ownTitle ? { [TITLE_PROPERTY]: ownTitle } : {}), ...remember }, stored);
   const url = client.prUrl(pr.pullRequestId);
   // a check that failed on the old description (a PR-validation pipeline reads it) does not run again by itself
   // (the policies as they stood before the write: the write does not change them, and they were read above)
   const rerunP = (async (): Promise<string[]> => {
     if (patch.description === undefined) return [];
     // not read: the checks are a convenience
-    return ((await policiesP) ?? []).filter((p) => p.status === "rejected" || p.status === "broken").map((p) => p.name);
+    return (policiesBeforeWrite ?? []).filter((p) => p.status === "rejected" || p.status === "broken").map((p) => p.name);
   })();
   // new review threads become to-do points (one read of the threads)
   const reviewP = (async () => (await import("./reviewTodos.js")).reviewTodosFor(ctx, client, pr.pullRequestId))();

@@ -19,22 +19,28 @@ export const TITLE_NOTE_PROPERTY = "dpek.titleNote";
 /** "off": the user took the acceptance-criteria block out of this PR's description (dpek pr update --no-criteria); it stays out. */
 export const CRITERIA_PROPERTY = "dpek.criteria";
 
-/** What dpek remembers on a pull request (its `dpek.*` properties as text); {} when there are none or they cannot be read. */
-export async function dpekPropsOf(client: AdoClient, id: number): Promise<Record<string, string>> {
+/** One PR read. Only an actual stored key can make a later write redundant.
+ * Legacy aliases still apply when deciding whose title it is. */
+export async function readPrProps(client: AdoClient, id: number): Promise<{ stored: Record<string, string>; values: Record<string, string> }> {
   try {
     const r = await client.get<{ value?: Record<string, { $value?: unknown }> }>(`${client.repoPath()}/pullRequests/${id}/properties`, PREVIEW);
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(r.value ?? {})) if (typeof v?.$value === "string") out[k] = v.$value;
     // a pull request opened with aihub: what it remembered there (its title, "criteria: off") still counts
-    return dpekProps(out);
+    return { stored: out, values: dpekProps(out) };
   } catch {
-    return {};
+    return { stored: {}, values: {} };
   }
 }
 
+/** What dpek remembers, including properties written by the previous CLI. */
+export async function dpekPropsOf(client: AdoClient, id: number): Promise<Record<string, string>> {
+  return (await readPrProps(client, id)).values;
+}
+
 /** Remembers values on the pull request in one call (a failure is no reason to fail the command: the next run goes without). */
-export async function rememberProps(client: AdoClient, id: number, props: Record<string, string>): Promise<void> {
-  const ops = Object.entries(props).map(([k, value]) => ({ op: "add", path: `/${k}`, value }));
+export async function rememberProps(client: AdoClient, id: number, props: Record<string, string>, stored?: Readonly<Record<string, string>>): Promise<void> {
+  const ops = Object.entries(props).filter(([k, value]) => stored?.[k] !== value).map(([k, value]) => ({ op: "add", path: `/${k}`, value }));
   if (!ops.length) return;
   try {
     await client.jsonPatch("PATCH", `${client.repoPath()}/pullRequests/${id}/properties`, ops, PREVIEW);

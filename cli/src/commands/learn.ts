@@ -268,7 +268,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     // long facts: the diff hunks go to a file (fullFacts), the answer keeps the rest; --full prints everything (learn save needs it)
     const all = JSON.stringify(f);
     if (v.json && !v.full && all.length > LONG_OUTPUT) return ctx.out(JSON.stringify({ ...f, files: f.files.map(({ hunks: _h, ...x }) => x), fullFacts: saveOutput(ctx.cwd, "learn-change.json", all) }));
-    return out(f, [formatChange(facts), ...(terraform ? [`terraform: leg uit vanuit het plan (${terraform.plan}), in deze volgorde: ${terraform.order.join(" ")}`] : [])].join(NL));
+    if (v.json) return out(f, "");
+    const { prLanguage } = await import("../lib/language.js");
+    const { loadTeam } = await import("../lib/team.js");
+    const { repoRoot } = await import("../lib/git.js");
+    const language = prLanguage(loadTeam(repoRoot(ctx.cwd)));
+    return out(f, [`PR language: ${language}`, formatChange(facts), ...(terraform ? [`terraform: leg uit vanuit het plan (${terraform.plan}), in deze volgorde: ${terraform.order.join(" ")}`] : [])].join(NL));
   }
   if (sub === "repo") {
     const f = repoFacts(ctx);

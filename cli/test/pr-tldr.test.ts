@@ -642,6 +642,7 @@ describe("where dpek learns the outcome of the pipeline later: the block is left
       { match: /\/pullrequests\?/i, respond: () => ({ body: { value: [{ ...pr, description: pr.description.slice(0, 400) }] } }) },
       { match: /\/refs\?/, respond: () => ({ body: { value: [{ name: "refs/heads/f", objectId: HEAD }] } }) },
       { match: /build\/builds\/\d+\/timeline/, respond: () => ({ body: { records: [] } }) },
+      { match: /build\/builds\?.*branchName=refs%2Fpull%2F42%2Fmerge/, respond: () => ({ body: { value: [] } }) },
       { match: /build\/builds\?/, respond: () => ({ body: { value: [{ id: 8, buildNumber: "1.8", status: "completed", result: o.result, sourceBranch: "refs/heads/f", reason: "individualCI", definition: { id: 3, name: "ci" }, sourceVersion: HEAD, repository: { name: "test-repo" } }] } }) },
       { match: /policy\/evaluations/, respond: () => ({ body: { value: [{ evaluationId: "e1", status: o.policy, configuration: { isBlocking: true, type: { displayName: "Build" }, settings: { displayName: "ci" } }, context: { buildId: 8 } }] } }) },
       { match: /git\/repositories\/[^/?]+\?/, respond: () => ({ body: { id: "r1", project: { id: "p1" } } }) },

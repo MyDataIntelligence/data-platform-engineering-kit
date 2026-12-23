@@ -5,7 +5,7 @@
 import { basename } from "node:path";
 import { shortBranch, type AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
-import { errorLines, parseRunRef, pipelineLogs, runClientFor, type Build } from "./pipeline.js";
+import { errorLines, parseRunRef, pipelineLogsWithClient, runClientFor, type Build } from "./pipeline.js";
 import { commitsBetween, groupChanges, pullRequestsOf, short, storyText, type Change } from "./sinceGreen.js";
 import { loadTeamNear, teamTargetFor } from "./team.js";
 
@@ -215,15 +215,20 @@ export function rankByError(changes: Change[], words: string[]): (Change & { nam
 export async function pipelineSinceGreen(ctx: Ctx, o: { run: string; project?: string; org?: string; target?: string }): Promise<SinceGreen> {
   const { client } = await runClientFor(ctx, o);
   const run = await client.get<RunBuild>(`build/builds/${parseRunRef(o.run)}`);
+  const errors = errorLines(await pipelineLogsWithClient(client, { run: run.id }).catch(() => ""), 5);
+  return compareSinceGreen(ctx, client, run, errors, o.target);
+}
+
+/** Compare a run whose identity and log errors are already known to the caller. No repeated build or log reads. */
+export async function compareSinceGreen(ctx: Ctx, client: AdoClient, run: Build, errors: string[], targetOverride?: string): Promise<SinceGreen> {
   const pipeline = run.definition?.name ?? "?";
   const branch = shortBranch(run.sourceBranch ?? "");
   const notes: string[] = [];
-  const errors = errorLines(await pipelineLogs(ctx, { run: run.id, project: o.project, org: o.org }).catch(() => ""), 5);
   const data: SinceGreen = { run: { id: run.id, pipeline, branch, commit: run.sourceVersion ?? "" }, errors, repos: [], notes };
   if (!run.definition?.id) return { ...data, notes: [`run ${run.id} has no pipeline definition: nothing to compare`] };
 
   // like for like first: the same parameters and repository branches (a run in another workspace is apples and pears)
-  const target = o.target ?? teamTargetFor(loadTeamNear(ctx.cwd), run.repository?.name ?? client.remote.repo, branch) ?? "staging";
+  const target = targetOverride ?? teamTargetFor(loadTeamNear(ctx.cwd), run.repository?.name ?? client.remote.repo, branch) ?? "staging";
   const after = await runRepos(client, run);
   const picked = await pickGreen(client, run, after, target);
   if (!picked) return { ...data, notes: [`no green run of ${pipeline} on ${branch}${branch !== target ? ` or ${target}` : ""} in the last ${LOOK_BACK}: nothing to compare`] };

@@ -14,10 +14,18 @@ export interface WorkItem {
   relations: { rel: string; url: string; attributes?: Record<string, unknown> }[];
 }
 
-export async function getWorkItem(c: AdoClient, id: number): Promise<WorkItem> {
-  const r = await c.get<{ id: number; fields?: Record<string, string>; relations?: WorkItem["relations"] }>(`wit/workitems/${id}`, {
-    $expand: "relations",
-  });
+/** One full Azure DevOps read, reusable by callers that also need the story's description and criteria. */
+export interface WorkItemRead {
+  id?: number;
+  fields?: Record<string, any>;
+  relations?: WorkItem["relations"];
+}
+
+export function readWorkItem(c: AdoClient, id: number): Promise<WorkItemRead> {
+  return c.get<WorkItemRead>(`wit/workitems/${id}`, { $expand: "relations" });
+}
+
+export function workItemOf(id: number, r: WorkItemRead): WorkItem {
   return {
     id: r.id ?? id,
     type: r.fields?.["System.WorkItemType"] ?? "",
@@ -26,6 +34,10 @@ export async function getWorkItem(c: AdoClient, id: number): Promise<WorkItem> {
     state: r.fields?.["System.State"] ?? "",
     relations: r.relations ?? [],
   };
+}
+
+export async function getWorkItem(c: AdoClient, id: number): Promise<WorkItem> {
+  return workItemOf(id, await readWorkItem(c, id));
 }
 
 export async function setWorkItemState(c: AdoClient, id: number, state: string): Promise<void> {
