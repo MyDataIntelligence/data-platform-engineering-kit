@@ -2,6 +2,11 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.3.1
+
+- `dpek goal suggest` refuses a package that the kind of task does not offer, such as the shortest route to a pull request for finding a cause, and names the packages it does offer. Before, this gave a goal without criteria.
+- An unknown `--kind` or `--package` value is reported as an ordinary error with the valid values, no longer as an unexpected error.
+
 ## 1.3.0
 
 - After a successful retest, error messages now point to `dpek insights remember` for a private fix. Use `dpek errors learn` to share the fix with the branch's pull request.

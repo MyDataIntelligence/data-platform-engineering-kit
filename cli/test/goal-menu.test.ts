@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adviceKind, formatChoiceIntake, formatLaterRounds, formatPackages, formatRoundOne, goalFromChoice, guessKind, laterRounds, packageIds, packagesFor, parseKind, parsePackage, recommendedWith, resolveWith, roundOne, type MenuFacts } from "../src/lib/goalMenu.js";
+import { adviceKind, formatChoiceIntake, formatLaterRounds, formatPackages, formatRoundOne, goalFromChoice, guessKind, laterRounds, packageIds, packagesFor, packageTicks, parseKind, parsePackage, recommendedWith, resolveWith, roundOne, type MenuFacts } from "../src/lib/goalMenu.js";
 
 const facts = (o: Partial<MenuFacts> = {}): MenuFacts => ({ branch: "feature/12-x", target: "staging", fabric: false, preflight: false, dataChecks: false, robot: false, wiki: [], ...o });
 const menu = (kind: Parameters<typeof laterRounds>[0], f: MenuFacts, request = "") => laterRounds(kind, f, true, request).map((r) => [r.question.header, r.question.options.map((o) => `${o.value}${o.recommended ? "*" : ""}`)]);
@@ -71,6 +71,23 @@ describe("goal suggest: the task, then the approach (a package, or the form with
     expect(parsePackage("Ook oplossen")).toBe("fix");
     expect(parsePackage("Zelf kiezen")).toBe("form");
     expect(() => parsePackage("alles")).toThrow(/--package: standard, quick, thorough or fix/);
+  });
+
+  it("a package this kind does not offer here is refused with the ones it does offer, never turned into an empty goal", () => {
+    const f = facts({ story: 12 });
+    // what question 2 offers is what comes back as ticks
+    for (const kind of ["story", "bug", "quickfix", "diagnose", "research"] as const) for (const p of packagesFor(kind, f)) expect(packageTicks(kind, f, p.id), `${kind} ${p.id}`).toEqual(p.ids);
+    // the shortest route to a pull request is no way to find a cause: it would tick nothing
+    expect(packageIds("diagnose", facts(), "quick")).toEqual([]);
+    expect(() => packageTicks("diagnose", facts(), "quick")).toThrow("--package quick is not offered for --kind diagnose here: standard, fix (every option: --form)");
+    expect(() => packageTicks("research", facts(), "quick")).toThrow("--package quick is not offered for --kind research here: standard (every option: --form)");
+    // research ends in a report: a fix after it is not a package, and is not quietly dropped
+    expect(() => packageTicks("research", facts(), "fix")).toThrow("--package fix is not offered for --kind research here: standard");
+    expect(() => packageTicks("story", f, "fix")).toThrow("--package fix is not offered for --kind story here: standard, quick, thorough");
+    // a quick fix is the shortest route already
+    expect(() => packageTicks("quickfix", f, "quick")).toThrow("--package quick is not offered for --kind quickfix here: standard, thorough");
+    // a free task has no packages at all
+    expect(() => packageTicks("free", f, "quick")).toThrow("--kind free has no packages: its steps are picked in the form (--form)");
   });
 
   it("question 2 as the agent gets it: the packages with what they tick, the command per answer, the form for 'Zelf kiezen'", () => {
