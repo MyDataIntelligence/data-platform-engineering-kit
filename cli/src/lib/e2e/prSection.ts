@@ -1,6 +1,7 @@
 import { snapshot } from "./freshness.js";
-import type { AdoClient } from "../ado.js";
+import type { AdoClient, WorkItemFull } from "../ado.js";
 import type { Ctx } from "../context.js";
+import type { TeamConfig } from "../team.js";
 import { DpekError } from "../errors.js";
 import { headingsMatch, parseSections } from "../templates.js";
 import { howKind, parseCriteria, type Lang } from "./criteria.js";
@@ -168,6 +169,23 @@ export function criteriaInDescription(team: { pullRequest?: { criteriaInDescript
  */
 export async function prCriteria(ctx: Ctx, client: AdoClient, story: number, language?: string, team?: Parameters<typeof emptyTextOf>[0]): Promise<{ status: CriteriaStatus; lang: Lang } | undefined> {
   const w = await (await import("../ado.js")).getWorkItemFull(client, story); // all fields (a type without the criteria field would refuse a named list); read once per client
+  return criteriaOf(ctx, w, story, language, team);
+}
+
+/** When the team requires proof, an unavailable work item is not a story with no criteria. */
+export async function requiredPrCriteria(ctx: Ctx, client: AdoClient, story: number, team: TeamConfig): ReturnType<typeof prCriteria> {
+  const w = await (await import("../ado.js")).getWorkItemFull(client, story).catch(() => undefined);
+  const language = team.language as string | undefined;
+  const type = w?.fields?.["System.WorkItemType"];
+  if (!w || typeof type !== "string" || !type.trim()) {
+    throw new DpekError(String(language).toLowerCase().startsWith("nl")
+      ? `Kan de acceptatiecriteria van story ${story} niet controleren. Controleer de toegang tot de story en probeer het opnieuw.`
+      : `Could not verify the acceptance criteria of story ${story}. Check access to the story and try again.`);
+  }
+  return criteriaOf(ctx, w, story, language, team);
+}
+
+function criteriaOf(ctx: Ctx, w: WorkItemFull, story: number, language?: string, team?: Parameters<typeof emptyTextOf>[0]): { status: CriteriaStatus; lang: Lang } | undefined {
   if (/^bug$/i.test(String(w.fields?.["System.WorkItemType"] ?? "").trim())) return undefined; // bugs have no acceptance criteria
   // the same rule as the fallback of `criteria status`; a field with only the empty-section text has no criterion to count
   const empty = emptyTextOf(team ?? { language });
@@ -177,11 +195,18 @@ export async function prCriteria(ctx: Ctx, client: AdoClient, story: number, lan
   return { status: statusOf(stateFile(ctx, story, "criteria"), story, criteria, snapshot(ctx, story)), lang };
 }
 
-export function notProvenError(st: CriteriaStatus, story: number, lang: Lang): CriteriaNotProven {
+export function notProvenError(st: CriteriaStatus, story: number, lang: Lang, stage: "write" | "push" | "pr" = "write"): CriteriaNotProven {
   const open = st.criteria.filter((c) => c.result !== "pass").map((c) => `${c.n}. ${c.text.replace(/[.\s]+$/, "")}${c.result === "fail" ? ` (${lang === "nl" ? "gefaald" : "failed"})` : ""}`);
+  const n = st.total - st.proven;
+  const missing = open.join("\n");
+  if (lang === "nl") {
+    const action = { write: "Er is niets geschreven.", push: "Er is niets gepusht.", pr: "Er is geen PR aangemaakt." }[stage];
+    return new CriteriaNotProven(
+      `Bij story ${story} ontbreekt bewijs voor ${n} van de ${st.total} acceptatiecriteria.\n${missing}\n${action} Wil je eerst testen (/story-tests ${story}, bij Fabric /story-test-fabric ${story}), een concept maken (--draft) of toch publiceren (--anyway)?`,
+      st.proven, st.total);
+  }
+  const action = { write: "Nothing was written.", push: "Nothing was pushed.", pr: "No pull request was created." }[stage];
   return new CriteriaNotProven(
-    `${st.total - st.proven} of ${st.total} acceptance criteria of story ${story} are not proven: ${open.join("; ")}. Nothing was written. Choose: test first (/story-tests ${story}; a Fabric change: /story-test-fabric ${story}), --draft (create as draft) or --anyway (create anyway).`,
-    st.proven,
-    st.total,
-  );
+    `Story ${story} lacks proof for ${n} of ${st.total} acceptance criteria.\n${missing}\n${action} Do you want to test first (/story-tests ${story}, for Fabric /story-test-fabric ${story}), create a draft (--draft) or publish anyway (--anyway)?`,
+    st.proven, st.total);
 }

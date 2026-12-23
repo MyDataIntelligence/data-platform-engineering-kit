@@ -466,7 +466,7 @@ export async function changePush(b: Browse, id: string, o: { message?: string; p
     try {
       // the description by the one rule of pr create: the agent's summary, the changed files, the checks that really ran
       const changes = d.files.map((f) => `- ${f.path.replace(/^\//, "")}${f.status === "added" ? (team.language === "nl" ? " (nieuw)" : " (new)") : f.status === "deleted" ? (team.language === "nl" ? " (verwijderd)" : " (removed)") : ""}`).join("\n");
-      out.pr = await createRemotePr(b, { project: meta.project, repo: meta.repo, branch, target: o.target || def || meta.base.branch, path: d.files[0].path, message, story: o.story ?? meta.story, prTitle: o.prTitle, draft: o.draft, commitId, team, summary: d.summary ?? undefined, changes, tests: verifyTests(d.verify as never, team.language) });
+      out.pr = await createRemotePr(b, { project: meta.project, repo: meta.repo, branch, target: o.target || def || meta.base.branch, path: d.files[0].path, message, story: o.story ?? meta.story, prTitle: o.prTitle, draft: o.draft, anyway: o.anyway, commitId, team, summary: d.summary ?? undefined, changes, tests: verifyTests(d.verify as never, team.language) });
     } catch (e) {
       out.prError = (e as Error).message;
     }

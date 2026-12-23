@@ -78,6 +78,73 @@ describe("PR local functional evidence file", () => {
     expect(JSON.parse(w.lines.at(-1)!)).toMatchObject({ changed: [], notes: ["evidence already present"] });
   });
 
+  it("accepts a copied complete criterion only at the unique visible label and repeats the same append idempotently", async () => {
+    const target = "- [ ] AC-12: order total: cents  \r\n";
+    const old = prefix + "\r\n- AC-123: order total: euros\r\n" + target + "\r\n" + suffix;
+    const w = await world(old);
+    const args = ["--evidence-for", "AC-12: order total: cents"];
+    expect(await w.run(args), w.errs.join("\n")).toBe(0);
+    const expected = old.replace(target, target.trimEnd() + " — " + observation + "  \r\n");
+    expect(w.pr.description).toBe(expected);
+    expect(w.writes().map(c => c.body)).toEqual([{ description: expected }]);
+    expect(await w.run(args), w.errs.join("\n")).toBe(0);
+    expect(w.calls.map(c => c.method)).toEqual(["GET", "PATCH", "GET"]);
+    expect(JSON.parse(w.lines.at(-1)!)).toMatchObject({ changed: [], notes: ["evidence already present"] });
+    expect(appendEvidenceInPlace(expected, "Observed order 18.", generic, "AC-12: order total: cents — " + observation).description)
+      .toBe(expected.replace(observation, observation + " — Observed order 18."));
+  });
+
+  it.each([
+    "AC-12: order",
+    "AC-12: order total: different currency",
+    "AC-12: Order total",
+    "AC-12:  order total",
+    "AC-12: order total — earlier result",
+  ])("does not discard a differing criterion suffix (%j)", async selector => {
+    const old = "## Verification\n\n- AC-12: order total — earlier observation\n";
+    const w = await world(old);
+    expect(await w.run(["--evidence-for", selector])).not.toBe(0);
+    expect(w.pr.description).toBe(old);
+    expect(w.calls.map(c => c.method)).toEqual(["GET"]);
+    expect(w.errs.join("\n")).toContain('--evidence-for "AC-12"');
+    expect(w.errs.join("\n")).toContain("nothing written");
+  });
+
+  it.each([
+    ["duplicate labels", "## Tests\nAC-12: order total\nAC-12: other"],
+    ["protected code", "## Tests\n```md\nAC-12: order total\n```"],
+    ["protected comment", "## Tests\n<!--\nAC-12: order total\n-->"],
+    ["table", "## Tests\nAC-12: order total | Actual\n--- | ---"],
+    ["table ambiguity", "## Tests\nAC-12: order total\n\n| Test | Result |\n|---|---|\n| AC-12 | Prior |"],
+    ["setext heading", "## Tests\nAC-12: order total\n---"],
+    ["other section", "## Tests\nPrior test\n## Summary\nAC-12: order total"],
+  ])("a full criterion does not bypass %s protection", async (_, old) => {
+    const w = await world(old);
+    expect(await w.run(["--evidence-for", "AC-12: order total"])).not.toBe(0);
+    expect(w.pr.description).toBe(old);
+    expect(w.writes()).toHaveLength(0);
+  });
+
+  it("rejects a multiline copied criterion and accepts the old trailing-colon syntax", async () => {
+    const old = "## Tests\n- AC-12: order total\n";
+    const w = await world(old);
+    expect(await w.run(["--evidence-for", "AC-12: order total\nsecond line"])).not.toBe(0);
+    expect(await w.run(["--evidence-for", "AC-12: order total\n"])).not.toBe(0);
+    expect(w.writes()).toHaveLength(0);
+    expect(await w.run(["--evidence-for", "AC-12:"], false)).toBe(0);
+    expect(w.pr.description).toBe(old.trimEnd() + " — " + observation + "\n");
+  });
+
+  it("help recommends the label and explains exact matching of a complete criterion", async () => {
+    const w = await world("## Tests\nAC-12: order total");
+    expect(await w.run(["--help"])).toBe(0);
+    expect(w.lines.join("\n")).toContain("(label e.g. AC-12)");
+    expect(await w.run(["--help", "--full"])).toBe(0);
+    expect(w.lines.join("\n")).toContain('--evidence-for "AC-12"');
+    expect(w.lines.join("\n")).toContain("must match the existing line exactly");
+    expect(w.calls).toHaveLength(0);
+  });
+
   it.each(["AC-12:", "- AC-12:", "- AC-12", "2. AC-12:", "- [ ] AC-12:"])("preserves the label and list marker %s", line => {
     const old = "## Testen\n\n" + line + "  ";
     const next = appendEvidenceInPlace(old, observation, generic, "AC-12").description;

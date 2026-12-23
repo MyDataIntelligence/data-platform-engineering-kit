@@ -217,7 +217,7 @@ export async function browsePr(b: Browse, o: { project: string; repo: string; br
   const team = await teamOf(b, o.project, o.repo, target);
   const story = o.story ?? (Number(/(?:^|\/)(\d{2,})(?:-|$)/.exec(branch)?.[1]) || undefined);
   await criteriaGate(b, { project: o.project, story, draft: o.draft, anyway: o.anyway, team, beforePush: false });
-  const pr = await createRemotePr(b, { project: o.project, repo: o.repo, branch, target, path, message: c.comment ?? branch, story, prTitle: o.prTitle, draft: o.draft, commitId: head, team });
+  const pr = await createRemotePr(b, { project: o.project, repo: o.repo, branch, target, path, message: c.comment ?? branch, story, prTitle: o.prTitle, draft: o.draft, anyway: o.anyway, commitId: head, team });
   return { pr, existing: false };
 }
 
@@ -231,11 +231,9 @@ export async function criteriaGate(b: Browse, o: { project: string; story?: numb
   const ps = await import("../e2e/prSection.js");
   // a stop only when the team asks for it (team.yaml pullRequest.draftUntilCriteriaProven), as in `dpek pr create`
   if (!ps.criteriaGateOn(o.team)) return;
-  const crit = await ps.prCriteria(b.ctx, b.client.forProject(o.project), o.story, o.team.language as string | undefined, o.team).catch(() => undefined);
+  const crit = await ps.requiredPrCriteria(b.ctx, b.client.forProject(o.project), o.story, o.team);
   if (crit && crit.status.proven < crit.status.total) {
-    const e = ps.notProvenError(crit.status, o.story, crit.lang);
-    if (o.beforePush !== false) e.message = e.message.replace("Nothing was written.", "Nothing was pushed.");
-    throw e;
+    throw ps.notProvenError(crit.status, o.story, crit.lang, o.beforePush !== false ? "push" : "pr");
   }
 }
 
@@ -284,7 +282,7 @@ export function verifyTests(v: { checks: { name: string; kind: string; status: s
  */
 export async function createRemotePr(
   b: Browse,
-  o: { project: string; repo: string; branch: string; target: string; path: string; message: string; story?: number; prTitle?: string; draft?: boolean; commitId: string; team: TeamConfig; summary?: string; changes?: string; tests?: string },
+  o: { project: string; repo: string; branch: string; target: string; path: string; message: string; story?: number; prTitle?: string; draft?: boolean; anyway?: boolean; commitId: string; team: TeamConfig; summary?: string; changes?: string; tests?: string },
 ): Promise<RemotePr> {
   const rc = repoClientOf(b, o.project, o.repo);
   const tplFiles = new Map<string, string>();
@@ -299,7 +297,8 @@ export async function createRemotePr(
     if (at >= 0) tplFiles.set(g[at], read[i][at]!);
   });
   const tpl = resolvePrTemplate(o.target, { readRef: (_b, p) => tplFiles.get(p) }, o.team);
-  const storyTitle = o.story ? await getWorkItemTitle(b.client.forProject(o.project), o.story) : undefined;
+  const storyClient = b.client.forProject(o.project);
+  const storyTitle = o.story ? await getWorkItemTitle(storyClient, o.story) : undefined;
   const subject = o.message.trim().split(/\r?\n/)[0];
   const title = prTitle({ given: o.prTitle?.trim() || undefined, pattern: o.team.pullRequest?.title, storyId: o.story, storyTitle, branch: o.branch, firstCommit: subject });
   const commits = `- ${subject} (${shortSha(o.commitId)})`;
@@ -310,13 +309,16 @@ export async function createRemotePr(
     .filter((l) => !noisy.has(l.trim()))
     .join("\n")
     .trim();
-  const d = await describePr(b.ctx, b.client.forProject(o.project), o.team, {
+  const d = await describePr(b.ctx, storyClient, o.team, {
     tpl,
     given: "",
     summaryText: summary || undefined,
     code: { story: o.story ? `AB#${o.story}` : undefined, commits },
     fallback: { changes: o.changes ?? `- ${o.path}: ${subject}`, tests: o.tests ?? notRunYet(o.team) },
     storyId: o.story,
+    draft: o.draft,
+    anyway: o.anyway,
+    checkCriteria: true,
     plainExtra: [o.story ? `AB#${o.story}` : "", `## Commits\n\n${commits}`].filter(Boolean).join("\n\n"),
   });
   const crit = d.criteria?.status;

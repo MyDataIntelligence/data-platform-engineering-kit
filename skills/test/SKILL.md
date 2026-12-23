@@ -9,7 +9,7 @@ Existing failure: find and run the actual test before editing, even on a clean t
 
 ## Steps
 ### Requested PR evidence
-Single output: run the affected component. Interoperability: run the chain. Record input and commit. Copy short output lines intact, including version. If asked to update the PR: `dpek pr update --pr 42 --evidence-file <file>` (no heading). For an existing point, read its label, add `--evidence-for AC-12` with that label and one line of proof. Keep earlier evidence. Never invent links.
+Single output: run the affected component. Interoperability: run the chain. Record input and commit. Copy short output lines intact, including version. If asked to update the PR: `dpek pr update --pr 42 --evidence-file <file>` (no heading). For an existing point add `--evidence-for AC-12` using its label before the colon and one line of proof. Keep earlier evidence. Never invent links.
 
 ### The deploy job on this PC (preflight)
 1. Local (no network, no token): `dpek preflight`. Fix what fails, run again.

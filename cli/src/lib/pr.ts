@@ -211,9 +211,6 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
     : undefined;
   const files = compared?.status === 0 ? compared.stdout.replace(/\r\n/g, "\n").trimEnd().split("\n").filter(Boolean) : changedSince(root, base);
   if (reuse && headSha && targetSha && compared?.status === 0) reuse.comparison = { root, target, head: headSha, targetSha, base, files };
-  // whether the story has acceptance criteria (its work item was read above, once per client): none, no promise to test them
-  const criteria = wi ? (await (await import("./e2e/prSection.js")).prCriteria(ctx, client, wi, team.language as string | undefined, team).catch(() => undefined))?.status.total : undefined;
-  const pending = pendingFunctionalTest(root, team, { files, branch, storyId: wi, nl: nlTeam, criteria });
   // one rule for every PR description (also a PR made without a clone): prDescription.ts
   const d = await describePr(ctx, client, team, {
     tpl,
@@ -223,11 +220,13 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
     // the test section holds only functional tests the team really did (pipeline, Robot, Fabric, a check by hand): never a
     // local unit-test or lint run (the user: "NOOIT unit tests erin"); without one it says so honestly
     // no diff size: numbers of files are not for the reviewer (the user: "geen aantallen bestanden")
-    fallback: { changes: changesText(commits), tests: notRunLine(nlTeam, pending) },
+    checkout: { root, files, branch, nl: nlTeam },
+    fallback: { changes: changesText(commits) },
     asIs: o.asIs,
     storyId: wi,
     draft: staysDraft,
     anyway: o.anyway,
+    checkCriteria: !o.dryRun,
     ...(criteriaOff ? { criteriaInDescription: false } : {}),
     plainExtra: [code.story, code.commits && `## Commits\n\n${code.commits}`].filter(Boolean).join("\n\n"),
   });
@@ -304,8 +303,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   }
   for (const h of lostRest) summary = [summary, lostRestLine(h)].filter(Boolean).join("; ");
   if (requiredEmpty.length) summary = [summary, `required and empty: ${requiredEmpty.map((h) => `${h} (fill with: dpek pr fill --section "${h}"; a value: --set "<field>=<value>"; prose: dpek pr update --section "${h}" --replace-file <file>)`).join(", ")}`].filter(Boolean).join("; ");
-  // the story's acceptance criteria with their test status: "N/M proven" on top; not all proven stops here (nothing written)
-  // unless the user chose --draft or --anyway
+  // The team proof check already ran in describePr, before any write.
   const crit = d.criteria;
   if (crit) {
     summary = [summary, `criteria ${crit.status.proven}/${crit.status.total} proven`].filter(Boolean).join("; ");
@@ -313,8 +311,6 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
     // which ones are open is said here, to the author; the PR text carries only the neutral count
     const open = ps.openCriteriaNote(crit.status, wi!);
     if (open) summary = [summary, open].join("; ");
-    // held back (test first, --draft or --anyway) only when the team asks for it: pullRequest.draftUntilCriteriaProven
-    if (ps.criteriaGateOn(team) && crit.status.proven < crit.status.total && !o.dryRun && !staysDraft && !o.anyway) throw ps.notProvenError(crit.status, wi!, crit.lang);
   }
   // the TL;DR on top (prTldr.ts), from the text as it is written: the result in one sentence, and what is proven now. A
   // PR that exists: its build policies as they stand; a new one: whether the target starts a build (then it is not ready yet)
@@ -326,7 +322,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   const tlLine = tlFacts.on ? tl.tldrLine(tl.tldrOf(description, tlFacts)) : "";
   if (tlLine) summary = [summary, tlLine].filter(Boolean).join("; ");
   if (noteNoise.length) summary = [summary, `left out of the branch notes (technical detail, not for the reviewer): ${noteNoise.length} line(s)`].filter(Boolean).join("; ");
-  const testsPending = pending && testsNotRun(description) ? pending : undefined;
+  const testsPending = d.pending && testsNotRun(description) ? d.pending : undefined;
   if (testsPending) summary = [summary, pendingHint(testsPending)].filter(Boolean).join("; ");
   const devOnly = o.asIs ? undefined : devOnlyUserActions(description, files, emptyText);
   if (devOnly) summary = [summary, devOnly].filter(Boolean).join("; ");

@@ -19,6 +19,7 @@ import type { PrCreateReuse } from "./pr.js";
 interface PrOptions {
   /** Optional inputs that must survive a retry after a failed commit hook. */
   draft?: boolean;
+  anyway?: boolean;
   bodyFile?: string;
   summaryText?: string;
   target?: string;
@@ -85,7 +86,7 @@ export function inferScope(files: string[]): string | undefined {
 function againCommand(o: CommitOpts): string {
   const q = (s: string) => `"${s.replace(/"/g, '\\"')}"`;
   return ["dpek commit", o.type ? `--type ${o.type}` : "", o.scope ? `--scope ${o.scope}` : "", o.subject?.trim() ? `--subject ${q(o.subject.trim())}` : "", o.story ? `--story ${o.story}` : "", o.asPr ? "--pr" : o.push ? "--push" : "",
-    o.asPr && o.draft ? "--draft" : "", o.asPr && o.bodyFile ? `--body-file ${q(o.bodyFile)}` : "",
+    o.asPr && o.draft ? "--draft" : "", o.asPr && o.anyway ? "--anyway" : "", o.asPr && o.bodyFile ? `--body-file ${q(o.bodyFile)}` : "",
     o.asPr && o.summaryText ? `--summary-text ${q(o.summaryText)}` : "", o.asPr && o.target ? `--target ${q(o.target)}` : "", o.noAdd ? "--no-add" : ""]
     .filter(Boolean)
     .join(" ");
@@ -333,10 +334,11 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
   }
 
   /** Push when the remote branch is not at HEAD yet; a hook that stops it is reported with the choices. */
-  const push = async (lead: string): Promise<{ pushed: boolean; ms: number }> => {
+  const push = async (lead: string, checked?: string): Promise<{ pushed: boolean; ms: number; head: string }> => {
     // origin's branch as git last saw it (push or fetch): no network call before the push; a branch another chat moved
     // meanwhile makes the push say "fetch first"
-    if (originSha(root, branch) === git(root, ["rev-parse", "HEAD"]).trim()) return { pushed: false, ms: 0 };
+    const head = git(root, ["rev-parse", "HEAD"]).trim();
+    if (originSha(root, branch) === head) return { pushed: false, ms: 0, head };
     // a push hook that runs the test suite: dpek runs only the tests of the changed files, then the push skips just those
     // test hooks (lint, secrets and format hooks still run); the whole suite runs in CI
     let tested: { ids: string[]; line: string } | undefined;
@@ -359,7 +361,7 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
     const t1 = Date.now();
     const r = await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], pushEnv);
     const ms = Date.now() - t1;
-    if (r.status === 0) return { pushed: true, ms };
+    if (r.status === 0) return { pushed: true, ms, head };
     const output = [r.stdout, r.stderr].filter(Boolean).join("\n");
     // no sign-in for the remote is no hook failure: say so, with the same command to run after signing in
     const signIn = /could not read (Username|Password)|terminal prompts disabled|Cannot prompt because|Authentication failed/i.test(output) ? `; git has no sign-in for origin here: sign in once (a git push in a terminal, or az login), then run again: ${againCommand({ ...o, push: true })}` : "";
@@ -376,7 +378,8 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
     if (!signIn && /\[remote rejected\]/i.test(output)) {
       const action = o.asPr ? "dpek commit --pr" : "dpek commit --push";
       const where = ctx.allRepos ? "in this repository only, without --all-repos, keeping the other options" : "with all original options";
-      throw new DpekError(`${lead}; not pushed: ${firstLines(output)}\nIf temporary and retry is authorized: verify HEAD and a clean worktree, then repeat the same ${action} command once ${where}. It resumes the push without a new commit. Keep all hooks.`);
+      const evidence = o.asPr && checked ? `\nLocal checks before the commit: ${checked}` : "";
+      throw new DpekError(`${lead}; not pushed: ${firstLines(output)}${evidence}\nIf temporary and retry is authorized: verify HEAD and a clean worktree, then repeat the same ${action} command once ${where}. It resumes the push without a new commit. Keep all hooks.`);
     }
     if (!pushHooks.length || REMOTE_REFUSAL.test(output)) throw new DpekError(`${lead}; not pushed: ${firstLines(output) || "git push failed"}${signIn}`);
     const digest = digestHookOutput(output);
@@ -392,8 +395,9 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
       const sha = git(root, ["rev-parse", "--short", "HEAD"]);
       const p = await push(`nothing new to commit, ${sha} on ${branch}`);
       if (p.pushed) {
+        const tested = o.asPr && !o.noVerify ? (await import("./testChanged.js")).resumedPushTests(root, branch, p.head) : undefined;
         return o.json
-          ? JSON.stringify({ sha, branch, pushed: true, files: 0, ...(left ? { leftOut: left } : {}), pushHooks, pushMs: p.ms, noVerify: !!o.noVerify })
+          ? JSON.stringify({ sha, branch, pushed: true, files: 0, ...(left ? { leftOut: left } : {}), pushHooks, pushMs: p.ms, noVerify: !!o.noVerify, tested })
           : `pushed ${sha} on ${branch} (nothing new to commit)${skipNote}${pushHooks.length ? ` (push hooks took ${secs(p.ms)})` : ""}${left ? `\n${leftOutLine(left, keepCommand)}` : ""}`;
       }
     }
@@ -464,7 +468,7 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
   let pushed = false;
   let pushMs = 0;
   if (o.push) {
-    const p = await push(`committed ${sha} on ${branch}`);
+    const p = await push(`committed ${sha} on ${branch}`, tested?.what);
     pushed = p.pushed;
     pushMs = p.ms;
   }
@@ -786,15 +790,18 @@ async function checkPrBeforeCommit(ctx: Ctx, root: string, team: ReturnType<type
     }
   }
   const story = o.story ?? workItemFromBranch(branch);
-  if (!story || o.draft || !team.pullRequest?.draftUntilCriteriaProven) return;
+  if (!story || o.draft || o.anyway || !team.pullRequest?.draftUntilCriteriaProven) return;
   const { repoClientAt } = await import("./context.js");
   const { client } = repoClientAt(ctx, root);
-  const { prCriteria, notProvenError } = await import("./e2e/prSection.js");
-  const criteria = await prCriteria(ctx, client, story, team.language as string | undefined, team);
-  if (!criteria || criteria.status.proven >= criteria.status.total) return;
+  const { requiredPrCriteria, notProvenError } = await import("./e2e/prSection.js");
+  const blocked = await requiredPrCriteria(ctx, client, story, team).then(
+    (c) => c && c.status.proven < c.status.total ? notProvenError(c.status, story, c.lang, "push") : undefined,
+    (e: Error) => e,
+  );
+  if (!blocked) return;
   // A retry can leave a draft open without publishing it, even when --draft was omitted.
   if (o.draft === undefined && (await (await import("./ado.js")).findActivePr(client, branch))?.isDraft) return;
-  throw notProvenError(criteria.status, story, criteria.lang);
+  throw blocked;
 }
 
 /** Branches that are a target, never the place for a fix: protected ones, origin's default branch and the usual names. */
@@ -863,13 +870,13 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   }
   if (!o.json) {
     if (committed.ruff) ctx.out(committed.ruff);
-    if (committed.tested) ctx.out(`tests before the commit: ${committed.tested}`);
+    if (committed.tested && committed.files !== 0) ctx.out(`tests before the commit: ${committed.tested}`);
     if (committed.sha) ctx.out(committed.files ? `committed ${committed.sha} on ${branch} and pushed` : `pushed ${committed.sha} on ${branch} (nothing new to commit)`);
     if (committed.paths?.length) ctx.out(filesLine(committed.paths, committed.added ?? [], committed.deleted ?? []));
     if (committed.leftOut) ctx.out(leftOutLine(committed.leftOut, `${againCommand({ ...o, type, asPr: true })} --skip-hooks ${SKIP_LEFT_OUT}`));
   }
   const { createPr } = await import("./pr.js");
-  const pr = JSON.parse(await createPr(ctx, { summaryText: o.summaryText, summaryFallback: o.subject, preparedBody, target, draft: o.draft, workItem: o.story, json: true, ...(type ? { kind: type } : {}) }, reuse)) as { id: number; url: string; action: string; target?: string; testsPending?: import("./prPendingTest.js").PendingTest; requiredEmpty?: string[]; note?: string };
+  const pr = JSON.parse(await createPr(ctx, { summaryText: o.summaryText, summaryFallback: o.subject, preparedBody, target, draft: o.draft, anyway: o.anyway, workItem: o.story, json: true, ...(type ? { kind: type } : {}) }, reuse)) as { id: number; url: string; action: string; target?: string; testsPending?: import("./prPendingTest.js").PendingTest; requiredEmpty?: string[]; note?: string };
   if (ctx.allRepos) ctx.allRepos.prId = pr.id;
   // on a branch that was there already: createPr says when its branches.targets rule and its branch point differ
   if (pr.note && !note && !o.json) ctx.out(`note: ${pr.note}`);

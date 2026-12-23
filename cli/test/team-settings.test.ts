@@ -410,13 +410,23 @@ branches:
     expect(run("[System.IO.File]::GetAccessControl($env:DPEK_TEST_FILE).AreAccessRulesProtected")).toBe(protectedAcl ? "True" : "False");
     const acl = () => run("$sections=[System.Security.AccessControl.AccessControlSections]::Access -bor [System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Group; [System.IO.File]::GetAccessControl($env:DPEK_TEST_FILE).GetSecurityDescriptorSddlForm($sections)");
     const before = acl();
-    const stream = w.file + ":dpek-synthetic";
-    writeFileSync(stream, "Keep this alternate data stream");
+    const streams = [
+      { name: "dpek-synthetic", bytes: Buffer.from("Keep this alternate data stream") },
+      { name: "dpek-é", bytes: Buffer.from([0, 0xff, 0x80, 0x0a, 0x0d, 0]) },
+      { name: "dpek-empty", bytes: Buffer.alloc(0) },
+    ];
+    for (const stream of streams) writeFileSync(`${w.file}:${stream.name}`, stream.bytes);
+    if (!protectedAcl) run("[System.IO.File]::SetAttributes($env:DPEK_TEST_FILE,([System.IO.File]::GetAttributes($env:DPEK_TEST_FILE) -bor [System.IO.FileAttributes]::Hidden))");
+    const otherMetadata = () => run("[int][System.IO.File]::GetAttributes($env:DPEK_TEST_FILE); [string]([System.IO.File]::GetCreationTimeUtc($env:DPEK_TEST_FILE).Ticks)");
+    const metadataBefore = otherMetadata();
     const result = await w.run(["--fix-typos"]);
     expect(result.code, result.errs.join("\n")).toBe(0);
     expect(readFileSync(w.file, "utf8")).toBe(correct);
     expect(acl()).toBe(before);
-    expect(readFileSync(stream, "utf8")).toBe("Keep this alternate data stream");
+    expect(otherMetadata()).toBe(metadataBefore);
+    expect(run("[System.IO.File]::GetAccessControl($env:DPEK_TEST_FILE).AreAccessRulesProtected")).toBe(protectedAcl ? "True" : "False");
+    for (const stream of streams) expect(readFileSync(`${w.file}:${stream.name}`)).toEqual(stream.bytes);
+    expect(readdirSync(join(w.dir, ".agents/skills/_shared/references"))).toEqual(["team.yaml"]);
   });
 
   it.skipIf(process.platform === "win32")("refuses a symlink in a parent directory", async () => {

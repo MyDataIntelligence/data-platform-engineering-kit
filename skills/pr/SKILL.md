@@ -15,7 +15,7 @@ Local edits: skill `code`, one `dpek commit --pr`. Already committed: `dpek lear
 dpek pr create --summary-text "<1-2 sentences: what and why, in the PR language>"
 ```
 
-Worktree set: add `--all-repos`. Only on request: `--title`, `--draft`, `--target`, `--work-item`. Functional test done? Add `--body-file pr.md` with its template heading, actual input and observed result. Preserve exact field names and values. Redact sensitive data. Else keep the not-run line. Criteria unproven: exit 5, nothing written; end with ONE question (ending in "?", team language): test first, draft (`--draft`) or anyway (`--anyway`)? Then do what they pick.
+Worktree set: add `--all-repos`. Only on request: `--title`, `--draft`, `--work-item`. Omit `--target` for the default. Set it only for a named branch. Functional test done? Add `--body-file pr.md` with its heading, actual input and result. Keep exact fields and values. Redact sensitive data. Else keep the not-run line. Exit 5: ask ONE question in the team language. Test first, draft (`--draft`) or publish anyway (`--anyway`)? Wait for their choice.
 
 Keep headings. Summarize what and why. User actions only for product users; CI, tests, tooling: "None" (or template equivalent). No counts, lint, Ruff, guidelines, module names or environment problems (refused); reviewer detail: closed linked comment. Fix `required and empty:` (its command), `technical detail` or `user actions filled` before showing the link. See [results](references/results.md).
 
@@ -28,7 +28,7 @@ dpek pr update --pr 42 --section "<exact heading>" --append-file add.md
 
 Release/template fields, title level: `dpek pr fill --pr 42` (a value: `--set "Release level=major"`); never search the template.
 
-Rewrite: `--replace-file s.md`. Several sections: one `--body-file pr.md`. Proof for an existing point? Read its label (`dpek pr explain --pr 42`). Use `dpek pr update --pr 42 --evidence-file result.md --evidence-for AC-12` with that label and one line of exact output. General proof: omit `--evidence-for`. No heading. Keep text, numbering, links and evidence. Never invent run IDs.
+Rewrite: `--replace-file s.md`. Several sections: one `--body-file pr.md`. Existing point? Read the label before the colon (`dpek pr explain --pr 42`). Use `dpek pr update --pr 42 --evidence-file result.md --evidence-for AC-12` with one line of exact output. General proof: omit `--evidence-for`. No heading. Keep text, numbering, links and evidence. Never invent run IDs.
 
 ### Watch (a PR link, "volg de build", /watch)
 `dpek wait --pr 42 --review --failed-log` returns the current build, first error if available and open threads. "Still running": repeat. Red: skill `pipeline`. Feedback: skill `review`. After each push verify the new commit and check threads again. For later alerts: [watch](references/watch.md). Never poll by hand.

@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { main, commands } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write, type Route } from "./helpers.js";
 import { linkPrsInDirs } from "../src/lib/crossRepoOps.js";
+import { localRuns, recordLocalRun } from "../src/lib/localTests.js";
+import { resumedPushTests } from "../src/lib/testChanged.js";
 
 // the fast path "fix it quickly and make a PR": one dpek call from a fix on the target branch to a filled pull request
 const BLOCK = "Release metadata (required for feature/* -> staging)";
@@ -244,6 +246,32 @@ describe("dpek commit --pr: branches.targets", () => {
 });
 
 describe("continuing after a remote refusal", () => {
+  it("reports only test records of this exact pushed tree, on the same clean branch, and keeps conflicting results visible", () => {
+    const { dir } = setup();
+    const branch = "feature/receipts";
+    sh(dir, ["switch", "-c", branch]);
+    const head = sh(dir, ["rev-parse", "HEAD"]);
+    const tree = sh(dir, ["rev-parse", "HEAD^{tree}"]);
+    const read = () => resumedPushTests(dir, branch, head);
+    const pass = { command: "node run.js", at: new Date().toISOString(), tree, branch, head, exit: 0, passed: 1, durationMs: 42, files: ["src/export.py"] };
+    expect(read()).toContain("no verified");
+    recordLocalRun(dir, { ...pass, branch: "feature/other" });
+    recordLocalRun(dir, { ...pass, tree: "a".repeat(40) });
+    expect(read()).toContain("no verified");
+    recordLocalRun(dir, pass);
+    expect(read()).toContain("passed on this exact tree");
+    expect(resumedPushTests(dir, branch, head.slice(0, 7))).toContain("no verified");
+    expect(resumedPushTests(dir, branch, "a".repeat(40))).toContain("no verified");
+    write(dir, "pending.txt", "unfinished");
+    expect(read()).toContain("no verified");
+    sh(dir, ["add", "pending.txt"]);
+    expect(read()).toContain("no verified");
+    sh(dir, ["stash", "push", "-m", "temporary change"]);
+    recordLocalRun(dir, { ...pass, command: "node verify.js", exit: 1, failed: 1 });
+    expect(read()).toContain("not all recorded local checks");
+    expect(localRuns(dir, branch)).toHaveLength(2);
+  });
+
   for (const combined of [true, false]) {
     it(`keeps the original hook and commit on a second ${combined ? "--pr" : "--push"} attempt`, async () => {
       const { dir, bare } = setup();
@@ -261,10 +289,13 @@ describe("continuing after a remote refusal", () => {
       const message = errs.join("\n");
       expect(message).toContain("If temporary and retry is authorized");
       expect(message).toContain(combined ? "dpek commit --pr" : "dpek commit --push");
+      if (combined) expect(message).toContain("Local checks before the commit:");
       expect(message).not.toContain("--no-verify");
       expect(posted).toEqual([]);
       const head = sh(dir, ["rev-parse", "HEAD"]);
       expect(readFileSync(join(bare, "received"), "utf8").trim().split("\n")).toHaveLength(1);
+      const record = () => readFileSync(join(dir, ".git", "ran-tests.txt"), "utf8");
+      const checks = combined ? record() : undefined;
       const retry = ctxFor(dir, fakeFetch(routes(posted)).fn);
       expect(await main(args, retry.ctx, commands)).toBe(0);
       expect(sh(dir, ["rev-parse", "HEAD"])).toBe(head);
@@ -273,6 +304,9 @@ describe("continuing after a remote refusal", () => {
       const drafts = posted.filter((p) => p.sourceRefName);
       expect(drafts).toHaveLength(combined ? 1 : 0);
       if (combined) {
+        expect(record()).toBe(checks);
+        expect(retry.lines.join("\n")).toContain("recorded local test command(s) passed on this exact tree");
+        expect(retry.lines.join("\n")).not.toContain("tests were skipped");
         expect(drafts[0].isDraft).toBe(true);
         expect(drafts[0].description).toContain("Observed: both days.");
       }

@@ -491,6 +491,27 @@ export function testHooksOn(root: string, stage: "commit" | "push"): string[] {
   }
 }
 
+/** Reporting only. A resumed push has no new commit step. Name recorded local results for
+ * the exact pushed tree, without treating them as proof of a new run or a reason to skip a hook. */
+export function resumedPushTests(root: string, branch: string, head: string): string {
+  const unknown = "push resumed, no verified local test result for this tree";
+  try {
+    const records = localRuns(root, branch);
+    if (!records.length || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) return unknown;
+    const [oid, name, ...changes] = git(root, ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"]).split("\n");
+    if (oid !== `# branch.oid ${head}` || name !== `# branch.head ${branch}` || changes.some((l) => l && !l.startsWith("# "))) return unknown;
+    const tree = git(root, ["rev-parse", `${head}^{tree}`]);
+    if (!tree || tree.length !== head.length) return unknown;
+    const runs = records.filter((r) => r.branch === branch && r.tree === tree);
+    if (!runs.length) return unknown;
+    if (runs.some((r) => r.exit !== 0 || r.failed || r.passed === 0 || !r.command)) return "push resumed, not all recorded local checks on this tree passed";
+    return `push resumed, ${runs.length} recorded local test command(s) passed on this exact tree`;
+  } catch {
+    // The push already succeeded. An unreadable local journal must not turn it into a retry.
+    return unknown;
+  }
+}
+
 /**
  * The test hooks of the push that may be skipped: `dpek test changed --run` passed on exactly the tree being pushed (HEAD),
  * so nothing changed since. The pipeline still runs everything.

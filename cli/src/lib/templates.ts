@@ -703,9 +703,12 @@ export function evidenceMarkup(lines: string[]): { protectedLines: Set<number>; 
 /** Add to a single existing plain label without interpreting the test's status
  * or replacing any earlier observation. Preserve even its trailing whitespace. */
 function appendLabelledEvidence(lines: string[], clean: string[], protectedLines: Set<number>, from: number, until: number, requested: string, text: string): string {
-  const label = requested.trim().replace(/:$/, "");
-  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(label) || /\s$/.test(label))
-    throw new DpekError("--evidence-for needs an exact plain-text label (e.g. AC-12): nothing written");
+  const selector = requested.trim();
+  const delimiter = selector.indexOf(":");
+  const label = delimiter < 0 ? selector : selector.slice(0, delimiter);
+  const full = delimiter >= 0 && delimiter < selector.length - 1 ? selector : undefined;
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(label) || /\s$/.test(label) || /[\r\n\u2028\u2029]/.test(full ? requested : selector))
+    throw new DpekError('--evidence-for needs one plain label before the colon (e.g. --evidence-for "AC-12"): nothing written');
   if (/[\r\n\u2028\u2029|]|\\$|<(?:!--|\/?[a-z][\w:-]*(?:\s|>))|-->/i.test(text) || evidenceMarkup([text]).protectedLines.size)
     throw new DpekError("--evidence-for needs one plain line of evidence, without table, code block or HTML markup: nothing written");
   const matches = clean.slice(from, until).flatMap((raw, offset) => {
@@ -714,16 +717,20 @@ function appendLabelledEvidence(lines: string[], clean: string[], protectedLines
     const plain = /^ {0,3}((?:[-+*]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?(\S.*)$/.exec(raw.trimEnd());
     if (!plain) return [];
     const content = plain[2];
-    if (content.startsWith(label + ":")) return [{ i, body: content.slice(label.length + 1).trim(), colon: true }];
-    return plain[1] && content === label ? [{ i, body: "", colon: false }] : [];
+    if (content.startsWith(label + ":")) return [{ i, content, body: content.slice(label.length + 1).trim(), colon: true }];
+    return plain[1] && content === label ? [{ i, content, body: "", colon: false }] : [];
   });
   if (matches.length !== 1) throw new DpekError(`--evidence-for needs one existing line labelled "${label}" (found ${matches.length}): nothing written`);
-  const { i, body, colon } = matches[0];
+  const { i, content, body, colon } = matches[0];
   const tableLabel = clean.slice(from, until).some((raw, offset) => !protectedLines.has(from + offset) && raw.includes("|")
     && raw.split("|").some((cell) => cell.trim() === label || cell.trim().startsWith(label + ":")));
   if (tableLabel || /\||\\$/.test(clean[i].trimEnd()) || /^\s*(?:[-=:|]+)\s*$/.test(clean[i + 1] ?? ""))
     throw new DpekError("--evidence-for cannot edit table rows or headings: nothing written");
   const separator = " — ";
+  // A copied criterion is just a stricter form of the same unique label. Match the complete visible line,
+  // or its exact first append of this observation on retry. Never silently discard a different criterion.
+  if (full && content !== full && content !== full + separator + text)
+    throw new DpekError(`--evidence-for criterion text does not exactly match the existing line: use --evidence-for "${label}" after checking the intended test; nothing written`);
   if ((separator + body + separator).includes(separator + text + separator)) return lines.join("\n");
   const base = lines[i].trimEnd();
   const addition = (!colon ? ": " : body ? separator : " ") + text;

@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as freshness from "../src/lib/e2e/freshness.js";
 import { withEmptyValues } from "../src/commands/pr.js";
 import { criteriaInDescription, withoutCriteria } from "../src/lib/e2e/prSection.js";
 import { currentValue, emptyFields, fillDescription, resultLines, templateSpecs, withRules, type Facts } from "../src/lib/prFill.js";
@@ -395,6 +396,86 @@ describe("dpek pr create: the criteria in the PR text", () => {
     expect(patched.every((patch) => patch.isDraft === undefined)).toBe(true);
     expect(draft.lines.join("\n")).toContain("after a manual check");
     expect(draft.lines.join("\n")).not.toContain("--from-run");
+  });
+
+  const gateTeam = "pullRequest:\n  draftUntilCriteriaProven: true\n";
+  const denied: Route = { match: /wit\/workitems\/77/i, respond: () => ({ status: 403, body: { message: "no access" } }) };
+
+  it("uses the same story snapshot for the pending test and the criteria table", async () => {
+    const dir = setup({ branch: BRANCH });
+    const patched: any[] = [];
+    const t = ctxFor(dir, fakeFetch(routes(patched)).fn);
+    const reads = vi.spyOn(freshness, "snapshot");
+    try {
+      expect(await main(["pr", "create", "--target", "staging"], t.ctx, commands)).toBe(0);
+      expect(patched[0].description).toContain("0/2 acceptance criteria proven");
+      expect(t.lines.join("\n")).toContain("after a manual check");
+      expect(reads).toHaveBeenCalledTimes(1);
+    } finally { reads.mockRestore(); }
+  });
+
+  it("a failed or malformed work-item read is not proof of an empty story, even when the PR hides its table", async () => {
+    const dir = setup({ branch: BRANCH, team: gateTeam + "  criteriaInDescription: false\n" });
+    const state = () => [sh(dir, ["show-ref"]), sh(dir, ["status", "--porcelain"]), sh(dir, ["ls-remote", "--heads", "origin"])];
+    write(dir, "pending.txt", "not yet published\n");
+    const before = state();
+    for (const r of [denied, { match: denied.match, respond: () => ({ body: {} }) }]) {
+      for (const args of [["pr", "create"], ["commit", "--pr", "--subject", "export per dag"]]) {
+        const patched: any[] = [];
+        const f = fakeFetch([r, ...routes(patched)]);
+        const t = ctxFor(dir, f.fn);
+        expect(await main([...args, "--target", "staging"], t.ctx, commands)).toBe(1);
+        expect(t.errs.join("\n")).toContain("Could not verify the acceptance criteria of story 77");
+        expect(patched).toEqual([]);
+        expect(state()).toEqual(before);
+      }
+    }
+  });
+
+  it("an unreadable story still permits previews, drafts, explicit choices and teams without the check", async () => {
+    const dir = setup({ branch: BRANCH, team: gateTeam });
+    const ungated = setup({ branch: BRANCH });
+    for (const [cwd, choice] of [[dir, "--dry-run"], [dir, "--draft"], [dir, "--anyway"], [ungated, ""]]) {
+      const patched: any[] = [];
+      const t = ctxFor(cwd, fakeFetch([denied, ...routes(patched)]).fn);
+      expect(await main(["pr", "create", "--target", "staging", ...choice ? [choice] : []], t.ctx, commands), t.errs.join("\n")).toBe(0);
+      if (choice === "--dry-run") expect(patched).toEqual([]);
+      else {
+        expect(patched).toHaveLength(1);
+        expect(!!patched[0].isDraft).toBe(choice === "--draft");
+      }
+    }
+  });
+
+  it("an existing draft stays a draft on commit --pr even when proof cannot be read", async () => {
+    const dir = setup({ branch: BRANCH, team: gateTeam });
+    const patched: any[] = [];
+    const pr = { ...prOf(old, { branch: BRANCH }), isDraft: true };
+    const t = ctxFor(dir, fakeFetch([denied, ...prRoutes(pr, patched, []), ...routes(patched)]).fn);
+    expect(await main(["commit", "--pr", "--target", "staging", "--subject", "export per dag"], t.ctx, commands), t.errs.join("\n")).toBe(0);
+    expect(patched.length).toBeGreaterThan(0);
+    expect(patched.every((p) => p.isDraft !== false)).toBe(true);
+  });
+
+  it("commit --pr takes an explicit --anyway after exit 5, keeps the true count and rejects conflicting choices", async () => {
+    const dir = setup({ branch: BRANCH, team: gateTeam });
+    const patched: any[] = [];
+    write(dir, "pending.txt", "pending change\n");
+    const before = sh(dir, ["rev-parse", "HEAD"]);
+    const run = async (...flags: string[]) => {
+      const t = ctxFor(dir, fakeFetch(routes(patched)).fn);
+      const code = await main(["commit", "--subject", "export per dag", ...flags], t.ctx, commands);
+      return { code, err: t.errs.join("\n") };
+    };
+    expect(await run("--anyway")).toMatchObject({ code: 1, err: expect.stringContaining("--anyway") });
+    expect(await run("--pr", "--draft", "--anyway")).toMatchObject({ code: 1, err: expect.stringContaining("either") });
+    expect(await run("--pr")).toMatchObject({ code: 5, err: expect.stringContaining("--anyway") });
+    expect(sh(dir, ["rev-parse", "HEAD"])).toBe(before);
+    expect(patched).toEqual([]);
+    expect(await run("--pr", "--anyway")).toMatchObject({ code: 0 });
+    expect(sh(dir, ["rev-parse", "HEAD"])).not.toBe(before);
+    expect(patched[0].isDraft).not.toBe(true);
+    expect(patched[0].description).toContain("0/2 acceptance criteria proven");
   });
 
   it("team.yaml pullRequest.draftUntilCriteriaProven: true brings the stop back (exit 5; --draft makes the draft)", async () => {

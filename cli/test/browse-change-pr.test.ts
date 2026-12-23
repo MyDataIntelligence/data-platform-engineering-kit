@@ -10,6 +10,7 @@ import { ctxFor, fakeFetch, tmp, type Route } from "./helpers.js";
 const C1 = "1".repeat(40);
 const C3 = "3".repeat(40);
 const TEAM_NL = 'version: 1\nlanguage: nl\npullRequest:\n  title: "{storyId}: {storyTitle}"\n  emptySection: n.v.t.\n';
+const GATED_TEAM = TEAM_NL + "  draftUntilCriteriaProven: true\n";
 const TEMPLATE = "## Samenvatting\n<wat en waarom>\n\n## Wijzigingen\n\n## Tests\n\n## Story\n";
 const CRIT = "1. Een lege export heeft alleen de kopregel.\n   Hoe getest: Unit-test: test_lege_export\n   Bewijs: groen in de pipeline";
 
@@ -47,7 +48,7 @@ function world(o: { team?: string; criteria?: boolean; routes?: Route[] } = {}) 
   const { ctx } = ctxFor(tmp(), f.fn);
   ctx.env.DPEK_ADO_ORG = "ferron-test";
   ctx.env.DPEK_COMMON_ROOTS = "none";
-  return { ctx, prs, pushes, b: () => browseOf(ctx, {}) };
+  return { ctx, prs, pushes, calls: f.calls, b: () => browseOf(ctx, {}) };
 }
 
 describe("Create Pull Request from a change: the description by the one rule of pr create", () => {
@@ -76,6 +77,7 @@ describe("Create Pull Request from a change: the description by the one rule of 
     // on top the TL;DR (lib/prTldr.ts), also for a pull request made without a clone: the first sentence of the summary; the
     // lint and unit-test lines of verify are in the Tests section only, never a check of the block
     expect(d.split("\n\n")[0]).toBe("<!-- dpek:tldr -->\n> **TL;DR** Alleen orders van actieve klanten worden geladen.");
+    expect(w.calls.filter(c => /wit\/workitems\/4711/.test(c.url))).toHaveLength(1);
   });
 
   it("unproven criteria hold nothing back unless the team asks for it: the PR is made, not as a draft", async () => {
@@ -90,12 +92,12 @@ describe("Create Pull Request from a change: the description by the one rule of 
   });
 
   it("team.yaml draftUntilCriteriaProven: without a choice nothing is pushed (exit 5, the three choices); --draft makes a draft, --anyway a normal PR", async () => {
-    const w = world({ criteria: true, team: `${TEAM_NL}  draftUntilCriteriaProven: true\n` });
+    const w = world({ criteria: true, team: GATED_TEAM });
     const s = await changeStart(w.b(), { project: "test-project", repo: "repo-a", story: 4711, paths: ["/src/load.py"], prompt: "x" });
     await changeWrite(w.b(), s.id, "/src/load.py", { content: "orders = []\n" });
     const refused = await changePush(w.b(), s.id, { pr: true }).catch((e) => e);
     expect(refused).toMatchObject({ kind: "criteriaNotProven", exitCode: 5, proven: 0, total: 1 });
-    expect(refused.message).toMatch(/Nothing was pushed\. Choose: test first .*--draft .*--anyway/);
+    expect(refused.message).toMatch(/Er is niets gepusht\. Wil je eerst testen.*--draft.*--anyway.*\?$/);
     expect(errorJson(refused).error).toMatchObject({ kind: "criteriaNotProven", proven: 0, total: 1, choices: ["testFirst", "draft", "anyway"] });
     expect(w.pushes).toEqual([]);
     expect(w.prs).toEqual([]);
@@ -108,7 +110,7 @@ describe("Create Pull Request from a change: the description by the one rule of 
     expect(d).toContain("Acceptatiecriteria");
     expect(d).toContain("Een lege export heeft alleen de kopregel.");
 
-    const w2 = world({ criteria: true });
+    const w2 = world({ criteria: true, team: GATED_TEAM });
     const s2 = await changeStart(w2.b(), { project: "test-project", repo: "repo-a", story: 4711, paths: ["/src/load.py"], prompt: "x" });
     await changeWrite(w2.b(), s2.id, "/src/load.py", { content: "orders = []\n" });
     const r2 = await changePush(w2.b(), s2.id, { pr: true, anyway: true });
@@ -116,6 +118,47 @@ describe("Create Pull Request from a change: the description by the one rule of 
     expect((r2 as { pr: { draftReason?: string } }).pr.draftReason).toBeUndefined();
     expect(w2.prs[0].isDraft).toBe(false);
     expect(w2.prs[0].description).toContain("Acceptatiecriteria");
+  });
+
+  it.each([{ status: 403, body: { message: "No access" } }, { body: {} }])("requires readable criteria before pushing a gated change (%j)", async response => {
+    const routes: Route[] = [{ match: /wit\/workitems\/4711/, respond: () => response }];
+    const w = world({ team: GATED_TEAM, routes });
+    const s = await changeStart(w.b(), { project: "test-project", repo: "repo-a", story: 4711, paths: ["/src/load.py"] });
+    await changeWrite(w.b(), s.id, "/src/load.py", { content: "orders = []\n" });
+    await expect(changePush(w.b(), s.id, { pr: true })).rejects.toThrow("Kan de acceptatiecriteria van story 4711 niet controleren.");
+    expect(w.pushes).toEqual([]);
+    expect(w.prs).toEqual([]);
+  });
+
+  it.each([["draft", GATED_TEAM, { draft: true }], ["anyway", GATED_TEAM, { anyway: true }], ["ungated", TEAM_NL, {}]] as const)(
+    "keeps the explicit %s choice or usual ungated behaviour when criteria cannot be read", async (name, team, choice) => {
+      const w = world({ team, routes: [{ match: /wit\/workitems\/4711/, respond: () => ({ status: 403, body: { message: "No access" } }) }] });
+      const s = await changeStart(w.b(), { project: "test-project", repo: "repo-a", story: 4711, paths: ["/src/load.py"] });
+      await changeWrite(w.b(), s.id, "/src/load.py", { content: "orders = []\n" });
+      const r = await changePush(w.b(), s.id, { pr: true, ...choice });
+      expect(r).toMatchObject({ status: "pushed", prError: null, pr: { draft: name === "draft" } });
+      expect(w.pushes).toHaveLength(1);
+      expect(w.prs).toHaveLength(1);
+      expect(w.prs[0].isDraft).toBe(name === "draft");
+    },
+  );
+
+  it.each(["unavailable", "new criterion"] as const)("checks criteria again before creating a PR after the push (%s)", async mode => {
+    let w: ReturnType<typeof world>;
+    w = world({
+      team: GATED_TEAM,
+      routes: [{
+        match: /wit\/workitems\/4711/, respond: () => w.pushes.length && mode === "unavailable"
+          ? { status: 403, body: { message: "No access" } }
+          : { body: { id: 4711, fields: { "System.Title": "Orderexport", "System.WorkItemType": "User Story", ...(w.pushes.length ? { "Microsoft.VSTS.Common.AcceptanceCriteria": mdToHtml(CRIT) } : {}) } } },
+      }],
+    });
+    const s = await changeStart(w.b(), { project: "test-project", repo: "repo-a", story: 4711, paths: ["/src/load.py"] });
+    await changeWrite(w.b(), s.id, "/src/load.py", { content: "orders = []\n" });
+    const r = await changePush(w.b(), s.id, { pr: true });
+    expect(r).toMatchObject({ status: "pushed", pr: null, prError: expect.stringMatching(mode === "unavailable" ? /Kan de acceptatiecriteria van story 4711 niet controleren\./ : /--draft.*--anyway/) });
+    expect(w.pushes).toHaveLength(1);
+    expect(w.prs).toEqual([]);
   });
   it("an English team: English words, the title pattern's default when team.yaml has none", async () => {
     const w = world({ team: "version: 1\nlanguage: en\n" });
