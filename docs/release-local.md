@@ -19,14 +19,22 @@ node cli/scripts/release-local.mjs
 
 | Step | Stops when |
 | --- | --- |
-| The checkout | it is not `main`, has changed or untracked files, is not at `origin/main`, the version is on npm already, or the tag is on another commit |
+| The checkout | it is not `main`, has changed or untracked files, is not at a freshly fetched `origin/main`, the version is on npm already, the tag is on another commit, or the Git/npm checks cannot verify those facts |
 | `npm ci`, build, tests, skill lint | anything fails. A test file this PC cannot run is named with `--allow-test-failure <file>`, once per file; any other failure stops the release |
-| The packed package | it does not install into an empty folder, `dpek --version` is not the version, or `dpek doctor --offline` is not OK |
+| The packed package | it contains files outside the tracked package sources and named build outputs, does not install into an empty folder, `dpek --version` is not the version, or `dpek doctor --offline` is not OK |
 | Publish | you are not signed in to npm; npm asks for your one-time code |
 | Tag and GitHub release | never stops: a tag or release that could not be made is said with the command to make it |
 
 `--tag next` publishes under another dist-tag (a pre-release version is refused for `latest`). `--no-github` leaves the tag
 and the GitHub release out.
+
+The version check reads the existing package's published versions into a fresh private npm cache. An unavailable
+registry or unknown package cannot establish that the version is free. For a new package use the [first release](first-release.md)
+procedure. The script checks Git and npm again after the tests, since another release or a change to main can happen in the meantime.
+
+The packing step validates the actual npm file manifest, including files that are ignored by Git. It installs and starts
+that archive, then publishes those same bytes. If a local extra file appears in the manifest, remove it from the package
+source and retry. The dry run performs the same package check and uses npm's dry-run flag.
 
 ## What it does not do
 

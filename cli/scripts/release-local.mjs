@@ -4,6 +4,7 @@
 // do is said in the docs: it runs on one operating system, and npm's sign-in is the user's own (npm login, a one-time code).
 // usage: node cli/scripts/release-local.mjs --help
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -40,23 +41,64 @@ const step = (title, cmd, args, opt = {}) => {
   const r = spawnSync(cmd, args, { cwd: cli, stdio: "inherit", shell: win && cmd !== "git" && cmd !== "node", ...opt });
   if (r.status !== 0) stop(`${title} failed (${cmd} ${args.join(" ")})`);
 };
+// npm's .cmd needs quoted file arguments in a Windows shell, including paths in a user profile with spaces.
+const fileArg = (path) => win ? `"${path}"` : path;
+const work = mkdtempSync(join(tmpdir(), "dpek-release-"));
+process.on("exit", () => rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
+
+// An existing public package must return its actual version list. An error (including a masked 404) is not proof
+// of an absent version. Use a new cache, even when the user's npm configuration prefers old or offline data.
+const readVersions = () => {
+  const result = run("npm", ["view", PACKAGE, "versions", "--json", "--prefer-online", "--offline=false", "--prefer-offline=false",
+    "--cache", fileArg(mkdtempSync(join(work, "registry-cache-")))], { cwd: cli });
+  if (result.status !== 0) return undefined;
+  try {
+    const data = JSON.parse(String(result.stdout));
+    const versions = typeof data === "string" ? [data] : data;
+    if (Array.isArray(versions) && versions.length && versions.every((v) => typeof v === "string" && /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(v))) return versions;
+  } catch { /* an unexpected reply is not proof of absence */ }
+};
+
+const readTag = (version) => {
+  const name = `refs/tags/v${version}`;
+  const result = run("git", ["ls-remote", "origin", name, name + "^{}"]);
+  if (result.status !== 0) return undefined;
+  const refs = new Map();
+  for (const line of String(result.stdout).split(/\r?\n/).filter(Boolean)) {
+    const [sha, ref, extra] = line.split("\t");
+    if (extra !== undefined || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) || ![name, name + "^{}"].includes(ref) || refs.has(ref)) return undefined;
+    refs.set(ref, sha);
+  }
+  if (refs.has(name + "^{}") && !refs.has(name)) return undefined;
+  return refs.get(name + "^{}") ?? refs.get(name) ?? "";
+};
 
 // ---- 1. the checkout -----------------------------------------------------------------------------------------------------
 const version = JSON.parse(readFileSync(join(cli, "package.json"), "utf8")).version;
-run("git", ["fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
-const head = out("git", ["rev-parse", "HEAD"]);
-const facts = {
-  branch: out("git", ["rev-parse", "--abbrev-ref", "HEAD"]),
-  dirty: out("git", ["status", "--porcelain"]).split("\n").filter(Boolean),
-  head,
-  main: out("git", ["rev-parse", "refs/remotes/origin/main"]),
-  version,
-  published: out("npm", ["view", `${PACKAGE}@${version}`, "version"], { cwd: tmpdir() }) === version,
-  tagAt: (out("git", ["ls-remote", "origin", `refs/tags/v${version}^{}`]) || out("git", ["ls-remote", "origin", `refs/tags/v${version}`])).split(/\s/)[0] ?? "",
-  distTag: o.distTag,
+const readFacts = () => {
+  const fetched = run("git", ["fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
+  const status = run("git", ["status", "--porcelain", "--untracked-files=all"]);
+  const versions = readVersions();
+  const tagAt = readTag(version);
+  const facts = {
+    branch: out("git", ["rev-parse", "--abbrev-ref", "HEAD"]),
+    dirty: status.status === 0 ? String(status.stdout).split("\n").filter(Boolean) : [],
+    head: out("git", ["rev-parse", "HEAD"]),
+    main: fetched.status === 0 ? out("git", ["rev-parse", "refs/remotes/origin/main"]) : "",
+    version,
+    published: versions?.includes(version) ?? false,
+    tagAt: tagAt ?? "",
+    distTag: o.distTag,
+  };
+  const problems = problemsOf(facts);
+  if (status.status !== 0) problems.push("the checkout status could not be read");
+  if (!versions) problems.push("the package's current versions could not be read from npm");
+  if (tagAt === undefined) problems.push(`whether tag v${version} exists on origin could not be verified`);
+  return { facts, problems };
 };
+const { facts, problems } = readFacts();
+const { head } = facts;
 say(`${PACKAGE} ${version} from ${facts.branch} at ${head.slice(0, 8)}${o.dryRun ? "  (dry run: nothing is published)" : ""}`);
-const problems = problemsOf(facts);
 if (problems.length) {
   if (!o.dryRun) stop(problems.join("\n      "));
   for (const p of problems) say(`would stop: ${p}`);
@@ -78,15 +120,38 @@ step("skill lint", "npm", ["run", "lint:skills"]);
 
 // ---- 3. the package as a user gets it: packed, installed into a folder of its own, started ----------------------------------
 say("\n== the packed package, installed and started");
-const work = mkdtempSync(join(tmpdir(), "dpek-release-"));
-let packed = "";
-try {
-  const pack = run("npm", ["pack", "--pack-destination", work], { cwd: cli });
+let archive;
+let archiveDigest;
+{
+  // The build has already run. Validate the actual npm payload and publish this same tested archive, without a second
+  // prepack which could copy ignored local files into the public package.
+  const pack = run("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", fileArg(work)], { cwd: cli });
   if (pack.status !== 0) stop(`npm pack failed: ${String(pack.stderr).trim().split("\n").pop()}`);
-  packed = readdirSync(work).find((f) => f.endsWith(".tgz")) ?? "";
-  if (!packed) stop("npm pack made no tarball");
+  let manifest;
+  try { manifest = JSON.parse(String(pack.stdout)); } catch { stop("npm pack did not return a JSON manifest"); }
+  const packed = manifest?.[0]?.filename;
+  const files = manifest?.[0]?.files;
+  if (manifest?.length !== 1 || manifest[0].name !== PACKAGE || manifest[0].version !== version ||
+      typeof packed !== "string" || !/^[\w.-]+\.tgz$/.test(packed) || !Array.isArray(files) || !files.length ||
+      files.some((f) => typeof f?.path !== "string") || !readdirSync(work).includes(packed)) stop("npm pack made no verifiable tarball");
+  archive = join(work, packed);
+  const trackedResult = run("git", ["ls-files", "-z", "--cached"]);
+  if (trackedResult.status !== 0) stop("the package's tracked source files could not be read");
+  const tracked = new Set(String(trackedResult.stdout).split("\0").filter(Boolean));
+  const generated = new Set(["dist/cli.js", "dist/run.js", "dist/tools/lintSkills.js"]);
+  // Only the source trees copied by copy-pack.mjs, its named metadata and tracked package files may cross this boundary.
+  const packRoots = new Set(["skills", "commands", "agents", "team-pack", "prompts", "plugins", "guidelines", "extras"]);
+  const sourceOf = (path) => {
+    if (!path.startsWith("pack/")) return path.startsWith("dist/") ? undefined : `cli/${path}`;
+    const source = path.slice(5);
+    if (source === "dpek.png") return "vscode/resources/icon.png";
+    if (source === "CHANGELOG.md" || source === "LICENSE" || packRoots.has(source.split("/")[0])) return source;
+  };
+  const unexpected = files.map((f) => f.path).filter((path) => !generated.has(path) && !tracked.has(sourceOf(path)));
+  if (unexpected.length) stop(`the package contains untracked files: ${unexpected.join(", ")}. Remove them from the package source and try again`);
+  archiveDigest = createHash("sha256").update(readFileSync(archive)).digest("hex");
   const prefix = join(work, "prefix");
-  const inst = run("npm", ["install", "-g", "--prefix", prefix, "--engine-strict", "--ignore-scripts", join(work, packed)], { cwd: work });
+  const inst = run("npm", ["install", "-g", "--prefix", fileArg(prefix), "--engine-strict", "--ignore-scripts", fileArg(archive)], { cwd: work });
   if (inst.status !== 0) stop(`the packed package does not install: ${String(inst.stderr).trim().split("\n").pop()}`);
   const dpek = win ? join(prefix, "dpek.cmd") : join(prefix, "bin", "dpek");
   // its own homes and no sign-in of the user's: the run changes nothing on this PC and asks Azure DevOps nothing
@@ -94,9 +159,9 @@ try {
   const repo = join(work, "repo");
   run("git", ["init", "-q", "-b", "main", repo], { cwd: work });
   run("git", ["-C", repo, "remote", "add", "origin", "https://dev.azure.com/ferron-test/test-project/_git/test-repo"], { cwd: work });
-  const said = out(dpek, ["--version"], { cwd: repo, env, shell: win });
+  const said = out(fileArg(dpek), ["--version"], { cwd: repo, env, shell: win });
   if (said !== version) stop(`the installed package says version '${said}', not ${version}`);
-  const doctor = run(dpek, ["doctor", "--json", "--offline"], { cwd: repo, env, shell: win });
+  const doctor = run(fileArg(dpek), ["doctor", "--json", "--offline"], { cwd: repo, env, shell: win });
   let checks = [];
   try {
     checks = JSON.parse(String(doctor.stdout).slice(String(doctor.stdout).indexOf("{"))).checks ?? [];
@@ -107,20 +172,31 @@ try {
   const bad = need.filter((n) => checks.find((c) => c.name === n)?.status !== "OK");
   if (bad.length) stop(`dpek doctor of the installed package: not OK: ${bad.join(", ")}`);
   say(`${packed}: installs, dpek --version says ${said}, doctor says OK for ${need.join(", ")} (on ${process.platform} only)`);
-} finally {
-  rmSync(work, { recursive: true, force: true });
 }
 
 // ---- 4. publish --------------------------------------------------------------------------------------------------------------
+// The build and tests can take a long time. Check again rather than publishing an older checkout or a version
+// another release has meanwhile published. The second registry read has its own new cache too.
+const fresh = readFacts();
+if (fresh.facts.head !== head) fresh.problems.push("HEAD changed while building the release");
+if (fresh.problems.length) {
+  if (!o.dryRun) stop(fresh.problems.join("\n      "));
+  for (const p of fresh.problems.filter((p) => !problems.includes(p))) {
+    say(`would stop: ${p}`);
+    problems.push(p);
+  }
+}
+facts.tagAt = fresh.facts.tagAt;
+if (createHash("sha256").update(readFileSync(archive)).digest("hex") !== archiveDigest) stop("the tested archive changed before publish");
 if (o.dryRun) {
-  step("npm publish --dry-run", "npm", ["publish", "--access", "public", "--tag", o.distTag, "--dry-run"]);
+  step("npm publish --dry-run", "npm", ["publish", "--access", "public", "--tag", o.distTag, "--ignore-scripts", "--dry-run", fileArg(archive)]);
   say(`\ndry run done: ${problems.length ? `${problems.length} thing(s) would stop a real release (above)` : "a real release would go on from here"}; nothing was published, tagged or released`);
   process.exit(0);
 }
-const who = out("npm", ["whoami"], { cwd: tmpdir() });
+const who = out("npm", ["whoami"], { cwd: cli });
 if (!who) stop("you are not signed in to npm: run npm login, then start again (the checks run again)");
 say(`\n== publish ${PACKAGE}@${version} to npm as ${who}, dist-tag ${o.distTag} (npm asks for your one-time code)`);
-const pub = spawnSync("npm", ["publish", "--access", "public", "--tag", o.distTag], { cwd: cli, stdio: "inherit", shell: win });
+const pub = spawnSync("npm", ["publish", "--access", "public", "--tag", o.distTag, "--ignore-scripts", fileArg(archive)], { cwd: cli, stdio: "inherit", shell: win });
 if (pub.status !== 0) stop("npm publish failed");
 // the registry can take a few minutes to serve a version it has just accepted
 let served = false;
