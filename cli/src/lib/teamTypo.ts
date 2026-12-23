@@ -141,7 +141,8 @@ function windowsMetadata(source: string, temp: string, script: string, metadata?
   const system = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
   if (!isAbsolute(system)) return refused("Windows system folder is not an absolute path");
   const bin = join(system, "System32", "WindowsPowerShell", "v1.0");
-  // Use only the bundled modules for Get-Item and JSON. Do not include an ACL, path, stream name or raw
+  // Qualify all cmdlets to avoid module discovery in a stripped-down environment. Use only bundled
+  // modules for Get-Item and JSON. Do not include an ACL, path, stream name or raw
   // PowerShell error in diagnostics. The failing operation and error class can be reported safely.
   const command = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';
 function Step([string]$name) {
@@ -200,7 +201,7 @@ function Snapshot($path) {
 }
 function Report($value) {
   Step 'encode'
-  [Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $value -Compress))))
+  [Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Microsoft.PowerShell.Utility\\ConvertTo-Json -InputObject $value -Compress))))
 }`;
 
 function decodeWindowsMetadata(text: string): WindowsFileMetadata {
@@ -263,7 +264,7 @@ function streamDigest(source: string, target?: string): string {
 function verifyWindowsMetadata(source: string, temp: string, metadata: WindowsFileMetadata): void {
   const script = `${WINDOWS_SNAPSHOT}
 Step 'decode'
-$expected=ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DPEK_TYPO_METADATA)));
+$expected=Microsoft.PowerShell.Utility\\ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:DPEK_TYPO_METADATA)));
 Step 'restore-attributes'
 [System.IO.File]::SetCreationTimeUtc($env:DPEK_TYPO_TEMP,[DateTime]::new([long]$expected.created,[DateTimeKind]::Utc));
 [System.IO.File]::SetAttributes($env:DPEK_TYPO_TEMP,[System.IO.FileAttributes]$expected.attributes);
