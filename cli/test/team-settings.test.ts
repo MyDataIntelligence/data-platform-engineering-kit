@@ -253,7 +253,7 @@ branches:
     expect(JSON.parse(preview.out.at(-1)!)).toMatchObject({ ok: true, errors: 0, fixed: false, dryRun: true, rename: { from: "branchs", to: "branches" } });
     expect(readFileSync(w.file, "utf8")).toBe(bad);
     const done = await w.run(["--fix-typos"]);
-    expect(done.code).toBe(0);
+    expect(done.code, done.errs.join("\n")).toBe(0);
     expect(done.out.join("\n")).toContain('Renamed "branchs" -> "branches"');
     expect(done.out.at(-1)).toMatch(/^0 error\(s\), /);
     expect(readFileSync(w.file, "utf8")).toBe(correct);
@@ -268,7 +268,8 @@ branches:
   it("preserves comments, order, flow style, quoted keys, BOM and CRLF, and can correct a swapped pair of letters", async () => {
     const text = "\uFEFF# comment branchs: not a key\r\nversion: 1\r\nlanguage: nl\r\nbranches: { 'protetced': [main, 'release/*'], feature: 'feature/{storyId}-{slug}' } # note\r\n";
     const w = setup(text);
-    expect((await w.run(["--fix-typos", "--file", w.file])).code).toBe(0);
+    const result = await w.run(["--fix-typos", "--file", w.file]);
+    expect(result.code, result.errs.join("\n")).toBe(0);
     expect(readFileSync(w.file, "utf8")).toBe(text.replace("'protetced'", "'protected'"));
   });
 
@@ -398,14 +399,15 @@ branches:
     } finally { failure.mockRestore(); }
   });
 
-  it.skipIf(process.platform !== "win32")("keeps an explicit Windows ACL on the repaired file", async () => {
+  for (const protectedAcl of [false, true]) it.skipIf(process.platform !== "win32")(`keeps an ${protectedAcl ? "explicit" : "inherited"} Windows ACL on the repaired file`, async () => {
     const w = setup(bad);
     const system = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
     const ps = join(system, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const run = (script: string) => execFileSync(ps, ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop';" + script], {
       encoding: "utf8", env: { ...process.env, DPEK_TEST_FILE: w.file }, windowsHide: true,
     }).trim();
-    run("$acl=[System.IO.File]::GetAccessControl($env:DPEK_TEST_FILE); $acl.SetAccessRuleProtection($true,$true); [System.IO.File]::SetAccessControl($env:DPEK_TEST_FILE,$acl)");
+    if (protectedAcl) run("$acl=[System.IO.File]::GetAccessControl($env:DPEK_TEST_FILE); $acl.SetAccessRuleProtection($true,$true); [System.IO.File]::SetAccessControl($env:DPEK_TEST_FILE,$acl)");
+    expect(run("[System.IO.File]::GetAccessControl($env:DPEK_TEST_FILE).AreAccessRulesProtected")).toBe(protectedAcl ? "True" : "False");
     const acl = () => run("$sections=[System.Security.AccessControl.AccessControlSections]::Access -bor [System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Group; [System.IO.File]::GetAccessControl($env:DPEK_TEST_FILE).GetSecurityDescriptorSddlForm($sections)");
     const before = acl();
     const stream = w.file + ":dpek-synthetic";

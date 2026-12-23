@@ -153,11 +153,16 @@ function protectWindowsTemp(source: string, temp: string): void {
 $acl=[System.IO.File]::GetAccessControl($env:DPEK_TYPO_SOURCE);
 $sections=[System.Security.AccessControl.AccessControlSections]::Access -bor [System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Group;
 $sddl=$acl.GetSecurityDescriptorSddlForm($sections);
-$target=[System.Security.AccessControl.FileSecurity]::new();
-$target.SetSecurityDescriptorSddlForm($sddl,$sections);
-[System.IO.File]::SetAccessControl($env:DPEK_TYPO_TEMP,$target);
-if ([System.IO.File]::GetAccessControl($env:DPEK_TYPO_TEMP).GetSecurityDescriptorSddlForm($sections) -ne $sddl) { throw 'temporary ACL differs' }`;
+# A sibling file normally inherits exactly the same ACL. Re-applying an inherited descriptor can change its inheritance
+# flags when Windows canonicalizes the ACL. Only copy the descriptor if needed; still require the original exact ACL.
+if ([System.IO.File]::GetAccessControl($env:DPEK_TYPO_TEMP).GetSecurityDescriptorSddlForm($sections) -ne $sddl) {
+  $target=[System.Security.AccessControl.FileSecurity]::new();
+  $target.SetSecurityDescriptorSddlForm($sddl,$sections);
+  [System.IO.File]::SetAccessControl($env:DPEK_TYPO_TEMP,$target);
+  if ([System.IO.File]::GetAccessControl($env:DPEK_TYPO_TEMP).GetSecurityDescriptorSddlForm($sections) -ne $sddl) { exit 4 }
+}`;
   const run = windowsMetadata(source, temp, script);
+  if (run.status === 4) return refused("the temporary file's Windows access control list differs from the original");
   if (run.status !== 0 || run.stderr?.trim()) return refused("could not preserve the Windows access control list of the temporary file");
 }
 
