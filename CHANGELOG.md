@@ -4,6 +4,8 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 ## 1.3.0
 
+- After a successful retest, error messages now point to `dpek insights remember` for a private fix. Use `dpek errors learn` to share the fix with the branch's pull request.
+- The test skill now points to `dpek data compare` for comparing JSON exports by key, including missing keys, duplicates and nulls.
 - Check a saved iDiagram lesson with `dpek learn lesson validate --file lesson.json`. This checks structure and references offline. Passing a whole lesson instead of a story overlay now explains how to check the file.
 - When a team requires proof for a PR, the agent asks for a choice in chat. Cancelling a prompt or leaving it unanswered gives no permission to publish.
 - Starting several `dpek watch` commands at once keeps each PR and pipeline under observation, even if two starts pick the same watch ID.

@@ -9,7 +9,7 @@ Follow PR and build with `dpek wait --pr 42 --review --failed-log`. Report lates
 
 ## Steps
 ### A red run ("pipeline is rood", /fix)
-Diagnosis only? Report run, step and exact error line with code (redact secrets), explain and stop. Repair? Reproduce a failing test locally BEFORE editing. A CI log alone cannot confirm local failure.
+Diagnosis only? Report run, step and exact error line with code (redact secrets), explain and stop. Repair? Reproduce a failing test locally BEFORE editing. A CI log alone cannot confirm local failure. Keep the fix private with `dpek insights remember` after retesting. Use `dpek errors learn` only when asked to share. It can change the PR.
 1. Need the log? `dpek pipeline logs --failed` (latest on branch, or `--run 123` or link). Test history: `dpek pipeline tests --run 123 --history 1`. Robot: `dpek robot logs --run 123`. Follow wrapper to child. Unclear, recall or record: [diagnose](references/diagnose.md).
 2. Compare working code. Run the smallest matching test or probe with the real input, runtime and identity. Retest after the fix. Remote only? `dpek pipeline since-green --run <id>`. Fabric: `dpek fabric failures --workspace W --since-green`. Protected branch: topic branch and PR.
 3. Commit the fix with `dpek commit --type fix --subject "handle empty input"`. Add `--push` when ready. Automatic CI? Follow that run first. Before queuing an expensive run inspect `dpek pipeline run-again --run 123 --plan`: verify repositories, branch, revision, parameters and scope against the request. Record the checked-out revisions of the run.

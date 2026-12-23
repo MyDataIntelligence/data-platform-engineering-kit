@@ -519,6 +519,9 @@ export function recordErrors(env: NodeJS.ProcessEnv, items: SeenError[], nowMs: 
   }
 }
 
+/** The private note stores a verified fix without writing a PR section or publishing it. */
+const privateFix = (id: string): string => `dpek insights remember --error ${id} --cause "<cause>" --fix "<change>" --proof "<test result>"`;
+
 /**
  * One line per error: the known cause and fix, that it was seen before without a fix, or that it was just saved (the user
  * hears that it is kept: the agent passes these lines on). At most `max` lines.
@@ -533,9 +536,9 @@ export function knownLines(noted: Noted[], max = 2): string[] {
     } else if (n.near) {
       // a near hit is another error's fix: said as similar, under that error's id, with the way to write this one down
       const cause = oneLine(n.near.cause ?? "");
-      out.push(`similar to known error [${n.near.id}${n.near.from === "draft" ? ", your draft" : ""}] (${Math.round(n.near.score * 100)}% of its words): ${cause}${/[.!?]$/.test(cause) ? "" : "."} Fix: ${oneLine(n.near.fix ?? "")}${n.near.link ? ` (see ${n.near.link})` : ""} Not the same error: after your fix, dpek errors learn ${n.id} --cause "..." --fix "..."`);
-    } else if (n.state === "seen") out.push(`seen before [${n.id}]: ${n.count}x since ${day(n.first)}, no fix written down yet (after the fix: dpek errors learn ${n.id} --cause "..." --fix "...")`);
-    else if (n.saved) out.push(`error saved [${n.id}]: the first time, kept on this PC (after the fix: dpek errors learn ${n.id} --cause "..." --fix "...", then it is shown with its fix next time)`);
+      out.push(`similar to known error [${n.near.id}${n.near.from === "draft" ? ", your draft" : ""}] (${Math.round(n.near.score * 100)}% of its words): ${cause}${/[.!?]$/.test(cause) ? "" : "."} Fix: ${oneLine(n.near.fix ?? "")}${n.near.link ? ` (see ${n.near.link})` : ""} Not the same error: after a successful retest, save privately: ${privateFix(n.id)}`);
+    } else if (n.state === "seen") out.push(`seen before [${n.id}]: ${n.count}x since ${day(n.first)}, no fix written down yet (after a successful retest, save privately: ${privateFix(n.id)})`);
+    else if (n.saved) out.push(`error saved [${n.id}]: new on this PC. If retest passes, save privately: ${privateFix(n.id)}`);
     if (out.length >= max) break;
   }
   return out;
@@ -554,7 +557,7 @@ export function openErrorLines(env: NodeJS.ProcessEnv, branch: string | undefine
       .filter((e) => e.branch === branch && !e.fix && e.last >= week && !teamEntryOf(team.entries, e.id, e.message))
       .sort((a, b) => b.last.localeCompare(a.last))
       .slice(0, 2)
-      .map((e) => `error [${e.id}] of this branch has no fix saved yet (${oneLine(e.message).slice(0, 80)}): does this commit fix it, then dpek errors learn ${e.id} --cause "..." --fix "..."`);
+      .map((e) => `error [${e.id}] of this branch has no fix saved yet (${oneLine(e.message).slice(0, 80)}): if this commit fixes it, after a successful retest save privately: ${privateFix(e.id)}`);
   } catch {
     return [];
   }

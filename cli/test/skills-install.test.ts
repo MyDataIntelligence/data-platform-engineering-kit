@@ -35,6 +35,19 @@ describe("dpek skills uninstall", () => {
 });
 
 describe("OpenCode 2 skill catalogue", () => {
+  it("keeps the read-only export comparison discoverable by key without opening all the test references", () => {
+    for (const compact of [false, true]) {
+      const { content } = skillEntries(undefined, compact).find((entry) => entry.rel === "test/SKILL.md")!;
+      const description = parseYaml(content.slice(4, content.indexOf("\n---\n"))).description;
+      expect(description).toMatch(/JSON exports by key/i);
+      expect(description).toContain("dpek data compare");
+      expect(content).toContain("--before");
+      expect(content).toContain("--after");
+      expect(content).toContain("--key");
+      expect(content).toContain("--json");
+    }
+  });
+
   it("shortens only the bundled descriptions and keeps the skill bodies and their references intact", () => {
     const { env } = fakeHome();
     env.DPEK_OPENCODE_VERSION = "2.6.1";

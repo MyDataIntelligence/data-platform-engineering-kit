@@ -73,7 +73,8 @@ describe("an error that only looks like a known one is not printed as known", ()
     expect(t2[0].id).not.toBe(t1.id);
     const line = knownLines(t2)[0];
     expect(line).toMatch(new RegExp(`^similar to known error \\[${t1.id}, your draft\\] \\(9\\d% of its words\\): The table is made by the copy job\\. Fix: Run the copy job first\\.`));
-    expect(line).toContain(`dpek errors learn ${t2[0].id} --cause`);
+    expect(line).toContain(`dpek insights remember --error ${t2[0].id} --cause "<cause>" --fix "<change>" --proof "<test result>"`);
+    expect(line).not.toContain("dpek errors learn");
   });
 
   it("the same names in another order are the same names: offered as similar", () => {
@@ -210,7 +211,7 @@ describe("a failed pipeline run is logged and recognised the next time", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain("error (quote it as is): KeyError: 'orders_20261201'");
     expect(r.out).not.toMatch(/seen before|known error/);
-    expect(r.out).toMatch(/error saved \[[0-9a-f]{10}\]: the first time, kept on this PC/);
+    expect(r.out).toMatch(/error saved \[[0-9a-f]{10}\]: new on this PC\. If retest passes, save privately: dpek insights remember --error/);
     const list = JSON.parse((await w.run("errors", "list", "--json")).out);
     expect(list.total).toBe(1);
     expect(list.errors[0]).toMatchObject({ source: "pipeline", count: 1, status: "new", branch: "feature/12-orders", story: 12 });
@@ -226,7 +227,7 @@ describe("a failed pipeline run is logged and recognised the next time", () => {
     // another run with the same error (other date, folder, table suffix, line): one line under it
     r = await w.run("pipeline", "logs", "--failed", "--run", link(502));
     expect(r.out).toContain(`seen before [${id}]: 2x since 2026-12-01, no fix written down yet`);
-    expect(r.out).toContain(`dpek errors learn ${id}`);
+    expect(r.out).toContain(`dpek insights remember --error ${id} --cause "<cause>" --fix "<change>" --proof "<test result>"`);
 
     // the fix is written down (on this PC), without an id: the only error logged in the last hour, and the answer names it
     r = await w.run("errors", "learn", "--cause", "The load job reads the table of today before the copy job made it.", "--fix", "Run the copy job first, or let load.py wait for it.", "--link", "https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/9");
