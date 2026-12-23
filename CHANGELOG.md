@@ -4,6 +4,8 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 ## 1.3.0
 
+- Check a saved iDiagram lesson with `dpek learn lesson validate --file lesson.json`. This checks structure and references offline. Passing a whole lesson instead of a story overlay now explains how to check the file.
+- When a team requires proof for a PR, the agent asks for a choice in chat. Cancelling a prompt or leaving it unanswered gives no permission to publish.
 - Starting several `dpek watch` commands at once keeps each PR and pipeline under observation, even if two starts pick the same watch ID.
 - Read repository rules and relevant local fixes together with `dpek guidelines show --paths src/orders.py --prevent "order export"`. An empty `test changed` selection now explains how to investigate a failure on a clean branch.
 - Guideline checks now respect each rule’s file scope, even when the display limit hides the rule. A linked repository guideline replaces the corresponding built-in topic only for the files it covers. Use `guidelines show --full` for the longer explanations.

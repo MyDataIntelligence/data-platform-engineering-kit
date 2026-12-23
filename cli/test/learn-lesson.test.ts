@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { applyStory, lessonFrom, type LessonFile } from "../src/lib/learnLesson.js";
+import { applyStory, lessonFrom, validateLesson, type LessonFile } from "../src/lib/learnLesson.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
 
@@ -128,6 +128,8 @@ describe("dpek learn lesson", () => {
     (await import("node:fs")).writeFileSync(story, JSON.stringify(text));
     const l = await lessonOf(dir, ["--file", story]);
     expect(l).toMatchObject({ narration: "story", title: "A rule that reads the name" });
+    expect(validateLesson(l)).toEqual({ ok: true, errors: [] });
+    expect(sh(dir, ["status", "--porcelain"]).trim()).toBe("");
     expect(l.tour).toHaveLength(3);
     expect(l.walks[0].cases[0].runs[1].result).toBe(1);
     expect(l.nodes.find((n) => n.id === "s:app/rules.py#is_documentation")).toMatchObject({ detail: "Is this path explanation only?", decision: "A .txt can steer a build." });
@@ -175,7 +177,8 @@ describe("dpek learn lesson", () => {
     expect(s.blocks).toContainEqual({ id: "f:app/rules.py", parent: "d:app", status: "changed", code: true });
     const t = await go(dir, ["learn", "lesson"]);
     expect(t.out).toContain("it is not uploaded");
-    expect(t.out).toContain("write the story");
+    expect(t.out).toContain("write a story overlay outside the repository");
+    expect(t.out).toContain("--out <requested-lesson.json>");
   });
 
   it("refuses an empty range", async () => {
@@ -188,6 +191,87 @@ describe("dpek learn lesson", () => {
     const r = await go(dir, ["learn", "lesson"]);
     expect(r.code).not.toBe(0);
     expect(r.errs).toContain("nothing changed in this range");
+  });
+});
+
+describe("dpek learn lesson validate", () => {
+  const lesson = (): LessonFile => ({
+    kind: "lesson", version: 1, id: "local-test", title: "A rule", description: "A change", narration: "facts", levels: ["Files", "Functions"],
+    nodes: [
+      { id: "file", parent: "", label: "file.py", kind: "file", group: "", status: "changed", detail: "", before: "1", after: "2" },
+      { id: "function", parent: "file", label: "run()", kind: "function", group: "", status: "changed", detail: "", before: "1", after: "2" },
+    ],
+    edges: [{ from: "file", to: "function", label: "contains" }], commits: [],
+    tour: [{ say: "See the rule", at: "file", show: ["function"], code: true }], walks: [],
+  });
+
+  it("checks a saved complete lesson without a repository or generating anything", async () => {
+    const dir = tmp();
+    const source = JSON.stringify(lesson());
+    write(dir, "lesson.json", source);
+    const file = join(dir, "lesson.json");
+    const ok = await go(dir, ["learn", "lesson", "validate", "--file", file, "--json"]);
+    expect(ok.code).toBe(0);
+    expect(JSON.parse(ok.out)).toEqual({ ok: true, errors: [] });
+    expect((await go(dir, ["learn", "lesson", "validate", "--file", file])).out).toContain("source facts were not verified");
+    const help = await go(dir, ["learn", "lesson", "validate", "--help"]);
+    expect(help.out).toContain("dpek learn lesson validate --file lesson.json");
+    expect(readdirSync(dir)).toEqual(["lesson.json"]);
+    expect(readFileSync(file, "utf8")).toBe(source);
+  });
+
+  it("rejects malformed or hanging graph references without modifying the input or output", async () => {
+    const dir = tmp();
+    const file = join(dir, "lesson.json");
+    const output = join(dir, "untouched.json");
+    write(dir, "untouched.json", "keep me");
+    const invalid = lesson();
+    invalid.edges[0].from = "missing";
+    const source = JSON.stringify(invalid);
+    write(dir, "lesson.json", source);
+    const r = await go(dir, ["learn", "lesson", "validate", "--file", file, "--json"]);
+    expect(r.code).not.toBe(0);
+    expect(JSON.parse(r.out)).toMatchObject({ ok: false, errors: [expect.stringContaining("edges[0]")] });
+    for (const args of [["--file", file, "--out", output], ["--file", file, "extra"], ["--file", file, "--pr", "7"], []]) {
+      const misuse = await go(dir, ["learn", "lesson", "validate", ...args]);
+      expect(misuse.code).not.toBe(0);
+      expect(misuse.errs).toContain("usage: dpek learn lesson validate");
+    }
+    expect((await go(dir, ["learn", "lesson", "validat", "--out", output])).code).not.toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(source);
+    expect(readFileSync(output, "utf8")).toBe("keep me");
+    expect(readdirSync(dir).sort()).toEqual(["lesson.json", "untouched.json"]);
+  });
+
+  it("checks duplicate ids, missing ids, broken parents, cycles, and narrative references", () => {
+    const id = lesson(); id.nodes[1].id = "file";
+    expect(validateLesson(id).errors.join("\n")).toContain("duplicate");
+    id.nodes[1].id = "";
+    expect(validateLesson(id).errors.join("\n")).toContain("nonempty id");
+    const parent = lesson(); parent.nodes[1].parent = "missing";
+    expect(validateLesson(parent).errors.join("\n")).toContain("no parent");
+    parent.nodes[1].parent = "file"; parent.nodes[0].parent = "function";
+    expect(validateLesson(parent).errors.join("\n")).toContain("parent cycle");
+    const tour = lesson(); tour.tour[0].show = ["missing"];
+    expect(validateLesson(tour).errors.join("\n")).toContain('tour[0].show: no block "missing"');
+    tour.tour[0].show = ["function"]; tour.tour[0].at = "missing";
+    expect(validateLesson(tour).errors.join("\n")).toContain('tour[0].at: no block "missing"');
+    expect(validateLesson({ ...lesson(), tour: [{ say: "x", show: "function" }] }).ok).toBe(false);
+    expect(validateLesson({ ...lesson(), nodes: [null] }).ok).toBe(false);
+    expect(validateLesson({ ...lesson(), tour: [{ say: "x", walk: { case: 0 } }] }).ok).toBe(false);
+    expect(validateLesson({ ...lesson(), edges: null }).ok).toBe(false);
+    expect(validateLesson({ tour: [] }).ok).toBe(false);
+  });
+
+  it("refuses using a full lesson as a story overlay before consulting the repository", async () => {
+    const dir = tmp();
+    const source = JSON.stringify(lesson());
+    write(dir, "lesson.json", source);
+    const file = join(dir, "lesson.json");
+    const r = await go(dir, ["learn", "lesson", "--file", file, "--out", file]);
+    expect(r.code).not.toBe(0);
+    expect(r.errs).toContain("dpek learn lesson validate --file");
+    expect(readFileSync(file, "utf8")).toBe(source);
   });
 });
 

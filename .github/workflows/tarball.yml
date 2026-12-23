@@ -63,6 +63,16 @@ jobs:
             if (bad.length) { console.error(`dpek doctor: not OK: ${bad.join(", ")}\n${JSON.stringify(checks, null, 1)}`); process.exit(1); }
             console.log(`dpek ${process.argv[1]}: doctor says OK for ${need.join(", ")} (${checks.length} checks)`);
           ' "$said"
+      - name: Repair a local team file with the installed package and check every byte
+        shell: bash
+        working-directory: repo
+        run: |
+          file=.agents/skills/_shared/references/team.yaml
+          mkdir -p "$(dirname "$file")"
+          printf '# local team\r\nversion: 1\r\nlanguage: nl\r\nbranchs:\r\n  protected: [main]\r\n' > "$file"
+          printf '# local team\r\nversion: 1\r\nlanguage: nl\r\nbranches:\r\n  protected: [main]\r\n' > ../expected.yaml
+          dpek team validate --fix-typos
+          cmp "$file" ../expected.yaml
       - name: The same through the dpek.ps1 and dpek.cmd npm makes (Windows PowerShell 5.1 and cmd)
         if: runner.os == 'Windows'
         shell: powershell

@@ -325,6 +325,8 @@ describe("pull request section", () => {
     expect(nl.message).toMatch(/\(gefaald\)[\s\S]*Er is niets geschreven\. Wil je eerst testen/);
     expect(en.message).toContain("Story 101 lacks proof for 2 of 3 acceptance criteria.");
     expect(en.message).toMatch(/\(failed\)[\s\S]*Nothing was written\. Do you want to test first/);
+    expect(nl.message).toMatch(/vraag in de chat.*wacht.*Annuleren of geen antwoord geeft geen toestemming/i);
+    expect(en.message).toMatch(/question in chat.*wait.*Cancellation or silence gives no permission/i);
     for (const e of [nl, en]) {
       expect(e).toMatchObject({ exitCode: 5, kind: "criteriaNotProven", proven: 1, total: 3 });
       expect(e.message).toMatch(/\/story-tests 101.*\/story-test-fabric 101.*--draft.*--anyway.*\?$/);

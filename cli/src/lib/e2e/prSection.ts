@@ -202,11 +202,15 @@ export function notProvenError(st: CriteriaStatus, story: number, lang: Lang, st
   if (lang === "nl") {
     const action = { write: "Er is niets geschreven.", push: "Er is niets gepusht.", pr: "Er is geen PR aangemaakt." }[stage];
     return new CriteriaNotProven(
-      `Bij story ${story} ontbreekt bewijs voor ${n} van de ${st.total} acceptatiecriteria.\n${missing}\n${action} Wil je eerst testen (/story-tests ${story}, bij Fabric /story-test-fabric ${story}), een concept maken (--draft) of toch publiceren (--anyway)?`,
+      `Bij story ${story} ontbreekt bewijs voor ${n} van de ${st.total} acceptatiecriteria.\n${missing}\n` +
+      `Stel de vraag in de chat en wacht op een expliciete keuze. Annuleren of geen antwoord geeft geen toestemming.\n` +
+      `${action} Wil je eerst testen (/story-tests ${story}, bij Fabric /story-test-fabric ${story}), een concept maken (--draft) of toch publiceren (--anyway)?`,
       st.proven, st.total);
   }
   const action = { write: "Nothing was written.", push: "Nothing was pushed.", pr: "No pull request was created." }[stage];
   return new CriteriaNotProven(
-    `Story ${story} lacks proof for ${n} of ${st.total} acceptance criteria.\n${missing}\n${action} Do you want to test first (/story-tests ${story}, for Fabric /story-test-fabric ${story}), create a draft (--draft) or publish anyway (--anyway)?`,
+    `Story ${story} lacks proof for ${n} of ${st.total} acceptance criteria.\n${missing}\n` +
+    `End the turn with the question in chat and wait for an explicit choice. Cancellation or silence gives no permission.\n` +
+    `${action} Do you want to test first (/story-tests ${story}, for Fabric /story-test-fabric ${story}), create a draft (--draft) or publish anyway (--anyway)?`,
     st.proven, st.total);
 }

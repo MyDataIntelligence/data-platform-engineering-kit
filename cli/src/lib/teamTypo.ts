@@ -147,17 +147,21 @@ function windowsMetadata(source: string, temp: string, script: string, metadata?
 try {
 ${script}
 } catch {
-  [Console]::Error.WriteLine(('{0} {1} {2}' -f $step, $_.CategoryInfo.Category, $_.Exception.GetType().Name));
+  [Console]::WriteLine(('DPEK-METADATA {0} {1} {2} {3}' -f $step, $_.CategoryInfo.Category, $_.Exception.GetType().Name, $_.InvocationInfo.ScriptLineNumber));
   exit 7
 }`;
-  const run = spawnSync(join(bin, "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", command], {
+  const run = spawnSync(join(bin, "powershell.exe"), ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(command, "utf16le").toString("base64")], {
     encoding: "utf8", timeout: 20_000,
     env: { SystemRoot: system, WINDIR: system, PATH: join(system, "System32"), PSModulePath: join(bin, "Modules"),
       DPEK_TYPO_SOURCE: source, DPEK_TYPO_TEMP: temp, DPEK_TYPO_METADATA: metadata },
   });
-  const reason = run.stderr?.trim();
-  if (run.status === 7 && /^[a-z-]+ [A-Za-z]+ [A-Za-z]+Exception$/.test(reason))
-    return refused(`Windows file metadata check failed (${reason})`);
+  if (run.status === 4 || run.status === 5) return run;
+  if (run.status !== 0 || run.stderr?.trim()) {
+    const step = /^DPEK-METADATA ([a-z-]+ [a-zA-Z]+ [a-zA-Z0-9]+ [0-9]+)\s*$/m.exec(run.stdout ?? "")?.[1];
+    const errorId = /FullyQualifiedErrorId\s*:\s*([A-Za-z][A-Za-z0-9]{0,60})(?=[,\s]|$)/.exec(run.stderr ?? "")?.[1];
+    const detail = step ?? errorId ?? (run.error as NodeJS.ErrnoException | undefined)?.code ?? (run.status === 0 ? "unexpected diagnostic" : "PowerShell failed");
+    return refused(`Windows file metadata check failed (${detail}, exit ${run.status ?? "unknown"})`);
+  }
   return run;
 }
 
@@ -215,7 +219,6 @@ Report $source`;
   const run = windowsMetadata(source, temp, script);
   if (run.status === 4) return refused("the temporary file's Windows access control list differs from the original");
   if (run.status === 5) return refused("Windows file attributes cannot be preserved safely");
-  if (run.status !== 0 || run.stderr?.trim()) return refused("could not preserve the Windows access control list of the temporary file");
   return decodeWindowsMetadata(run.stdout);
 }
 

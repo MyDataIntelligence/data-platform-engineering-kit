@@ -8,7 +8,7 @@ description: "Explains changes, PRs and repos, creates iDiagram Learn lessons. U
 The user wants to understand what a branch, a PR or the repository does and why. The CLI gives the facts. Writing it down for others is another skill: a wiki page `wiki`, a hands-on lesson `workshop`.
 
 ## Steps
-For an iDiagram Learn file ("leerbestand", "lesson.json"): `dpek learn lesson --out lesson.json` (optional `--range a..b`). Use the generated nodes, edges and tour. Keep temporary inputs outside the repo. Deliver only the requested files. Never invent a graph or replace the schema.
+For an iDiagram Learn file ("leerbestand", "lesson.json"): `dpek learn lesson --out lesson.json` (optional `--range a..b`). Keep the generated graph. If the tour needs narration, follow [tour](references/tour.md) with a temporary overlay outside the repo and the same `--out`. Check the final file with `dpek learn lesson validate --file lesson.json` (structure, not source facts). Deliver only the requested files.
 
 ### A change or the repository ("leg deze wijziging uit", /leer)
 1. One call for the facts: `dpek learn change --json` (add `--pr 42` or `--range a..b`; the base branch is found), or `dpek learn repo --json`. No `git diff`, `git log` or `team.yaml` first.
