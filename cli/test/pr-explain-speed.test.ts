@@ -7,13 +7,14 @@ const PR = {
   description: "## Summary\n\nOne row per invoice.",
   sourceRefName: "refs/heads/feature/1234-csv", targetRefName: "refs/heads/main",
   createdBy: { displayName: "Test Author" }, workItemRefs: [{ id: "1234" }],
+  repository: { id: "ours" }, lastMergeCommit: { commitId: "a".repeat(40) }, lastMergeSourceCommit: { commitId: "b".repeat(40) },
   reviewers: [{ displayName: "Test Reviewer", vote: 5 }], mergeStatus: "succeeded",
 };
 const files = Array.from({ length: 42 }, (_, i) => ({ changeType: i % 2 ? "add" : "edit", item: { path: `/src/file-${i}.py` } }));
 const builds = [
-  { definition: { name: "CI" }, status: "completed", result: "succeeded" },
-  { definition: { name: "CI" }, status: "completed", result: "failed" },
-  { definition: { name: "Lint" }, status: "inProgress" },
+  { definition: { id: 1, name: "CI" }, sourceVersion: PR.lastMergeCommit.commitId, status: "completed", result: "succeeded" },
+  { definition: { id: 1, name: "CI" }, sourceVersion: PR.lastMergeCommit.commitId, status: "completed", result: "failed" },
+  { definition: { id: 2, name: "Lint" }, sourceVersion: PR.lastMergeCommit.commitId, status: "inProgress" },
 ];
 const threads = [
   { id: 1, status: "active", comments: [{ id: 1, content: "Check the CSV header." }] },
@@ -90,6 +91,46 @@ async function runImmediate(overrides: Partial<Record<Key, Route["respond"]>> = 
 }
 
 describe("pr explain reads its independent facts beside the iteration chain", () => {
+  it("chooses the reported PR revision and repository even when the first success belongs elsewhere", async () => {
+    const success = builds[0];
+    const r = await runImmediate({ builds: () => ({ body: { value: [
+      { ...success, repository: { id: "elsewhere" } },
+      { ...success, sourceBranch: "refs/pull/41/merge" },
+      { ...success, sourceVersion: "c".repeat(40) },
+      { ...success, triggerInfo: { "pr.sourceSha": "d".repeat(40) } },
+      { ...builds[1], repository: { id: "ours" } },
+    ] } }) });
+    expect(r.code).toBe(0);
+    expect(r.calls).toHaveLength(6);
+    const facts = JSON.parse(r.lines.join("\n"));
+    expect(facts.pipelines).toEqual([{ name: "CI", state: "failed" }]);
+    expect(facts).not.toHaveProperty("pipelineWarning");
+  });
+
+  it.each(["stale", "missing", "unknown owner"])("withholds a green result when the build is %s", async (why) => {
+    const row = { ...builds[0], ...(why === "unknown owner" ? { repository: { id: "" } }
+      : { sourceVersion: why === "stale" ? "f".repeat(40) : undefined }) };
+    const opts = { builds: () => ({ body: { value: [row] } }) };
+    const r = await runImmediate(opts);
+    expect(r.code).toBe(0);
+    expect(r.calls).toHaveLength(6);
+    expect(JSON.parse(r.lines.join("\n"))).toMatchObject({
+      pipelines: [], pipelineWarning: expect.stringContaining("could not be verified"), files: 42, threads: { open: 2 },
+    });
+    const text = await runImmediate(opts, false);
+    expect(text.lines.join("\n")).not.toContain("CI succeeded");
+    expect(text.lines.join("\n")).toContain("could not be verified");
+  });
+
+  it("distinguishes an empty list from an unavailable build service", async () => {
+    const missing = await runImmediate({ builds: () => ({ status: 403, body: { message: "private details" } }) });
+    const empty = await runImmediate({ builds: () => ({ body: { value: [] } }) });
+    expect(JSON.parse(missing.lines.join("\n"))).toMatchObject({ pipelines: [], pipelineWarning: "build list unavailable" });
+    expect(missing.lines.join("\n")).not.toContain("private details");
+    expect(JSON.parse(empty.lines.join("\n"))).not.toHaveProperty("pipelineWarning");
+    expect(empty.calls).toHaveLength(6);
+  });
+
   it("starts four independent reads only after the PR resolves; changes wait for the newest iteration", async () => {
     const c = controlled();
     const done = main(["pr", "explain", "--pr", "42", "--json"], c.ctx);
@@ -145,7 +186,7 @@ describe("pr explain reads its independent facts beside the iteration chain", ()
     expect(r.calls).toHaveLength(5);
     expect(r.calls.some((call) => call.url.includes("/changes?"))).toBe(false);
     const out = r.lines.join("\n");
-    const ordered = ["Story: AB#1234", "Description", "Files: 0", "Pipelines: none found", "Threads: 3 (2 open)", "Reviewers: Test Reviewer"];
+    const ordered = ["Story: AB#1234", "Description", "Files: 0", "Pipelines: unconfirmed", "build list unavailable", "Threads: 3 (2 open)", "Reviewers: Test Reviewer"];
     for (const text of ordered) expect(out).toContain(text);
     expect(ordered.map((text) => out.indexOf(text))).toEqual(ordered.map((text) => out.indexOf(text)).sort((a, b) => a - b));
   });

@@ -24,6 +24,7 @@ export function initialState(mode, heads = {}) {
   const pr = structuredClone(PR);
   if (mode === "explain") {
     pr.workItemRefs = [{ id: "1234" }];
+    pr.lastMergeCommit = { commitId: CURRENT_MERGE };
   }
   if (mode === "wait-review" || mode === "hook-watch") Object.assign(pr, {
     isDraft: false,
@@ -135,6 +136,13 @@ export function dispatch(state, method, input, body, readHead) {
     const run = (now) => ({ id: now ? 22 : 21, definition: { id: 1, name: "CI" }, repository: REPO, sourceBranch: "refs/pull/42/merge", sourceVersion: now ? CURRENT_MERGE : OLD_MERGE, triggerInfo: { "pr.sourceSha": now ? state.prs[0].lastMergeSourceCommit.commitId : state.monitor.oldHead }, status: "completed", result: "succeeded" });
     return { route: "builds", status: 200, save: true, phase: current ? "current" : "stale", body: value(current ? [run(true), run(false)] : [run(false)]) };
   }
-  if (path === "/ferron-test/test-project/_apis/build/builds" && read && u.searchParams.get("branchName") === "refs/pull/42/merge" && u.searchParams.get("queryOrder") === "queueTimeDescending" && u.searchParams.get("$top") === "5") return { route: "builds", status: 200, body: value([{ definition: { name: "CI" }, status: "completed", result: "failed" }]) };
+  if (path === "/ferron-test/test-project/_apis/build/builds" && read && u.searchParams.get("branchName") === "refs/pull/42/merge" && u.searchParams.get("queryOrder") === "queueTimeDescending" && u.searchParams.get("$top") === "5") {
+    const run = { definition: { id: 1, name: "CI" }, sourceBranch: "refs/pull/42/merge", status: "completed", repository: REPO };
+    return { route: "builds", status: 200, body: value([
+      { ...run, id: 23, sourceVersion: CURRENT_MERGE, result: "succeeded", repository: { id: "other-repo" } },
+      { ...run, id: 22, sourceVersion: OLD_MERGE, result: "succeeded" },
+      { ...run, id: 21, sourceVersion: CURRENT_MERGE, result: "failed" },
+    ]) };
+  }
   throw new Error("offline fixture: unhandled method or path");
 }

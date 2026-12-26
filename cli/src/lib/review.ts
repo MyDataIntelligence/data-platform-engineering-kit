@@ -3,7 +3,7 @@ import { presentation } from "./personalOutput.js";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { parse, stringify } from "yaml";
-import { closedPrLine, findActivePr, type AdoClient, type PullRequest, shortBranch } from "./ado.js";
+import { branchRef, closedPrLine, type AdoClient, type PullRequest, shortBranch } from "./ado.js";
 import { dpekDir, ensureDir } from "./dpekDir.js";
 import { getThreads, type ThreadView } from "./comments.js";
 import { repoClient, type Ctx } from "./context.js";
@@ -14,7 +14,8 @@ import { neverDeleted, removeLocalAfterComplete } from "./branchCleanup.js";
 import { currentBranch, originDefaultBranch, workItemFromBranch } from "./git.js";
 import { evaluations } from "./policy.js";
 import { projectIdOf } from "./pr.js";
-import { getRequestedPr, parsePrRef, prIdIn } from "./prRef.js";
+import { getRequestedPr, parsePrRef, prIdIn, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
+import { INCOMPLETE_BUILDS, repositoryBuilds, type Build } from "./pipeline.js";
 import { loadTeam, readUtf8, type TeamConfig } from "./team.js";
 import { untrustedBlock } from "./untrusted.js";
 import { stripSignature } from "./noSignature.js";
@@ -372,9 +373,10 @@ export async function prExplain(ctx: Ctx, o: { pr?: string; json?: boolean }): P
   const { client } = place;
   // no --pr: the open pull request of the current branch
   const branch = o.pr ? undefined : currentBranch(ctx.cwd);
-  const id = o.pr ? parsePrRef(o.pr) : (await findActivePr(client, branch as string))?.pullRequestId;
+  const selected = branch ? await uniqueActiveBranchPr(client, branchRef(branch)) : undefined;
+  const id = o.pr ? parsePrRef(o.pr) : selected?.pullRequestId;
   if (!id) throw new DpekError(`no open pull request for ${branch}: pass --pr <number or link>`);
-  const pr = await inPlace(place, id, () => getFull(client, id));
+  const pr: PrFull = await inPlace(place, id, () => selected ? verifiedBranchPr(client, selected, selected.sourceRefName) : getFull(client, id));
   // After the PR itself is known, only its changes need the latest iteration first. Read the other facts beside them.
   const changesP = latestIteration(client, id).then((it) => changesOf(client, id, it));
   const storyP = (async () => {
@@ -389,22 +391,29 @@ export async function prExplain(ctx: Ctx, o: { pr?: string; json?: boolean }): P
   })();
   const buildsP = (async () => {
     try {
-      const b = await client.get<{ value?: { definition?: { name?: string }; status?: string; result?: string }[] }>("build/builds", {
-        branchName: `refs/pull/${id}/merge`,
+      const queriedBranch = `refs/pull/${id}/merge`;
+      const b = await client.get<{ value?: Build[] }>("build/builds", {
+        branchName: queriedBranch,
         queryOrder: "queueTimeDescending",
         $top: 5,
       });
+      if (!Array.isArray(b?.value)) throw new Error("missing build list");
+      // Explain the PR snapshot, using only the five merge runs requested above.
+      // A branch build cannot stand in for the merge or a different repository.
+      const scoped = await repositoryBuilds(client, {
+        builds: b.value, prId: id, pr, prHead: pr.lastMergeSourceCommit?.commitId, queriedBranch, label: `PR !${id}`,
+      }, true);
       const builds: { name: string; state: string }[] = [];
       const seen = new Set<string>();
-      for (const x of b.value ?? []) {
+      for (const x of scoped.builds) {
         const name = x.definition?.name ?? "?";
         if (seen.has(name)) continue;
         seen.add(name);
         builds.push({ name, state: x.status === "completed" ? (x.result ?? "completed") : (x.status ?? "?") });
       }
-      return builds;
+      return { builds, pipelineWarning: scoped.uncertain ? INCOMPLETE_BUILDS : undefined };
     } catch {
-      return [];
+      return { builds: [], pipelineWarning: "build list unavailable" };
     }
   })();
   const threadsP = getThreads(client, id, undefined, true);
@@ -415,7 +424,7 @@ export async function prExplain(ctx: Ctx, o: { pr?: string; json?: boolean }): P
   const story = await storyP;
   const byType: Record<string, number> = {};
   for (const c of changes) byType[c.type] = (byType[c.type] ?? 0) + 1;
-  const builds = await buildsP;
+  const { builds, pipelineWarning } = await buildsP;
   const threads = await threadsP;
   const open = threads.filter((t) => ["active", "pending"].includes(t.status)).length;
   const facts = {
@@ -432,6 +441,7 @@ export async function prExplain(ctx: Ctx, o: { pr?: string; json?: boolean }): P
     changeTypes: byType,
     changedFiles: changes.slice(0, 40).map((c) => `${c.type} ${c.path}`),
     pipelines: builds,
+    pipelineWarning,
     threads: { total: threads.length, open },
     reviewers: (pr.reviewers ?? []).map((r) => `${r.displayName}: ${voteName(r.vote)}`),
     mergeStatus: pr.mergeStatus,
@@ -447,7 +457,8 @@ export async function prExplain(ctx: Ctx, o: { pr?: string; json?: boolean }): P
   if (story) l.push(`Story: ${story}`);
   if (facts.description) l.push("", ...untrustedBlock("Description", facts.author, facts.description));
   l.push("", `Files: ${facts.files} (${Object.entries(byType).map(([k, v]) => `${v} ${k}`).join(", ") || "none"})`, ...facts.changedFiles.map((f) => `  ${f}`));
-  l.push(`Pipelines: ${builds.length ? builds.map((b) => `${b.name} ${b.state}`).join(", ") : "none found"}`);
+  l.push(`Pipelines: ${builds.length ? builds.map((b) => `${b.name} ${b.state}`).join(", ") : pipelineWarning ? "unconfirmed" : "none found"}`);
+  if (pipelineWarning) l.push(pipelineWarning);
   l.push(`Threads: ${facts.threads.total} (${open} open)`);
   if (facts.reviewers.length) l.push(`Reviewers: ${facts.reviewers.join(", ")}`);
   if (facts.emptyTemplateFields.length) l.push(`Template fields still empty (${facts.emptyTemplateFields.length}): ${facts.emptyTemplateFields.join("; ")}. Fill them: dpek pr fill --pr ${id}`);
