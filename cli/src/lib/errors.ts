@@ -12,6 +12,14 @@ export class DpekError extends Error {
   }
 }
 
+/** A different PR cannot be selected by retrying the same branch. A wait can
+ * report the cause without repeating a write-specific suffix after earlier polls. */
+export class PrSelectionError extends DpekError {
+  constructor(readonly problem: string, suffix = "; pass --pr <number|url>: nothing written") {
+    super(problem + suffix);
+  }
+}
+
 /** Nothing happened before the time limit: the agent runs the same command again (its shell tool has a time limit). */
 export const WAIT_AGAIN_EXIT = 6;
 

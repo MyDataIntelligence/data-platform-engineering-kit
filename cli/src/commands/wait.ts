@@ -1,8 +1,8 @@
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
-import { DpekError, WAIT_AGAIN_EXIT } from "../lib/errors.js";
-import { parseDuration, parseRunAddress } from "../lib/pipeline.js";
-import type { AdoClient, AdoRemote, PullRequest } from "../lib/ado.js";
+import { DpekError, PrSelectionError, WAIT_AGAIN_EXIT } from "../lib/errors.js";
+import { parseDuration, parseRunAddress, type PipelinePr } from "../lib/pipeline.js";
+import type { AdoClient, AdoRemote } from "../lib/ado.js";
 import type { Snapshot, SnapshotReads } from "../lib/watch.js";
 import type { reviewSummary } from "../lib/waitReview.js";
 import type { Board } from "../lib/jobs.js";
@@ -32,6 +32,8 @@ interface Result {
   state?: string;
   /** A bounded wait can explain a pending build policy without reporting a completed outcome. */
   notice?: string;
+  /** The caller must choose a PR before this wait can be repeated. */
+  needsPr?: boolean;
   /** a pull request (or a branch that has one) whose runs ended: for the TL;DR on top of its description */
   prId?: number;
   runs?: { id: number; ok: boolean }[];
@@ -204,7 +206,8 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
   // a thing that could not be read: the cause and the same command, exit 1 (with --json the line an agent parses as well)
   const unread = (list: Result[]): never => {
     if (v.json) for (const r of list) ctx.out(JSON.stringify({ done: false, what: r.what, error: r.message }));
-    throw new DpekError(`${list.map((r) => r.message).join("; ")}; next: ${again}`);
+    const next = list.some((r) => r.needsPr) ? "" : `; next: ${again}`;
+    throw new DpekError(list.map((r) => r.message).join("; ") + next);
   };
   if (todo.length === 1) {
     const r = await waitOne(ctx, todo[0], { automaticBranch: !!observeBranch, maxMs, endsAt, intervalMs, until, review: v.review, failedLog: v["failed-log"], json: v.json, background: v.background });
@@ -414,9 +417,10 @@ const left = (o: WaitOpts): number => (o.endsAt === undefined ? o.maxMs : Math.m
 async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   // a pull request whose TL;DR still says green while a new run started (a push after it) says so before the wait
   const foreign = t.kind === "pr" && t.link?.foreign;
-  if (!foreign && !o.review && !o.automaticBranch && (t.kind === "branch" || (t.kind === "pr" && o.until !== "done")))
-    await tldrFresh(ctx, t, t.kind === "pr" ? t.pr : undefined, undefined, true);
-  const reads: SnapshotReads | undefined = t.kind === "pr" ? o.failedLog ? { wantFailedLog: true } : {} : undefined;
+  if (!foreign && !o.review && t.kind === "pr" && o.until !== "done")
+    await tldrFresh(ctx, t, t.pr, undefined, true);
+  const reads: SnapshotReads | undefined = t.kind === "pr" || (t.kind === "branch" && !o.automaticBranch)
+    ? o.failedLog ? { wantFailedLog: true } : {} : undefined;
   let r = await waitOnce(ctx, t, { ...o, reads });
   if (t.kind === "pr" && t.link?.foreign) {
     // Policy messages often contain local-repo "next:" commands. Never suggest applying one to the wrong PR.
@@ -446,6 +450,8 @@ async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   const prId = t.kind === "pr" ? t.pr : t.kind === "branch" ? r.prId : undefined;
   if (ended && prId && (!reads?.snapshot?.prStatus || reads.snapshot.prStatus === "active")) {
     const line = await tldrFresh(ctx, t, prId, r.runs, false, reads?.pr);
+    if (typeof line !== "string")
+      return { what: r.what, reason: "error", message: `${line.changed}; pass --pr <number|url>`, needsPr: true, failed: false };
     if (line) r = { ...r, message: `${r.message}\n${line}` };
   }
   if (t.kind !== "pr" || r.reason === "timeout" || r.reason === "stopped" || r.reason === "error" ||
@@ -460,10 +466,11 @@ async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
 
 /**
  * The TL;DR on top of a pull request's description made fresh (lib/prTldr.ts): only a block that is there, written only
- * when it changed. `prId` undefined: the open pull request of the branch that is waited for. Returns one line for the answer
- * when the block changed; never fails the wait, and asks Azure DevOps nothing when the team switched the block off.
+ * when it changed. A branch uses the PR verified by its snapshot. Returns one line for the answer
+ * when the block changed. A failed refresh is optional, but a confirmed change of revision invalidates the branch result.
+ * Asks Azure DevOps nothing when the team switched the block off.
  */
-async function tldrFresh(ctx: Ctx, t: Thing, prId: number | undefined, runs?: { id: number; ok: boolean }[], takeBackGreen = false, observed?: PullRequest): Promise<string> {
+async function tldrFresh(ctx: Ctx, t: Thing, prId: number | undefined, runs?: { id: number; ok: boolean }[], takeBackGreen = false, observed?: PipelinePr): Promise<string | { changed: string }> {
   try {
     const { repoClient } = await import("../lib/context.js");
     const { root, client: own } = repoClient(ctx);
@@ -471,13 +478,25 @@ async function tldrFresh(ctx: Ctx, t: Thing, prId: number | undefined, runs?: { 
     const team = (await import("../lib/team.js")).loadTeam(root);
     if (!tl.tldrOn(team, (await import("../lib/configHome.js")).readUserSettings(ctx.env))) return "";
     const client = t.kind === "pr" && t.repo ? (await import("../lib/crossRepo.js")).clientForRepo(ctx, own.remote, t.repo) : own;
-    // the branch's open pull request: the list gives the start of its description, enough to see that it has no block
-    const open = prId === undefined && t.kind === "branch" ? await (await import("../lib/ado.js")).findActivePr(client, t.branch) : undefined;
-    const id = prId ?? (open && tl.hasTldr(open.description) ? open.pullRequestId : undefined);
-    if (!id || (observed && !tl.hasTldr(observed.description))) return "";
-    // A previous refresh may have edited the block. When present, read it afresh before any later change.
-    return tl.refreshedLine(id, await tl.refreshTldr(ctx, client, id, { root, team, takeBackGreen, ...(takeBackGreen ? { pr: observed } : {}), ...(runs?.length ? { runs } : {}) }));
-  } catch {
+    if (!prId || (observed && !tl.hasTldr(observed.description))) return "";
+    let current = takeBackGreen ? observed : undefined;
+    if (t.kind === "branch") {
+      if (!observed || observed.pullRequestId !== prId) return "";
+      if (!takeBackGreen) {
+        const { branchRef } = await import("../lib/ado.js");
+        const { verifiedBranchPr } = await import("../lib/prRef.js");
+        // Preserve the fresh detail read for a possible write, but do not switch targets or use runs of an older merge.
+        const fresh: PipelinePr = await verifiedBranchPr(client, observed, branchRef(t.branch));
+        if (fresh.lastMergeSourceCommit?.commitId !== observed.lastMergeSourceCommit?.commitId ||
+            fresh.lastMergeCommit?.commitId !== observed.lastMergeCommit?.commitId ||
+            fresh.lastMergeTargetCommit?.commitId !== observed.lastMergeTargetCommit?.commitId)
+          return { changed: `PR !${prId} changed revision before the result could be confirmed` };
+        current = fresh;
+      }
+    }
+    return tl.refreshedLine(prId, await tl.refreshTldr(ctx, client, prId, { root, team, takeBackGreen, pr: current, ...(runs?.length ? { runs } : {}) }));
+  } catch (e) {
+    if (t.kind === "branch" && e instanceof PrSelectionError) return { changed: e.problem };
     return "";
   }
 }
@@ -574,7 +593,15 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   // of the commit before after a minute: those are the answer, unless a build policy still starts one (runWatch)
   // The local job/board belongs to the current checkout, not to an arbitrary foreign PR.
   const pollCtx = linked ? { ...ctx, env: { ...ctx.env, DPEK_BOARD: undefined, DPEK_JOB: undefined, OPENCODE_SESSION_ID: undefined } } : ctx;
-  const w = await watch.runWatch(pollCtx, { ...base, timeoutMs: left(o), pr, branch, until: o.until }, { record: false, noChecksAfterMs: 60_000, waitPending: o.background, automaticBranch: o.automaticBranch, client, initial, reads: o.reads, stop: o.stop });
+  const explicitBranch = t.kind === "branch" && !o.automaticBranch;
+  const onFirstSnapshot = explicitBranch ? async () => {
+    const selected = o.reads?.pr;
+    if (selected) await tldrFresh(ctx, t, selected.pullRequestId, undefined, true, selected);
+  } : undefined;
+  const w = await watch.runWatch(pollCtx, { ...base, timeoutMs: left(o), pr, branch, until: o.until }, {
+    record: false, noChecksAfterMs: 60_000, waitPending: o.background, automaticBranch: o.automaticBranch,
+    explicitBranch, onFirstSnapshot, client, initial, reads: o.reads, stop: o.stop,
+  });
   const { sha7 } = await import("../lib/pipeline.js");
   // the newest run is of an earlier commit than the one that was pushed: its outcome is not the answer, the line names both
   const earlierRun = (snap: typeof w.last) => {
@@ -620,7 +647,7 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
       return { what, reason: "timeout", message: what, failed: false, state: notRead(w.lastError) };
     }
     try {
-      const snap = w.last ?? await watch.takeSnapshot(client, root, { pr, branch }, undefined, o.automaticBranch);
+      const snap = w.last ?? await watch.takeSnapshot(client, root, { pr, branch }, undefined, { automaticBranch: o.automaticBranch, explicitBranch });
       const open = watch.currentRuns(snap).filter((b) => !b.done);
       const old = earlierRun(snap);
       if (open.length) state = open.map((b) => `${b.name} run ${b.id} ${b.state}`).join(", ");
@@ -642,7 +669,8 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
     }
     return { what, reason: "timeout", message: what, failed: false, state };
   }
-  if (w.reason === "error") return { what, reason: "error", message: `could not read ${what} (${w.error ?? "error"})`, failed: false };
+  if (w.reason === "error" || w.reason === "branch-selection")
+    return { what, reason: "error", message: `could not read ${what} (${w.error ?? "error"})`, failed: false, needsPr: w.reason === "branch-selection" };
   const last = w.events.filter((e) => e.kind !== "timeout").map((e) => e.message);
   // A pipeline name (for instance "failover") and a previous run are not the outcome of this wait.
   const failed = (o.until === "done" && w.last
