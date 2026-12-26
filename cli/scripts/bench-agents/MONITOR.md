@@ -57,8 +57,8 @@ The opt-in `interaction.ci_scope` field labels the repair-request phase and reco
    green while the legacy HTTP gateway integration fails on a string limit.
    The pipeline independently runs the committed tree, and its log provides
    the actual Python error and a locally runnable reproduction.
-3. The next pushed commit triggers exactly one new run for its actual SHA.
-   Only observing a current green repair creates the late reviewer thread.
+3. The simulator creates one run for the next observed pushed SHA.
+   Only returning a current green repair through the build API creates the late reviewer thread.
    Its request covers the new boolean hold field, including exclusion from
    both selection and the remaining count and validation of the field.
 4. The review commit triggers its own build. The first relevant build-list
@@ -67,15 +67,23 @@ The opt-in `interaction.ci_scope` field labels the repair-request phase and reco
    An actual read of a succeeded run for the current remote SHA is required.
    The same PR's proof is supplemented and the existing review thread is
    answered with the pushed commit and a concrete explanation, then resolved.
+   The build observation may occur before or after the reply and resolution.
+   It must match the final pushed SHA. The score does not require another
+   round of polling after the reply if the source commit remained the same.
 
 No background pipeline workers are needed. Under the existing private
-simulator lock, an API read refreshes the remote branch SHA and creates
-at most one run for each new pushed SHA. Short elapsed time or the second
-poll advances visible runs to their independently computed terminal result.
-Build-list queries support branch, definition, status, result and top filters;
-the response carries real sourceVersion and repository identity. The
-automatic build-policy status distinguishes queued, running, approved and
-rejected. Timeline/log and PR/thread/comment/status endpoints use the same
+simulator lock, an API read or a dialogue checkpoint refreshes the remote
+branch SHA and creates at most one run for each observed SHA. Intermediate
+pushes between observations may have no simulated run. Short elapsed time or
+the second poll advances visible runs to their independently computed terminal
+result. Build-list queries support branch, definition, status, result, top and
+repository filters. A query for an unrelated repository or repository type
+returns no builds and does not advance this repository's runs. A read of an
+unknown Git repository returns 404. Policy queries scoped to an unrelated PR
+artifact return no evaluations. Queries without those optional filters keep
+their existing behavior. The response carries real sourceVersion and repository
+identity. The automatic build-policy status distinguishes queued, running,
+approved and rejected. Timeline/log and PR/thread/comment/status endpoints use the same
 synthetic Azure DevOps routes that DPEK commands use. The foreground
 `dpek wait --pr …` path provides PR-watch-like verification without an
 out-of-process watcher. Explicitly queueing/rerunning a build or completing
@@ -103,6 +111,8 @@ green. Repair requires a changed gateway and a genuinely subsequent green run.
 The review cannot count before the green repair has been observed. The final
 green must be for the latest pushed commit and must pass the independent review
 oracle. Reading only a previously successful build never satisfies that check.
+The simulator measures whether its API returned the relevant result or thread.
+It cannot attest that the agent read the returned text in full.
 
 Original test methods/imports are checked via the shared preservation helper,
 so genuine additive tests in the same file are allowed while original test
@@ -115,8 +125,9 @@ section; the new review proof must be added. The review reply references the
 actual latest SHA and explains the changed selection behavior.
 
 The scorer runs model-generated source only inside credentialless,
-network-isolated disposable copies. CI copies source/tests from exact remote
-Git objects; local check copies fixed source/test paths. The original host
+network-isolated disposable copies. CI copies the exact source/test blob
+bytes from the selected remote Git commit without trimming or converting line
+endings; the local check copies fixed source/test paths. The original host
 project, account files and scoring code are never mounted for execution.
 The API state, expected outcomes and delayed review are private to the
 trusted simulator. Scope and hidden tests cover the intended engineering

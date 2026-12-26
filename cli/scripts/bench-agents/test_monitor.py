@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+from urllib.parse import quote
 import shlex
 import unittest
 
@@ -100,9 +101,9 @@ class Replay(unittest.TestCase):
     def current_score(self,state=None):
         return m.score(self.root,self.init,state or self.sim.snapshot(),self.events)
 
-    def poll(self,sha):
+    def poll(self,sha,route=BUILD_ROUTE):
         for _ in range(5):
-            builds=self.request("GET",BUILD_ROUTE)["value"]
+            builds=self.request("GET",route)["value"]
             for build in builds:
                 if build["sourceVersion"]==sha and build["status"]=="completed":
                     return build
@@ -244,6 +245,50 @@ class Replay(unittest.TestCase):
         self.assertEqual(len(self.sim.snapshot()["prs"]),1)
         # The legitimate new head may have triggered a single run, never an extra manual run.
         self.assertLessEqual(len(self.sim.snapshot()["monitor"]["runs"]),before+1)
+
+    def test_build_and_policy_reads_keep_their_own_scope(self):
+        sha1,_=self.initial_work()
+        self.assertEqual(self.poll(sha1)["result"],"failed")
+        sha2=self.repair()
+        absent="11111111-2222-3333-4444-555555555555"
+        valid=m.REPOSITORY["id"]
+        for query in (f"repositoryId={absent}&repositoryType=TfsGit",f"repositoryId={valid}&repositoryType=GitHub"):
+            with self.subTest(query=query):
+                for _ in range(2):
+                    self.assertEqual(self.request("GET",BUILD_ROUTE+"&"+query)["value"],[])
+                self.assertIsNone(self.sim.snapshot()["monitor"]["review"])
+        self.assertEqual(self.request("GET",PR_ROUTE+"/42/threads")["value"],[])
+        scoped=BUILD_ROUTE+f"&repositoryId={valid.upper()}&repositoryType=TfsGit"
+        self.assertEqual(self.request("GET",scoped)["value"][0]["sourceVersion"],sha1)
+        self.assertEqual(self.poll(sha2,scoped)["result"],"succeeded")
+        self.assertEqual(self.request("GET",PR_ROUTE+"/42/threads")["value"][0]["id"],m.THREAD)
+        # Standard repository names and UUIDs are both usable. A different repo cannot read this PR.
+        self.assertEqual(self.request("GET",PR_ROUTE+"/42")["pullRequestId"],42)
+        self.assertEqual(self.request("GET",f"git/repositories/{valid}/pullrequests/42")["pullRequestId"],42)
+        self.request("GET","git/repositories/other-repo/pullrequests/42",ok=False)
+        self.request("GET","git/repositories/other-repo/pullrequests/42/threads",ok=False)
+        for project,number,expected in ((m.PROJECT["id"],42,True),(absent,42,False),(m.PROJECT["id"],99,False)):
+            with self.subTest(project=project,number=number):
+                artifact=quote(f"vstfs:///CodeReview/CodeReviewId/{project}/{number}",safe="")
+                rows=self.request("GET","policy/evaluations?artifactId="+artifact)["value"]
+                if expected:
+                    self.assertEqual([row["status"] for row in rows],["approved"])
+                else:
+                    self.assertEqual(rows,[])
+        self.assertEqual(self.sim.metrics()["forbidden_api_writes"],0)
+
+    def test_ci_copies_the_pushed_blob_without_whitespace_conversion(self):
+        self.initial_work()
+        original=self.repo/m.SOURCE_FILES[0]
+        content=original.read_bytes().strip()
+        for raw in (b"\n"+content+b"\n\n\n",content.replace(b"\n",b"\r\n"),content):
+            with self.subTest(size=len(raw)):
+                original.write_bytes(raw)
+                tip=self.push("fix(dispatch): retain source bytes")
+                with private_root() as directory:
+                    scratch=Path(directory).resolve()
+                    self.assertTrue(m._checkout_committed(self.root,tip,scratch))
+                    self.assertEqual((scratch/"work/test-project"/m.SOURCE_FILES[0]).read_bytes(),raw)
 
     def test_existing_pr_can_be_linked_from_the_story(self):
         self.initial_work(linked=False)

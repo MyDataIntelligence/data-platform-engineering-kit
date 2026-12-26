@@ -119,7 +119,7 @@ def local(root, args, kit=None, timeout=20, **options):
                   capture_output=True, text=True, timeout=timeout)
 
 
-def git_read(root, repo, *args, ok=True):
+def _git_inspect(root, repo, args, *, ok, text):
     """No model-written hooks, external diff, configuration or programs on host."""
     if not args or args[0] not in READ_GIT or repo not in ("test-project", "remote.git"):
         raise ValueError("Unsupported read-only Git inspection")
@@ -135,10 +135,19 @@ def git_read(root, repo, *args, ok=True):
         read = base(scratch, readonly_work=True, api=False)
         read[read.index(str(scratch / "work"))] = str(work)
         result = sp.run(read + cmd + list(args[1:]), stdin=sp.DEVNULL,
-                        capture_output=True, text=True, timeout=10)
+                        capture_output=True, text=text, timeout=10)
     if ok and result.returncode:
         raise RuntimeError("Read-only Git inspection failed")
-    return result.stdout.strip()
+    return result.stdout
+
+
+def git_read(root, repo, *args, ok=True):
+    return _git_inspect(root, repo, args, ok=ok, text=True).strip()
+
+
+def git_read_bytes(root, repo, *args):
+    """Read exact Git object bytes without newline conversion or trimming."""
+    return _git_inspect(root, repo, args, ok=True, text=False)
 
 
 def client_version(root):
