@@ -791,6 +791,7 @@ describe("the pipeline of a pull request without a build policy: only runs of th
 
   it("green, running and failed from the newest run per pipeline of that commit; a run of the commit before says nothing", async () => {
     expect(await state([run(8, HEAD, "completed", "succeeded")])).toBe("green");
+    expect(await state([run(8, HEAD, "completed", "partiallySucceeded")])).toBe("unknown");
     expect(await state([run(9, HEAD, "inProgress"), run(8, HEAD, "completed", "failed")])).toBe("running");
     expect(await state([run(8, HEAD, "completed", "failed"), run(7, HEAD, "completed", "succeeded", { definition: { id: 4 } })])).toBe("failed");
     // right after a push the newest run is still the one of the commit before: never its green, the pipeline did not run on this commit

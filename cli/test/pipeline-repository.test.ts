@@ -21,12 +21,14 @@ function fixture(builds: Build[], options: { noPr?: boolean; merge?: Build[]; fo
   sh(dir, ["checkout", "-b", branch]);
   const pr = {
     pullRequestId: 5, status: "active", title: "Check routes",
-    repository: own, targetRefName: "refs/heads/main", sourceRefName: ref,
+    repository: { ...own, project: { id: "project" } }, targetRefName: "refs/heads/main", sourceRefName: ref,
     lastMergeSourceCommit: { commitId: "a".repeat(40) },
     ...(options.mergeSha ? { lastMergeCommit: { commitId: options.mergeSha } } : {}),
     ...(options.fork ? { forkSource: { name: ref, repository: other } } : {}),
   };
   const routes: Route[] = [
+    { match: /\/refs\?/, respond: () => ({ body: { value: [{ name: ref, objectId: pr.lastMergeSourceCommit.commitId }] } }) },
+    { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
     { match: /connectionData/, respond: () => ({ body: { authenticatedUser: { id: "user" } } }) },
     { method: "POST", match: /wit\/wiql/, respond: () => ({ body: { workItems: [] } }) },
     { match: /wit\/workitems\/7\?/, respond: () => ({ body: { id: 7, fields: {

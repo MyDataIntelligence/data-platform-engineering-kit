@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { parse, stringify } from "yaml";
 import { branchRef, closedPrLine, type AdoClient, type PullRequest, shortBranch } from "./ado.js";
+import { readLiveState } from "./adoCache.js";
 import { dpekDir, ensureDir } from "./dpekDir.js";
 import { getThreads, type ThreadView } from "./comments.js";
 import { repoClient, type Ctx } from "./context.js";
@@ -15,7 +16,7 @@ import { currentBranch, originDefaultBranch, workItemFromBranch } from "./git.js
 import { evaluations } from "./policy.js";
 import { projectIdOf } from "./pr.js";
 import { getRequestedPr, parsePrRef, prIdIn, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
-import { INCOMPLETE_BUILDS, repositoryBuilds, type Build } from "./pipeline.js";
+import { summaryBuilds, summaryWarning, type Build } from "./pipeline.js";
 import { loadTeam, readUtf8, type TeamConfig } from "./team.js";
 import { untrustedBlock } from "./untrusted.js";
 import { stripSignature } from "./noSignature.js";
@@ -367,6 +368,7 @@ export async function reviewPostPicked(ctx: Ctx, o: { pr: string; findingsFile?:
 // ---- pr explain ------------------------------------------------------------
 
 export async function prExplain(ctx: Ctx, o: { pr?: string; json?: boolean }): Promise<string> {
+  readLiveState();
   // a full link: the PR of the repository it names (any project of the organisation); a number: of this repository
   const { prClient, inPlace } = await import("./prRef.js");
   const place = prClient(ctx, o.pr);
@@ -400,9 +402,10 @@ export async function prExplain(ctx: Ctx, o: { pr?: string; json?: boolean }): P
       if (!Array.isArray(b?.value)) throw new Error("missing build list");
       // Explain the PR snapshot, using only the five merge runs requested above.
       // A branch build cannot stand in for the merge or a different repository.
-      const scoped = await repositoryBuilds(client, {
-        builds: b.value, prId: id, pr, prHead: pr.lastMergeSourceCommit?.commitId, queriedBranch, label: `PR !${id}`,
-      }, true);
+      const scoped = await summaryBuilds(client, {
+        builds: b.value, prId: id, pr, source: shortBranch(pr.sourceRefName),
+        prHead: pr.lastMergeSourceCommit?.commitId, queriedBranch, label: `PR !${id}`,
+      });
       const builds: { name: string; state: string }[] = [];
       const seen = new Set<string>();
       for (const x of scoped.builds) {
@@ -411,7 +414,7 @@ export async function prExplain(ctx: Ctx, o: { pr?: string; json?: boolean }): P
         seen.add(name);
         builds.push({ name, state: x.status === "completed" ? (x.result ?? "completed") : (x.status ?? "?") });
       }
-      return { builds, pipelineWarning: scoped.uncertain ? INCOMPLETE_BUILDS : undefined };
+      return { builds, pipelineWarning: summaryWarning(scoped) };
     } catch {
       return { builds: [], pipelineWarning: "build list unavailable" };
     }

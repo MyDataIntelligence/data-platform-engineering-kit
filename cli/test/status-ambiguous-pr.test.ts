@@ -9,6 +9,7 @@ const merge = "a".repeat(40);
 const listed = (pullRequestId: number, target: string, status = "active") => ({
   pullRequestId, title: `Change for ${target}`, status, sourceRefName: `refs/heads/${branch}`,
   targetRefName: `refs/heads/${target}`, lastMergeCommit: { commitId: merge },
+  lastMergeSourceCommit: { commitId: "b".repeat(40) }, repository: { project: { id: "project" } },
 });
 
 function setup(mode: "one" | "completed" | "same-page" | "two-pages", set = false) {
@@ -34,6 +35,8 @@ function setup(mode: "one" | "completed" | "same-page" | "two-pages", set = fals
     { match: /repositories\/repo-b\/pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [] } }) },
     { match: /pullrequests\/41\?/, respond: () => ({ body: first }) },
     { match: /pullrequests\/41\/threads/, respond: () => ({ body: { value: [] } }) },
+    { match: /\/refs\?/, respond: () => ({ body: { value: [{ name: first.sourceRefName, objectId: first.lastMergeSourceCommit.commitId }] } }) },
+    { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
     { match: /build\/builds\?/, respond: () => ({ body: { value: [{ id: 9, sourceVersion: merge, status: "completed", result: "succeeded", definition: { id: 1, name: "ci" } }] } }) },
   ]);
   const { ctx, lines, errs } = ctxFor(a.dir, http.fn);
@@ -70,14 +73,14 @@ it.each(["same-page", "two-pages"] as const)("reports ambiguity in text and JSON
   expect(text).not.toMatch(/Open threads:|Pipeline:|green and no open threads|create the PR/i);
 });
 
-it("keeps the normal unique PR answer and GETs", async () => {
+it("confirms the unique PR's live source and build policies before reporting green", async () => {
   const { run, calls } = setup("one");
   const output = JSON.parse(await run("--json"));
   expect(output).toMatchObject({ pr: { id: 41 }, checks: "green", openThreads: 0 });
   expect(output).not.toHaveProperty("activePrIds");
   expect(calls.map(c => new URL(c.url).pathname.split("/_apis/")[1]).sort()).toEqual([
     "build/builds", "git/repositories/repo-a/pullrequests", "git/repositories/repo-a/pullrequests/41",
-    "git/repositories/repo-a/pullrequests/41/threads", "wit/workitems/7",
+    "git/repositories/repo-a/pullrequests/41/threads", "git/repositories/repo-a/refs", "policy/evaluations", "wit/workitems/7",
   ]);
 });
 

@@ -1,6 +1,8 @@
 import { branchRef, type AdoClient, type PullRequest } from "./ado.js";
+import { refreshDecision } from "./adoCache.js";
 import { NOT_SIGNED_IN_PREFIX } from "./auth.js";
 import { reviewersOf, type Reviewer } from "./prList.js";
+import { matchesPrRepository } from "./prRef.js";
 import { getThreads } from "./comments.js";
 import { isOpenThread, reviewLine, syncReviewTodos } from "./reviewTodos.js";
 import { repoClientAt, type Ctx } from "./context.js";
@@ -10,12 +12,12 @@ import { repoState, type RepoState } from "./gitx.js";
 import { operationNextStep, type GitOperation } from "./gitOperation.js";
 import { readNotes } from "./notes.js";
 import { ago, lastStep, pushWayOut } from "./resume.js";
-import { INCOMPLETE_BUILDS, latestPerDefinition, repositoryBuilds, selectBuilds, type Build } from "./pipeline.js";
+import { latestPerDefinition, selectBuilds, summaryBuilds, summaryWarning, type Build } from "./pipeline.js";
 import { findSet } from "./setInfo.js";
 import { isProtected, loadTeam } from "./team.js";
 import { getWorkItem, isNeverStoryBranch } from "./workitems.js";
 
-export type Checks = "none" | "running" | "green" | "red";
+export type Checks = "none" | "running" | "green" | "red" | "partial";
 
 export interface Status {
   repo: string;
@@ -55,7 +57,8 @@ const stateOf = (b: Build) => (b.status === "completed" ? (b.result ?? "complete
 export function checksOf(builds: Build[]): Checks {
   if (!builds.length) return "none";
   if (builds.some((b) => b.status !== "completed")) return "running";
-  return builds.every((b) => b.result === "succeeded" || b.result === "partiallySucceeded") ? "green" : "red";
+  if (builds.some(b => b.result !== "succeeded" && b.result !== "partiallySucceeded")) return "red";
+  return builds.some(b => b.result === "partiallySucceeded") ? "partial" : "green";
 }
 
 /** The next step of the story-run flow for a state; the order is the flow's order. */
@@ -104,6 +107,7 @@ export function nextStep(s: StepInput): { done: string[]; next: string } {
   done.push(`PR !${s.pr.id} open${s.pr.draft ? " (draft)" : ""}`);
   if (s.unpushed > 0) return { done, next: "push the new commits: dpek commit --push (with nothing new to commit it only pushes), then watch the pipeline (dpek pipeline follow)" };
   if (s.checks === "running") return { done, next: "wait for the pipeline: dpek pipeline follow" };
+  if (s.checks === "partial") return { done, next: "inspect the partially successful build: dpek pipeline status" };
   if (s.checks === "red") return { done, next: "fix the failing pipeline: dpek pipeline follow shows the failed step (skill pipeline)" };
   if (s.checks === "green") done.push("pipeline green");
   if (s.openThreads > 0) return { done, next: `process ${s.openThreads} open review thread(s) (dpek comments get): fix, commit, reply and resolve (skill review)` };
@@ -170,36 +174,47 @@ export async function getStatus(ctx: Ctx, o: {
 
   const branchStory = workItemFromBranch(branch);
   const storyId = o.omitStoryDetails ? undefined : branchStory;
-  // the work item and the active pull request side by side; then the builds and the threads side by side
-  const [wi, prs] = await Promise.all([storyId ? remote("story", () => getWorkItem(client, storyId)) : undefined, remote("pull request", () => branchPrs(client, branch))]);
-  const active = prs?.active;
-  const activePrIds = prs?.activePrIds;
-  if (active) o.onActive?.(active);
+  // The PR list, details, builds and threads must describe the same decision.
+  // Confirm a potentially successful cached snapshot before syncing any to-dos.
+  const [wi, { active, activePrIds, done, sel, threads }] = await Promise.all([
+    storyId ? remote("story", () => getWorkItem(client, storyId)) : undefined,
+    refreshDecision(async () => {
+      const prs = await remote("pull request", () => branchPrs(client, branch));
+      const active = prs?.active;
+      const activePrIds = prs?.activePrIds;
+      // Reuse a PR just opened by this repository only. Recovered PRs may be forks.
+      const created = ctx.allRepos?.createdPr;
+      const knownPr = active && created && created.url === client.prUrl(active.pullRequestId)
+        && created.sourceRef === active.sourceRefName && created.sourceRef === branchRef(branch) ? active : undefined;
+      const [sel, threads] = await Promise.all([
+        active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) }, knownPr)) : branchStory && !activePrIds ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
+        active ? remote("threads", () => getThreads(client, active.pullRequestId, undefined, true)) : undefined,
+      ]);
+      return { active, activePrIds, done: !active ? prs?.completed : undefined, sel, threads };
+    }, ({ sel }) => !!sel?.builds.some(b => b.status === "completed" && b.result === "succeeded")),
+  ]);
+  // Lists can omit the refs. In that case the detail must still match this checkout.
+  const changedPr = active && sel?.pr && (active.pullRequestId !== sel.pr.pullRequestId ||
+    sel.pr.sourceRefName !== branchRef(branch) || (active.sourceRefName != null && active.sourceRefName !== sel.pr.sourceRefName) ||
+    (active.targetRefName != null && sel.pr.targetRefName !== active.targetRefName) || sel.pr.status !== "active" ||
+    !matchesPrRepository(client, active) || !matchesPrRepository(client, sel.pr));
+  if (active && !changedPr) o.onActive?.(active);
   if (activePrIds) warnings.push("pipeline and review threads: multiple active PRs share this branch");
-  // A fresh list confirms the PR we just opened from this repository's own source. For the pipeline
-  // query only, that already settles the ID and fallback branch. Existing or recovered PRs may be forks.
-  const created = ctx.allRepos?.createdPr;
-  const knownPr = active && created && created.url === client.prUrl(active.pullRequestId)
-    && created.sourceRef === active.sourceRefName && created.sourceRef === branchRef(branch) ? active : undefined;
   // the work item could not be read (not signed in, no access): the title the set file keeps, else "(unknown)"
   const setTitle = storyId && !wi?.title ? findSet(ctx.cwd)?.storyTitle : undefined;
   const story = storyId ? { id: storyId, title: wi?.title ?? (setTitle || "(unknown)"), state: wi?.state ?? "?" } : null;
 
-  const [done, sel, threads] = await Promise.all([
-    !active ? prs?.completed : undefined,
-    active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) }, knownPr)) : branchStory && !activePrIds ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
-    active ? remote("threads", () => getThreads(client, active.pullRequestId, undefined, true)) : undefined,
-  ]);
   const pr = active ?? done;
-  const verified = sel && await repositoryBuilds(client, sel, true);
+  const verified = sel && (changedPr ? { builds: [], uncertain: true } : await summaryBuilds(client, sel));
   const latest = latestPerDefinition(verified?.builds ?? []);
   const result = checksOf(latest);
-  const checks = verified?.uncertain && result === "green" ? "none" : result;
-  if (verified?.uncertain) warnings.push(`pipeline: ${INCOMPLETE_BUILDS}`);
+  const warning = verified && summaryWarning(verified);
+  const checks = warning && result === "green" ? (verified?.policy?.state === "pending" ? "running" : "none") : result;
+  if (warning) warnings.push(`pipeline: ${warning}`);
 
   const openThreads = threads?.filter(isOpenThread).length ?? 0;
   let review: string | undefined;
-  if (o.reviewTodos && active && threads) {
+  if (o.reviewTodos && active && threads && !changedPr) {
     try {
       const sync = syncReviewTodos(ctx, active.pullRequestId, threads);
       // without a to-do list the status's own next step names the reviewers' threads: only the Sonar lines are extra
@@ -242,8 +257,10 @@ export async function getStatus(ctx: Ctx, o: {
   });
   if (activePrIds)
     step.next = `multiple active PRs (${activePrIds.map((id) => `!${id}`).join(", ")}); pick one and run dpek pr checks --pr <id>`;
-  if (verified?.uncertain && checks === "none" && !dirty && !unpushed && active && !openThreads && !git.operation)
+  if (warning && checks === "none" && !dirty && !unpushed && active && !openThreads && !git.operation)
     step.next = `check the current build with dpek pipeline status --pr ${active.pullRequestId} before requesting review`;
+  if (active && !threads && checks === "green" && !dirty && !unpushed && !git.operation)
+    step.next = `check the unread review threads with dpek comments get --pr ${active.pullRequestId}`;
 
   return {
     repo: client.remote.repo,

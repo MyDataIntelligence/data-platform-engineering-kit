@@ -57,11 +57,19 @@ The same fields plus:
 Without a number the current source branch must have one unambiguous active PR. The CLI
 checks the details against that selection before reading the rest. `pipelines` summarizes
 the five most recent merge runs returned for the PR, scoped to its repository and reported
-revision. An optional `pipelineWarning` indicates missing or unverifiable results.
+revision. An optional `pipelineWarning` indicates missing or unverifiable results or a build policy that is still outstanding.
+For an active PR, the CLI checks a successful run against the live source and, when the PR supplies it, the target commit.
+If all visible runs succeeded, it checks the build policies too. Read `pipelineWarning` alongside the individual run states.
 An empty list with a warning cannot confirm that no builds exist. For a live check of
 the pushed revision and its policies, use `dpek wait --pr 42` with the requested PR number.
 
 ## `dpek status --json`
+
+`checks` can be `none`, `running`, `red`, `partial` or `green`. A partially successful run needs inspection.
+Before advising that a PR is green, the CLI refreshes a cached PR and run selection and checks the live source,
+the target of a merge when provided, and the build policies. A queued validation can keep `checks` at `running`.
+A warning can accompany `none` when results are missing or cannot be verified. For a live view of all states,
+including failed or pending runs, use `--fresh`. Use `dpek status --resume --all-repos` for a local handoff.
 
 `pr` is `null` or `{id, title, status, draft, url, reviewers:[{name, vote, voteName, required}]}` (other fields as before: `repo, branch, story, pipeline, checks, openThreads, dirty, unpushed, notes, done, next, warnings`; `changed`: how many changed and untracked entries `git status` names). `watch?` (a string) is there only when `watch --mine` is set to start at logon but does not run now: that, and how to start it.
 

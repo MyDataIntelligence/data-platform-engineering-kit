@@ -417,6 +417,7 @@ async function headRuns(client: AdoClient, pr: PullRequest): Promise<PipelineSta
   if (!runs.length) return "notRun";
   if (runs.some((b) => b.status === "completed" && b.result !== "succeeded" && b.result !== "partiallySucceeded")) return "failed";
   if (runs.some(b => b.status !== "completed")) return "running";
+  if (runs.some(b => b.result === "partiallySucceeded")) return "unknown";
   return here.every(b => seen.has(b.definition?.id ?? `run:${b.id}`)) ? "green" : "unknown";
 }
 

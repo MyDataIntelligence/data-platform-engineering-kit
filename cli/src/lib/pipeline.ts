@@ -8,6 +8,7 @@ import { redact } from "./fabric-redact.js";
 import { cleanUntrusted } from "./untrusted.js";
 import { parse } from "yaml";
 import { branchRef, findActivePr, getPr, shortBranch, type AdoClient, type PullRequest } from "./ado.js";
+import { withLiveReads } from "./adoCache.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError, WaitAgain } from "./errors.js";
 import { currentBranch, git } from "./git.js";
@@ -416,6 +417,35 @@ export async function repositoryBuilds(client: AdoClient, sel: Selection, snapsh
 
 export const INCOMPLETE_BUILDS = "one or more builds could not be verified for this repository and PR revision";
 
+/** A PR detail can lag a push to either branch. Before presenting a successful
+ * validation as current, use the same live revision checks as the watcher.
+ * Failed and running snapshots need no extra reads. Closed PRs are historical. */
+export async function summaryBuilds(client: AdoClient, sel: Selection): Promise<{
+  builds: Build[]; uncertain: boolean; policy?: BuildPolicyState;
+}> {
+  const scoped = await repositoryBuilds(client, sel, true);
+  if (sel.pr?.status && sel.pr.status !== "active") return scoped;
+  const success = (b: Build) => b.status === "completed" && b.result === "succeeded";
+  const candidates = scoped.builds.filter(success);
+  if (!candidates.length) return scoped;
+
+  return withLiveReads(async () => {
+    const snapshot = await currentBuildSelection(client, { ...sel, builds: candidates }, { summary: true });
+    const current = new Set(snapshot.runs.filter(r => r.freshness === "current").map(r => r.build));
+    const builds = scoped.builds.filter(b => !success(b) || current.has(b));
+    const uncertain = scoped.uncertain || builds.length !== scoped.builds.length;
+    if (uncertain || builds.length !== candidates.length || !sel.prId) return { builds, uncertain };
+    const policy = await currentBuildPolicy(client, sel, snapshot.runs);
+    return { builds, uncertain, policy };
+  });
+}
+
+export function summaryWarning(s: { uncertain: boolean; policy?: BuildPolicyState }): string | undefined {
+  if (s.uncertain) return INCOMPLETE_BUILDS;
+  if (s.policy && s.policy.state !== "ready") return `build policy ${s.policy.state}${s.policy.summary ? `: ${s.policy.summary}` : ""}`;
+  return undefined;
+}
+
 /** A PR already returned by work or crossrepo. No second PR read and no source fallback for a fork. */
 export async function prBuilds(client: AdoClient, pr: PipelinePr) {
   const sel = await selectPrBuilds(client, pr.pullRequestId, undefined, 10, pr);
@@ -425,7 +455,7 @@ export async function prBuilds(client: AdoClient, pr: PipelinePr) {
 /** Resolve a current selection without allowing a newer historical run (or another repository's matching branch name)
  * to masquerade as the latest run of the pushed commit. Exact PR merge SHA is preferred: an unchanged source SHA does
  * not make an older merge against a different target current. A newest unknown run must remain unknown until verified. */
-export async function currentBuildSelection(client: AdoClient, sel: Selection, o: { explicitRun?: boolean; checkPolicy?: boolean } = {}): Promise<CurrentSelection> {
+export async function currentBuildSelection(client: AdoClient, sel: Selection, o: { explicitRun?: boolean; checkPolicy?: boolean; summary?: boolean } = {}): Promise<CurrentSelection> {
   if (o.explicitRun) return { runs: sel.builds.map((build) => ({ build, freshness: "current", commit: commitOf(build) })) };
   const expectedTarget = sel.pr?.lastMergeTargetCommit?.commitId;
   const fork = hasFork(sel.pr);
@@ -435,6 +465,10 @@ export async function currentBuildSelection(client: AdoClient, sel: Selection, o
   // ref reads rather than a repository-wide list; when the source cannot be
   // verified, an additional target read cannot prove this result anyway.
   const head = await headCommit(client, sel);
+  // A summary needs a verdict, not a historical commit for diagnostics. A missing
+  // source or a stale PR cannot be fixed by reading the target or merge parents.
+  if (o.summary && (!head || (sel.pr && !equalSha(sel.prHead, head))))
+    return { head, runs: sel.builds.map(build => ({ build, freshness: "unknown" })) };
   const target = head && verifyTarget && sel.pr?.targetRefName ? await refCommit(client, sel.pr.targetRefName) : undefined;
   if (!sel.builds.length) return { head, runs: [], ...(o.checkPolicy ? { policy: await currentBuildPolicy(client, sel, []) } : {}) };
   const belongs = repositoryMatcher(client, sel);
@@ -500,6 +534,7 @@ export async function currentBuildSelection(client: AdoClient, sel: Selection, o
     }
     // Every different merge SHA is already known stale. Read only the representative's immutable parent for the
     // diagnostic line, not all older merge commits in the history.
+    if (firstEarlier && o.summary) return firstEarlier;
     if (firstEarlier) return { ...firstEarlier, commit: firstEarlier.commit ?? await runCommit(client, firstEarlier.build).catch(() => undefined) };
     return firstForeign!;
   });
