@@ -20,7 +20,7 @@ from urllib.parse import unquote
 
 from api import PROJECT, REPOSITORY, artifact, listing, safe_ref
 import fixture
-from sandbox import git_read, local, private_root
+from sandbox import git_read, git_read_bytes, local, private_root
 
 CASE = "MONITOR"
 STORY = 1234
@@ -343,10 +343,12 @@ def _checkout_committed(root,sha,scratch):
             continue
         if not re.fullmatch(r"100(?:644|755) blob [0-9a-f]{40,64}",ident):
             return False
-        content=git_read(root,"remote.git","show",sha+":"+name)
+        content=git_read_bytes(root,"remote.git","show",sha+":"+name)
         if len(content)>524288:
             return False
-        fixture.write(target,name,content+"\n")
+        output=target/name
+        output.parent.mkdir(parents=True,exist_ok=True)
+        output.write_bytes(content)
         copied.add(name)
     return set(SOURCE_FILES+("examples.py","tests/test_existing.py"))<=copied
 
@@ -651,6 +653,24 @@ def _thread_reply(m,body):
     return 200,comment
 
 
+def _query_values(query,name):
+    return (value.casefold() for key,values in query.items() if key.casefold()==name for value in values)
+
+
+def _own_repository(name):
+    return name.casefold() in {REPOSITORY["id"].casefold(),REPOSITORY["name"].casefold()}
+
+
+def _build_scope(query):
+    return (all(_own_repository(value) for value in _query_values(query,"repositoryid"))
+            and all(value=="tfsgit" for value in _query_values(query,"repositorytype")))
+
+
+def _policy_scope(query):
+    artifact=f"vstfs:///CodeReview/CodeReviewId/{PROJECT['id']}/{PR}".casefold()
+    return all(unquote(value).casefold()==artifact for value in _query_values(query,"artifactid"))
+
+
 def respond(method,route,query,body,state,root):
     """Simulator extension, called under its private state lock.
 
@@ -662,6 +682,15 @@ def respond(method,route,query,body,state,root):
     route=unquote(route)
     repo_prefix=r"git/repositories/(?:test-repo|"+REPOSITORY["id"]+r")"
     pr_route=repo_prefix+r"/pullrequests"
+    # Do not let the generic fixture's default reads stand in for another repo.
+    # A query for an unrelated build or policy scope is a successful empty list.
+    if method=="GET":
+        repo=re.match(r"git/repositories/([^/]+)(?:/|$)",route,re.I)
+        if repo and not _own_repository(repo[1]):
+            return 404,{"message":"Synthetic repository not found"}
+        kind=route.casefold()
+        if (kind=="build/builds" and not _build_scope(query)) or (kind=="policy/evaluations" and not _policy_scope(query)):
+            return 200,listing([])
     # Azure DevOps uses POST for these read-only query/batch operations. The
     # shared simulator validates the body and returns only its private items.
     if method=="POST" and route.casefold() in {"wit/wiql","wit/workitemsbatch"}:
