@@ -11,7 +11,7 @@ import { makeNamedRepo, newParent, storyRoutes } from "./parity-helpers.js";
 const TEAM = "language: en\nbranches:\n  protected: [main]\nrepositories:\n  - name: repo-a\n  - name: repo-b\n";
 
 /** Two repositories checked out as a worktree set for story 5 (what `dpek worktree create` leaves behind). */
-function makeSet() {
+function makeSet(nested = false) {
   const parent = newParent();
   const a = makeNamedRepo(parent, "repo-a");
   const b = makeNamedRepo(parent, "repo-b");
@@ -26,7 +26,7 @@ function makeSet() {
   const folder = join(parent, "worktrees", "story-5");
   const meta = { story: 5, branch: "feature/5-set-demo", repos: [] as { name: string; source: string; path: string }[] };
   for (const [name, r] of [["repo-a", a], ["repo-b", b]] as const) {
-    const path = join(folder, name);
+    const path = nested && name === "repo-b" ? join(folder, "linked checkouts", name) : join(folder, name);
     sh(r.dir, ["worktree", "add", "-b", "feature/5-set-demo", path]);
     meta.repos.push({ name, source: r.dir, path });
   }
@@ -293,6 +293,24 @@ describe("worktree set: --all-repos", () => {
     const l = await run(s.a, ["worktree", "list"]);
     expect(l.out).toContain("story 5");
     expect(l.out).toContain("repo-b");
+  });
+
+  it.each([false, true])("shows the actual set path only for a nonstandard checkout (nested: %s)", async nested => {
+    const s = makeSet(nested);
+    write(s.b, "b.txt", "2\n");
+    const listing = await run(s.a, ["worktree", "list"]);
+    const status = await run(s.a, ["status", "--all-repos"]);
+    for (const result of [listing, status]) {
+      expect(result.code).toBe(0);
+      expect(result.out).not.toContain(s.a);
+      expect(result.out.includes(s.b)).toBe(nested);
+      expect(result.out).not.toContain(s.bMain);
+    }
+    expect(listing.out).toContain("repo-b: dirty");
+    const sets = JSON.parse((await run(s.a, ["worktree", "list", "--json"])).out);
+    expect(sets[0].repos[1].path).toBe(s.b);
+    const json = JSON.parse((await run(s.a, ["status", "--all-repos", "--json"])).out);
+    expect(json.notes).toEqual([]);
   });
 
   it("continues after an error in one repository and fails at the end naming it", async () => {

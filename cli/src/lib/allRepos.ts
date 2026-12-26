@@ -9,8 +9,8 @@ import { linkPrs } from "./crossRepoOps.js";
 import { resolveRepoDirs } from "./repos.js";
 import { appendJournal, tellingLine } from "./journal.js";
 import { parallelRepos, perRepository } from "./parallel.js";
-import { findSet, reposWithBranch, type SetInfo } from "./setInfo.js";
-import { getStatus, type Status } from "./status.js";
+import { customSetPath, findSet, reposWithBranch, type SetInfo } from "./setInfo.js";
+import { getStatus, setFoldersLine, type Status } from "./status.js";
 import { isProtected, loadTeam, teamOrStop } from "./team.js";
 import { targetHere } from "./baseBranch.js";
 import { trace } from "./trace.js";
@@ -279,6 +279,10 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     const short = (x: string) => (/^skipped|^failed/.test(x) ? x : x.replace(/ on \S+ and pushed/, " and pushed").split(": ")[0]).slice(0, 60);
     ctx.out(`${name}${sub ? ` ${sub}` : ""} --all-repos${set ? ` (set story-${set.story})` : ""}: ${rows.map((r) => `${r.repo} ${short(r.result) || "done"}`).join("; ")}`);
     for (const l of table(rows, name === "status")) ctx.out(l);
+    if (name === "status" && set) {
+      const custom = set.repos.filter(r => customSetPath(set.folder, r));
+      if (custom.length) ctx.out(setFoldersLine(Object.fromEntries(custom.map(r => [r.name, r.path]))));
+    }
     // under the table in full: each failure (which check, its lines, the choices, the file with the whole output) and the notes
     // about switched-off tests and about a branch cut from another branch than its target, which a short table cell would cut off
     for (const r of rows) {
