@@ -378,15 +378,27 @@ export interface PullRequest {
 export const branchRef = (b: string) => (b.startsWith("refs/") ? b : `refs/heads/${b}`);
 export const shortBranch = (r: string) => r.replace(/^refs\/heads\//, "");
 
+// Creation needs the complete list even with --target. A PR to a different target must
+// still trigger the existing retargeting check when there is no exact match.
+type BranchPrQuery = string | { preferTarget?: string; verify: (pr: PullRequest) => boolean };
+
 /** A branch query must finish before the result can identify a single PR. In particular an
  * incomplete page is not evidence that the branch has no PR and it is safe to create one. */
-export async function singleBranchPr(c: AdoClient, source: string, status: "active" | "abandoned", target?: string): Promise<PullRequest | undefined> {
+export async function singleBranchPr(c: AdoClient, source: string, status: "active" | "abandoned", query?: BranchPrQuery): Promise<PullRequest | undefined> {
   const branch = shortBranch(source);
+  const target = typeof query === "string" ? query : undefined;
+  const creation = typeof query === "object" ? query : undefined;
+  const preferred = creation?.preferTarget && branchRef(creation.preferTarget);
   const fail = (reason = `cannot verify the ${status} PR for '${branch}'`): never => {
     if (status === "active") sawActivePr(c, branch, undefined);
-    throw new PrSelectionError(reason, "; pass --pr <number|url>");
+    throw new PrSelectionError(reason, creation
+      ? "; inspect the branch PRs and select one unique --target or use dpek pr update --pr <number>"
+      : "; pass --pr <number|url>");
   };
+  const ambiguous = () => fail(`more than one ${status} pull request for '${branch}'`);
   let selected: PullRequest | undefined;
+  let first: PullRequest | undefined;
+  let count = 0;
   let token: string | null = null;
   const seen = new Set<string>();
   for (let page = 0; page < 10; page++) {
@@ -398,22 +410,26 @@ export async function singleBranchPr(c: AdoClient, source: string, status: "acti
     if (!Array.isArray(data?.value)) return fail();
     for (const pr of data.value) {
       if (!pr || !Number.isSafeInteger(pr.pullRequestId) || pr.pullRequestId <= 0) return fail();
-      if (selected) return fail(`more than one ${status} pull request for '${branch}'`);
+      if (creation && !creation.verify(pr)) return fail();
+      first ??= pr;
+      count++;
+      if (preferred && preferred !== pr.targetRefName) continue;
+      if (selected) return ambiguous();
       selected = pr;
     }
     token = headers.get("x-ms-continuationtoken");
-    if (!token) return selected;
+    if (!token) return selected ?? (count > 1 ? ambiguous() : first);
     if (seen.has(token)) return fail();
     seen.add(token);
   }
   return fail();
 }
 
-export async function findActivePr(c: AdoClient, source: string, target?: string): Promise<PullRequest | undefined> {
+export async function findActivePr(c: AdoClient, source: string, target?: BranchPrQuery): Promise<PullRequest | undefined> {
   const pr = await singleBranchPr(c, source, "active", target);
   // where this branch's pull request goes is remembered for the commands that work without a call (prTarget.ts); a search
   // narrowed to one target says nothing about a pull request to another target
-  if (!target || pr) sawActivePr(c, source, pr);
+  if (!target || typeof target === "object" || pr) sawActivePr(c, source, pr);
   return pr ? ownMarks(pr) : undefined;
 }
 

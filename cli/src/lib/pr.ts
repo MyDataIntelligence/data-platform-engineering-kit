@@ -1,10 +1,9 @@
 import { stripSignature } from "./noSignature.js";
-import { pushIfNeededAsync } from "./parallel.js";
+import { checkPrSource, pushIfNeededAsync } from "./parallel.js";
 import { AdoWriteUncertain, closedPrLine,
   type AdoClient,
   branchRef,
   findActivePr,
-  getPr,
   getWorkItemPrIds,
   getWorkItemTitle,
   repoDefaultBranch,
@@ -12,8 +11,8 @@ import { AdoWriteUncertain, closedPrLine,
   type PullRequest,
 } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
-import { getRequestedPr, matchesPrRepository, notHereError, prIdIn, prLinkOf, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
-import { DpekError } from "./errors.js";
+import { getRequestedPr, isBranchPr, matchesPrRepository, notHereError, prIdIn, prLinkOf, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
+import { DpekError, PrSelectionError } from "./errors.js";
 import { trace } from "./trace.js";
 import {
   commitsSince,
@@ -103,7 +102,25 @@ export function checkExistingPrTarget(pr: PullRequest | undefined, target?: stri
 /** Internal hand-off from commit --pr. No metadata is added to the public PR result. */
 export interface PrCreateReuse {
   templates: RefTemplateMemo;
+  explicitTarget?: string;
+  before?: { branch: string; pr?: PullRequest };
+  source?: { branch: string; head: string };
+  pushed?: boolean;
   comparison?: { root: string; target: string; head: string; targetSha: string; base: string; files: string[] };
+}
+
+/** A template default cannot choose between PRs. Only a target the caller supplied can. */
+export async function prForCreation(client: AdoClient, branch: string, target?: string, reuse?: PrCreateReuse): Promise<PullRequest | undefined> {
+  const before = reuse?.before;
+  const pr = await findActivePr(client, branch, {
+    preferTarget: reuse ? reuse.explicitTarget : target,
+    verify: p => isBranchPr(client, p, branchRef(branch)),
+  });
+  if (before && (before.branch !== branch || before.pr?.pullRequestId !== pr?.pullRequestId ||
+      before.pr?.targetRefName !== pr?.targetRefName || before.pr?.isDraft !== pr?.isDraft))
+    throw new PrSelectionError(`the active PR for '${branch}' changed during the commit or push`, ". Check its target and state before trying again");
+  checkExistingPrTarget(pr, target);
+  return pr;
 }
 
 /** Local guideline summaries must not make an already successful publication fail. */
@@ -118,7 +135,9 @@ export async function prSummaryAfterWrite(ctx: Ctx, applies?: () => Promise<bool
 
 export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): Promise<string> {
   const { root, client } = repoClient(ctx);
-  const branch = currentBranch(root);
+  const branch = reuse?.source?.branch ?? currentBranch(root);
+  const expectedHead = reuse?.source?.head ?? (o.dryRun ? undefined : freshRefSha(root, "HEAD"));
+  if (!o.dryRun) checkPrSource(root, branch, expectedHead ?? "", reuse?.pushed);
   const team = teamOrStop(root, "no pull request made or changed", "pull request targets and template");
 
   // --target, else team.yaml (the branches.targets rule for this branch, then defaultTarget), else the branch this one was
@@ -136,9 +155,13 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
 
   const wi = o.workItem ?? workItemFromBranch(branch);
   // the story and the branch's open pull request side by side (two round trips became one)
-  const existingP = o.dryRun ? Promise.resolve(undefined) : findActivePr(client, branch);
+  const selectionFailed = (error: unknown): never => {
+    if (reuse?.pushed) throw new DpekError(`commits pushed to '${branch}', PR not changed: ${(error as Error).message}`);
+    throw error;
+  };
+  const existingP = o.dryRun ? Promise.resolve(undefined) : prForCreation(client, branch, o.target, reuse).catch(selectionFailed);
   existingP.catch(() => undefined); // awaited below, after the work item: its failure still stops the command there
-  if (o.target && !o.dryRun) checkExistingPrTarget(await existingP, o.target);
+  if (o.target && !o.dryRun) await existingP;
   // the TL;DR on top (prTldr.ts) of a new pull request must know whether its target starts a build: asked here, side by side
   // with the story and the open pull request (no round trip of its own), unless this clone knows the branch has one already
   const tl = await import("./prTldr.js");
@@ -146,7 +169,10 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   const earlyTarget = o.target ?? derived?.target;
   const buildP = tlOn && earlyTarget && !knownPrTarget(root, branch) ? tl.startsBuildQuietly(client, earlyTarget) : undefined;
   // an unclear branch point: only an open pull request can still name the target; none (or it cannot be read): the question
-  if (unclear && !o.dryRun && !(await existingP.catch(() => undefined))?.targetRefName) throw unclear;
+  if (unclear && !o.dryRun && !(await existingP.catch((e) => {
+    if (e instanceof PrSelectionError || reuse?.pushed) throw e;
+    return undefined;
+  }))?.targetRefName) throw unclear;
   const wiTitle = wi ? await getWorkItemTitle(client, wi) : undefined;
   // the branch's open pull request goes where it goes: its own target, before the branch point (the user: "moet in staging":
   // a pull request to staging was "updated" with main's template and compared with main). A dry run asks nothing: what
@@ -191,12 +217,16 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   // its whole description (the list above gives only the first 400 characters; what was over 4000 is in its overflow
   // comment): what is filled there stays. `noRest`: sections that were shortened while no comment holds their rest
   const noRest: string[] = [];
-  const oldTextP: Promise<string | undefined> =
-    existing && !o.overwriteSections
-      ? getPr(client, existing.pullRequestId)
-          .then((p) => p.description ?? "", () => ((existing.description ?? "").length < 390 ? existing.description ?? "" : undefined))
-          .then((text) => (text === undefined ? text : fullDescription(client, existing.pullRequestId, text, noRest)))
-      : Promise.resolve(undefined);
+  // Verify the identity on the same read. Overwriting text still requires a verified PR.
+  const detailP = existing
+    ? verifiedBranchPr(client, existing, branchRef(branch)).then(p => {
+        if (p.isDraft !== existing.isDraft) throw new DpekError(`PR !${p.pullRequestId} changed draft state. Check it before retrying.`);
+        return p;
+      }).catch(selectionFailed)
+    : Promise.resolve(undefined);
+  const oldTextP = detailP.then(p => p && !o.overwriteSections
+    ? fullDescription(client, p.pullRequestId, p.description ?? "", noRest)
+    : undefined);
   oldTextP.catch(() => undefined); // awaited below: a comment that cannot be read still stops the command there
   const linkedIds = wi ? (await getWorkItemPrIds(client, wi)).filter((id) => id !== existing?.pullRequestId) : [];
   const criteriaOff = (await propsP)[CRITERIA_PROPERTY] === "off";
@@ -249,8 +279,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   // without its TL;DR block: that is dpek's, not text someone wrote above the sections. What the block said is kept
   // apart: the author's own sentence stays through this write, like through every other
   const oldWhole = await oldTextP;
-  // (--overwrite-sections reads no whole description: the block is on top, within what the list gives)
-  const oldBlock = tl.readTldr(oldWhole ?? existing?.description ?? "").block;
+  const oldBlock = tl.readTldr(oldWhole ?? (await detailP)?.description ?? "").block;
   const oldText = oldWhole === undefined ? oldWhole : tl.withoutTldr(oldWhole);
   if (existing && oldText !== undefined) {
     const { keepFilled } = await import("./prKeep.js");
@@ -356,6 +385,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
       : `dry-run: '${title}' ${branch} -> ${target} (${summary})\n${description}`;
   }
 
+  checkPrSource(root, branch, expectedHead ?? "", reuse?.pushed);
   if (existing) {
     const upd: Record<string, unknown> = {};
     if (o.title) upd.title = o.title;
@@ -369,8 +399,10 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   }
 
   const recovery = await import("./prRecover.js");
-  const head = trace.dryRun ? undefined : recovery.expectedPrHead(root);
-  await pushIfNeededAsync(root, branch);
+  const head = trace.dryRun ? undefined : expectedHead;
+  // The combined route already completed its push. Never push a different HEAD on the way to the POST.
+  const pushed = reuse?.source ? reuse.pushed : await pushIfNeededAsync(root, branch, false, head);
+  checkPrSource(root, branch, expectedHead ?? "", pushed);
   const request = {
     sourceRefName: branchRef(branch),
     targetRefName: branchRef(target),

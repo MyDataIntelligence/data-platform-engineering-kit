@@ -38,6 +38,7 @@ function setup() {
 
 const routes = (posted: any[], existing?: any): Route[] => [
   { match: new RegExp(PR_BASE + "\\?.*searchCriteria"), respond: () => ({ body: { value: existing ? [existing] : [] } }) },
+  { match: new RegExp(PR_BASE + "/\\d+\\?"), respond: () => ({ body: existing }) },
   { method: "POST", match: new RegExp(PR_BASE + "\\?"), respond: (c) => (posted.push(c.body), { body: { pullRequestId: 43 } }) },
   { method: "PATCH", match: new RegExp(PR_BASE + "/\\d+"), respond: (c) => (posted.push({ patch: c.body }), { body: {} }) },
   { match: /repositories\/test-repo\?/, respond: () => ({ body: { id: "repo-1", project: { id: "proj-1" } } }) },

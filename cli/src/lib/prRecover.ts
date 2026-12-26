@@ -1,7 +1,6 @@
 import { AdoWriteUncertain, type AdoClient, type PullRequest } from "./ado.js";
 import { setAdoCacheMode } from "./adoCache.js";
 import { DpekError } from "./errors.js";
-import { git } from "./git.js";
 
 export interface PrCreateRequest {
   sourceRefName: string;
@@ -21,17 +20,6 @@ type FullPr = PullRequest & { repository?: RepoIdentity; forkSource?: unknown };
 const validId = (id: unknown): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0;
 const validSha = (sha: unknown): sha is string => typeof sha === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha) && !/^0+$/.test(sha);
 const same = (a: unknown, b: unknown): boolean => typeof a === "string" && a.length > 0 && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
-
-/** Capture the intended commit before the push and POST. Normally git reads HEAD directly from .git (no child or API call).
- * A missing expectation must not change the ordinary successful create path; it prevents a positive recovery later. */
-export function expectedPrHead(root: string): string | undefined {
-  try {
-    const sha = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
-    return validSha(sha) ? sha : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /** List only this source, target and active state. Follow continuation tokens; an incomplete or malformed list cannot
  * prove uniqueness. Do not use findActivePr: its first result is useful for normal work, not for recovering a write. */
