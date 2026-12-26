@@ -220,6 +220,39 @@ describe("dpek <command> [<sub>] --help", () => {
     expect(a.code).toBe(1);
     expect(a.err).toBe("dpek: Unknown option '--sectoin'\nusage: dpek pr update [--pr <url|N>] --section \"<heading>\" (--append-text \"<text>\" | --append-file f | --replace-text \"<text>\" | --replace-file f)");
   });
+  it("uses a recognised commit mode when a different flag fails to parse", async () => {
+    const preview = await run("commit", "--preview", "--fiel");
+    expect(preview.err).toContain("usage: dpek commit --preview");
+    const push = await run("commit", "--push", "--ppush");
+    expect(push.code).toBe(1);
+    expect(push.err).toContain('usage: dpek commit --type <type> --subject "<what changed>"');
+    expect(push.err).not.toContain("--preview");
+    const pr = await run("commit", "--pr", "--subject");
+    expect(pr.code).toBe(1);
+    expect(pr.err).toContain('usage: dpek commit --pr --subject "<what changed>"');
+    expect(pr.err).toContain("--body-file");
+    expect(pr.err).not.toContain("--preview");
+  });
+
+  it("keeps PR evidence syntax on a parse error in evidence mode", async () => {
+    const a = await run("pr", "update", "--evidence-file=draft.md", "--evidnece-for", "AC-12");
+    expect(a.code).toBe(1);
+    expect(a.err).toContain('usage: dpek pr update [--pr <url|N>] --evidence-file f.md');
+    expect(a.err).toContain("--evidence-for <label>");
+    expect(a.err).not.toContain("--section");
+  });
+
+  it("uses only unambiguous options before the separator and never echoes payloads", async () => {
+    const message = "Unknown option '--mistake'";
+    const hint = (...args: string[]) => shortenUsageError("commit", args, message);
+    const generic = await hint("--mistake");
+    expect(await hint("--mistake", "--", "--pr")).toBe(generic);
+    expect(await hint("--preview", "--pr", "--mistake")).toBe(generic);
+    expect(await hint("--push", "--pr", "--mistake")).toBe(generic);
+    const pr = await hint("--json", "--pr", "--body-file=tmp/private.md", "--mistake");
+    expect(pr).toContain("usage: dpek commit --pr ");
+    expect(pr).not.toContain("private.md");
+  });
 });
 
 describe("the table holds what the dispatchers take", () => {
