@@ -68,6 +68,11 @@ the pushed revision and its policies, use `dpek wait --pr 42` with the requested
 Two answers are not a repository (exit 0, no `branch`): a folder without git is `{repository: null, folder, next}`, and the folder of a
 worktree set is `{set: {folder, story, branch, group, repos: [{name, path, branch}]}}`. Inside a repository of a set, `set.repos` is the list of names.
 
+When a branch has multiple active pull requests, `activePrIds` lists their distinct IDs in ascending order and `pr` is `null`.
+Read `warnings` and `next`, then select the intended PR with `dpek pr checks --pr <id>`.
+The CLI skips the pipeline and review reads in this case. The values `checks: "none"`, `pipeline: []` and `openThreads: 0`
+are compatibility defaults. They say nothing about the health or open threads of any of the listed PRs.
+
 ## Repository sets
 
 For a change with separate PR evidence in each repository, put one file per changed repository in a temporary directory outside every checkout.
