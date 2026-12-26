@@ -6,7 +6,7 @@ import { isOpenThread, reviewLine, syncReviewTodos } from "./reviewTodos.js";
 import { repoClientAt, type Ctx } from "./context.js";
 import { rememberCommonDir } from "./dpekDir.js";
 import { workItemFromBranch } from "./git.js";
-import { repoState } from "./gitx.js";
+import { repoState, type RepoState } from "./gitx.js";
 import { operationNextStep, type GitOperation } from "./gitOperation.js";
 import { readNotes } from "./notes.js";
 import { ago, lastStep, pushWayOut } from "./resume.js";
@@ -119,9 +119,10 @@ async function branchPrs(client: AdoClient, branch: string): Promise<{ active?: 
 }
 
 /** `reviewTodos`: the open review threads go on the chat's to-do list when the user asked for one, and Sonar findings are named (dpek status; the threads are read anyway). */
-export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean } = {}): Promise<Status> {
+export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean; onLocal?: (git: RepoState) => void } = {}): Promise<Status> {
   // root, branch, changes and unpushed commits in two git calls (status --porcelain=v2 --branch)
   const git = repoState(ctx.cwd);
+  o.onLocal?.(git);
   const { root, branch } = git;
   rememberCommonDir(root, git.commonDir);
   const { client } = repoClientAt(ctx, root);

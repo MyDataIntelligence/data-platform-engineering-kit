@@ -2,7 +2,8 @@
 
 For the VS Code extension and other scripts. Every command prints one JSON document with `--json` and never asks a question.
 A failure prints nothing on stdout, one line on stderr and a non-zero exit code, except in the commands that print their own
-`{"error":{"kind","message"}}` on stdout (the browsers, Search Everywhere, Run End to End, Wiki update).
+`{"error":{"kind","message"}}` on stdout (the browsers, Search Everywhere, Run End to End, Wiki update) and
+[repository sets](#repository-sets), which preserve partial results.
 With `--dry-run` next to `--json` stdout holds only JSON: the planned writes (`dry-run: would ...`) and the closing
 `dry-run: N planned write(s), nothing was changed` go to stderr. A dry run that stops after its planned writes, because the next
 steps need real results, prints `{"dryRun":true,"planned":N,"stopped":"<why>"}` when the command printed nothing yet (exit 0).
@@ -49,6 +50,23 @@ The same fields plus:
 
 Two answers are not a repository (exit 0, no `branch`): a folder without git is `{repository: null, folder, next}`, and the folder of a
 worktree set is `{set: {folder, story, branch, group, repos: [{name, path, branch}]}}`. Inside a repository of a set, `set.repos` is the list of names.
+
+## Repository sets
+
+`dpek status --all-repos --json` and the other commands that accept `--all-repos` return one document for the set.
+Read `command`, optional `story`, `repos` in set order and `notes`. Each row has `repo`, `failed`, `result`, the captured
+output in `said`, and a full `status` when available. Check `error` on failed rows. A failed repository makes the command
+exit nonzero. Read stdout first and retry only the failed step in the affected repository.
+
+A repository with only local Git information has `local` instead of `status`. This includes checkouts without an
+Azure DevOps remote. The PR and pipeline columns show `?` for unknown. If even the local state is unreadable,
+`status --all-repos` reports a failed row. A failed follow-up read never asks the agent to repeat a completed write.
+
+`dpek commit --push --all-repos` skips clean working trees, including branches with local commits. Each such row has
+`pushed: "not attempted"` and `pushSkipped`. Its `state` compares the local branch with the cached `origin` branch.
+`ahead` and `behind` are commit counts when known. Without a local tracking ref, `localOnly` counts commits absent
+from all cached `origin` branches. None of these checks fetches from the remote. Check `message` and use the optional
+`retry` in that repository only if you intend to publish those commits.
 
 ## `dpek resume [--id <story>] --json` and `dpek handoff --new-chat --json`
 

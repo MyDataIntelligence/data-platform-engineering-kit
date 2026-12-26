@@ -11,6 +11,7 @@ import { loadTeam } from "./team.js";
 import { heartbeat } from "./jobs.js";
 import { backoffRounds, cannotHeal, endsWatch, errorLine, LAST_LOOK_MS, LAST_LOOKS, logEvent, nextLookIn, osNotify, type Notifier, type WatchSpec } from "./watch.js";
 import { isNeverStoryBranch } from "./workitems.js";
+import type { RawBuild } from "./pipelineView.js";
 
 /**
  * `dpek watch --run <id> | --robot <build> | --fabric-job <workspace/item/job>`: follow one long run in the background
@@ -47,6 +48,8 @@ export interface RunWatchDeps {
   beat?: () => boolean;
 }
 
+export type RunPhaseObservation = Pick<RawBuild, "id" | "status" | "result">;
+
 interface Outcome {
   message: string;
   failed: boolean;
@@ -79,7 +82,7 @@ async function fabricStatus(ctx: Ctx, t: Extract<RunTarget, { kind: "fabric" }>)
  * (record false) never calls a failed read a failed run: reason `error` when the run was not read at all, `lastError` when
  * the last look before the time was up failed.
  */
-export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDeps = {}): Promise<{ reason: string; outcome?: string; lastError?: string }> {
+export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDeps = {}): Promise<{ reason: string; outcome?: string; lastError?: string; lastBuild?: RunPhaseObservation }> {
   const target = spec.target;
   if (!target) throw new DpekError("this watch has no run to follow");
   const own = deps.client ? { root: ctx.cwd, client: deps.client } : repoClient(ctx);
@@ -97,6 +100,7 @@ export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDe
   let lastLooks = 0;
   let read = false;
   let lastError: string | undefined;
+  let lastBuild: RunPhaseObservation | undefined;
   const logLabel = `run/${targetLabel(target).replace(/\s+/g, "-")}`;
   const finish = async (o: Outcome) => {
     if (deps.record === false) return { reason: o.failed ? "failed" : "done", outcome: o.message };
@@ -148,6 +152,8 @@ export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDe
       } else {
         const b = await client.get<Build & { sourceBranch?: string; definition?: { name?: string } }>(`build/builds/${target.build}`);
         readOk();
+        if (deps.record === false)
+          lastBuild = b.id === target.build ? { id: b.id, status: b.status, result: b.result } : undefined;
         if (b.status === "completed") {
           const failed = b.result !== "succeeded";
           const branch = (b.sourceBranch ?? "").replace(/^refs\/heads\//, "");
@@ -183,7 +189,8 @@ export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDe
         }
       }
     }
-    if (now() - start >= spec.timeoutMs && deps.record === false) return { reason: "timeout", lastError };
+    if (now() - start >= spec.timeoutMs && deps.record === false)
+      return { reason: "timeout", lastError, ...(lastError || !lastBuild ? {} : { lastBuild }) };
     // the last look failed (the PC slept and the network is not back yet): a few more looks before the time-out is the answer
     if (now() - start >= spec.timeoutMs && lastError !== undefined && deps.record !== false) {
       if (lastLooks++ < LAST_LOOKS) {
