@@ -69,8 +69,11 @@ describe("dpek status", () => {
     const { dir } = makeRepo();
     sh(dir, ["checkout", "-b", "feature/7-csv"]);
     const merge = "a".repeat(40);
-    const pr = { pullRequestId: 5, title: "7 CSV", status: "active", isDraft: false, sourceRefName: "refs/heads/feature/7-csv", targetRefName: "refs/heads/main", lastMergeCommit: { commitId: merge } };
+    const pr = { pullRequestId: 5, title: "7 CSV", status: "active", isDraft: false, sourceRefName: "refs/heads/feature/7-csv", targetRefName: "refs/heads/main",
+      lastMergeCommit: { commitId: merge }, lastMergeSourceCommit: { commitId: "b".repeat(40) }, repository: { project: { id: "project" } } };
     const routes: Route[] = [
+      { match: /\/refs\?/, respond: () => ({ body: { value: [{ name: pr.sourceRefName, objectId: pr.lastMergeSourceCommit.commitId }] } }) },
+      { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
       { match: /_apis\/wit\/workitems\/7\?/, respond: () => ({ body: { id: 7, fields: { "System.Title": "CSV export", "System.State": "Active", "System.WorkItemType": "User Story" } } }) },
       { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [pr] } }) },
       { match: /pullrequests\/5\/threads/, respond: () => ({ body: { value: [{ id: 1, status: "active", comments: [{ id: 1, author: { displayName: "Anna" }, content: "why?" }] }] } }) },

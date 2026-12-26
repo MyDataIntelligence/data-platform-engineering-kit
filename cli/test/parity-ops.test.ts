@@ -148,8 +148,12 @@ describe("dpek review and pr", () => {
   it("pr explain gives compact facts", async () => {
     const { dir } = makeNamedRepo(newParent(), "test-repo");
     const merge = "a".repeat(40);
+    const head = "b".repeat(40);
     const routes: Route[] = [
-      { match: /pullrequests\/5\?/, respond: () => ({ body: PR(5, { lastMergeCommit: { commitId: merge } }) }) },
+      { match: /pullrequests\/5\?/, respond: () => ({ body: PR(5, { lastMergeCommit: { commitId: merge },
+        lastMergeSourceCommit: { commitId: head }, repository: { project: { id: "project" } } }) }) },
+      { match: /\/refs\?/, respond: () => ({ body: { value: [{ name: PR(5).sourceRefName, objectId: head }] } }) },
+      { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
       { match: /_apis\/wit\/workitems\/1234\?/, respond: () => ({ body: { fields: { "System.Title": "Zoeken", "System.State": "Active" } } }) },
       { match: /_apis\/build\/builds\?/, respond: () => ({ body: { value: [
         { definition: { id: 1, name: "ci" }, sourceVersion: merge, status: "completed", result: "succeeded" },

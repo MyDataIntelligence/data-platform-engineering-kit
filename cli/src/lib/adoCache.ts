@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -110,6 +111,23 @@ export function setAdoCacheMode(m: AdoCacheMode): void {
  */
 export function readLiveState(): void {
   if (mode === "all") mode = "stable";
+}
+
+// Keep a status read scoped to its own checkout. Other repositories in --all-repos
+// can be reading concurrently and can still use their short cache.
+const decision = new AsyncLocalStorage<{ cached: boolean; live: boolean }>();
+
+export function withLiveReads<T>(read: () => Promise<T>): Promise<T> {
+  return decision.run({ cached: false, live: true }, read);
+}
+
+/** Re-read a cached snapshot only when it might drive an affirmative verdict.
+ * The callback must contain reads only. Do not retry a live error or a write. */
+export async function refreshDecision<T>(read: () => Promise<T>, confirm: (answer: T) => boolean): Promise<T> {
+  if (decision.getStore()?.live) return read();
+  const state = { cached: false, live: false };
+  const answer = await decision.run(state, read);
+  return state.cached && confirm(answer) ? withLiveReads(read) : answer;
 }
 
 /** Tests: act as a new dpek process (answers kept by "the previous one" may be served). */
@@ -230,8 +248,10 @@ export function cachedFetch(base: typeof fetch, env: NodeJS.ProcessEnv, now: () 
     if (!kind || !on(env)) return base(input, init);
     const file = fileOf(dirOf(env), kind, url);
     const t = now();
-    const hit = mode === "stable" && LIVE.has(kind.name) ? undefined : read(file, kind, t);
+    const state = decision.getStore();
+    const hit = (mode === "stable" || state?.live) && LIVE.has(kind.name) ? undefined : read(file, kind, t);
     if (hit) {
+      if (state && LIVE.has(kind.name)) state.cached = true;
       perfRecord("net.cache", { method, ...urlForLog(url), kind: kind.name, ageMs: t - hit.t });
       return new Response(hit.body, { status: hit.status, headers: hit.headers });
     }

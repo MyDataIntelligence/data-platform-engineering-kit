@@ -34,6 +34,9 @@ const routes = (overrides: Partial<Record<Key, Route["respond"]>> = {}): Route[]
   { match: /\/wit\/workitems\/1234\?/, respond: overrides.story ?? (() => ({ body: { fields: { "System.Title": "Invoice export", "System.State": "Active" } } })) },
   { match: /\/build\/builds\?/, respond: overrides.builds ?? (() => ({ body: { value: builds } })) },
   { match: /\/pullrequests\/42\/threads\?/, respond: overrides.threads ?? (() => ({ body: { value: threads } })) },
+  { match: /\/refs\?/, respond: ({ url }) => ({ body: { value: [{
+    name: "refs/" + new URL(url).searchParams.get("filter"), objectId: PR.lastMergeSourceCommit.commitId,
+  }] } }) },
 ];
 
 function deferred() {
@@ -59,7 +62,7 @@ function controlled(overrides: Partial<Record<Key, Route["respond"]>> = {}) {
   const starts: Key[] = [];
   const fetchFn: typeof fetch = async (input, init) => {
     const index = selected.findIndex((route) => route.match.test(String(input)));
-    if (index >= 0) {
+    if (index >= 0 && index < KEYS.length) {
       const key = KEYS[index];
       starts.push(key);
       gates[key].started.resolve();
@@ -153,7 +156,8 @@ describe("pr explain reads its independent facts beside the iteration chain", ()
       c.gates.changes.release.resolve();
       expect(await done).toBe(0);
       expect(c.errs).toEqual([]);
-      expect(c.f.calls).toHaveLength(6);
+      expect(c.f.calls).toHaveLength(7);
+      expect(c.f.calls.filter(call => call.url.includes("/refs?"))).toHaveLength(1);
       expect(c.f.calls.every((call) => call.method === "GET")).toBe(true);
       const buildUrl = new URL(c.f.calls.find((call) => call.url.includes("/build/builds?"))!.url);
       expect(Object.fromEntries(buildUrl.searchParams)).toEqual({ branchName: "refs/pull/42/merge", queryOrder: "queueTimeDescending", $top: "5", "api-version": "7.1" });
@@ -198,7 +202,7 @@ describe("pr explain reads its independent facts beside the iteration chain", ()
     expect(absent.errs.join("\n")).toContain("PR !42 is not in repository");
     const noStory = await runImmediate({ pr: () => ({ body: { ...PR, workItemRefs: [], sourceRefName: "refs/heads/feature/csv" } }) });
     expect(noStory.code).toBe(0);
-    expect(noStory.calls).toHaveLength(5);
+    expect(noStory.calls).toHaveLength(6);
     expect(noStory.calls.some((call) => call.url.includes("/wit/workitems/"))).toBe(false);
     expect(JSON.parse(noStory.lines.join("\n"))).not.toHaveProperty("story");
   });
