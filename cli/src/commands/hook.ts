@@ -8,14 +8,17 @@
 //   prompt observe short preference requests in the user's own message, only on a personal installation.
 //   watch  after `dpek pr create`, `dpek commit --push` or `dpek pipeline run`: waits for the branch's pipeline (at most
 //          90 minutes) and wakes the chat with the outcome (exit 2: Claude Code's asyncRewake; the opencode plugin
-//          dpek-watch.js reads the same exit code). One watcher per branch at a time.
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+//          dpek-watch.js reads the same exit code). One watcher per checkout and branch at a time.
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { configHome } from "../lib/configHome.js";
 import { trace } from "../lib/trace.js";
 import { DpekError } from "../lib/errors.js";
+import { alive, withFileLock } from "../lib/fileLock.js";
+import { watched } from "../../../plugins/opencode2/lib/watch-command.mjs";
 import { activeRules, feedback, learning, observe, prefsNotice, PRIORITY, readPrefs, ruleLine, syncAgentFiles, withPrefs, writePrefs } from "../lib/prefs.js";
 
 type Client = "claude" | "codex" | "copilot" | "opencode";
@@ -176,21 +179,45 @@ function prompt(ctx: Ctx, client: Client, data: Record<string, unknown>): string
   return JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext } });
 }
 
-const WATCHED = /\bdpek\s+(?:pr\s+create\b|commit\b[^\n]*--push\b|pipeline\s+run\b)/;
 const WATCH_MS = 95 * 60_000;
+
+/** Serialize only lease changes. Waiting for the pipeline never holds the short file mutex. */
+function claimWatch(lock: string, branch: string, now: number): (() => void) | undefined {
+  const guard = lock + ".lock";
+  const owner = randomUUID();
+  const claimed = withFileLock(guard, "watcher state", () => {
+    if (existsSync(lock)) {
+      const current = readState<{ pid: number }>(lock);
+      // A dead owner can be replaced immediately. The age cap also bounds PID reuse.
+      if (current && now - statSync(lock).mtimeMs < WATCH_MS && alive(current.pid)) return false;
+      rmSync(lock, { force: true });
+    }
+    writeFileSync(lock, JSON.stringify({ branch, startedAt: new Date(now).toISOString(), pid: process.pid, owner }), {
+      flag: "wx", mode: 0o600,
+    });
+    return true;
+  });
+  if (!claimed) return undefined;
+  return () => withFileLock(guard, "watcher state", () => {
+    if (readState<{ owner: string }>(lock)?.owner === owner) rmSync(lock, { force: true });
+  });
+}
 
 /** The watcher: after a push, a new PR or a pipeline started, wait for the branch's pipeline and report its outcome. */
 async function watch(ctx: Ctx, data: Record<string, any>, command: string | undefined, delaySeconds: number): Promise<void> {
   const cmd = command ?? String(data.tool_input?.command ?? data.toolArgs?.command ?? "");
-  if (!WATCHED.test(cmd)) return;
-  const { repoRoot, currentBranch } = await import("../lib/git.js");
-  const branch = currentBranch(repoRoot(ctx.cwd));
+  if (!watched(cmd)) return;
+  const { repoRoot, freshBranchRef } = await import("../lib/git.js");
+  const { shortBranch } = await import("../lib/ado.js");
+  const root = realpathSync.native(repoRoot(ctx.cwd));
+  const branch = shortBranch(freshBranchRef(root) ?? "");
   if (!branch || branch === "HEAD") return;
-  // one watcher per branch: a second push while the first waits needs no second watcher
-  const lock = stateFile(ctx, `watch-${safe(branch)}.json`);
+  // Subdirectories and aliases share the checkout. Distinct paths and full branch names do not.
+  const key = createHash("sha256").update(JSON.stringify([root, branch])).digest("hex");
+  const lock = stateFile(ctx, `watch-${key}.json`);
   const now = (ctx.now ?? Date.now)();
-  if (existsSync(lock) && now - statSync(lock).mtimeMs < WATCH_MS) return;
-  writeState(lock, { branch, startedAt: new Date(now).toISOString(), pid: process.pid });
+  const release = claimWatch(lock, branch, now);
+  if (!release) return;
   try {
     if (delaySeconds > 0) await (ctx.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))))(delaySeconds * 1000);
     const r = await capture(["wait", "--branch", branch, "--background", "--max", "90m"], ctx);
@@ -203,7 +230,11 @@ async function watch(ctx: Ctx, data: Record<string, any>, command: string | unde
       : nl ? "Klaar: ga verder met het doel (dpek goal check)." : "Done: go on with the goal (dpek goal check).";
     throw new HookReport(`${nl ? `de pipeline van ${branch} is klaar` : `the pipeline of ${branch} is done`}:\n${r.out}\n${next}`);
   } finally {
-    rmSync(lock, { force: true });
+    try {
+      release();
+    } catch {
+      // A cleanup error must not suppress a pipeline outcome. The next hook can reclaim the lease.
+    }
   }
 }
 

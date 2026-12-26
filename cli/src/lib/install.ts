@@ -32,6 +32,8 @@ interface Manifest {
 export interface Entry {
   rel: string;
   content: string;
+  /** Relative path of an entry already placed by this installation. */
+  requires?: string;
 }
 
 export type Action = "created" | "updated" | "unchanged" | "removed" | "skipped";
@@ -72,7 +74,10 @@ export function installEntries(dir: string, entries: Entry[], version: string): 
   const next: Record<string, string> = Object.create(null);
   for (const e of entries) {
     const abs = join(dir, e.rel);
-    const problem = managedPathProblem(dir, e.rel);
+    const required = e.requires && join(dir, e.requires);
+    const problem = required && !results.some((r) => r.path === required && r.action !== "skipped")
+      ? `requires ${e.requires}; resolve its install conflict and run dpek skills update --client opencode`
+      : managedPathProblem(dir, e.rel);
     if (problem) {
       if (Object.hasOwn(man.files, e.rel)) next[e.rel] = man.files[e.rel];
       results.push({ action: "skipped", path: abs, reason: problem });
@@ -230,7 +235,7 @@ export function commandEntries(source: "opencode" | "copilot", version = cliVers
 export function pluginEntries(version = cliVersion(), source: "opencode" | "opencode2" = "opencode"): Entry[] {
   const src = join(packRoot(), "plugins", source);
   if (!existsSync(src)) throw new DpekError(`the bundled plugins are missing from this installation (plugins/${source}); reinstall with 'npm i -g ${cliPackageName()}'`);
-  const entries = listFiles(src).filter((rel) => !rel.endsWith(".d.mts")).map((rel) => ({ rel, content: stamp(rel, readPackFile(join(src, rel)), version) }));
+  const entries: Entry[] = listFiles(src).filter((rel) => !rel.endsWith(".d.mts")).map((rel) => ({ rel, content: stamp(rel, readPackFile(join(src, rel)), version) }));
   if (source === "opencode") {
     // 1.x calls every named export in a top-level .js file. Only expose the 1.x adapter there.
     const shared = join(packRoot(), "plugins", "opencode2", "lib");
@@ -239,6 +244,13 @@ export function pluginEntries(version = cliVersion(), source: "opencode" | "open
     }
     const rel = "dpek-preferences.js";
     entries.push({ rel, content: stamp(rel, 'export { DpekPreferences } from "./lib/observations.mjs";\n', version) });
+  } else {
+    // The existing watcher must remain loadable if its newly required module cannot be installed.
+    const watch = entries.findIndex((e) => e.rel === "dpek-watch.js");
+    if (watch >= 0) {
+      const [entry] = entries.splice(watch, 1);
+      entries.push({ ...entry, requires: "lib/watch-command.mjs" });
+    }
   }
   return entries;
 }

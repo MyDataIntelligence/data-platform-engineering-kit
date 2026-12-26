@@ -404,6 +404,38 @@ describe("the skills follow the CLI after npm i -g", () => {
   });
 });
 
+describe("OpenCode watcher dependency during an upgrade", () => {
+  it.each(["file", "directory"])("keeps the previous watcher if its new helper is blocked by a user %s", kind => {
+    const { env } = world();
+    const dir = join(dirname(clientDirs("opencode", env, { global: true }).skills), "plugin");
+    const watcher = "dpek-watch.js";
+    const helper = "lib/watch-command.mjs";
+    const old = "// dpek 0.9.1\nexport const watched = () => undefined;\n";
+    installEntries(dir, [{ rel: watcher, content: old }], OLD);
+    const previous = readManifest(dir).files[watcher];
+    const conflict = join(dir, helper);
+    mkdirSync(dirname(conflict), { recursive: true });
+    const owned = "// My plugin, leave it alone.\n";
+    if (kind === "directory") {
+      mkdirSync(conflict);
+      writeFileSync(join(conflict, "note.txt"), owned);
+    } else writeFileSync(conflict, owned);
+    const entries = pluginEntries(NOW, "opencode2");
+    const refresh = () => installEntries(dir, entries, NOW);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(refresh()).toContainEqual({ action: "skipped", path: join(dir, watcher), reason: expect.stringContaining(helper) });
+      expect(readFileSync(join(dir, watcher), "utf8")).toBe(old);
+      expect(readManifest(dir).files[watcher]).toBe(previous);
+      expect(readFileSync(kind === "directory" ? join(conflict, "note.txt") : conflict, "utf8")).toBe(owned);
+    }
+    rmSync(conflict, { recursive: true });
+    expect(refresh()).toContainEqual({ action: "updated", path: join(dir, watcher) });
+    expect(readFileSync(join(dir, watcher), "utf8")).toContain("./lib/watch-command.mjs");
+    expect(readFileSync(conflict, "utf8")).toContain("export function watched");
+    expect(refresh().filter(result => result.action !== "unchanged")).toEqual([]);
+  });
+});
+
 describe("a pack that misses a folder", () => {
   it("is an error, never an empty list that deletes the installed files (live: 'removed 10' agents, exit 0)", () => {
     const { env } = world();
