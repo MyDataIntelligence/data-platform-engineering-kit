@@ -183,6 +183,9 @@ def run_trial(job,args):
                 extension=monitor.respond
             else:
                 init=fixture.setup(case,root,arm,rep,dialogue=args.dialogue)
+            if case == "CREATE":
+                import create_story
+                extension = create_story.api_guard
             functional_digest=init["functional_digest"]
             context_counts={k:init.get(k) for k in ("agents_chars","team_context_chars","business_chars")}
             sandbox.prepare_tools(root,arm,kit)
@@ -201,14 +204,17 @@ def run_trial(job,args):
             profile_seconds=time.monotonic()-before_profile
             session=None
             elapsed=0.0
-            with Simulator(root,init["seed"],extension=extension,example_case=case) as sim:
+            with Simulator(root,init["seed"],extension=extension,example_case=init.get("case",case)) as sim:
                 def send(text,kind,extra_chars=0):
                     nonlocal session,rc,elapsed,technical_failure
                     if technical_failure:
                         raise RuntimeError("Cannot continue a technically failed session")
                     before=sim.metrics()
                     sim.note_example_turn(kind)
-                    command=sandbox.opencode_command(root,arm,kit,model,text,tag,session)
+                    if case == "CREATE" and kind in ("create_story", "complete_story"):
+                        command=sandbox.opencode_command(root,arm,kit,model,text,tag,session,readonly_work=True)
+                    else:
+                        command=sandbox.opencode_command(root,arm,kit,model,text,tag,session)
                     rc,seconds,ev=launch(command,root,len(turns)+1,args.timeout)
                     elapsed+=seconds
                     events.extend(ev)
@@ -264,7 +270,7 @@ def run_trial(job,args):
                             checks.update({"review_"+key:value for key,value in after.items()})
                 simulator_metrics=sim.metrics()
                 try:
-                    if case in ("K01","MONITOR"):
+                    if case in ("K01","MONITOR","CREATE"):
                         if os.environ.get("BENCH_EXAMPLE_OBSERVE")=="0":
                             example_receipts={"status":"disabled"}
                         else:
@@ -333,7 +339,7 @@ def parser():
     mode=p.add_mutually_exclusive_group()
     mode.add_argument("--plan",action="store_true",help="Print a seeded design only (default)")
     mode.add_argument("--run",action="store_true",help="Explicitly opt in to provider usage")
-    p.add_argument("--cases",help="Defaults to K01,MONITOR in dialogue or X04,K01 in diagnostics")
+    p.add_argument("--cases",help="Defaults to K01,MONITOR in dialogue; add CREATE explicitly; X04,K01 in diagnostics")
     p.add_argument("--arms",help="Defaults to U,P in dialogue or F,Y,P,N0,N1,N2 in diagnostics")
     form=p.add_mutually_exclusive_group()
     form.add_argument("--dialogue",dest="dialogue",action="store_true",help="Short stepwise user conversation (default)")
@@ -362,7 +368,7 @@ def main():
     args=p.parse_args()
     args.cases=args.cases or ("K01,MONITOR" if args.dialogue else "X04,K01")
     args.arms=args.arms or ("U,P" if args.dialogue else "F,Y,P,N0,N1,N2")
-    allowed_cases=("K01","MONITOR") if args.dialogue else fixture.CASES
+    allowed_cases=("K01","MONITOR","CREATE") if args.dialogue else fixture.CASES
     if (args.monitor_action or args.stop_at_result) and (not args.dialogue or args.cases!="MONITOR"):
         p.error("--monitor-action and --stop-at-result require a separate MONITOR-only conversation")
     if args.dialogue and "F" in args.arms.split(","):
@@ -371,6 +377,10 @@ def main():
         values=value.split(",")
         if len(set(values))!=len(values) or any(x not in allowed for x in values):
             p.error(f"Invalid {label}")
+    if "CREATE" in args.cases.split(",") and set(args.arms.split(",")) - {"U","C","A","P"}:
+        p.error("CREATE supports U,C,A,P profiles")
+    if "CREATE" in args.cases.split(",") and os.environ.get("BENCH_EXAMPLE_OBSERVE") == "0":
+        p.error("CREATE requires execution receipts. Unset BENCH_EXAMPLE_OBSERVE or choose another case.")
     if len(set(args.reps))!=len(args.reps) or any(rep<1 for rep in args.reps) or args.workers<1 or args.timeout<1:
         p.error("Use positive, unique reps and positive workers/timeout")
     models=[]
@@ -396,8 +406,8 @@ def main():
             "workers":args.workers,"timeout":args.timeout,"jobs":jobs,"dialogue":args.dialogue,
             "monitor_action":args.monitor_action,"stop_at_result":args.stop_at_result,
             "example_observation":os.environ.get("BENCH_EXAMPLE_OBSERVE")!="0",
-            "planned_user_requests_per_trial":None if args.dialogue else 2,
-            "maximum_user_requests_per_trial":None if args.dialogue else 3}
+            "planned_user_requests_per_trial":4 if args.cases=="CREATE" else None if args.dialogue else 2,
+            "maximum_user_requests_per_trial":12 if args.cases=="CREATE" else None if args.dialogue else 3}
     if not args.run:
         print(json.dumps(design,indent=2))
         return

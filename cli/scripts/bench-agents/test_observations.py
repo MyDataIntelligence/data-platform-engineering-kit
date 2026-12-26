@@ -13,6 +13,13 @@ from unittest.mock import patch
 
 
 class Observations(unittest.TestCase):
+    def test_long_private_profile_keeps_the_socket_in_its_own_mount(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / ("long-profile-" * 10)
+            root.mkdir()
+            with Simulator(root, {}):
+                self.assertTrue((root / "socket" / "api.sock").is_socket())
+
     def test_combinations_count_once_per_cli_process_and_do_not_accept_free_text(self):
         with tempfile.TemporaryDirectory() as directory:
             sim = Simulator(Path(directory), {})

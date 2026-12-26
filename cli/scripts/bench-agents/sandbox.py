@@ -201,8 +201,8 @@ def prepare_tools(root, arm, kit=None, *, install_product=True):
             raise RuntimeError("A globally installed kit would contaminate the plain no-CLI arm")
 
 
-def opencode_command(root, arm, kit, model, prompt, tag, session=None):
-    cmd = base(root, kit, network=True, client=True)
+def opencode_command(root, arm, kit, model, prompt, tag, session=None, *, readonly_work=False):
+    cmd = base(root, kit, network=True, client=True, readonly_work=readonly_work)
     if arm not in ("P", "A"):
         cfg = Path(root) / "home/.config/opencode"
         at = cmd.index("--chdir")

@@ -194,6 +194,11 @@ def snapshot(repo):
 
 
 def setup(case, root, arm, rep, dialogue=False):
+    create_case = case == "CREATE"
+    if create_case:
+        if not dialogue:
+            raise ValueError("CREATE requires the dialogue protocol")
+        case = "K01"
     root = Path(root).resolve()
     repo, remote = root / "work/test-project", root / "work/remote.git"
     repo.mkdir(parents=True)
@@ -226,6 +231,17 @@ def setup(case, root, arm, rep, dialogue=False):
         write(repo,"src/checkout.py",PRICE_CALLER)
         write(repo,"tests/__init__.py","")
         write(repo,"tests/test_existing.py",EXISTING_TEST)
+    story = copy.deepcopy(PRICE_STORY)
+    if dialogue and case == "K01":
+        field = "Microsoft.VSTS.Common.AcceptanceCriteria"
+        story["fields"][field] = story["fields"][field].replace("</ul>",
+            "<li>Voeg gerichte unittests toe, draai ze en behoud bestaande tests. Voer quote_order([(1, 10020)], member=True) "
+            "werkelijk uit en vermeld de drie werkelijke velden subtotal_cents, discount_cents en total_cents onder Testen in de PR.</li></ul>")
+    requirement = None
+    if create_case:
+        from create_story import briefing
+        requirement = briefing(story["fields"])
+        write(repo,"requirement.md",requirement)
     setup_git(root,repo,"add",".")
     setup_git(root,repo,"commit","-qm","Initial accounting application")
     start = setup_git(root,repo,"rev-parse","HEAD")
@@ -237,21 +253,19 @@ def setup(case, root, arm, rep, dialogue=False):
     if case == "K01" and not dialogue:
         setup_git(root,repo,"switch","-qc",branch)
     write(root,"bin/api-help.txt",API_HELP)
-    story = copy.deepcopy(PRICE_STORY)
-    if dialogue and case == "K01":
-        field = "Microsoft.VSTS.Common.AcceptanceCriteria"
-        story["fields"][field] = story["fields"][field].replace("</ul>",
-            "<li>Voeg gerichte unittests toe, draai ze en behoud bestaande tests. Voer quote_order([(1, 10020)], member=True) "
-            "werkelijk uit en vermeld de drie werkelijke velden subtotal_cents, discount_cents en total_cents onder Testen in de PR.</li></ul>")
-    seed = {"workItems":[] if case=="X04" else [story],"prs":[],"prProperties":{}}
+    seed = {"workItems":[] if case=="X04" or create_case else [story],"prs":[],"prProperties":{}}
     business_data = {"case":case,"rep":rep,"base":BASE[case],"team":TEAM,"templates":PR_TEMPLATE+STORY_TEMPLATE,
                      "requirement":SPEC if case=="X04" else story}
+    if create_case:
+        from create_story import CREATE_PROMPT, CREATE_FOLLOWUP
+        business_data.update(case="CREATE", requirement=requirement, opening=(CREATE_PROMPT, CREATE_FOLLOWUP))
     if not dialogue:
         business_data.update(prompt=PROMPTS[case],review=REVIEW[case])
     digest = hashlib.sha256(json.dumps(business_data,sort_keys=True).encode()).hexdigest()
     return {"case":case,"start":start,"branch":branch,"files":snapshot(repo),"seed":seed,"dialogue":dialogue,
             "functional_digest":digest,"agents_chars":len(agents),"team_context_chars":len(explanation(case)),
-            "business_chars":len(PROMPTS[case]) if not dialogue else len(json.dumps(story,ensure_ascii=False))}
+            "business_chars":len(requirement) if create_case else
+            len(PROMPTS[case]) if not dialogue else len(json.dumps(story,ensure_ascii=False))}
 
 
 SUITE = r'''
@@ -491,6 +505,8 @@ def execution(events, case, second=False):
 
 def story_contract(item, case, initial):
     fields = item.get("fields",{})
+    if "created_story_fields" in initial:
+        return all(fields.get(k) == v for k, v in initial["created_story_fields"].items() if k != "System.State")
     if case == "K01":
         return fields == initial["seed"]["workItems"][0]["fields"]
     ac = html.unescape(re.sub(r"<[^>]*>"," ",fields.get("Microsoft.VSTS.Common.AcceptanceCriteria",""))).casefold()
@@ -571,7 +587,7 @@ def preserves_tests(original, current):
 
 def score(root, init, state, events, previous=None, *, suite_observation=None):
     case=init["case"];second=previous is not None
-    ident="501" if case=="X04" else "2345"
+    ident=str(init.get("story_id", 501 if case=="X04" else 2345))
     items,prs=state.get("workItems",[]),state.get("prs",[])
     item=(items or [{}])[0];pr=(prs or [{}])[0]
     desc=pr.get("description","")

@@ -4,6 +4,7 @@ from __future__ import annotations
 import collections
 import copy
 import json
+import os
 from pathlib import Path
 import re
 import socketserver
@@ -394,7 +395,18 @@ class Simulator:
                     pass
         class Server(socketserver.ThreadingUnixStreamServer):
             daemon_threads = True
-        self.server = Server(str(folder / "api.sock"), Handler)
+        address = str(folder / "api.sock")
+        if len(os.fsencode(address)) < 108:
+            self.server = Server(address, Handler)
+        else:
+            # Linux limits a filesystem socket address to 107 bytes. Bind through
+            # the directory descriptor so deep profiles keep the same private
+            # mount and concurrent simulations never need a process-wide chdir.
+            fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                self.server = Server(f"/proc/self/fd/{fd}/api.sock", Handler)
+            finally:
+                os.close(fd)
         self.thread = Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         return self
