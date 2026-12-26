@@ -84,6 +84,15 @@ for that repository and the original options, omitting `--all-repos` and `--body
 Use `dpek pr update --all-repos` only when the same edit applies to all of the current branches' PRs. This includes shared
 sections, body text and metadata. Apply individual proof with `dpek pr update --pr 42 --evidence-file proof.md` in the
 intended checkout. A set update rejects PR numbers, PR links and the dedicated evidence options before the first API call.
+
+After a review fix, `dpek pr update --pr 42 --evidence-file proof.md --verify-head --json` also verifies that the
+active PR in this repository has the current local branch as its source and that the live source ref points to HEAD.
+Run it from the checkout you tested and pushed. This adds one source-ref lookup. It refuses forks, missing or
+conflicting source data and locally changed commits during verification. A successful response includes the full
+`verifiedHead`, including when the same observation is already present. If the service is still catching up, check
+the PR and retry only the evidence update. This is a point-in-time comparison. It cannot lock a branch during an
+edit, establish which version was actually tested or replace the final CI check.
+
 `dpek pipeline follow --all-repos` and `dpek status --all-repos` check each repository separately. They do not accept a single
 `--pr` or `--run`. The same number can identify different resources in different organizations.
 

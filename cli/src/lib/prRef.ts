@@ -62,12 +62,12 @@ export async function getRequestedPr(client: AdoClient, id: number, rawDescripti
   return pr;
 }
 
-/** Compare only like identifiers. Some detail responses omit names or only include GUIDs. */
-export function matchesPrRepository(client: AdoClient, pr: PullRequest): boolean {
+/** Compare only like identifiers. Verification needs a positive match even if the service omits names. */
+export function matchesPrRepository(client: AdoClient, pr: PullRequest, requireMatch = false): boolean {
   const matches = (value: string, metadata?: { id?: string; name?: string }): boolean => {
     const byId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
     const known = byId ? metadata?.id : metadata?.name;
-    return typeof known !== "string" || !known || known.toLowerCase() === value.toLowerCase();
+    return typeof known === "string" && known ? known.toLowerCase() === value.toLowerCase() : !requireMatch;
   };
   return matches(client.remote.repo, pr.repository) && matches(client.remote.project, pr.repository?.project);
 }

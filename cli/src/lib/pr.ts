@@ -18,6 +18,7 @@ import { trace } from "./trace.js";
 import {
   commitsSince,
   currentBranch,
+  freshBranchRef,
   mergeBase,
   workItemFromBranch,
   git,
@@ -504,6 +505,7 @@ export interface UpdateOpts {
   pr?: string;
   bodyFile?: string;
   evidenceFile?: string;
+  verifyHead?: boolean;
   evidenceFor?: string;
   section?: string;
   keepRest?: boolean;
@@ -543,8 +545,9 @@ export async function resolvePr(ctx: Ctx, client: AdoClient, root: string, ref?:
 
 /** An implicit write requires the sole active PR of the current branch, including across pages. */
 async function resolveImplicitPrForWrite(client: AdoClient, root: string, rawDescription: boolean): Promise<PullRequest> {
-  const branch = currentBranch(root);
-  const source = `refs/heads/${branch}`;
+  const source = freshBranchRef(root);
+  if (!source) throw new DpekError("cannot identify the current branch for a PR update. Pass --pr <number|url>: nothing written");
+  const branch = shortBranch(source);
   const fork = (pr: PullRequest) => !!(pr as PullRequest & { forkSource?: unknown }).forkSource;
   const invalid = () => new DpekError(`cannot verify the active PR for '${branch}'; pass --pr <number|url>: nothing written`);
   let selected: PullRequest | undefined;
@@ -575,7 +578,7 @@ async function resolveImplicitPrForWrite(client: AdoClient, root: string, rawDes
     throw new DpekError(`no active pull request for branch '${branch}'; pass --pr <number|url> or run 'dpek pr create'`);
   }
   const pr = await getRequestedPr(client, selected.pullRequestId, rawDescription);
-  if (pr.status !== "active" || pr.sourceRefName !== source || pr.targetRefName !== selected.targetRefName) {
+  if (pr.status !== "active" || pr.sourceRefName !== source || pr.targetRefName !== selected.targetRefName || freshBranchRef(root) !== source) {
     throw new DpekError(`PR !${pr.pullRequestId} changed state or branches; inspect it and pass --pr <number|url>: nothing written`);
   }
   const changedId = (listed?: string, detailed?: string) =>
@@ -619,7 +622,29 @@ function testUpdateHeading(request: string, existing: string[], template: string
   return undefined;
 }
 
+/** A push can go to a different remote. Check the actual source on the PR server, including on a retry.
+ * This is a point-in-time check. Updating a PR description does not lock the source branch. */
+async function verifyEvidenceHead(client: AdoClient, root: string, pr: PullRequest, source: string, head: string): Promise<void> {
+  const stop = (why: string) => new DpekError(`PR !${pr.pullRequestId}: ${why}. Check the PR and pushed commit before retrying the evidence update. Nothing written.`);
+  if (pr.status !== "active" || (pr as PullRequest & { forkSource?: unknown }).forkSource || !matchesPrRepository(client, pr, true))
+    throw stop("could not verify an active PR in this project and repository");
+  if (source !== pr.sourceRefName) throw stop("the PR source is not the current branch");
+  const sameCommit = (sha: unknown) => typeof sha === "string" && sha.toLowerCase() === head;
+  if (pr.lastMergeSourceCommit && !sameCommit(pr.lastMergeSourceCommit.commitId))
+    throw stop("the PR identifies another commit or is still catching up");
+  const { data, headers } = await client.request<{ value?: { name?: string; objectId?: string }[] }>(
+    "GET", `${client.repoPath()}/refs`, { query: { filter: source.slice("refs/".length) } },
+  );
+  if (!Array.isArray(data?.value) || headers.get("x-ms-continuationtoken")) throw stop("the source ref list is incomplete");
+  const exact = data.value.filter(ref => ref?.name === source);
+  if (exact.length !== 1 || !sameCommit(exact[0].objectId)) throw stop("the live PR source does not match HEAD");
+  if (freshBranchRef(root) !== source || freshRefSha(root, "HEAD") !== head)
+    throw stop("the local branch or HEAD changed during verification");
+}
+
 export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
+  if (o.verifyHead && (!o.pr?.trim() || o.evidenceFile === undefined))
+    throw new DpekError("--verify-head requires --pr and --evidence-file: nothing written");
   if (o.evidenceFor !== undefined && o.evidenceFile === undefined) throw new DpekError("--evidence-for requires --evidence-file: nothing written");
   if (o.evidenceFile !== undefined) {
     if (!o.evidenceFile.trim() || [o.section, o.bodyFile, o.appendFile, o.appendText, o.replaceFile, o.replaceText, o.title, o.draft, o.target, o.removeSection].some((v) => v !== undefined) || o.keepRest || o.asIs || o.noCriteria || o.criteria || o.noNotes)
@@ -627,6 +652,9 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
     const text = shellSafeText(readUtf8(o.evidenceFile).replace(/\r/g, "\n"), "updated");
     checkNoise(text, "updated");
     const { root, client } = repoClient(ctx);
+    const source = o.verifyHead ? freshBranchRef(root) : undefined;
+    const head = o.verifyHead ? freshRefSha(root, "HEAD") : undefined;
+    if (o.verifyHead && (!source || !head || /^0+$/.test(head))) throw new DpekError("cannot verify local branch and HEAD: nothing written");
     const pr = await resolvePrForWrite(ctx, client, root, o.pr, true);
     const closed = closedPrLine(pr.pullRequestId, pr.status);
     if (closed) throw new DpekError(`PR !${pr.pullRequestId} is ${closed}`);
@@ -634,12 +662,14 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
     const result = appendEvidenceInPlace(before, text, [notRunLine(false), notRunLine(true)], o.evidenceFor);
     if (stripSignature(result.description) !== result.description) throw new DpekError("--evidence-file cannot remove an author signature: nothing written");
     const url = client.prUrl(pr.pullRequestId);
-    if (result.description === before) return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed: [], notes: ["evidence already present"] }) : `PR !${pr.pullRequestId}: evidence already present in '${result.heading}'`;
+    if (source && head) await verifyEvidenceHead(client, root, pr, source, head);
+    const verified = head ? ` (verified HEAD ${head.slice(0, 12)})` : "";
+    if (result.description === before) return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed: [], notes: ["evidence already present"], verifiedHead: head }) : `PR !${pr.pullRequestId}: evidence already present in '${result.heading}'${verified}`;
     const team = loadTeam(root);
     checkActionSections({ description: result.description, only: [result.heading], configured: team.pullRequest?.actionSections, emptyText: emptyFor(team), verb: "updated" });
     await writeDescription(client, pr.pullRequestId, { description: result.description }, prLanguage(team));
     const changed = [`section ${result.heading}`];
-    return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed }) : `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})`;
+    return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed, verifiedHead: head }) : `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${verified}`;
   }
   if (o.keepRest) {
     const edits = [o.appendFile, o.appendText, o.replaceFile, o.replaceText].filter((v) => v !== undefined);

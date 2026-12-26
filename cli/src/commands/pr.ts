@@ -9,7 +9,7 @@ import { run as runChanges } from "./pr-changes.js";
 
 function parse(argv: string[], options: Record<string, { type: "string" | "boolean"; multiple?: boolean }>) {
   try {
-    return parseArgs({ args: argv, options, allowPositionals: true });
+    return parseArgs({ args: argv, options, allowPositionals: true, tokens: true });
   } catch (e) {
     throw new DpekError(`${(e as Error).message}`);
   }
@@ -43,16 +43,17 @@ export const PR_USAGE = [
   "    A vague section for the reader's actions (user actions, migration, ...) is refused: name files, fields old -> new, how to check. --as-is skips that check.",
   "    The story's acceptance criteria become the section Acceptatiecriteria with \"N/M bewezen\" on top (a neutral count; the answer names the open ones). Only when team.yaml says pullRequest.draftUntilCriteriaProven: true: not all proven is exit 5 with the choices (test first, --draft, --anyway).",
   "    On top comes the TL;DR: the first sentence of the summary (else the title; --tldr gives your own) for the reader of the pull request, and below it whether it was tested, as far as dpek has a fact for that: the integration test recorded with pr tests add and the story's criteria. Never unit tests or lint, never the pipeline or \"ready to merge\": the pull request's own checks show those, and the answer of this command says them to you. Off: pullRequest.tldr: false in team.yaml or settings.json.",
-  "dpek pr update [--pr <url|N>] --section \"<heading>\" (--append-text \"<text>\" | --append-file f | --replace-text \"<text>\" | --replace-file f)",
-  "    --keep-rest edits one existing section in place. Keeps title, other sections and TL;DR as they are. No automatic notes or overflow. Pass just the content.",
-  "dpek pr update [--pr <url|N>] --evidence-file f.md [--evidence-for <label>] [--json]  (label e.g. AC-12)",
-  "    Apply evidence to one PR at a time. Use --all-repos only for a shared update without a PR reference.",
-  "    Add a real local functional observation (input and observed outcome, no heading) to the sole existing test section. Keeps all other text, title and state. No other update options.",
-  "    --evidence-for: append one observation to a unique existing label (e.g. --evidence-for \"AC-12\" for - AC-12: check order total). A full criterion (AC-12: check order total) must match the existing line exactly. One line of evidence.",
-  "    Changes ONE section and keeps the rest. Short text inline, long prose from a file. --replace-text \"\" empties the section (it gets the team's empty-section text).",
+  "dpek pr update [--pr <url|N>] --section \"<heading>\" (--append-text \"<text>\" | --append-file f | --replace-text \"<text>\" | --replace-file f) [--keep-rest]",
+  "    --keep-rest keeps the title, other sections and TL;DR verbatim, without automatic notes or overflow. Pass only the section content.",
+  "    Changes ONE section and keeps the rest. Use a file for long text. --replace-text \"\" uses the team's empty-section text.",
+  "dpek pr update [--pr <url|N>] --evidence-file f.md [--evidence-for <label>] [--verify-head] [--json]  (label e.g. AC-12)",
+  "    Input/result only, no heading. --all-repos: shared edits, no PR ref.",
+  "    --verify-head after a push requires --pr and matches the live PR source branch and commit to this checkout before appending.",
+  "    One real observation goes in the sole existing test section of one PR. No other update options. Other text, title and state stay. Shared --all-repos updates cannot use --pr or --evidence-file.",
+  "    --evidence-for \"AC-12\" appends one line of evidence to the line with a unique label (e.g. - AC-12: check order total). A full criterion must match the existing line exactly.",
   "dpek pr update [--pr <url|N>] --remove-section \"<heading>\" [--remove-section ...] | --no-criteria | --criteria",
-  "    --remove-section takes a section out of the description (not there: one line, no error). --no-criteria takes out the acceptance-criteria table and its count line and keeps them out of this PR (--criteria allows them again); for every PR: pullRequest.criteriaInDescription: false in team.yaml or in the user's settings.json.",
-  "dpek pr update [--pr <url|N>] [--body-file f.md] [--title t] [--draft true|false] [--target b]   (--body-file merges the \"## <heading>\" sections it contains; a file without one is refused when the PR has sections an author fills: use --section; with only sections dpek writes it is the text above them)",
+  "    --remove-section does nothing if the section is absent. --no-criteria removes the table and count and keeps them out of this PR. --criteria allows them again. For all PRs: pullRequest.criteriaInDescription: false in team.yaml or settings.json.",
+  "dpek pr update [--pr <url|N>] [--body-file f.md] [--title t] [--draft true|false] [--target b]   (--body-file merges ## sections. A file without headings: use --section if the PR has author sections, else it replaces the text above the sections.)",
   "dpek pr tldr [--pr <url|N>] [--text \"<one sentence>\"] [--json]",
   "    Adds or refreshes the TL;DR at the top of the description using the recorded integration test and criteria table. The live pipeline verdict stays in the CLI output. dpek pr update, pr fill, pr tests add, pr checks, pr requeue, dpek wait and dpek watch refresh the block automatically. Use --text to set your own sentence or --text \"\" to use the first sentence of the summary again.",
   "dpek pr template [--pr <url|N>] [--section \"<heading>\"] [--json]",
@@ -90,7 +91,7 @@ export function parseCreateArgs(rest: string[]) {
 }
 
 function parseUpdateArgs(argv: string[]) {
-  return parse(withEmptyValues(argv, ["--replace-text"]), {
+  const parsed = parse(withEmptyValues(argv, ["--replace-text"]), {
     pr: { type: "string" },
     "body-file": { type: "string" },
     "remove-section": { type: "string", multiple: true },
@@ -100,6 +101,7 @@ function parseUpdateArgs(argv: string[]) {
     "keep-rest": { type: "boolean" },
     "evidence-file": { type: "string" },
     "evidence-for": { type: "string", multiple: true },
+    "verify-head": { type: "boolean" },
     "append-file": { type: "string" },
     "append-text": { type: "string" },
     "replace-file": { type: "string" },
@@ -111,6 +113,15 @@ function parseUpdateArgs(argv: string[]) {
     "as-is": { type: "boolean" },
     json: { type: "boolean" },
   });
+  if (parsed.values["evidence-file"] !== undefined || parsed.values["verify-head"]) {
+    // parseArgs normally keeps the last value. Proof must not be silently redirected.
+    for (const name of ["pr", "evidence-file"]) {
+      if (parsed.tokens.filter(t => t.kind === "option" && t.name === name).length > 1)
+        throw new DpekError(`pass --${name} just once for a PR evidence update: nothing written`);
+    }
+    if (parsed.values.pr === "") throw new DpekError("empty --pr for an evidence update: nothing written");
+  }
+  return parsed;
 }
 
 /** A set update can apply a shared edit to each branch's PR, but cannot broadcast a single PR or its own proof. */
@@ -118,8 +129,8 @@ export function validateSetPrUpdate(argv: string[]): void {
   const { values, positionals } = parseUpdateArgs(argv);
   if (values.pr !== undefined || positionals.length)
     throw new DpekError("pr update --all-repos does not accept --pr or a positional PR reference. Run the update in the intended repository without --all-repos.");
-  if (values["evidence-file"] !== undefined || values["evidence-for"] !== undefined)
-    throw new DpekError("pr update --all-repos does not accept --evidence-file or --evidence-for. Update each PR in its own repository with its own evidence.");
+  if (values["evidence-file"] !== undefined || values["evidence-for"] !== undefined || values["verify-head"])
+    throw new DpekError("pr update --all-repos does not accept --evidence-file, --evidence-for or --verify-head. Update each PR in its own repository with its own evidence.");
 }
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -215,6 +226,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         keepRest: v["keep-rest"] as boolean | undefined,
         evidenceFile: v["evidence-file"] as string | undefined,
         evidenceFor: evidenceFor?.[0],
+        verifyHead: v["verify-head"] as boolean | undefined,
         appendFile: v["append-file"] as string | undefined,
         appendText: v["append-text"] as string | undefined,
         replaceFile: v["replace-file"] as string | undefined,
