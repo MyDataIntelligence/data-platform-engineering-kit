@@ -37,6 +37,7 @@ function num(v: unknown, flag: string): number | undefined {
 
 export const PR_USAGE = [
   "dpek pr create [--summary-text \"<1-2 sentences>\"] [--body-file f.md] [--title t] [--target b] [--draft] [--work-item n] [--dry-run] [--as-is] [--anyway] [--overwrite-sections] [--tldr \"<one sentence>\"]",
+  "    For an already committed set use --all-repos --body-dir <folder> with a separate <repository>.md per ahead branch. Keep these files outside Git.",
   "    One call: pushes the branch, fills the team template (story link, commits, empty sections) and opens the PR.",
   "    The branch has a PR already: every section someone filled there stays, only empty ones (nothing, the empty-section text, a TODO, the template's own text) are filled; --overwrite-sections writes all sections anew.",
   "    A vague section for the reader's actions (user actions, migration, ...) is refused: name files, fields old -> new, how to check. --as-is skips that check.",
@@ -66,6 +67,24 @@ export const PR_USAGE = [
   "dpek pr threads --todo [--pr <url|N>] [--json]",
   "    The open review threads and what happened to each: they are to-do points (status, pr update and wait put them there); a reply closes or parks the point.",
 ].join("\n");
+
+export function parseCreateArgs(rest: string[]) {
+  return parse(rest, {
+    title: { type: "string" },
+    "summary-text": { type: "string" },
+    "body-file": { type: "string" },
+    target: { type: "string" },
+    draft: { type: "boolean" },
+    "work-item": { type: "string" },
+    "dry-run": { type: "boolean" },
+    "no-notes": { type: "boolean" },
+    "as-is": { type: "boolean" },
+    anyway: { type: "boolean" },
+    "overwrite-sections": { type: "boolean" },
+    tldr: { type: "string" },
+    json: { type: "boolean" },
+  }).values;
+}
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
@@ -112,21 +131,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return;
   }
   if (sub === "create") {
-    const v = parse(rest, {
-      title: { type: "string" },
-      "summary-text": { type: "string" },
-      "body-file": { type: "string" },
-      target: { type: "string" },
-      draft: { type: "boolean" },
-      "work-item": { type: "string" },
-      "dry-run": { type: "boolean" },
-      "no-notes": { type: "boolean" },
-      "as-is": { type: "boolean" },
-      anyway: { type: "boolean" },
-      "overwrite-sections": { type: "boolean" },
-      tldr: { type: "string" },
-      json: { type: "boolean" },
-    }).values;
+    const v = parseCreateArgs(rest);
     const notes: string[] = [];
     const created = await createPr(ctx, {
         notes,
@@ -134,6 +139,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         tldr: v.tldr as string | undefined,
         title: v.title as string | undefined,
         bodyFile: v["body-file"] as string | undefined,
+        preparedBody: ctx.allRepos?.body?.text,
         target: v.target as string | undefined,
         draft: v.draft as boolean | undefined,
         workItem: num(v["work-item"], "--work-item"),

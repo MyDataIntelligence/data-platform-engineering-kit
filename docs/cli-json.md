@@ -63,12 +63,20 @@ Use UTF-8 or UTF-16 with a byte order mark. Each file must be a regular file, wi
 dpek commit --pr --all-repos --draft --subject "preserve route labels" --body-dir ../pr-texts --json
 ```
 
-Only run this command when the user requested publication for the set. Confirm membership before running it.
-The CLI checks the names and reads all selected texts before staging. It cannot verify that an author put the right results in a file.
-Clean checkouts are skipped. The single-repository `--body-file` cannot be shared across the set.
+For changes already committed, provide the same files for each branch with commits ahead of its target.
+
+```sh
+dpek pr create --all-repos --draft --body-dir ../pr-texts --json
+```
+
+Only publish when the user has requested it for the set. Confirm membership before running either command.
+Both commands check the file names and read all selected texts before the first write. Neither can verify that the author supplied the right results.
+The single-repository `--body-file` cannot be shared across the set.
+The commit command skips clean checkouts. PR creation skips branches with no commits ahead, using the local remote-tracking ref
+for the requested or inferred target. Fetch missing targets before trying again.
 If a clean checkout still has an input file, the CLI checks for an earlier partial publication.
 It reports an unconfirmed result if it cannot verify that HEAD is already on the target or that the active PR
-matches this branch, HEAD and any requested target. It never pushes a clean checkout or applies its unused text.
+matches this branch, HEAD and any requested target. It never pushes a skipped checkout or applies its unused text.
 Tests, hooks and final PR checks run per repository. If one fails, successful siblings keep their work and the CLI skips cross-linking.
 Check the reported branch, HEAD, push and PR in the affected repository. If publication still needs to finish, rerun there with `--body-file`
 for that repository and the original options, omitting `--all-repos` and `--body-dir`. Verify the links separately after recovery.

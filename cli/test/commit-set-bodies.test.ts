@@ -95,6 +95,7 @@ function setup(count = 2, duringFirstPublish?: () => void, statusFixture?: "comp
   return {
     input, repos, lines, errs, snapshot, calls: http.calls,
     run: (...args: string[]) => main([...ARGS, ...args], ctx, commands),
+    create: (...args: string[]) => main(["pr", "create", "--all-repos", "--draft", "--json", ...args], ctx, commands),
     get posts() { return http.calls.filter(c => c.method === "POST" && /\/pullrequests\?/.test(c.url)); },
     get links() { return http.calls.filter(c => c.method === "PATCH" && /\/pullrequests\/\d+\?/.test(c.url)); },
   };
@@ -117,6 +118,74 @@ async function expectPreflightRefusal(t: ReturnType<typeof setup>, input: string
   expect(writes).toEqual([]);
   expect(t.calls.filter(c => c.method !== "GET")).toEqual([]);
 }
+
+describe("pr create --all-repos for commits already made", () => {
+  function committed(duringFirstPublish?: () => void) {
+    const t = setup(3, duringFirstPublish);
+    for (const r of t.repos.slice(0, 2)) {
+      sh(r.dir, ["add", "route.txt"]);
+      sh(r.dir, ["commit", "-m", "preserve route labels"]);
+    }
+    return t;
+  }
+
+  it.each([false, true])("refuses a shared proof file before any push (joined flag: %s)", async joined => {
+    const t = committed();
+    const before = t.snapshot();
+    const file = join(t.input, "repo-a.md");
+    const flags = joined ? [`--body-file=${file}`] : ["--body-file", file];
+    expect(await t.create("--target", "main", ...flags)).not.toBe(0);
+    expect(t.errs.join("\n")).toMatch(/--body-file.*--body-dir/);
+    expect(t.calls).toEqual([]);
+    expect(t.snapshot()).toEqual(before);
+  });
+
+  it("uses only the body frozen for each ahead checkout and skips an unchanged sibling", async () => {
+    const t = committed(() => write(t.input, "repo-b.md", bodyText(0)));
+    const before = t.snapshot();
+    expect(await t.create("--target=main", `--body-dir=${t.input}`), t.errs.join("\n")).toBe(0);
+    expect(t.posts).toHaveLength(2);
+    for (const [i, r] of t.repos.slice(0, 2).entries()) {
+      const post = t.posts.find(c => c.url.includes(`/repositories/${r.name}/pullrequests?`));
+      expect(post?.body.description).toContain(PROOFS[i]);
+      expect(post?.body.description).not.toContain(PROOFS[1-i]);
+      expect(post?.body.isDraft).toBe(true);
+      expect(sh(r.bare, ["rev-parse", BRANCH])).toBe(sh(r.dir, ["rev-parse", "HEAD"]));
+    }
+    expect(t.snapshot()[2]).toEqual(before[2]);
+    expect(JSON.parse(t.lines[0]).repos[2].result).toContain("no commits ahead");
+  });
+
+  it("does not push or write a PR during a preview with separate bodies", async () => {
+    const t = committed();
+    const before = t.snapshot();
+    expect(await t.create("--target", "main", "--body-dir", t.input, "--dry-run"), t.errs.join("\n")).toBe(0);
+    expect(t.calls.filter(c => c.method !== "GET")).toEqual([]);
+    expect(t.snapshot()).toEqual(before);
+  });
+
+  it.each([false, true])("checks eligibility against the requested target even when it differs from main (bodies: %s)", async withBodies => {
+    const t = committed();
+    for (const r of t.repos) sh(r.dir, ["update-ref", "refs/remotes/origin/release", "HEAD"]);
+    const before = t.snapshot();
+    expect(await t.create("--target", "release", ...(withBodies ? ["--body-dir", t.input] : [])), t.errs.join("\n")).toBe(0);
+    expect(t.posts).toHaveLength(0);
+    expect(t.snapshot()).toEqual(before);
+    for (const repo of JSON.parse(t.lines[0]).repos) expect(repo.result).toContain("no commits ahead");
+  });
+
+  it.each(["missing", "broken", "missing target"])("preflights all bodies and local targets before publishing (%s)", async issue => {
+    const t = committed();
+    if (issue === "missing") unlinkSync(join(t.input, "repo-b.md"));
+    if (issue === "broken") write(t.input, "repo-b.md", bodyText(1) + "\nOpen `unfinished\n");
+    if (issue === "missing target") sh(t.repos[1].dir, ["update-ref", "-d", "refs/remotes/origin/main"]);
+    const before = t.snapshot();
+    expect(await t.create("--target", "main", "--body-dir", t.input)).not.toBe(0);
+    expect(t.errs.join("\n")).toMatch(issue === "missing target" ? /target.*main/ : /--body-dir.*repo-b\.md/);
+    expect(t.calls).toEqual([]);
+    expect(t.snapshot()).toEqual(before);
+  });
+});
 
 describe("commit --pr --all-repos --body-dir", () => {
   it("checks input formatting across the set before the first sibling can push", async () => {

@@ -117,11 +117,13 @@ function skippedPush(dir: string, local?: RepoState): SkippedPush {
 
 const changedFiles = (dir: string): number => mustGit(dir, ["status", "--porcelain", "--", ".", ...ARTIFACT_EXCLUDES]).split("\n").filter(Boolean).length;
 
-function aheadOfTarget(dir: string, ctx: Ctx): number {
+function aheadOfTarget(dir: string, ctx: Ctx, flag?: string): number {
   // the target pr create will use (baseBranch.ts), so a repository is never skipped against another branch
-  const target = targetHere(ctx, dir).target;
-  const n = Number(tryGit(dir, ["rev-list", "--count", `origin/${target}..HEAD`]).out);
-  return Number.isFinite(n) ? n : 1;
+  const target = targetHere(ctx, dir, { flag }).target.replace(/^refs\/heads\//, "");
+  const result = tryGit(dir, ["rev-list", "--count", `refs/remotes/origin/${target}..HEAD`]);
+  if (!result.ok || !/^\d+$/.test(result.out.trim()))
+    throw new DpekError(`cannot confirm commits ahead of target ${target} in ${dir}. Fetch the target and check the branch before publishing.`);
+  return Number(result.out);
 }
 
 /** A clean checkout with an unused body can also be the result of a failed earlier publication. */
@@ -177,25 +179,32 @@ function rowOf(name: string, dir: string, s: Status | undefined, local: RepoStat
 
 /** Run one command in every repository of the set and print one table: skips repositories without changes, continues after an error. */
 export async function runAllRepos(name: string, args: string[], ctx: Ctx, registry: Record<string, CommandFn>): Promise<void> {
-  if (name === "commit" && args.some((a) => a === "--body-file" || a.startsWith("--body-file=")))
+  let rest = args.filter((a) => a !== "--all-repos");
+  const sub = name === "pr" || name === "pipeline" ? rest.find((x) => !x.startsWith("--")) : undefined;
+  const creating = name === "pr" && sub === "create";
+  if ((name === "commit" || creating) && args.some((a) => a === "--body-file" || a.startsWith("--body-file=")))
     throw new DpekError("use --body-file per repository so each pull request gets its own evidence, or --body-dir <folder> with one <repository>.md per changed repo");
   const { dirs, set, story } = repoDirsFor(ctx);
-  let rest = args.filter((a) => a !== "--all-repos");
-  let inputs: ReturnType<typeof import("./setPrBodies.js").setPrBodies> | undefined;
+  const hasBodies = (name === "commit" || creating) && rest.some((arg) => arg === "--body-dir" || arg.startsWith("--body-dir="));
+  if (hasBodies && set && set.total !== dirs.length) throw new DpekError("--body-dir requires all checkouts of the worktree set to be present");
+  const bodies = hasBodies ? await import("./setPrBodies.js") : undefined;
+  const parsed = bodies?.takeBodyDir(rest, creating ? "create" : "commit");
+  if (parsed) rest = parsed.rest;
   let target: string | undefined;
-  if (name === "commit" && rest.some((arg) => arg === "--body-dir" || arg.startsWith("--body-dir="))) {
-    if (set && set.total !== dirs.length) throw new DpekError("--body-dir requires all checkouts of the worktree set to be present");
-    const { takeBodyDir, setPrBodies } = await import("./setPrBodies.js");
-    const parsed = takeBodyDir(rest);
-    rest = parsed.rest;
+  if (creating) {
+    const { parseCreateArgs } = await import("../commands/pr.js");
+    target = parseCreateArgs(rest.slice(1)).target as string | undefined;
+  } else if (parsed) {
     const { parseCommitArgs } = await import("../commands/commit.js");
     target = parseCommitArgs(rest).values.target;
+  }
+  let inputs: ReturnType<typeof import("./setPrBodies.js").setPrBodies> | undefined;
+  if (bodies && parsed) {
     const repos = dirs.map((d, i) => ({ dir: d.dir, name: set?.repos[i].name ?? d.name }));
-    inputs = setPrBodies(resolve(ctx.cwd, parsed.dir), repos, changedFiles);
+    inputs = bodies.setPrBodies(resolve(ctx.cwd, parsed.dir), repos, creating ? (dir) => aheadOfTarget(dir, ctx, target) : changedFiles);
   }
   const json = rest.includes("--json");
   const textCommitPr = !json && name === "commit" && rest.includes("--pr");
-  const sub = name === "pr" || name === "pipeline" ? rest.find((x) => !x.startsWith("--")) : undefined;
   // pipeline follow prints its verdict last; the router reads its lines from the end too
   const said = (lines: string[]) => (name === "pipeline" && sub === "follow" ? [...lines].reverse() : lines);
   // the repositories at the same time (at most parallelRepos; worktrees of one clone one after the other); the table keeps their order
@@ -213,7 +222,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
       } else if (name === "commit" && (inputs ? !body : changedFiles(d.dir) === 0)) {
         skippedCleanPush = rest.includes("--push") && !rest.includes("--pr");
         result = "skipped: nothing to commit";
-      } else if (name === "pr" && sub === "create" && aheadOfTarget(d.dir, ctx) === 0) {
+      } else if (creating && (inputs ? !body : aheadOfTarget(d.dir, ctx, target) === 0)) {
         result = "skipped: no commits ahead of the target";
       } else {
         await registry[name](body ? [...rest, "--body-file", body.file] : rest, child);
@@ -254,7 +263,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
       if (issue) {
         failed = true;
         result = "skipped: publication not confirmed";
-        error = `${unused} was not used because ${issue}. Check HEAD, the remote branch and the PR. If publication is still needed, run dpek commit --pr in this repository only with the original options and --body-file pointing to ${unused}, without --all-repos or --body-dir.`;
+        error = `${unused} was not used because ${issue}. Check HEAD, the remote branch and the PR. If publication is still needed, run dpek ${creating ? "pr create" : "commit --pr"} in this repository only with the original options and --body-file pointing to ${unused}, without --all-repos or --body-dir.`;
       }
     }
     const pushSkipped = skippedCleanPush ? skippedPush(d.dir, local) : undefined;

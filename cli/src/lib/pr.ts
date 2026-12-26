@@ -53,7 +53,7 @@ export interface CreateOpts {
   /** the author's own sentence for the TL;DR on top (default: the first sentence of the summary, else the title) */
   tldr?: string;
   bodyFile?: string;
-  /** A snapshot taken before commit --pr starts staging. */
+  /** A snapshot taken before any commit or set publication starts. */
   preparedBody?: string;
   target?: string;
   draft?: boolean;

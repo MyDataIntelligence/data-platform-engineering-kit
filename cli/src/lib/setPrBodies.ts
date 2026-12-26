@@ -6,14 +6,15 @@ import { checkPrText } from "./prOpen.js";
 import { shellSafeText } from "./prNoise.js";
 import { teamOrStop } from "./team.js";
 
-/** Only commit --pr --all-repos consumes this option. Pass all other flags through unchanged. */
-export function takeBodyDir(args: string[]): { dir: string; rest: string[] } {
+/** Consume only the directory of a set publication. Pass all other flags through unchanged. */
+export function takeBodyDir(args: string[], mode: "commit" | "create" = "commit"): { dir: string; rest: string[] } {
   const starts = args.flatMap((arg, i) => arg === "--body-dir" || arg.startsWith("--body-dir=") ? [i] : []);
   const i = starts[0];
   const separate = args[i] === "--body-dir";
   const dir = separate ? args[i + 1] : args[i]?.slice("--body-dir=".length);
-  if (!args.includes("--pr") || starts.length !== 1 || !dir?.trim() || (separate && dir.startsWith("-")) || args.includes("--"))
-    throw new DpekError("use dpek commit --pr --all-repos --body-dir <folder> with one folder of PR texts");
+  const publishes = mode === "commit" ? args.includes("--pr") : args[0] === "create";
+  if (!publishes || starts.length !== 1 || !dir?.trim() || (separate && dir.startsWith("-")) || args.includes("--"))
+    throw new DpekError(`use dpek ${mode === "commit" ? "commit --pr" : "pr create"} --all-repos --body-dir <folder> with one folder of PR texts`);
   return { dir, rest: args.filter((_, n) => n !== i && (!separate || n !== i + 1)) };
 }
 
@@ -25,7 +26,7 @@ function checkFolder(folder: string): void {
   }
 }
 
-/** Freeze the bodies before any repository starts staging. Never fall back to another repository's text. */
+/** Freeze the bodies before any repository starts staging or publishing. Never reuse another repository's text. */
 export function setPrBodies(folder: string, repos: { name: string; dir: string }[], changed: (dir: string) => number) {
   const input = resolve(folder);
   checkFolder(input);
@@ -67,7 +68,7 @@ export function setPrBodies(folder: string, repos: { name: string; dir: string }
       throw new DpekError("--body-dir requires a readable, non-empty file named " + filename + " (UTF-8 or UTF-16 with BOM, exact case, no links)");
     }
     try {
-      checkPrText(teamOrStop(dir, "not committed"), undefined, shellSafeText(text, "created"), filename + " in --body-dir");
+      checkPrText(teamOrStop(dir, "no pull request made or changed"), undefined, shellSafeText(text, "created"), filename + " in --body-dir");
     } catch (e) {
       if (e instanceof DpekError) e.message = `--body-dir ${filename}: ${e.message}`;
       throw e;
