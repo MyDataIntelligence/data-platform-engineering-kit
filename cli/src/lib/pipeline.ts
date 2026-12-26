@@ -803,13 +803,20 @@ export async function pipelineFollow(ctx: Ctx, o: SelectOpts & { timeout?: strin
   }
 }
 
+const INCOMPLETE_HISTORY = "incomplete history because the repository of some runs could not be verified";
+
 export async function pipelineRuns(ctx: Ctx, o: SelectOpts & { json?: boolean }): Promise<string> {
   const { root, client } = await pipelinePlace(ctx, o);
   const sel = await selectBuilds(client, root, { ...o, top: o.top ?? 10 });
-  const { label } = sel;
-  const builds = o.run ? sel.builds : (await repositoryBuilds(client, sel)).builds;
+  const { builds, uncertain } = o.run ? { builds: sel.builds, uncertain: false } : await repositoryBuilds(client, sel);
+  // An unidentified run may be newer than the first confirmed result. Never present that subset as a full history.
+  if (uncertain && !builds.length) throw new DpekError(`${INCOMPLETE_HISTORY}. Check the pipeline and pass --run <id>.`);
+  const label = uncertain ? `${sel.label} (${INCOMPLETE_HISTORY})` : sel.label;
   const rows = builds.slice(0, o.top ?? 10);
-  if (o.json) return JSON.stringify(rows.map((b) => ({ id: b.id, result: stateOf(b), branch: b.sourceBranch && shortBranch(b.sourceBranch), time: b.queueTime, reason: b.reason, pipeline: defName(b) })));
+  if (o.json) return JSON.stringify(rows.map((b) => ({
+    id: b.id, result: stateOf(b), branch: b.sourceBranch && shortBranch(b.sourceBranch), time: b.queueTime,
+    reason: b.reason, pipeline: defName(b), ...(uncertain ? { incomplete: true } : {}),
+  })));
   if (!rows.length) return `${label}: no pipeline runs found`;
   const style = presentation(ctx, "pipeline");
   if (style.format) return `${label}: ${rows.length} run(s)\n` + style.table(
@@ -1149,10 +1156,12 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   const { client, root } = o.run ? await runClientFor(ctx, o) : repoClient(ctx);
   let build: Build | undefined;
   let selection: Selection | undefined;
+  let incompleteHistory = false;
   if (o.run) build = await client.get<Build>(`build/builds/${parseRunRef(o.run)}`);
   else {
     selection = await selectBuilds(client, root!, {});
     const scoped = await repositoryBuilds(client, selection);
+    incompleteHistory = scoped.uncertain;
     selection.builds = scoped.builds;
     build = selection.builds.find((b) => b.status === "completed" && b.result === "failed");
     if (!build && scoped.uncertain)
@@ -1163,7 +1172,10 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   const isProt = !!branch && isProtectedBranch([...PROTECTED_DEFAULT, ...protectedPatterns], branch);
   const warnings: string[] = [];
   let history: Build[] | undefined = [];
-  if (build.sourceBranch && !build.sourceBranch.startsWith("refs/pull/")) {
+  if (incompleteHistory) {
+    history = undefined;
+    warnings.push(INCOMPLETE_HISTORY);
+  } else if (build.sourceBranch && !build.sourceBranch.startsWith("refs/pull/")) {
     try {
       if (selection?.queriedBranch === build.sourceBranch) {
         history = selection.builds.slice(0, 10);
