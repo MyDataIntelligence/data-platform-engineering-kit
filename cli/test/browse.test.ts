@@ -681,6 +681,22 @@ describe("push without a clone", () => {
     }
   });
 
+  it.each(["pr", "push"] as const)("CLI browse %s refuses conflicting PR choices before any request", async route => {
+    const s = pushSetup({ team: GATE, exists: route === "pr" });
+    const args = ["browse", route, "--project", "test-project", "--repo", "repo-a", "--branch", "feature/4711-fix"];
+    if (route === "push") {
+      const dir = tmp();
+      write(dir, "content.txt", "Updated order.");
+      write(dir, "message.txt", "Update the order.");
+      args.push("--pr", "--path", "/src/a.py", "--base-commit", C1, "--base-branch", "main",
+        "--content-file", join(dir, "content.txt"), "--message-file", join(dir, "message.txt"));
+    }
+    const code = await main([...args, "--draft", "--anyway"], s.ctx);
+    expect({ code, pushes: s.pushes.length, prs: s.prs.map(p => p.isDraft) }).toEqual({ code: 1, pushes: 0, prs: [] });
+    expect(s.calls).toEqual([]);
+    expect(JSON.parse(s.lines[0])).toEqual({ error: { kind: "badInput", message: "choose either --draft or --anyway" } });
+  });
+
   it("uses the English pre-push question for known unproven criteria", async () => {
     const s = pushSetup({ team: GATE, story: () => ({ body: { id: 4711, fields: { "System.Title": "Orderexport", "System.WorkItemType": "User Story", "Microsoft.VSTS.Common.AcceptanceCriteria": "<p>Export order 42</p>" } } }) });
     await expect(browsePush(s.b(), input({ pr: true, story: 4711 }))).rejects.toThrow(/Nothing was pushed\. Do you want to test first.*--draft.*--anyway.*\?$/);

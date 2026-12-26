@@ -36,7 +36,7 @@ function num(v: unknown, flag: string): number | undefined {
 }
 
 export const PR_USAGE = [
-  "dpek pr create [--summary-text \"<1-2 sentences>\"] [--body-file f.md] [--title t] [--target b] [--draft] [--work-item n] [--dry-run] [--as-is] [--anyway] [--overwrite-sections] [--tldr \"<one sentence>\"]",
+  "dpek pr create [--summary-text \"<1-2 sentences>\"] [--body-file f.md] [--title t] [--target b] [--draft | --anyway] [--work-item n] [--dry-run] [--as-is] [--overwrite-sections] [--tldr \"<one sentence>\"]",
   "    For an already committed set use --all-repos --body-dir <folder> with a separate <repository>.md per ahead branch. Keep these files outside Git.",
   "    One call: pushes the branch, fills the team template (story link, commits, empty sections) and opens the PR.",
   "    The branch has a PR already: every section someone filled there stays, only empty ones (nothing, the empty-section text, a TODO, the template's own text) are filled; --overwrite-sections writes all sections anew.",
@@ -70,7 +70,7 @@ export const PR_USAGE = [
 ].join("\n");
 
 export function parseCreateArgs(rest: string[]) {
-  return parse(rest, {
+  const v = parse(rest, {
     title: { type: "string" },
     "summary-text": { type: "string" },
     "body-file": { type: "string" },
@@ -85,6 +85,8 @@ export function parseCreateArgs(rest: string[]) {
     tldr: { type: "string" },
     json: { type: "boolean" },
   }).values;
+  if (v.draft && v.anyway) throw new DpekError("choose either --draft or --anyway");
+  return v;
 }
 
 function parseUpdateArgs(argv: string[]) {

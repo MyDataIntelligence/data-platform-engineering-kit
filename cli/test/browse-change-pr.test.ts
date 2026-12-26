@@ -5,6 +5,7 @@ import { browseOf, errorJson } from "../src/lib/browse/core.js";
 import { changePush, changeStart, changeSummary, changeWrite, titleLine } from "../src/lib/browse/change.js";
 import { verifyTests } from "../src/lib/browse/push.js";
 import { mdToHtml } from "../src/lib/story.js";
+import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, tmp, type Route } from "./helpers.js";
 
 const C1 = "1".repeat(40);
@@ -45,10 +46,10 @@ function world(o: { team?: string; criteria?: boolean; routes?: Route[] } = {}) 
     { method: "POST", match: /repo-a\/pullrequests/, respond: (c) => (prs.push(c.body), { status: 201, body: { pullRequestId: 77, title: c.body.title } }) },
   ];
   const f = fakeFetch(routes);
-  const { ctx } = ctxFor(tmp(), f.fn);
+  const { ctx, lines } = ctxFor(tmp(), f.fn);
   ctx.env.DPEK_ADO_ORG = "ferron-test";
   ctx.env.DPEK_COMMON_ROOTS = "none";
-  return { ctx, prs, pushes, calls: f.calls, b: () => browseOf(ctx, {}) };
+  return { ctx, lines, prs, pushes, calls: f.calls, b: () => browseOf(ctx, {}) };
 }
 
 describe("Create Pull Request from a change: the description by the one rule of pr create", () => {
@@ -118,6 +119,23 @@ describe("Create Pull Request from a change: the description by the one rule of 
     expect((r2 as { pr: { draftReason?: string } }).pr.draftReason).toBeUndefined();
     expect(w2.prs[0].isDraft).toBe(false);
     expect(w2.prs[0].description).toContain("Acceptatiecriteria");
+  });
+
+  it("CLI browse change push refuses conflicting PR choices before any request or write", async () => {
+    const w = world({ criteria: true, team: GATED_TEAM });
+    const s = await changeStart(w.b(), { project: "test-project", repo: "repo-a", story: 4711, paths: ["/src/load.py"] });
+    await changeWrite(w.b(), s.id, "/src/load.py", { content: "orders = []\n" });
+    const reads = w.calls.length;
+    const args = ["browse", "change", "push", "--id", s.id, "--draft", "--anyway"];
+    const code = await main([...args, "--pr"], w.ctx);
+    expect({ code, pushes: w.pushes.length, prs: w.prs.map(p => p.isDraft) }).toEqual({ code: 1, pushes: 0, prs: [] });
+    expect(w.calls).toHaveLength(reads);
+    expect(JSON.parse(w.lines[0])).toEqual({ error: { kind: "badInput", message: "choose either --draft or --anyway" } });
+
+    // The switches are ignored by a push that does not request a PR, as before.
+    expect(await main(args, w.ctx)).toBe(0);
+    expect(w.pushes).toHaveLength(1);
+    expect(w.prs).toEqual([]);
   });
 
   it.each([{ status: 403, body: { message: "No access" } }, { body: {} }])("requires readable criteria before pushing a gated change (%j)", async response => {
