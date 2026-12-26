@@ -1,12 +1,34 @@
-import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { appendFileSync, cpSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { clientDirs, type Client } from "../src/lib/clients.js";
 import { agentEntries, CLI_VERSION_FILE, editedBehind, installedNeverTouch, installEntries, MANIFEST, pluginEntries, readManifest, refreshAfterCliChange, refreshWanted, skillEntries } from "../src/lib/install.js";
 import { configFile } from "../src/lib/opencodePermission.js";
 import { cliVersion } from "../src/lib/pack.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, tmp } from "./helpers.js";
+
+const { beforeWrite, beforeRename, beforeOpen } = vi.hoisted(() => ({
+  beforeWrite: vi.fn(), beforeRename: vi.fn(), beforeOpen: vi.fn(),
+}));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
+      beforeWrite(args[0], fs);
+      fs.writeFileSync(...args);
+    },
+    openSync: (...args: Parameters<typeof fs.openSync>) => {
+      beforeOpen(args[0], fs);
+      return fs.openSync(...args);
+    },
+    renameSync: (...args: Parameters<typeof fs.renameSync>) => {
+      beforeRename(...args);
+      fs.renameSync(...args);
+    },
+  };
+});
 
 const OLD = "0.9.1";
 const NOW = cliVersion();
@@ -46,6 +68,162 @@ describe("the skills follow the CLI after npm i -g", () => {
     expect(existsSync(clientDirs("github-copilot", env, { global: true }).skills)).toBe(false);
     // once per new version
     expect(refreshAfterCliChange(env)).toBeUndefined();
+  });
+
+  it.each(["during OpenCode plugin", "during Codex skills"] as const)("%s: a run after interruption resumes both clients and preserves profile edits", (point) => {
+    const { env, h } = world();
+    const codex = installedByOld(env, "codex");
+    const opencode = installedByOld(env, "opencode", ["team-production"]);
+    const pluginDir = join(dirname(opencode.skills), "plugin");
+    installEntries(pluginDir, pluginEntries(OLD), OLD);
+    const config = configFile(env);
+    const settings = '{ "permission": { "bash": "ask" }, "default_agent": "my-agent" }\n';
+    writeFileSync(config, settings);
+    const edited = join(codex.skills, "pr", "SKILL.md");
+    appendFileSync(edited, "\nMy own rule.\n");
+    mkdirSync(env.DPEK_CONFIG_HOME!, { recursive: true });
+    writeFileSync(join(env.DPEK_CONFIG_HOME!, CLI_VERSION_FILE), `${OLD}\n`);
+    const resumed = world();
+    const interruptedFile = point === "during OpenCode plugin"
+      ? join(pluginDir, "dpek-run-state.js")
+      : join(codex.skills, "start-here", "SKILL.md");
+    let captured = false;
+    beforeWrite.mockImplementation((p) => {
+      if (p !== interruptedFile) return;
+      captured = true;
+      // The exception handler in the original home cannot touch the interrupted state in the copy.
+      cpSync(h, resumed.h, { recursive: true });
+      throw new Error("interrupted");
+    });
+    try {
+      expect(refreshAfterCliChange(env)).toContain("were not refreshed");
+    } finally {
+      beforeWrite.mockReset();
+    }
+    expect(captured).toBe(true);
+    const resumedOpencode = clientDirs("opencode", resumed.env, { global: true });
+    const resumedCodex = clientDirs("codex", resumed.env, { global: true });
+    const resumedPlugins = join(dirname(resumedOpencode.skills), "plugin");
+    expect(readManifest(resumedOpencode.skills).version).toBe(NOW);
+    expect(readManifest(resumedOpencode.agents!.dir).version).toBe(NOW);
+    expect(readManifest(resumedCodex.skills).version).toBe(OLD);
+    expect(readManifest(resumedPlugins).version).toBe(point === "during OpenCode plugin" ? OLD : NOW);
+    // Mark the copied lock as abandoned, as it would be after the writer's PID exited.
+    const lock = join(resumed.env.DPEK_CONFIG_HOME!, CLI_VERSION_FILE + ".lock");
+    if (existsSync(lock)) writeFileSync(lock, `${process.pid} 1 abandoned`);
+    expect(refreshAfterCliChange(resumed.env) ?? "").toContain("refreshed");
+    expect(readManifest(resumedCodex.skills).version).toBe(NOW);
+    expect(readManifest(resumedCodex.agents!.dir).version).toBe(NOW);
+    expect(readManifest(resumedPlugins).version).toBe(NOW);
+    expect(installedNeverTouch(resumed.env)).toEqual(["team-production"]);
+    expect(readFileSync(configFile(resumed.env), "utf8")).toBe(settings);
+    expect(readFileSync(join(resumedCodex.skills, "pr", "SKILL.md"))).toEqual(readFileSync(edited));
+    expect(existsSync(join(resumed.env.DPEK_CONFIG_HOME!, CLI_VERSION_FILE + ".retry.json"))).toBe(false);
+    beforeWrite.mockClear();
+    expect(refreshAfterCliChange(resumed.env)).toBeUndefined();
+    expect(beforeWrite).not.toHaveBeenCalled();
+  });
+
+  it("will not begin a refresh if its recovery record is occupied by a protected file", () => {
+    const { env, h } = world();
+    const d = installedByOld(env, "codex");
+    const retry = join(env.DPEK_CONFIG_HOME!, CLI_VERSION_FILE + ".retry.json");
+    mkdirSync(dirname(retry), { recursive: true });
+    const protectedFile = join(h, "my-notes.json");
+    writeFileSync(protectedFile, '{"keep":true}\n');
+    linkSync(protectedFile, retry);
+
+    expect(refreshAfterCliChange(env)).toContain("were not refreshed");
+    expect(readManifest(d.skills).version).toBe(OLD);
+    expect(existsSync(join(env.DPEK_CONFIG_HOME!, CLI_VERSION_FILE))).toBe(false);
+    expect(readFileSync(protectedFile, "utf8")).toBe('{"keep":true}\n');
+    expect(readFileSync(retry)).toEqual(readFileSync(protectedFile));
+
+    rmSync(retry);
+    expect(refreshAfterCliChange(env)).toContain("skills and agents of codex refreshed");
+    expect(readManifest(d.skills).version).toBe(NOW);
+  });
+
+  it("cleans up an interrupted recovery-record write before touching client files", () => {
+    const { env } = world();
+    const d = installedByOld(env, "codex");
+    beforeWrite.mockImplementation((p, fs: typeof import("node:fs")) => {
+      // The write owns the sibling by this point, whether using a path or a descriptor.
+      if (typeof p !== "number" && (typeof p !== "string" || !p.includes("cli-version.retry.json."))) return;
+      fs.writeFileSync(p, "{", typeof p === "string" ? { flag: "wx" } : undefined);
+      throw new Error("ENOSPC");
+    });
+    try {
+      expect(refreshAfterCliChange(env)).toContain("ENOSPC");
+    } finally {
+      beforeWrite.mockReset();
+    }
+    expect(readdirSync(env.DPEK_CONFIG_HOME!)).toEqual([]);
+    expect(readManifest(d.skills).version).toBe(OLD);
+    expect(refreshAfterCliChange(env)).toContain("codex refreshed");
+  });
+
+  it("retries a temporarily inaccessible lock and leaves a colliding sibling intact", () => {
+    const { env } = world();
+    const d = installedByOld(env, "codex");
+    let opens = 0;
+    let sibling: string | undefined;
+    beforeOpen.mockImplementation((p: string, fs: typeof import("node:fs")) => {
+      if (p.endsWith(CLI_VERSION_FILE + ".lock") && ++opens === 1) {
+        throw Object.assign(new Error("lock busy"), { code: "EACCES" });
+      }
+      if (p.includes(CLI_VERSION_FILE + ".retry.json.") && p.endsWith(".tmp")) {
+        sibling = p;
+        fs.writeFileSync(p, "private note", { flag: "wx" });
+      }
+    });
+    try {
+      expect(refreshAfterCliChange(env)).toContain("EEXIST");
+    } finally {
+      beforeOpen.mockReset();
+    }
+    expect(opens).toBe(2);
+    expect(readManifest(d.skills).version).toBe(OLD);
+    expect(readFileSync(sibling!, "utf8")).toBe("private note");
+    expect(refreshAfterCliChange(env)).toContain("codex refreshed");
+    expect(readFileSync(sibling!, "utf8")).toBe("private note");
+  });
+
+  it("resumes after the completed stamp cannot be renamed, keeping a post-failure edit", () => {
+    const { env } = world();
+    const d = installedByOld(env, "codex");
+    const dir = env.DPEK_CONFIG_HOME!;
+    const stamp = join(dir, CLI_VERSION_FILE);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(stamp, `${OLD}\n`);
+    beforeRename.mockImplementation((_src, dest) => {
+      if (dest === stamp) throw Object.assign(new Error("rename failed"), { code: "EIO" });
+    });
+    try {
+      expect(refreshAfterCliChange(env)).toContain("rename failed");
+    } finally {
+      beforeRename.mockReset();
+    }
+    expect(readdirSync(dir).sort()).toEqual([CLI_VERSION_FILE, CLI_VERSION_FILE + ".retry.json"]);
+    expect(readFileSync(stamp, "utf8").trim()).toBe(OLD);
+    expect(readManifest(d.skills).version).toBe(NOW);
+    const skill = join(d.skills, "pr", "SKILL.md");
+    appendFileSync(skill, "\nNew local rule.\n");
+    const edited = readFileSync(skill);
+    // A one-off sharing error on Windows should be retried inside this same invocation.
+    beforeRename.mockImplementationOnce((_src, dest) => {
+      expect(dest).toBe(stamp + ".retry.json");
+      throw Object.assign(new Error("rename busy"), { code: "EBUSY" });
+    });
+    try {
+      expect(refreshAfterCliChange(env)).toContain("codex refreshed");
+      expect(beforeRename).toHaveBeenCalledTimes(3);
+    } finally {
+      beforeRename.mockReset();
+    }
+    expect(readFileSync(skill)).toEqual(edited);
+    expect(readdirSync(dir)).toEqual([CLI_VERSION_FILE]);
+    expect(readFileSync(stamp, "utf8").trim()).toBe(NOW);
   });
 
   it("writes only dpek's files: opencode's config stays as it is", () => {

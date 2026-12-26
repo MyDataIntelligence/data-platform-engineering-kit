@@ -81,6 +81,8 @@ export interface RepoState {
   changed: number;
   /** Commits not on the remote: ahead of the upstream, or (no upstream yet) not on any remote branch, like unpushedCount. */
   unpushed: number;
+  /** The comparison reported by Git, valid only for this exact upstream. */
+  tracking?: { ref: string; ahead: number; behind: number };
   /** A merge, cherry-pick or revert that is under way here (a rebase has no branch: repoState says so itself). */
   operation?: GitOperation;
 }
@@ -95,19 +97,20 @@ export function repoState(cwd: string): RepoState {
   const out = mustGit(root, ["status", "--porcelain=v2", "--branch", "--", ".", ...ARTIFACT_EXCLUDES]);
   let branch = "";
   let upstream = "";
-  let ahead: number | undefined;
+  let divergence: RegExpExecArray | null = null;
   let changed = 0;
   for (const line of out.split(/\r?\n/)) {
     if (!line) continue;
     if (line.startsWith("# branch.head ")) branch = line.slice(14).trim();
     else if (line.startsWith("# branch.upstream ")) upstream = line.slice(18).trim();
-    else if (line.startsWith("# branch.ab ")) ahead = Number(/\+(\d+)/.exec(line)?.[1] ?? 0);
+    else if (line.startsWith("# branch.ab ")) divergence = /\+(\d+) -(\d+)$/.exec(line);
     else if (!line.startsWith("#")) changed++;
   }
   if (!branch || branch === "(detached)") throw new DpekError(detachedText(root));
-  const unpushed = upstream && ahead !== undefined ? ahead : unpushedCount(root);
+  const tracking = upstream && divergence ? { ref: upstream, ahead: Number(divergence[1]), behind: Number(divergence[2]) } : undefined;
+  const unpushed = tracking?.ahead ?? unpushedCount(root);
   const operation = operationAt(root);
-  return { root, commonDir: isAbsolute(common) ? common : resolve(cwd, common), branch, dirty: changed > 0, changed, unpushed, ...(operation ? { operation } : {}) };
+  return { root, commonDir: isAbsolute(common) ? common : resolve(cwd, common), branch, dirty: changed > 0, changed, unpushed, ...(tracking ? { tracking } : {}), ...(operation ? { operation } : {}) };
 }
 
 /** Changes to tracked files only: untracked files (build output, scratch files) never stop `git switch`, which refuses by itself when one would be overwritten. */

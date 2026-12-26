@@ -79,6 +79,13 @@ describe("worktree set: --all-repos", () => {
     const code = await main([...args, "--all-repos", "--target", "main", "--draft", ...(result === "json" ? ["--json"] : [])], ctx, commands);
     const out = [...lines, ...errs].join("\n");
     expect(code, out).toBe(result === "mismatch" ? 1 : 0);
+    if (result === "json") {
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0])).toMatchObject({ command: "commit", story: 5, repos: [
+        { repo: "repo-a", failed: false, prId: 41 }, { repo: "repo-b", failed: false, prId: 42 },
+      ], notes: [expect.stringContaining("linked to each other")] });
+    }
+
     expect(f.calls.filter((c) => c.method === "POST" && /pullrequests\?/i.test(c.url)), out).toHaveLength(2);
     const links = f.calls.filter((c) => c.method === "PATCH" && /pullrequests\/\d+\?/i.test(c.url));
     if (result === "ok" || result === "json") {
@@ -89,6 +96,148 @@ describe("worktree set: --all-repos", () => {
       expect(links).toHaveLength(0);
       expect(f.calls.some((c) => c.method === "PATCH" && c.url.includes("repo-a"))).toBe(false);
     }
+  });
+
+  it("returns one JSON document for set status and preserves the text table by default", async () => {
+    const s = makeSet();
+    const json = await run(s.a, ["status", "--all-repos", "--json"]);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.out)).toMatchObject({ command: "status", story: 5, repos: [
+      { repo: "repo-a", failed: false, status: { branch: "feature/5-set-demo", dirty: false } },
+      { repo: "repo-b", failed: false, status: { branch: "feature/5-set-demo", dirty: false } },
+    ], notes: [] });
+    const text = await run(s.a, ["status", "--all-repos"]);
+    expect(text.code).toBe(0);
+    expect(text.out).toMatch(/^status --all-repos \(set story-5\):/);
+    expect(text.out).toContain("next step");
+  });
+
+  it("keeps per-repo errors in JSON and returns a nonzero exit", async () => {
+    const s = makeSet();
+    write(s.a, "invoice.txt", "new row\n");
+    const result = await run(s.a, ["commit", "--pr", "--all-repos", "--json"]);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out)).toMatchObject({ command: "commit", repos: [
+      { repo: "repo-a", failed: true, error: expect.stringContaining("--subject") },
+      { repo: "repo-b", failed: false, result: "skipped: nothing to commit" },
+    ], notes: [expect.stringContaining("a repository failed")] });
+  });
+
+  it("keeps local status for a non-Azure repository without claiming a remote result", async () => {
+    const s = makeSet();
+    sh(s.b, ["remote", "set-url", "origin", "file:///local/other.git"]);
+    write(s.b, "note.txt", "a change");
+    const result = await run(s.a, ["status", "--all-repos", "--json"]);
+    expect(result.code, result.errs).toBe(0);
+    const rows = JSON.parse(result.out).repos;
+    expect(rows[0].status.branch).toBe("feature/5-set-demo");
+    expect(rows[1]).toMatchObject({
+      failed: false, local: { branch: "feature/5-set-demo", changed: 1, dirty: true },
+      pr: "?", pipeline: "?", result: expect.stringContaining("local Git only"),
+    });
+    expect(rows[1]).not.toHaveProperty("status");
+    expect(result.out + result.errs).not.toContain("file:///local/other.git");
+  });
+
+  it("reports a missing local status as a failure even when the other repository is readable", async () => {
+    const s = makeSet();
+    sh(s.b, ["checkout", "--detach"]);
+    const result = await run(s.a, ["status", "--all-repos", "--json"]);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out).repos).toMatchObject([
+      { failed: false, status: { branch: "feature/5-set-demo" } },
+      { failed: true, error: expect.stringMatching(/detached HEAD/) },
+    ]);
+  });
+
+  it("reuses the matching origin tracking counts for a whole set of clean repositories", async () => {
+    const s = makeSet();
+    for (const dir of [s.a, s.b]) sh(dir, ["push", "-u", "origin", "feature/5-set-demo"]);
+    const comparisons: string[] = [];
+    observeSpawns((cmd, args) => {
+      if (/(^|[\\/])git(\.exe)?$/i.test(cmd) && args.includes("rev-list") && args.includes("--left-right")) comparisons.push(args.join(" "));
+    });
+    try {
+      const result = await run(s.a, ["commit", "--push", "--all-repos", "--json"]);
+      expect(result.code, result.errs).toBe(0);
+      expect(JSON.parse(result.out).repos.map((r: { pushSkipped: { state: string } }) => r.pushSkipped.state)).toEqual(["same", "same"]);
+    } finally {
+      observeSpawns(undefined);
+    }
+    expect(comparisons).toEqual([]);
+  });
+
+  it("reports skipped pushes for clean commits, including without their own upstream", async () => {
+    const s = makeSet();
+    const branch = "feature/5-set-demo";
+    sh(s.a, ["push", "-u", "origin", branch]);
+    const before = sh(s.a, ["rev-parse", `origin/${branch}`]);
+    for (const dir of [s.a, s.b]) {
+      write(dir, "invoice.txt", "already committed\n");
+      sh(dir, ["add", "invoice.txt"]);
+      sh(dir, ["commit", "-m", "keep local evidence"]);
+    }
+    const json = await run(s.a, ["commit", "--push", "--all-repos", "--json"]);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.out)).toMatchObject({ repos: [
+      { repo: "repo-a", pushed: "not attempted", failed: false, pushSkipped: { state: "ahead", ahead: 1, retry: "dpek commit --push" } },
+      { repo: "repo-b", pushed: "not attempted", failed: false, pushSkipped: { state: "noTrackingRef", localOnly: 1, retry: "dpek commit --push" } },
+    ], notes: [expect.stringContaining("repo-a"), expect.stringContaining("repo-b")] });
+    expect(sh(s.a, ["rev-parse", `origin/${branch}`])).toBe(before);
+    expect(sh(s.b, ["branch", "-r", "--list", `origin/${branch}`])).toBe("");
+    const text = await run(s.a, ["commit", "--push", "--all-repos"]);
+    expect(text.out).toContain("push not attempted");
+    expect(text.out).toContain("in this repository only: dpek commit --push");
+  });
+
+  it("uses the push destination over a different upstream and does not advise publishing diverged branches", async () => {
+    const s = makeSet();
+    const branch = "feature/5-set-demo";
+    sh(s.a, ["push", "-u", "origin", branch]);
+    write(s.a, "local.txt", "ahead\n");
+    sh(s.a, ["add", "local.txt"]);
+    sh(s.a, ["commit", "-m", "local only"]);
+    sh(s.a, ["branch", "--set-upstream-to=origin/main"]);
+    write(s.b, "other.txt", "local only\n");
+    sh(s.b, ["add", "other.txt"]);
+    sh(s.b, ["commit", "-m", "local only"]);
+    write(s.bMain, "remote.txt", "remote only\n");
+    sh(s.bMain, ["add", "remote.txt"]);
+    sh(s.bMain, ["commit", "-m", "remote only"]);
+    sh(s.bMain, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
+    const result = await run(s.a, ["commit", "--push", "--all-repos", "--json"]);
+    expect(result.code).toBe(0);
+    const value = JSON.parse(result.out);
+    expect(value.repos[0].pushSkipped).toMatchObject({ state: "ahead", ahead: 1, behind: 0 });
+    expect(value.repos[1].pushSkipped).toMatchObject({ state: "diverged", ahead: 1, behind: 1 });
+    expect(value.repos[1].pushSkipped).not.toHaveProperty("retry");
+    expect(value.notes[1]).toContain("inspect and reconcile");
+  });
+
+  it("keeps partial failure nonzero and does not suggest a push without origin", async () => {
+    const s = makeSet();
+    write(s.a, "invoice.txt", "not committed\n");
+    sh(s.b, ["remote", "remove", "origin"]);
+    const result = await run(s.a, ["commit", "--push", "--all-repos", "--json"]);
+    expect(result.code).toBe(1);
+    const value = JSON.parse(result.out);
+    expect(value.repos[0]).toMatchObject({ repo: "repo-a", failed: true, error: expect.stringContaining("--subject") });
+    expect(value.repos[1]).toMatchObject({ repo: "repo-b", failed: false, pushed: "not attempted", pushSkipped: { state: "noOrigin" } });
+    expect(value.repos[1].pushSkipped).not.toHaveProperty("retry");
+  });
+
+  it("does not suggest a direct push for an ahead protected branch", async () => {
+    const s = makeSet();
+    const branch = "feature/5-set-demo";
+    sh(s.a, ["push", "-u", "origin", branch]);
+    write(s.a, ".agents/skills/_shared/references/team.yaml", TEAM.replace("protected: [main]", `protected: [main, ${branch}]`));
+    sh(s.a, ["add", "."]);
+    sh(s.a, ["commit", "-m", "protect branch"]);
+    const result = await run(s.a, ["commit", "--push", "--all-repos", "--json"]);
+    expect(result.code).toBe(0);
+    const row = JSON.parse(result.out).repos[0];
+    expect(row.pushSkipped).toMatchObject({ state: "ahead", ahead: 1 });
+    expect(row.pushSkipped).not.toHaveProperty("retry");
   });
 
   it("on a rejected push, retries only the affected checkout with the same hooks and local commit", async () => {

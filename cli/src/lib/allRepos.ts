@@ -3,14 +3,14 @@ import type { CommandFn } from "../router.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { currentBranch, repoRoot, workItemFromBranch } from "./git.js";
-import { ARTIFACT_EXCLUDES, isInside, mustGit, tryGit } from "./gitx.js";
+import { ARTIFACT_EXCLUDES, isInside, mustGit, tryGit, type RepoState } from "./gitx.js";
 import { linkPrs } from "./crossRepoOps.js";
 import { resolveRepoDirs } from "./repos.js";
 import { appendJournal, tellingLine } from "./journal.js";
 import { parallelRepos, perRepository } from "./parallel.js";
 import { findSet, reposWithBranch, type SetInfo } from "./setInfo.js";
 import { getStatus, type Status } from "./status.js";
-import { loadTeam } from "./team.js";
+import { isProtected, loadTeam, teamOrStop } from "./team.js";
 import { targetHere } from "./baseBranch.js";
 import { trace } from "./trace.js";
 
@@ -50,11 +50,67 @@ interface Row {
   result: string;
   failed: boolean;
   status?: Status;
+  local?: Pick<RepoState, "branch" | "changed" | "dirty" | "unpushed">;
   prId?: number;
   uncertainCreate?: boolean;
+  pushSkipped?: SkippedPush;
   /** Everything the command said in this repository, and the whole error when it failed (the table shows one short line). */
   said: string[];
   error?: string;
+}
+
+interface SkippedPush {
+  state: "ahead" | "diverged" | "behind" | "same" | "noTrackingRef" | "noOrigin" | "unknown";
+  ahead?: number;
+  behind?: number;
+  localOnly?: number;
+  retry?: string;
+  message: string;
+}
+
+/** A skipped push can be explained from cached Git refs, without contacting origin or changing upstream. */
+function skippedPush(dir: string, local?: RepoState): SkippedPush {
+  try {
+    const branch = local?.branch ?? currentBranch(dir);
+    if (!tryGit(dir, ["remote", "get-url", "origin"]).ok)
+      return { state: "noOrigin", message: "push not attempted: no origin configured; verify the intended remote first" };
+    const ref = `refs/remotes/origin/${branch}`;
+    // The configured upstream can differ from the branch we would push to.
+    const tracking = local?.tracking;
+    let counts = tracking?.ref === `origin/${branch}` ? tracking : undefined;
+    if (!counts) {
+      const relation = tryGit(dir, ["rev-list", "--left-right", "--count", `${ref}...HEAD`]);
+      const match = relation.ok && /^(\d+)\s+(\d+)$/.exec(relation.out.trim());
+      if (match) counts = { ref, behind: Number(match[1]), ahead: Number(match[2]) };
+    }
+    const retry = (): string | undefined => {
+      try {
+        return isProtected(teamOrStop(dir, "not pushed"), branch, dir) ? undefined : "dpek commit --push";
+      } catch {
+        return undefined;
+      }
+    };
+    const explain = (info: Omit<SkippedPush, "message">, detail: string, command?: string): SkippedPush => ({
+      ...info, ...(command ? { retry: command } : {}),
+      message: `push not attempted: ${detail}${command ? `; if publishing is intended, run in this repository only: ${command}` : ""}`,
+    });
+    if (counts) {
+      const { behind, ahead } = counts;
+      if (behind && ahead) return explain({ state: "diverged", ahead, behind }, `local branch is ${ahead} ahead and ${behind} behind cached origin; inspect and reconcile before pushing`);
+      if (ahead) return explain({ state: "ahead", ahead, behind }, `${ahead} commit(s) ahead of cached origin`, retry());
+      return explain({ state: behind ? "behind" : "same", ahead, behind }, behind ? `${behind} commit(s) behind cached origin` : "branch matches cached origin");
+    }
+    if (!tryGit(dir, ["show-ref", "--verify", "--quiet", ref]).ok) {
+      const local = tryGit(dir, ["rev-list", "--count", "HEAD", "--not", "--remotes=origin"]);
+      const localOnly = local.ok && /^\d+$/.test(local.out.trim()) ? Number(local.out.trim()) : undefined;
+      return explain({ state: "noTrackingRef", ...(localOnly !== undefined ? { localOnly } : {}) },
+        `no local tracking ref for origin/${branch}${localOnly ? `; ${localOnly} commit(s) absent from local origin refs` : ""}, remote state unknown`,
+        localOnly ? retry() : undefined);
+    }
+  } catch {
+    /* The original skip remains successful even if local Git facts are unavailable. */
+  }
+  return { state: "unknown", message: "push not attempted: local origin comparison unavailable; inspect the branch first" };
 }
 
 const changedFiles = (dir: string): number => mustGit(dir, ["status", "--porcelain", "--", ".", ...ARTIFACT_EXCLUDES]).split("\n").filter(Boolean).length;
@@ -74,9 +130,9 @@ function table(rows: Row[], withNext: boolean): string[] {
   return [line(head), line(w.map((n) => "-".repeat(n))), ...body.map(line)];
 }
 
-function rowOf(name: string, dir: string, s: Status | undefined, result: string, failed: boolean, said: string[] = [], error?: string): Row {
+function rowOf(name: string, dir: string, s: Status | undefined, local: RepoState | undefined, result: string, failed: boolean, said: string[], error?: string): Row {
   // the count of the status read just before; only without one git is asked again
-  const n = s ? s.changed : (() => {
+  const n = s?.changed ?? local?.changed ?? (() => {
     try {
       return changedFiles(dir);
     } catch {
@@ -87,11 +143,12 @@ function rowOf(name: string, dir: string, s: Status | undefined, result: string,
     repo: name,
     changed: n ? `${n} file(s)` : "no",
     pushed: s ? (s.unpushed > 0 ? `${s.unpushed} ahead` : "yes") : "?",
-    pr: s?.pr ? `!${s.pr.id} ${s.pr.status}${s.pr.draft ? " (draft)" : ""}` : "none",
+    pr: s?.pr ? `!${s.pr.id} ${s.pr.status}${s.pr.draft ? " (draft)" : ""}` : s ? "none" : "?",
     pipeline: s ? (s.checks === "none" ? "none" : s.checks) : "?",
     result,
     failed,
     status: s,
+    local: !s && local ? { branch: local.branch, changed: local.changed, dirty: local.dirty, unpushed: local.unpushed } : undefined,
     said,
     error,
   };
@@ -113,10 +170,12 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     let result = "";
     let failed = false;
     let error: string | undefined;
+    let skippedCleanPush = false;
     try {
       if (name === "status") {
         result = "";
       } else if (name === "commit" && changedFiles(d.dir) === 0) {
+        skippedCleanPush = rest.includes("--push") && !rest.includes("--pr");
         result = "skipped: nothing to commit";
       } else if (name === "pr" && sub === "create" && aheadOfTarget(d.dir, ctx) === 0) {
         result = "skipped: no commits ahead of the target";
@@ -131,72 +190,97 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
       result = `failed: ${error.split("\n")[0]}`;
     }
     let status: Status | undefined;
+    let local: RepoState | undefined;
     try {
-      status = await getStatus(child);
-    } catch {
-      /* the table still shows what git knows */
+      status = await getStatus(child, { onLocal: git => { local = git; } });
+    } catch (e) {
+      // An unavailable follow-up status must never turn a completed write into a failed write.
+      if (name === "status" && local) {
+        // A non-Azure checkout can still report local state. A remote URL can contain credentials.
+        result = "local Git only, full status unavailable";
+      } else if (name === "status") {
+        failed = true;
+        error = (e as Error).message;
+        result = `failed: ${error.split("\n")[0]}`;
+      }
     }
-    const row = rowOf(d.name, d.dir, status, name === "status" ? (status?.next ?? "") : result.slice(0, 110), failed, lines, error);
+    const pushSkipped = skippedCleanPush ? skippedPush(d.dir, local) : undefined;
+    if (pushSkipped) result = `skipped: push not attempted (${pushSkipped.state})`;
+    const row = rowOf(d.name, d.dir, status, local, name === "status" && status ? status.next : result.slice(0, 110), failed, lines, error);
+    if (pushSkipped) {
+      row.pushed = "not attempted";
+      row.pushSkipped = pushSkipped;
+    }
     row.prId = child.allRepos?.prId;
     row.uncertainCreate = child.allRepos?.uncertainCreate;
     // every repository keeps its own journal line, made as the router makes it for one repository
     if (name !== "status") appendJournal(d.dir, name, rest, !failed, lines.some((l) => l.trim()) ? said(lines) : [result || (status?.next ?? "")], failed ? (error ?? result) : "", (ctx.now ?? Date.now)());
     return row;
   });
+  const json = rest.includes("--json");
+  const notes: string[] = [];
+  const report = (line: string) => {
+    if (json) notes.push(line);
+    else ctx.out(line);
+  };
   // one repository: what the command itself says, in full (hook digest, choices, notes), no table
-  if (rows.length === 1 && name !== "status") {
+  if (!json && rows.length === 1 && name !== "status") {
     for (const l of rows[0].said) ctx.out(l);
     if (rows[0].error) throw new DpekError(rows[0].error);
-    if (!rows[0].said.length) ctx.out(`${rows[0].repo}: ${rows[0].result}`);
+    if (!rows[0].said.length) ctx.out(`${rows[0].repo}: ${rows[0].pushSkipped?.message ?? rows[0].result}`);
     return;
   }
-  const short = (x: string) => (/^skipped|^failed/.test(x) ? x : x.replace(/ on \S+ and pushed/, " and pushed").split(": ")[0]).slice(0, 60);
-  ctx.out(`${name}${sub ? ` ${sub}` : ""} --all-repos${set ? ` (set story-${set.story})` : ""}: ${rows.map((r) => `${r.repo} ${short(r.result) || "done"}`).join("; ")}`);
-  for (const l of table(rows, name === "status")) ctx.out(l);
-  // under the table in full: each failure (which check, its lines, the choices, the file with the whole output) and the notes
-  // about switched-off tests and about a branch cut from another branch than its target, which a short table cell would cut off
-  for (const r of rows) {
-    for (const n of r.said.filter((l) => /^note: .*(switch tests off|was cut from)/.test(l))) ctx.out(`${r.repo}: ${n}`);
-    if (r.error) ctx.out([`${r.repo}:`, ...r.error.split("\n").map((l) => `  ${l}`)].join("\n"));
+  if (!json) {
+    const short = (x: string) => (/^skipped|^failed/.test(x) ? x : x.replace(/ on \S+ and pushed/, " and pushed").split(": ")[0]).slice(0, 60);
+    ctx.out(`${name}${sub ? ` ${sub}` : ""} --all-repos${set ? ` (set story-${set.story})` : ""}: ${rows.map((r) => `${r.repo} ${short(r.result) || "done"}`).join("; ")}`);
+    for (const l of table(rows, name === "status")) ctx.out(l);
+    // under the table in full: each failure (which check, its lines, the choices, the file with the whole output) and the notes
+    // about switched-off tests and about a branch cut from another branch than its target, which a short table cell would cut off
+    for (const r of rows) {
+      for (const n of r.said.filter((l) => /^note: .*(switch tests off|was cut from)/.test(l))) ctx.out(`${r.repo}: ${n}`);
+      if (r.error) ctx.out([`${r.repo}:`, ...r.error.split("\n").map((l) => `  ${l}`)].join("\n"));
+    }
   }
+  for (const r of rows) if (r.pushSkipped) report(`${r.repo}: ${r.pushSkipped.message}`);
   // A story lookup can include the PR of a failed repository, even if its own status read failed.
   // Stop the whole cross-link step. Never derive write targets from the command's display text.
   const bad = rows.filter((r) => r.failed);
   const uncertain = rows.some((r) => r.uncertainCreate);
   const link = !trace.dryRun && !rest.includes("--dry-run") && !uncertain && !bad.length;
   if ((name === "commit" && rest.includes("--pr") || name === "pr" && sub === "create") && (uncertain || bad.length))
-    ctx.out(`PRs not cross-linked: ${uncertain ? "a PR create response was uncertain" : "a repository failed"}. Check the PRs before linking them.`);
+    report(`PRs not cross-linked: ${uncertain ? "a PR create response was uncertain" : "a repository failed"}. Check the PRs before linking them.`);
   // dpek commit --pr in several repositories: the PRs list each other, and one line holds every link
   if (name === "commit" && rest.includes("--pr")) {
     const made = rows.map((r, i) => ({ dir: dirs[i].dir, id: r.prId ?? 0 })).filter((x) => Number.isSafeInteger(x.id) && x.id > 0);
     if (link && made.length > 1) {
       try {
         const { linkPrsInDirs } = await import("./crossRepoOps.js");
-        ctx.out(`PRs (linked to each other): ${(await linkPrsInDirs(ctx, made)).join("; ")}`);
+        report(`PRs (linked to each other): ${(await linkPrsInDirs(ctx, made)).join("; ")}`);
       } catch (e) {
-        ctx.out(`PRs not linked to each other: ${(e as Error).message.split("\n")[0]}`);
+        report(`PRs not linked to each other: ${(e as Error).message.split("\n")[0]}`);
       }
     }
     for (const r of rows) {
       const last = [...r.said].reverse().find((l) => /^PR !\d+ /.test(l));
-      if (last) ctx.out(`${r.repo}: ${last}`);
+      if (last) report(`${r.repo}: ${last}`);
     }
   }
   if (link && name === "pr" && sub === "create" && story) {
     if (rows.filter((r) => r.status?.pr).length > 1) {
       try {
         const r = await linkPrs({ ...ctx, cwd: dirs[0].dir }, { story });
-        ctx.out(`PRs cross-linked: ${r.results.filter((x) => !x.error).map((x) => `${x.repo} !${x.pr}`).join(", ")}`);
+        report(`PRs cross-linked: ${r.results.filter((x) => !x.error).map((x) => `${x.repo} !${x.pr}`).join(", ")}`);
         const notLinked = r.results.filter((x) => x.error);
-        if (notLinked.length) ctx.out(`PRs not cross-linked: ${notLinked.map((x) => `${x.repo} !${x.pr} (${x.error!.split("\n")[0]})`).join(", ")}`);
+        if (notLinked.length) report(`PRs not cross-linked: ${notLinked.map((x) => `${x.repo} !${x.pr} (${x.error!.split("\n")[0]})`).join(", ")}`);
         // a repository with a PR that is not in the list: said, never left out in silence
         const missing = rows.filter((x) => x.status?.pr && !r.results.some((y) => y.repo === x.repo || y.pr === x.status!.pr!.id)).map((x) => `${x.repo} !${x.status!.pr!.id}`);
-        if (missing.length) ctx.out(`not cross-linked (no link to story ${story} found): ${missing.join(", ")}; link it with dpek story link --id ${story}`);
+        if (missing.length) report(`not cross-linked (no link to story ${story} found): ${missing.join(", ")}; link it with dpek story link --id ${story}`);
       } catch (e) {
-        ctx.out(`PRs not cross-linked: ${(e as Error).message}`);
+        report(`PRs not cross-linked: ${(e as Error).message}`);
       }
     }
   }
+  if (json) ctx.out(JSON.stringify({ command: sub ? `${name} ${sub}` : name, story, repos: rows, notes }));
   if (bad.length) throw new DpekError(`${name}${sub ? ` ${sub}` : ""} failed in ${bad.map((r) => r.repo).join(", ")} (the other repositories were done; details per repository above: ${bad.map((r) => `${r.repo}: ${r.result}`).join("; ")})`);
 }
 

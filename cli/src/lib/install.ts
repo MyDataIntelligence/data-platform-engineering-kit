@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { trace } from "./trace.js";
 import { configHome, readUserSettings } from "./configHome.js";
@@ -12,6 +12,7 @@ import { DpekError } from "./errors.js";
 import { RETIRED_SKILLS, sweepRetired } from "./retiredSkills.js";
 import { withOwnCommands, withOwnSkills } from "./own.js";
 import { managedPathProblem, managedRelativePath } from "./installPath.js";
+import { renameInPlace, withFileLock } from "./fileLock.js";
 
 // --dry-run: the same code path runs, but nothing is written and every planned write is printed.
 const wf = (p: string, c: string) => (trace.dryRun ? trace.plan(`would write ${p}`) : writeFileSync(p, c, "utf8"));
@@ -649,37 +650,59 @@ function refreshConflict(result: Result): boolean {
   return result.action === "skipped" && (result.reason === "not a regular file" || result.reason === "managed directory is not a directory");
 }
 
+/** Publish a complete state record so another CLI never reads a partial version or work list. */
+function writeRefreshState(file: string, text: string): void {
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  const fd = openSync(tmp, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(fd, text + "\n");
+    } finally {
+      closeSync(fd);
+    }
+  } catch (e) {
+    try {
+      unlinkSync(tmp);
+    } catch { /* report the write error even if cleanup failed */ }
+    throw e;
+  }
+  renameInPlace(tmp, file);
+}
+
+function lastCliVersion(file: string): string {
+  try {
+    return readFileSync(file, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
 /**
- * The first run after the CLI changed (`npm i -g`, the extension's Update now): every client whose global skills are older
- * than the CLI gets the skills, commands and agents of this version, files only. A file you edited stays and is named.
- * Returns the line to print, or undefined. The stamp is written first, so dpek calls started together refresh once.
+ * The first run after the CLI changed (`npm i -g`): older global copies follow it, files only.
+ * An ordinary run reads only the stamp. On change, serialize, then publish the stamp once the refresh succeeds.
  */
 export function refreshAfterCliChange(env: NodeJS.ProcessEnv, current = cliVersion()): string | undefined {
   // a test that starts the built CLI never refreshes the developer's own skills
   if (env.VITEST) return undefined;
-  const file = join(configHome(env), CLI_VERSION_FILE);
-  let last = "";
-  try {
-    last = readFileSync(file, "utf8").trim();
-  } catch {
-    /* the first run of a CLI that keeps the stamp */
-  }
+  const dir = configHome(env);
+  const file = join(dir, CLI_VERSION_FILE);
+  if (lastCliVersion(file) === current) return undefined;
+  if (managedPathProblem(dir, CLI_VERSION_FILE) || managedPathProblem(dir, CLI_VERSION_FILE + ".lock")) return undefined;
+  return withFileLock(file + ".lock", "the CLI skills refresh", () => refreshCopies(env, file, current));
+}
+
+function refreshCopies(env: NodeJS.ProcessEnv, file: string, current: string): string | undefined {
+  const last = lastCliVersion(file);
   if (last === current) return undefined;
-  // Only consulted while the version stamp is stale. A partial refresh may already have updated all manifest versions.
   const retryFile = file + ".retry.json";
   const saved = readRefreshRetry(retryFile);
   const pending = new Map((saved?.version === current ? saved.copies : []).map(x => [x.c, x.v]));
-  const clearRetry = () => {
+  const complete = () => {
+    writeRefreshState(file, current);
     try {
       if (readRefreshRetry(retryFile)) unlinkSync(retryFile);
     } catch { /* the successful version stamp makes a leftover retry record harmless */ }
   };
-  try {
-    mkdirSync(configHome(env), { recursive: true });
-    writeFileSync(file, `${current}\n`, "utf8");
-  } catch {
-    return undefined; // without the stamp every run would look again
-  }
   // the oldest of a client's skills, commands and agents: a refresh that stopped half-way left the folders after it behind
   const oldest = (c: Client): string | undefined => {
     const d = clientDirs(c, env, { global: true });
@@ -689,37 +712,35 @@ export function refreshAfterCliChange(env: NodeJS.ProcessEnv, current = cliVersi
     return pending.get(c) || [v, ...[d.commands?.dir, d.agents?.dir].map((x) => (x ? readManifest(x).version : ""))].filter(Boolean).sort(compareVersions)[0];
   };
   const older = CLIENTS.map((c) => ({ c, v: oldest(c) })).filter((x): x is RefreshCopy => !!x.v && compareVersions(x.v, current) < 0);
-  if (!older.length) {
-    clearRetry();
-    return undefined;
-  }
   let reports: ClientReport[];
   let retry = older;
+  const save = () => {
+    if (lstatSync(retryFile, { throwIfNoEntry: false }) && !readRefreshRetry(retryFile)) {
+      throw new DpekError(`${retryFile}: not a dpek refresh record`);
+    }
+    writeRefreshState(retryFile, JSON.stringify({ version: current, copies: retry }));
+  };
   try {
+    if (!older.length) {
+      complete();
+      return undefined;
+    }
+    // Record work before writing any client files. A process can stop after its manifests are already current.
+    save();
     const neverTouch = [...new Set([...neverTouchHere(), ...installedNeverTouch(env)])];
     reports = installClients(older.map((x) => x.c), env, { global: true, agents: "installed", files: true, neverTouch });
     const conflicts = reports.filter(r => r.results.some(refreshConflict));
     if (conflicts.length) {
       retry = older.filter(x => conflicts.some(r => r.client === x.c));
+      save();
       const first = conflicts[0].results.find(refreshConflict)!;
       throw new DpekError(`${first.path}: ${first.reason}`);
     }
+    complete();
   } catch (e) {
-    // The failed client's new manifests may already carry the current version. Remember that specific client before
-    // restoring the stamp, so the next run really retries rather than assuming it finished.
-    try {
-      const st = lstatSync(retryFile, { throwIfNoEntry: false });
-      if (!st || readRefreshRetry(retryFile)) writeFileSync(retryFile, JSON.stringify({ version: current, copies: retry }) + "\n", { mode: 0o600 });
-    } catch { /* the line still says what to run */ }
-    try {
-      if (last) writeFileSync(file, `${last}\n`, "utf8");
-      else unlinkSync(file);
-    } catch {
-      /* the line says what to run */
-    }
+    if (older.length === 0) return undefined; // there was no client work to do
     return `dpek: the skills and agents of ${retry.map((x) => x.c).join(", ")} were not refreshed to ${current} (${(e as Error).message.split("\n")[0]}): run 'dpek skills update'`;
   }
-  clearRetry();
   const changed = reports.flatMap((r) => r.results).filter((r) => r.action === "created" || r.action === "updated" || r.action === "removed").length;
   const kept = reports.flatMap((r) => r.results.filter((x) => x.action === "skipped" && x.reason === "changed by the user").map((x) => `${r.client} ${relative(r.dir, x.path).replace(/\\/g, "/")}`));
   const excluded = reports.flatMap(r => r.results.filter(x => x.action === "skipped" && x.reason !== "changed by the user"));

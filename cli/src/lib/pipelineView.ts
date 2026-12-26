@@ -803,9 +803,9 @@ export function phaseOf(state: RunState, tree: StageNode[], cur: { stage: string
   return `${what} ran: ${bad ? `${bad.name} ${bad.state}` : "all ended"}; run ${state}`;
 }
 
-/** The phase of a run for `dpek wait`: one read of the run and one of its timeline. */
-export async function runPhase(client: AdoClient, run: number, now: number): Promise<string> {
-  const b = await client.get<RawBuild>(`build/builds/${run}`);
+/** The phase of a run for `dpek wait`: use the current poll's run observation and read its timeline if needed. */
+export async function runPhase(client: AdoClient, run: number, now: number, observed?: Pick<RawBuild, "id" | "status" | "result">): Promise<string> {
+  const b = observed?.id === run ? observed : await client.get<RawBuild>(`build/builds/${run}`);
   const state = runState(b);
   if (state === "queued") return phaseOf(state, [], { stage: null, step: null }, undefined);
   const recs = (await client.get<{ records?: Rec[] }>(`build/builds/${run}/timeline`).catch(() => ({ records: [] as Rec[] }))).records ?? [];

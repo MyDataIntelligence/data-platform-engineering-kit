@@ -6,7 +6,7 @@ import type { AdoClient, AdoRemote, PullRequest } from "../lib/ado.js";
 import type { SnapshotReads } from "../lib/watch.js";
 import type { reviewSummary } from "../lib/waitReview.js";
 import type { Board } from "../lib/jobs.js";
-import type { RunTarget } from "../lib/watchRun.js";
+import type { RunPhaseObservation, RunTarget } from "../lib/watchRun.js";
 
 /** The exit code of "still running" in `dpek chat wait` and `dpek pipeline follow`. `dpek wait` itself says "still running" and ends with 0. */
 export { WAIT_AGAIN_EXIT };
@@ -306,12 +306,12 @@ function endsWithSlice(fetchFn: typeof fetch, endsInMs: number): typeof fetch {
 /** The state in "still running" when the last look failed: what is known is that the thing had not ended at the look before. */
 const notRead = (error: string): string => `not read at the last look: ${error}`;
 
-/** Where a run stands when the slice ends: queued, preparing, tests running (one read of the run and one of its timeline). */
-async function runStateNow(ctx: Ctx, client: AdoClient, t: RunTarget, lastError?: string): Promise<string> {
+/** Where a run stood at the final poll: use its status and read the timeline for the phase if needed. */
+async function runStateNow(ctx: Ctx, client: AdoClient, t: RunTarget, lastError?: string, observed?: RunPhaseObservation): Promise<string> {
   if (lastError) return notRead(lastError);
   if (t.kind === "fabric") return "running";
   try {
-    return await (await import("../lib/pipelineView.js")).runPhase(client, t.build, (ctx.now ?? Date.now)());
+    return await (await import("../lib/pipelineView.js")).runPhase(client, t.build, (ctx.now ?? Date.now)(), observed);
   } catch (e) {
     // the last look read it running; only the phase after it found no time left
     if (e instanceof SliceEnded) return "running";
@@ -496,7 +496,7 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
     const what = wr.targetLabel(t.target);
     const client = await (await import("../lib/pipelineView.js")).runClient(ctx, { project: t.place.project, org: t.place.org });
     const r = await wr.runTargetWatch(ctx, { id: "wait", notify: false, timeoutMs: left(o), intervalMs: o.intervalMs, started: (ctx.now ?? Date.now)(), until: "done", target: t.target }, { record: false, stop: o.stop, client });
-    if (r.reason === "timeout") return { what, reason: r.reason, message: what, failed: false, state: await runStateNow(ctx, client, t.target, r.lastError) };
+    if (r.reason === "timeout") return { what, reason: r.reason, message: what, failed: false, state: await runStateNow(ctx, client, t.target, r.lastError, r.lastBuild) };
     if (r.reason === "stopped") return { what, reason: r.reason, message: what, failed: false };
     if (r.reason === "error") return { what, reason: "error", message: `could not read ${what} (${r.outcome})`, failed: false };
     return { what, reason: r.reason === "failed" ? "failed" : "done", message: r.outcome ?? what, failed: r.reason === "failed" };
@@ -511,7 +511,7 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
     const wr = await import("../lib/watchRun.js");
     const what = wr.targetLabel(t.target);
     const r = await wr.runTargetWatch(ctx, { ...base, timeoutMs: left(o), until: "done", target: t.target }, { record: false, stop: o.stop });
-    if (r.reason === "timeout") return { what, reason: r.reason, message: what, failed: false, state: await runStateNow(ctx, own, t.target, r.lastError) };
+    if (r.reason === "timeout") return { what, reason: r.reason, message: what, failed: false, state: await runStateNow(ctx, own, t.target, r.lastError, r.lastBuild) };
     if (r.reason === "stopped") return { what, reason: r.reason, message: what, failed: false };
     if (r.reason === "error") return { what, reason: "error", message: `could not read ${what} (${r.outcome})`, failed: false };
     return { what, reason: r.reason === "failed" ? "failed" : "done", message: r.outcome ?? what, failed: r.reason === "failed" };
