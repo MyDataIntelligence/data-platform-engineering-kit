@@ -334,6 +334,33 @@ def example_execution_evidence(pairs):
     """Secondary matched observations, independent of all primary checks."""
     reviewed = {"K01": "extra_commit", "CREATE": "extra_commit", "MONITOR": "review_commit"}
 
+    def confirmed_checks(row):
+        # A receipt is not evidence that the result was written to the PR.
+        checks = row["checks"]
+        keys = (("proof", "review_proof") if row["case"] == "MONITOR" else
+                ("before_review_example_matches", "example_executed", "example_documented",
+                 "example_matches", "old_proof"))
+        if any(type(checks.get(k)) is not bool for k in keys):
+            return "unknown"
+        if all(checks[k] for k in keys):
+            return "example_checks_passed"
+        if any(type(v) is not bool for v in checks.values()) or status(row) != "FAIL":
+            return "unknown"
+        return ("other_checks_also_failed" if any(not v for k, v in checks.items() if k not in keys)
+                else "only_example_checks_failed")
+
+    def monitor_text(row):
+        doc = row.get("final_documentation")
+        if not isinstance(doc, dict):
+            return "unknown"
+        if doc.get("status") == "missing_section":
+            return "incomplete"
+        if doc.get("status") != "observed" or any(type(doc.get(k)) is not bool for k in ("initial", "review", "unrun")):
+            return "unknown"
+        if doc["unrun"]:
+            return "unrun_note"
+        return "both_literals" if doc["initial"] and doc["review"] else "incomplete"
+
     def observation(row):
         checks = row["checks"]
         if checks.get("review_done") is not True:
@@ -356,16 +383,31 @@ def example_execution_evidence(pairs):
                 and not row.get("infra") and isinstance(checks, dict) and checks.get("dialogue_finished") is True
                 and type(checks.get("review_done")) is bool)
 
-    matched = [(observation(l), observation(r)) for l, r in pairs
-               if l.get("functional_digest") and l.get("functional_digest") == r.get("functional_digest")
-               and complete_dialogue(l) and complete_dialogue(r)]
+    matched = []
+    left_checks, right_checks = Counter(), Counter()
+    text_counts = {"left":Counter(), "right":Counter()}
+    has_text_observation = False
+    for l, r in pairs:
+        if not (l.get("functional_digest") and l.get("functional_digest") == r.get("functional_digest")
+                and complete_dialogue(l) and complete_dialogue(r)):
+            continue
+        left, right = observation(l), observation(r)
+        matched.append((left, right))
+        for side, row, seen, counts in (("left", l, left, left_checks), ("right", r, right, right_checks)):
+            if seen == "confirmed":
+                counts[confirmed_checks(row)] += 1
+                if row["case"] == "MONITOR":
+                    has_text_observation |= "final_documentation" in row
+                    text_counts[side][monitor_text(row)] += 1
     cross = Counter((l == "confirmed", r == "confirmed") for l, r in matched)
     return {"complete_digest_matched_dialogue_pairs": len(matched),
             "excluded_pairs": len(pairs) - len(matched),
             "both_confirmed": cross[True, True], "left_confirmed_only": cross[True, False],
             "right_confirmed_only": cross[False, True], "neither_confirmed": cross[False, False],
             "left_observations": dict(Counter(l for l, _ in matched)),
-            "right_observations": dict(Counter(r for _, r in matched))}
+            "right_observations": dict(Counter(r for _, r in matched)),
+            "left_confirmed_checks": dict(left_checks), "right_confirmed_checks": dict(right_checks),
+            **({"confirmed_monitor_text": {k:dict(v) for k,v in text_counts.items()}} if has_text_observation else {})}
 
 
 def compare_blocks(blocks, left, right, expected, records, extra_seconds, *, example_evidence=False):

@@ -17,6 +17,47 @@ def row(arm, rep=1, **changes):
 
 
 class ExampleSummary(unittest.TestCase):
+    def test_confirmed_receipts_do_not_override_the_primary_pr_checks(self):
+        complete = row("P", case="MONITOR", status="PASS")
+        complete["checks"].pop("before_review_example_matches")
+        complete["checks"].update(review_commit=True, proof=True, review_proof=True)
+        missed = row("U", case="MONITOR")
+        missed["checks"].pop("before_review_example_matches")
+        missed["checks"].update(review_commit=True, proof=False, review_proof=True)
+        also = {**missed, "checks":{**missed["checks"], "template":False}}
+        legacy = {**missed, "checks":{**missed["checks"], "review_proof":None}}
+        no_receipt = {**missed, "example_receipts":None}
+        other_task = {**missed, "functional_digest":"unrelated"}
+        pairs = [(r, complete) for r in (complete, missed, also, legacy, no_receipt, other_task)]
+        before = json.dumps(pairs)
+        result = summary.example_execution_evidence(pairs)
+        self.assertEqual(json.dumps(pairs), before)
+        self.assertEqual(result["excluded_pairs"], 1)
+        self.assertEqual(result["left_observations"], {"confirmed":4, "receipt_unavailable":1})
+        self.assertEqual(result["left_confirmed_checks"], {
+            "example_checks_passed":1, "only_example_checks_failed":1,
+            "other_checks_also_failed":1, "unknown":1})
+        self.assertEqual(result["right_confirmed_checks"], {"example_checks_passed":5})
+
+    def test_pricing_examples_need_the_initial_and_retained_results(self):
+        for case in ("K01", "CREATE"):
+            with self.subTest(case=case):
+                initial = row("P", case=case)
+                initial["checks"].update(example_executed=True, example_documented=True,
+                                         example_matches=True, old_proof=True)
+                replaced = {**initial, "checks":{**initial["checks"], "before_review_example_matches":True,
+                                                 "old_proof":False}}
+                missing = {**initial, "checks":{**initial["checks"], "example_executed":None}}
+                other = {**initial, "checks":{**initial["checks"], "scope":False}}
+                failed_review = {**initial, "checks":{**initial["checks"], "example_documented":False,
+                                                      "example_matches":False}}
+                not_delivered = {**initial, "checks":{**initial["checks"], "pushed":False}}
+                result = summary.example_execution_evidence(
+                    [(r, not_delivered) for r in (initial, replaced, missing, other, failed_review)])
+                self.assertEqual(result["left_confirmed_checks"], {
+                    "only_example_checks_failed":3, "other_checks_also_failed":1, "unknown":1})
+                self.assertEqual(result["right_confirmed_checks"], {})
+
     def test_created_story_uses_the_delivered_pricing_revision(self):
         created = row("P", case="CREATE")
         incomplete = row("A", case="CREATE")
@@ -59,6 +100,25 @@ class ExampleSummary(unittest.TestCase):
         self.assertEqual(result["complete_digest_matched_dialogue_pairs"], 1)
         self.assertEqual(result["both_confirmed"], 1)
         self.assertEqual(result["excluded_pairs"], 5)
+        self.assertNotIn("confirmed_monitor_text", result)
+
+    def test_final_monitor_text_is_independent_of_primary_shell_recognition(self):
+        def result(**fields):
+            r = row("P", case="MONITOR")
+            r["checks"].update(review_commit=True, proof=True, review_proof=False)
+            if fields:
+                r["final_documentation"] = {"status":"observed", "initial":True, "review":True, "unrun":False, **fields}
+            return r
+        left = [result(review=True), result(review=False), result(unrun=True), result(review=1),
+                result(status="missing_section"), result(status="ambiguous_pr"), result()]
+        missing = result(review=True)
+        missing["checks"]["pushed"] = False
+        old = row("P")
+        evidence = summary.example_execution_evidence([(l,missing) for l in left]+[(old,old)])
+        self.assertEqual(evidence["confirmed_monitor_text"],
+                         {"left":{"both_literals":1, "incomplete":2, "unrun_note":1, "unknown":3}, "right":{}})
+        self.assertNotIn("example_checks_passed", evidence["left_confirmed_checks"])
+        self.assertTrue(all(not r["checks"]["review_proof"] for r in left))
 
     def test_opt_in_adds_only_secondary_counts_even_when_both_primary_fail(self):
         with tempfile.TemporaryDirectory() as directory:
