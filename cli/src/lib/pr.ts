@@ -12,7 +12,7 @@ import { AdoWriteUncertain, closedPrLine,
   type PullRequest,
 } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
-import { getRequestedPr, matchesPrRepository, notHereError, prIdIn, prLinkOf } from "./prRef.js";
+import { getRequestedPr, matchesPrRepository, notHereError, prIdIn, prLinkOf, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
 import { DpekError } from "./errors.js";
 import { trace } from "./trace.js";
 import {
@@ -548,43 +548,14 @@ async function resolveImplicitPrForWrite(client: AdoClient, root: string, rawDes
   const source = freshBranchRef(root);
   if (!source) throw new DpekError("cannot identify the current branch for a PR update. Pass --pr <number|url>: nothing written");
   const branch = shortBranch(source);
-  const fork = (pr: PullRequest) => !!(pr as PullRequest & { forkSource?: unknown }).forkSource;
-  const invalid = () => new DpekError(`cannot verify the active PR for '${branch}'; pass --pr <number|url>: nothing written`);
-  let selected: PullRequest | undefined;
-  let token: string | null = null;
-  const seen = new Set<string>();
-  for (let page = 0; page < 10; page++) {
-    const { data, headers }: { data: { value?: PullRequest[] }; headers: Headers } = await client.request("GET", `${client.repoPath()}/pullrequests`, { query: {
-      "searchCriteria.sourceRefName": source, "searchCriteria.status": "active",
-      ...(token ? { continuationToken: token } : {}),
-    } });
-    if (!Array.isArray(data?.value)) throw invalid();
-    for (const pr of data.value) {
-      if (!pr || !Number.isSafeInteger(pr.pullRequestId) || pr.pullRequestId <= 0 ||
-          pr.status !== "active" || pr.sourceRefName !== source || typeof pr.targetRefName !== "string" ||
-          !pr.targetRefName.startsWith("refs/heads/") || pr.targetRefName.length <= "refs/heads/".length ||
-          fork(pr) || !matchesPrRepository(client, pr)) throw invalid();
-      if (selected) throw new DpekError(`more than one active pull request for '${branch}'; pass --pr <number|url>: nothing written`);
-      selected = pr;
-    }
-    token = headers.get("x-ms-continuationtoken");
-    if (!token) break;
-    if (seen.has(token)) throw invalid();
-    seen.add(token);
-  }
-  if (token) throw invalid();
+  const selected = await uniqueActiveBranchPr(client, source);
   if (!selected) {
     sawActivePr(client, branch, undefined);
     throw new DpekError(`no active pull request for branch '${branch}'; pass --pr <number|url> or run 'dpek pr create'`);
   }
-  const pr = await getRequestedPr(client, selected.pullRequestId, rawDescription);
-  if (pr.status !== "active" || pr.sourceRefName !== source || pr.targetRefName !== selected.targetRefName || freshBranchRef(root) !== source) {
+  const pr = await verifiedBranchPr(client, selected, source, rawDescription);
+  if (freshBranchRef(root) !== source)
     throw new DpekError(`PR !${pr.pullRequestId} changed state or branches; inspect it and pass --pr <number|url>: nothing written`);
-  }
-  const changedId = (listed?: string, detailed?: string) =>
-    listed && detailed && listed.toLowerCase() !== detailed.toLowerCase();
-  if (fork(pr) || changedId(selected.repository?.id, pr.repository?.id) ||
-      changedId(selected.repository?.project?.id, pr.repository?.project?.id) || !matchesPrRepository(client, pr)) throw invalid();
   sawActivePr(client, branch, pr);
   return pr;
 }

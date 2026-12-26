@@ -207,7 +207,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
     throw new DpekError(`${list.map((r) => r.message).join("; ")}; next: ${again}`);
   };
   if (todo.length === 1) {
-    const r = await waitOne(ctx, todo[0], { maxMs, endsAt, intervalMs, until, review: v.review, failedLog: v["failed-log"], json: v.json, background: v.background });
+    const r = await waitOne(ctx, todo[0], { automaticBranch: !!observeBranch, maxMs, endsAt, intervalMs, until, review: v.review, failedLog: v["failed-log"], json: v.json, background: v.background });
     if (r.reason === "timeout") {
       stillRunning([r]);
       return void (await card());
@@ -402,6 +402,7 @@ interface WaitOpts {
   failedLog?: boolean;
   json?: boolean;
   background?: boolean;
+  automaticBranch?: boolean;
   reads?: SnapshotReads;
   stop?: () => boolean;
 }
@@ -413,7 +414,7 @@ const left = (o: WaitOpts): number => (o.endsAt === undefined ? o.maxMs : Math.m
 async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   // a pull request whose TL;DR still says green while a new run started (a push after it) says so before the wait
   const foreign = t.kind === "pr" && t.link?.foreign;
-  if (!foreign && !o.review && (t.kind === "branch" || (t.kind === "pr" && o.until !== "done")))
+  if (!foreign && !o.review && !o.automaticBranch && (t.kind === "branch" || (t.kind === "pr" && o.until !== "done")))
     await tldrFresh(ctx, t, t.kind === "pr" ? t.pr : undefined, undefined, true);
   const reads: SnapshotReads | undefined = t.kind === "pr" ? o.failedLog ? { wantFailedLog: true } : {} : undefined;
   let r = await waitOnce(ctx, t, { ...o, reads });
@@ -438,7 +439,8 @@ async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
       : { ...r, message: `${r.message}\n${reviewText(review)}` };
   }
   // A linked foreign PR has no local team/board context for these side effects.
-  if (foreign) return r;
+  // An automatic observer has no chosen PR to edit, even when the branch currently has one.
+  if (foreign || o.automaticBranch) return r;
   // ... and what came out once its runs ended: the block is dpek's, and this is where dpek learns the outcome
   const ended = r.reason !== "timeout" && r.reason !== "stopped" && r.reason !== "error";
   const prId = t.kind === "pr" ? t.pr : t.kind === "branch" ? r.prId : undefined;
@@ -572,7 +574,7 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   // of the commit before after a minute: those are the answer, unless a build policy still starts one (runWatch)
   // The local job/board belongs to the current checkout, not to an arbitrary foreign PR.
   const pollCtx = linked ? { ...ctx, env: { ...ctx.env, DPEK_BOARD: undefined, DPEK_JOB: undefined, OPENCODE_SESSION_ID: undefined } } : ctx;
-  const w = await watch.runWatch(pollCtx, { ...base, timeoutMs: left(o), pr, branch, until: o.until }, { record: false, noChecksAfterMs: 60_000, waitPending: o.background, client, initial, reads: o.reads, stop: o.stop });
+  const w = await watch.runWatch(pollCtx, { ...base, timeoutMs: left(o), pr, branch, until: o.until }, { record: false, noChecksAfterMs: 60_000, waitPending: o.background, automaticBranch: o.automaticBranch, client, initial, reads: o.reads, stop: o.stop });
   const { sha7 } = await import("../lib/pipeline.js");
   // the newest run is of an earlier commit than the one that was pushed: its outcome is not the answer, the line names both
   const earlierRun = (snap: typeof w.last) => {
@@ -618,7 +620,7 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
       return { what, reason: "timeout", message: what, failed: false, state: notRead(w.lastError) };
     }
     try {
-      const snap = w.last ?? await watch.takeSnapshot(client, root, { pr, branch });
+      const snap = w.last ?? await watch.takeSnapshot(client, root, { pr, branch }, undefined, o.automaticBranch);
       const open = watch.currentRuns(snap).filter((b) => !b.done);
       const old = earlierRun(snap);
       if (open.length) state = open.map((b) => `${b.name} run ${b.id} ${b.state}`).join(", ");

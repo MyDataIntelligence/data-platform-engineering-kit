@@ -145,10 +145,9 @@ describe("opencode plugin dpek-watch.js", () => {
   it.each([
     ["dpek pr create --help && dpek commit --push", "dpek commit --push"],
     ['dpek commit --subject "fix; example: dpek pr create --help" --push', "dpek commit --push"],
-    ["cd repo && dpek pr create --draft --summary-text 'local check' >pr.log", "dpek pr create"],
+    ["git status && dpek pr create --draft --summary-text 'local check' >pr.log", "dpek pr create"],
     ["FOO=1 dpek --json pr create --body-file proof.md", "dpek pr create"],
     ["dpek pr create --dry-run\ndpek pipeline run --name processing", "dpek pipeline run"],
-    ["dpek pipeline run-again --run 21", "dpek pipeline run"],
     ["# dpek pr create\ndpek commit --push # --help", "dpek commit --push"],
     ["bash -lc 'dpek commit --type fix --subject x --push'", "dpek commit --push"],
     ['& "C:\\Program Files\\dpek.cmd" pr create --draft', "dpek pr create"],
@@ -156,6 +155,22 @@ describe("opencode plugin dpek-watch.js", () => {
   ])("watches an actual command in %s", async (command, kind) => {
     const m = await import(pathToFileURL(plugin).href);
     expect(m.watched(command)).toBe(kind);
+  });
+
+  it("does not claim the session branch for commands with another or ambiguous target", async () => {
+    const m = await import(pathToFileURL(plugin).href);
+    for (const command of [
+      "cd repo && dpek pr create", "pushd ..; dpek commit --push", "Set-Location other; dpek commit --push",
+      "bash -lc 'cd /elsewhere && dpek commit --push'", "GIT_WORK_TREE=other dpek commit --push",
+      "git switch release && dpek pr create", "dpek pr create --all-repos", "dpek commit --all-repos --push",
+      "dpek pipeline run --name retention --branch bar", "dpek pipeline run --branch=release --name ci",
+      "dpek pipeline run-again --run 21", "dpek pipeline run --name a --name=b",
+    ]) expect(m.watched(command), command).toBeUndefined();
+    const start = () => { throw new Error("unexpected watch"); };
+    for (const dir of [{ workdir: "../other" }, { cwd: "second" }, { workdir: 1 }]) {
+      const event = { type: "session.tool.called", data: { sessionID: "test", input: { command: "dpek commit --push", ...dir } }, location: { directory: "/work/repo" } };
+      expect(m.onWatchEvent("/work/repo", new Set(), event, start, {})).toBe(false);
+    }
   });
 
   it("a push, a new PR or a pipeline run of this folder's chats starts a watcher; a new chat or a summary gets the context", async () => {

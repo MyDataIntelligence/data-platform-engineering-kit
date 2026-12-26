@@ -1,4 +1,4 @@
-import { AdoClient, findActivePr, getPr, parseRemote, type AdoRemote, type PullRequest } from "./ado.js";
+import { AdoClient, findActivePr, getPr, parseRemote, shortBranch, type AdoRemote, type PullRequest } from "./ado.js";
 import { makeAuth } from "./auth.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
@@ -70,6 +70,51 @@ export function matchesPrRepository(client: AdoClient, pr: PullRequest, requireM
     return typeof known === "string" && known ? known.toLowerCase() === value.toLowerCase() : !requireMatch;
   };
   return matches(client.remote.repo, pr.repository) && matches(client.remote.project, pr.repository?.project);
+}
+
+const isForkPr = (pr: PullRequest) => !!(pr as PullRequest & { forkSource?: unknown }).forkSource;
+const unverifiedBranchPr = (source: string) =>
+  new DpekError(`cannot verify the active PR for '${shortBranch(source)}'; pass --pr <number|url>: nothing written`);
+
+/** A branch alone identifies a PR only when the complete active list has exactly one match. */
+export async function uniqueActiveBranchPr(client: AdoClient, source: string): Promise<PullRequest | undefined> {
+  const branch = shortBranch(source);
+  let selected: PullRequest | undefined;
+  let token: string | null = null;
+  const seen = new Set<string>();
+  for (let page = 0; page < 10; page++) {
+    const { data, headers }: { data: { value?: PullRequest[] }; headers: Headers } = await client.request("GET", `${client.repoPath()}/pullrequests`, { query: {
+      "searchCriteria.sourceRefName": source, "searchCriteria.status": "active",
+      ...(token ? { continuationToken: token } : {}),
+    } });
+    if (!Array.isArray(data?.value)) throw unverifiedBranchPr(source);
+    for (const pr of data.value) {
+      if (!pr || !Number.isSafeInteger(pr.pullRequestId) || pr.pullRequestId <= 0 ||
+          pr.status !== "active" || pr.sourceRefName !== source || typeof pr.targetRefName !== "string" ||
+          !pr.targetRefName.startsWith("refs/heads/") || pr.targetRefName.length <= "refs/heads/".length ||
+          isForkPr(pr) || !matchesPrRepository(client, pr)) throw unverifiedBranchPr(source);
+      if (selected) throw new DpekError(`more than one active pull request for '${branch}'; pass --pr <number|url>: nothing written`);
+      selected = pr;
+    }
+    token = headers.get("x-ms-continuationtoken");
+    if (!token) break;
+    if (seen.has(token)) throw unverifiedBranchPr(source);
+    seen.add(token);
+  }
+  if (token) throw unverifiedBranchPr(source);
+  return selected;
+}
+
+/** Check the detail against the selection before taking an implicit action on behalf of this branch. */
+export async function verifiedBranchPr(client: AdoClient, selected: PullRequest, source: string, rawDescription = false): Promise<PullRequest> {
+  const pr = await getRequestedPr(client, selected.pullRequestId, rawDescription);
+  if (pr.status !== "active" || pr.sourceRefName !== source || pr.targetRefName !== selected.targetRefName)
+    throw new DpekError(`PR !${pr.pullRequestId} changed state or branches; inspect it and pass --pr <number|url>: nothing written`);
+  const changedId = (listed?: string, detailed?: string) =>
+    listed && detailed && listed.toLowerCase() !== detailed.toLowerCase();
+  if (isForkPr(pr) || changedId(selected.repository?.id, pr.repository?.id) ||
+      changedId(selected.repository?.project?.id, pr.repository?.project?.id) || !matchesPrRepository(client, pr)) throw unverifiedBranchPr(source);
+  return pr;
 }
 
 export interface PrPlace {

@@ -3,7 +3,8 @@ import { deliver } from "./notifyPolicy.js";
 import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { uptime } from "node:os";
 import { join } from "node:path";
-import { findActivePr, getPr, type AdoClient, type AdoRemote } from "./ado.js";
+import { branchRef, findActivePr, getPr, type AdoClient, type AdoRemote } from "./ado.js";
+import { uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
 import { configHome } from "./configHome.js";
 import { dpekDir, ensureDir } from "./dpekDir.js";
 import { getThreads, type ThreadView } from "./comments.js";
@@ -326,18 +327,21 @@ export interface SnapshotReads {
 }
 
 /** Read the comments after the result for a foreground wait so feedback on the successful build is visible. */
-export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<WatchSpec, "pr" | "branch">, reads?: SnapshotReads): Promise<Snapshot> {
+export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<WatchSpec, "pr" | "branch">, reads?: SnapshotReads, automaticBranch = false): Promise<Snapshot> {
   let prId = spec.pr;
   const branch = spec.branch ?? (prId ? undefined : currentBranch(root));
   type Pr = PipelinePr & { reviewers?: { displayName?: string; vote?: number }[] };
-  if (!prId && branch) prId = (await findActivePr(client, branch))?.pullRequestId;
+  const source = !prId && branch && automaticBranch ? branchRef(branch) : undefined;
+  const bound = source ? await uniqueActiveBranchPr(client, source) : undefined;
+  if (!prId && branch) prId = source ? bound?.pullRequestId : (await findActivePr(client, branch))?.pullRequestId;
   // Share the complete PR with the concurrent build query and with foreground consumers.
   const id = prId;
-  const detail = id ? (getPr(client, id) as Promise<Pr>) : undefined;
+  const detail = (source && bound ? verifiedBranchPr(client, bound, source) : id ? getPr(client, id) : undefined) as Promise<Pr> | undefined;
   const [pr, sel, concurrentThreads] = await Promise.all([
     detail,
     selectBuilds(client, root, id ? { pr: String(id) } : { branch }, detail),
-    id && !reads ? getThreads(client, id, undefined, true) : undefined,
+    // The automatic branch hook only reports the build. Foreground review waits still read the threads.
+    automaticBranch ? [] : id && !reads ? getThreads(client, id, undefined, true) : undefined,
   ]);
   // A watch for replies or votes may emit build notifications too. Apply the same proof to those events.
   // A closed PR is a terminal observation, not a current pipeline target.
@@ -517,6 +521,8 @@ export interface RunDeps {
   notifier?: Notifier;
   /** The caller already checked this exact PR for an empty set of build policies. */
   initial?: Snapshot;
+  /** Automatic hooks may not infer just one PR when the branch has several. */
+  automaticBranch?: boolean;
   reads?: SnapshotReads;
   /** false (`dpek wait`): events are only returned, not logged, stored or notified. */
   record?: boolean;
@@ -592,7 +598,7 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
     if (deps.beat && !deps.beat()) return { reason: "stopped", events: all };
     if (skip > 0) skip--;
     else try {
-      const cur = first ?? await takeSnapshot(client, root, spec, deps.reads);
+      const cur = first ?? await takeSnapshot(client, root, spec, deps.reads, deps.automaticBranch);
       first = undefined;
       const changed = prev && (cur.prId !== prev.prId || cur.head !== prev.head || cur.merge !== prev.merge || cur.target !== prev.target || cur.mergeTarget !== prev.mergeTarget);
       const freshPolicy = cur.policy;

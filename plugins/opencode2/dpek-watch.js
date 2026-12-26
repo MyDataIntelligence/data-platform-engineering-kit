@@ -13,7 +13,10 @@ import { watched } from "./lib/watch-command.mjs";
 export { watched };
 
 const same = (a, b) => {
-  const n = (p) => resolve(String(p)).replace(/[\\/]+$/, "").toLowerCase();
+  const n = (p) => {
+    const path = resolve(String(p));
+    return process.platform === "win32" ? path.toLowerCase() : path;
+  };
   try {
     return n(a) === n(b);
   } catch {
@@ -72,7 +75,11 @@ export function onWatchEvent(directory, sessions, event, start, env = process.en
     return true;
   }
   if (!event || event.type !== "session.tool.called" || !data.sessionID) return false;
-  const kind = watched(data.input && (data.input.command || data.input.cmd));
+  const input = data.input;
+  for (const dir of [input?.workdir, input?.cwd]) {
+    if (dir !== undefined && (typeof dir !== "string" || !same(resolve(directory, dir), directory))) return false;
+  }
+  const kind = watched(input && (input.command || input.cmd));
   if (!kind) return false;
   start(data.sessionID, kind);
   return true;
