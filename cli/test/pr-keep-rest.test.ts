@@ -1,5 +1,8 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { cachedFetch, newAdoCacheProcess, setAdoCacheMode } from "../src/lib/adoCache.js";
+import { getPr } from "../src/lib/ado.js";
+import { repoClient } from "../src/lib/context.js";
 import { main } from "../src/router.js";
 import { editSectionInPlace, LAST_MARK, overflowPointer, sectionInput } from "../src/lib/templates.js";
 import { ctxFor, fakeFetch, sh, tmp, write } from "./helpers.js";
@@ -21,9 +24,9 @@ async function update(description: string, args: string[], status = "active") {
     { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
     { match: /pullrequests\/42\/threads/i, respond: () => ({ body: { value: [] } }) },
   ]);
-  const { ctx, errs } = ctxFor(dir, http.fn);
+  const { ctx, errs, lines } = ctxFor(dir, http.fn);
   const rc = await main(["pr", "update", "--pr", "42", "--section", "Testen", ...args.map((arg) => arg === "note.md" ? join(dir, arg) : arg)], ctx);
-  return { rc, errs, calls: http.calls, writes: http.calls.filter((c) => c.method !== "GET") };
+  return { rc, errs, lines, calls: http.calls, writes: http.calls.filter((c) => c.method !== "GET") };
 }
 
 describe("pr update --keep-rest", () => {
@@ -36,6 +39,58 @@ describe("pr update --keep-rest", () => {
     expect(calls.some((c) => c.url.includes("/policy/evaluations"))).toBe(true);
     expect(calls.some((c) => c.url.includes("/threads"))).toBe(true);
     expect(calls.some((c) => /\/commits|\/properties|\/workitems/.test(c.url))).toBe(false);
+  });
+
+  it.each([[[]], [["--json"]]])("skips a byte-identical scoped replacement and still reads review (%j)", async (output) => {
+    const { rc, lines, calls, writes } = await update(old, ["--keep-rest", "--replace-text", "Eerste proef geslaagd.", ...output]);
+    expect(rc).toBe(0);
+    expect(writes).toEqual([]);
+    expect(calls.map(c => new URL(c.url).pathname.toLowerCase().split("/pullrequests/42").at(-1)))
+      .toEqual(["", "/threads"]);
+    if (output.includes("--json"))
+      expect(JSON.parse(lines[0])).toMatchObject({ id: 42, changed: [], notes: ["section Testen already up to date"] });
+    else expect(lines[0]).toContain("section Testen already up to date");
+  });
+
+  it("does not suppress a byte-changing replacement just because the prose is equal", async () => {
+    const result = await update(old.replace("Eerste proef geslaagd.", "Eerste proef geslaagd.  "),
+      ["--keep-rest", "--replace-text", "Eerste proef geslaagd."]);
+    expect(result.rc).toBe(0);
+    expect(result.writes.map(w => w.body)).toEqual([{ description: old }]);
+  });
+
+  it("compares the live detail, preserves a newer review edit and skips the next repeated update", async () => {
+    const dir = tmp();
+    sh(dir, ["init", "-b", "main"]);
+    sh(dir, ["config", "remote.origin.url", "https://dev.azure.com/ferron-org/test-project/_git/test-repo"]);
+    const pr = { pullRequestId: 42, status: "active", title: "Zelf gekozen titel",
+      description: old, sourceRefName: "refs/heads/feature/1234-order", targetRefName: "refs/heads/main",
+      repository: { name: "test-repo", project: { id: "project-one" } } };
+    const f = fakeFetch([
+      { match: /pullrequests\/42\?/i, respond: () => ({ body: pr }) },
+      { method: "PATCH", match: /pullrequests\/42\?/i, respond: c => ({ body: Object.assign(pr, c.body) }) },
+      { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
+      { match: /pullrequests\/42\/threads/i, respond: () => ({ body: { value: [] } }) },
+    ]);
+    const { ctx, errs } = ctxFor(dir, f.fn);
+    ctx.fetch = cachedFetch(f.fn, ctx.env);
+    setAdoCacheMode("all");
+    newAdoCacheProcess();
+    expect((await getPr(repoClient(ctx).client, 42)).description).toBe(old);
+
+    const liveBefore = old.replace("Behoud   deze regel.", "Een latere reviewwijziging.").replace("Eerste proef geslaagd.", "Ander bewijs.");
+    pr.description = liveBefore;
+    newAdoCacheProcess();
+    const argv = ["pr", "update", "--pr", "42", "--section", "Testen", "--keep-rest",
+      "--replace-text", "Eerste proef geslaagd.", "--json"];
+    expect(await main(argv, ctx), errs.join("\n")).toBe(0);
+    const liveAfter = old.replace("Behoud   deze regel.", "Een latere reviewwijziging.");
+    expect(pr.description).toBe(liveAfter);
+    newAdoCacheProcess();
+    expect(await main(argv, ctx), errs.join("\n")).toBe(0);
+    expect(pr.description).toBe(liveAfter);
+    expect(f.calls.filter(c => c.method === "PATCH").map(c => c.body)).toEqual([{ description: liveAfter }]);
+    expect(f.calls.filter(c => c.method === "GET" && /pullrequests\/42\?/.test(c.url))).toHaveLength(3);
   });
 
   it("preserves previous-name markers literally with --keep-rest, and still migrates on a normal update", async () => {
