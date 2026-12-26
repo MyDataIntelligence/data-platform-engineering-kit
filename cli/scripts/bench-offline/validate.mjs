@@ -23,7 +23,7 @@ export function metrics(steps) {
   }
   return {
     cliCalls: steps.length, gets: requests.filter(r => r.method === "GET").length,
-    writes: requests.filter(r => r.method !== "GET").length, apiCalls: requests.length,
+    writes: requests.filter(r => r.method !== "GET" && !(r.method === "POST" && r.route === "pr-query" && r.readOnly === true)).length, apiCalls: requests.length,
     badRequests: requests.filter(r => r.status < 200 || r.status >= 300 || r.route === "unhandled").length,
     injectedFaults: requests.filter(r => r.method === "POST" && r.route === "pr-create" && r.status === 504 && r.injected === "lost-create-response").length,
     gitCalls: events.filter(e => e.kind === "child" && e.program === "git").length,

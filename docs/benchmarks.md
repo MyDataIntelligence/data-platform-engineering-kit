@@ -27,6 +27,12 @@ To check the automatic background hook, run `node scripts/bench-offline/run.mjs 
 It verifies the latest commit on one PR, refuses to select one of two active PRs and skips help requests and
 other branches. Check the per-step reads as well as the final result. An automatic check should leave PR text alone.
 
+To check pipeline diagnosis, run `node scripts/bench-offline/run.mjs --case pipeline-diagnosis --delay 25 --json`.
+The case compares `pipeline since-green` with `logs --failed` on a failed build and two green runs. It checks which
+tests passed, the actual error, a maximum of four simultaneous requests and one file-list read per shared commit.
+After a simulated 403 the second comparison must retry the missing list. The two POSTs per step look up PRs.
+They count as API requests and leave the remote state unchanged. Review the overlap and time for each step.
+
 Repeat the offline run with a fixed delay per synthetic API response to separate request counts from local timing noise.
 
 ```sh

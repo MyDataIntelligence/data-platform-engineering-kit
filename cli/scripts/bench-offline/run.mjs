@@ -11,11 +11,12 @@ import { validateCase, compareRoutes, metrics } from "./validate.mjs";
 import { SET_CASE } from "./set-fixture.mjs";
 import { inspectSet, makeSetProof, prepareSet, setArgs } from "./set.mjs";
 import { HOOK_CASE, exerciseHook } from "./hook.mjs";
+import { DIAGNOSIS_CASE, exerciseDiagnosis } from "./diagnosis.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = resolve(here, "../../dist/cli.js");
 const preload = pathToFileURL(join(here, "preload.mjs")).href;
-export const CASES = ["combined", "split", "late-proof", "scoped", "properties", "property-repair", "test-stop", "explain", ...LOST_CASES, "wait-review", SET_CASE, HOOK_CASE];
+export const CASES = ["combined", "split", "late-proof", "scoped", "properties", "property-repair", "test-stop", "explain", ...LOST_CASES, "wait-review", SET_CASE, HOOK_CASE, DIAGNOSIS_CASE];
 
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -29,7 +30,7 @@ export async function benchmarkCase(mode, delayMs = 0) {
     const world = set ? prepareSet(root) : prepare(root, mode);
     world.env.DPEK_BENCH_DELAY = String(delayMs);
     if (set) await makeSetProof(world);
-    const exampleVerified = !set && mode !== "test-stop" && mode !== HOOK_CASE ? await makeProof(world) : false;
+    const exampleVerified = !set && mode !== "test-stop" && mode !== HOOK_CASE && mode !== DIAGNOSIS_CASE ? await makeProof(world) : false;
     const steps = [];
     let explain, recovered, recoveryError, stale, waited, lastError;
     const run = (label, args, expectedExit = 0) => {
@@ -47,8 +48,9 @@ export async function benchmarkCase(mode, delayMs = 0) {
       lastError = p.stderr;
       return mode === HOOK_CASE ? p.stderr : p.stdout;
     };
-    if (mode === HOOK_CASE) {
-      const { checks, observations } = exerciseHook(world, run, steps);
+    if (mode === HOOK_CASE || mode === DIAGNOSIS_CASE) {
+      const exercise = mode === HOOK_CASE ? exerciseHook : exerciseDiagnosis;
+      const { checks, observations } = exercise(world, run, steps);
       return resultFor(mode, delayMs, steps, checks, observations);
     }
     if (set) {
@@ -105,7 +107,7 @@ function resultFor(mode, delayMs, steps, checks, functional) {
 }
 
 function options(argv) {
-  const result = { cases: CASES.filter(mode => mode !== SET_CASE && mode !== HOOK_CASE), repeat: 1, delay: 0, json: false };
+  const result = { cases: CASES.filter(mode => mode !== SET_CASE && mode !== HOOK_CASE && mode !== DIAGNOSIS_CASE), repeat: 1, delay: 0, json: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--json") result.json = true;
