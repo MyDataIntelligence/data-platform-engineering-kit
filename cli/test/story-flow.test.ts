@@ -207,6 +207,22 @@ describe("dpek story start", () => {
 });
 
 describe("dpek story link", () => {
+  it("links only the branch when two active PRs share it", async () => {
+    const { dir } = makeNamedRepo(newParent(), "test-repo");
+    sh(dir, ["checkout", "-b", "feature/21-link"]);
+    const patches: { ops: any[]; contentType: string }[] = [];
+    const r = await run(dir, [
+      { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [{ pullRequestId: 88 }, { pullRequestId: 89 }] } }) },
+      ...storyRoutes(21, { title: "Link" }, patches),
+    ], ["story", "link", "--id", "21"]);
+    expect(r.code).toBe(0);
+    expect(r.lines.join("\n")).toContain("PR link skipped");
+    expect(r.lines.join("\n")).toContain("dpek pr workitems add --pr <number> --work-item 21");
+    expect(patches.flatMap(p => p.ops).map(o => decodeURIComponent(o.value.url))).toEqual([
+      "vstfs:///Git/Ref/proj-1/repo-test-repo/GBfeature/21-link",
+    ]);
+  });
+
   it("links the current branch and its active PR, once", async () => {
     const parent = newParent();
     const { dir } = makeNamedRepo(parent, "test-repo");
@@ -298,6 +314,18 @@ describe("dpek story finish", () => {
     },
     ...storyRoutes(30, { title: "Klaar", state }, patches),
   ];
+
+  it("keeps local and remote branches and the current story state when there are two active PRs", async () => {
+    const m = merged(newParent(), 30);
+    const patches: any[] = [];
+    const routes = prRoutes(m.branch, m.tip, patches);
+    routes[0].respond = () => ({ body: { value: [{ pullRequestId: 88 }, { pullRequestId: 89 }] } });
+    const r = await run(m.dir, routes, ["story", "finish", "--id", "30"]);
+    expect(r.lines.join("\n")).toContain("kept, more than one active pull request");
+    expect(branches(m.dir)).toContain(m.branch);
+    expect(sh(m.bare, ["branch", "--list"])).toContain(m.branch);
+    expect(patches).toEqual([]);
+  });
 
   it("removes merged branches and its clean worktree, then sets Done", async () => {
     const parent = newParent();

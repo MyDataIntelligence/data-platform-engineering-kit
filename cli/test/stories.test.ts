@@ -321,6 +321,16 @@ describe("story browser new and link", () => {
     expect(t.written[0].url).toContain("/$User%20Story?");
   });
 
+  it("keeps the branch link and reports the skipped PR link if there are two active PRs", async () => {
+    const t = setup();
+    t.routes.unshift({ match: /\/repo-a\/pullrequests\?/, respond: () => ({ body: { value: [{ pullRequestId: 56 }, { pullRequestId: 57 }] } }) });
+    const r = await storyLink(t.s(), { id: 202, repo: "repo-a", branch: "feature/101-export" });
+    expect(r.linked).toEqual([{ repo: "repo-a", branch: "feature/101-export", added: true }]);
+    expect(r.prs).toEqual([]);
+    expect(r.warnings).toEqual([expect.stringContaining("more than one active pull request")]);
+    expect(t.written).toHaveLength(1);
+  });
+
   it("links the branches of a set and their active PR to the story", async () => {
     const t = setup();
     const set = tmp("dpek-set-");

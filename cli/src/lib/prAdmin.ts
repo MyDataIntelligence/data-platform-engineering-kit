@@ -1,5 +1,5 @@
 import { trace } from "./trace.js";
-import { findActivePr, type AdoClient } from "./ado.js";
+import { findActivePr, singleBranchPr, type AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { currentBranch } from "./git.js";
@@ -16,7 +16,7 @@ const VOTE_NAME = (n: number) => Object.entries(VOTES).find(([, x]) => x === n)?
 export async function prIdOf(c: AdoClient, root: string, v: Flags, status: "active" | "abandoned" = "active"): Promise<number> {
   if (typeof v.pr === "string" && v.pr) return parsePrRef(v.pr);
   const branch = currentBranch(root);
-  const pr = status === "active" ? await findActivePr(c, branch) : (await c.list<{ pullRequestId: number }>(`${c.repoPath()}/pullrequests`, { "searchCriteria.sourceRefName": `refs/heads/${branch}`, "searchCriteria.status": status }))[0];
+  const pr = status === "active" ? await findActivePr(c, branch) : await singleBranchPr(c, branch, status);
   if (!pr) throw new DpekError(`no ${status} pull request for branch ${branch}; give --pr <number|url>`);
   return pr.pullRequestId;
 }

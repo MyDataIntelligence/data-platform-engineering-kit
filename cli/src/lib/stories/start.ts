@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { findActivePr } from "../ado.js";
+import { PrSelectionError } from "../errors.js";
 import { BrowseError } from "../browse/core.js";
 import { ensureBranch } from "../branches.js";
 import { configHome } from "../configHome.js";
@@ -126,7 +127,7 @@ function repoClientFor(s: Stories, p: { repo: string; dir?: string }) {
   }
 }
 
-export async function storyLink(s: Stories, o: { id: number; set?: string; repo?: string; branch?: string }): Promise<{ id: number; linked: { repo: string; branch: string; added: boolean }[]; prs: { repo: string; id: number; added: boolean }[] }> {
+export async function storyLink(s: Stories, o: { id: number; set?: string; repo?: string; branch?: string }): Promise<{ id: number; linked: { repo: string; branch: string; added: boolean }[]; prs: { repo: string; id: number; added: boolean }[]; warnings?: string[] }> {
   const pairs: { repo: string; branch: string; dir?: string }[] = [];
   if (o.set) {
     const f = readSetFile(o.set);
@@ -137,17 +138,21 @@ export async function storyLink(s: Stories, o: { id: number; set?: string; repo?
   const wi = await getWorkItem(s.c, o.id);
   const linked: { repo: string; branch: string; added: boolean }[] = [];
   const prs: { repo: string; id: number; added: boolean }[] = [];
+  const warnings: string[] = [];
   for (const p of pairs) {
     // the repository may live in another project of the organisation than the story: its own clone (or this window's
     // project) tells which; the story's project is the last guess
     const rc = repoClientFor(s, p);
     const info = await repoInfo(rc);
     linked.push({ repo: p.repo, branch: p.branch, added: await addArtifactLink(s.c, wi, branchArtifact(info, p.branch), "Branch") });
-    const pr = await findActivePr(rc, p.branch).catch(() => undefined);
+    const pr = await findActivePr(rc, p.branch).catch((e) => {
+      if (e instanceof PrSelectionError) warnings.push(`${p.repo}: PR link skipped (${e.problem})`);
+      return undefined;
+    });
     if (pr) prs.push({ repo: p.repo, id: pr.pullRequestId, added: await addArtifactLink(s.c, wi, prArtifact(info, pr.pullRequestId), "Pull Request") });
   }
   bumpGeneration(s);
-  return { id: o.id, linked, prs };
+  return { id: o.id, linked, prs, ...(warnings.length ? { warnings } : {}) };
 }
 
 // ---- a draft by the agent (chat hand-off) ----------------------------------------------------------------------------
