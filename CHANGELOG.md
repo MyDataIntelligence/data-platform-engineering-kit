@@ -2,6 +2,19 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.4.0
+
+- Publish separate PR descriptions and test evidence for each repository with `dpek commit --pr --all-repos --body-dir <dir>` or `dpek pr create --all-repos --body-dir <dir>`. A partial failure identifies what was done and where to resume.
+- `dpek status --resume` stays local across a repository set. Worktree lists include nonstandard checkout paths.
+- If several PRs share a branch, status shows all their numbers. Waiting or editing by branch stops on a conflicting selection. An explicit target can select a unique PR for creation or update.
+- PR creation checks the branch and commit across Git hooks. A changed checkout stops publication of the PR. A partial push to multiple destinations is reported separately.
+- `dpek pr update --pr 42 --evidence-file proof.md --verify-head` checks the live source branch against the local commit before attaching review evidence. An unchanged section no longer triggers another write.
+- `dpek pr explain` checks the build revision and repository. Pipeline links keep their project, including when two projects have the same run number.
+- Automatic checks after supported shell commands only observe the current checkout. They leave the PR description alone and no longer report an older successful build as the current result.
+- `pipeline since-green` and `pipeline logs --failed` reuse complete file lists across comparisons and read independent evidence in parallel. Review and wait commands also avoid repeated reads.
+- The CLI resumes interrupted agent refreshes, reports missing managed skills on a clean profile and gives command-specific help for invalid arguments.
+- The source repository includes reproducible local benchmarks for story creation, multi-repository PRs, background checks and pipeline diagnosis. Agent trials can record CLI output and the first model step separately.
+
 ## 1.3.1
 
 - `dpek goal suggest` refuses a package that the kind of task does not offer, such as the shortest route to a pull request for finding a cause, and names the packages it does offer. Before, this gave a goal without criteria.
