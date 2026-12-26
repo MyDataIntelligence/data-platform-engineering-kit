@@ -22,7 +22,7 @@ export type Until = "done" | "comment" | "vote";
 export const UNTILS: Until[] = ["done", "comment", "vote"];
 
 import { parseFabricJob, sameTarget, targetLabel, type RunTarget } from "./watchRun.js";
-import { parseRunRef } from "./pipeline.js";
+import { parseRunAddress } from "./pipeline.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
 import { NOT_SIGNED_IN_PREFIX } from "./auth.js";
 import { heartbeat } from "./jobs.js";
@@ -30,6 +30,8 @@ import { heartbeat } from "./jobs.js";
 export interface WatchSpec {
   /** `watch --run|--robot|--fabric-job`: one long run to follow, not a PR or branch. */
   target?: RunTarget;
+  /** The project of a new pipeline or Robot watch, fixed before detaching. */
+  runProject?: Pick<AdoRemote, "org" | "project">;
   id: string;
   pr?: number;
   branch?: string;
@@ -736,9 +738,20 @@ export function commandLineOf(pid: number): string | undefined {
 export const isWatcherOf = (commandLine: string | undefined, id: string): boolean =>
   !!commandLine && new RegExp(`\\bwatch"?\\s+"?_run"?\\s+"?--id"?\\s+"?${id.replace(/[^\w-]/g, "\\$&")}(?=["\\s]|$)`).test(commandLine);
 
+export const sameRunProject = (a: Pick<AdoRemote, "org" | "project">, b: Pick<AdoRemote, "org" | "project">) =>
+  a.org.toLowerCase() === b.org.toLowerCase() && a.project.toLowerCase() === b.project.toLowerCase();
+
+function runInWatchProject(value: string, remote: AdoRemote): number {
+  const { run, place } = parseRunAddress(value);
+  if (place.org && place.project && !sameRunProject({ org: place.org, project: place.project }, remote))
+    throw new DpekError("that build link names another project; run dpek watch in a checkout of that project, or use dpek wait with the full link");
+  return run;
+}
+
 /** The sign-in message when no credential for this clone's organisation is at hand (no request is made), else undefined. */
-export async function signInProblem(ctx: Ctx): Promise<string | undefined> {
+export async function signInProblem(ctx: Ctx, run?: string): Promise<string | undefined> {
   const { client } = repoClient(ctx);
+  if (run !== undefined) runInWatchProject(run, client.remote);
   try {
     await client.signIn();
     return undefined;
@@ -828,16 +841,17 @@ function startRunWatch(ctx: Ctx, o: StartOpts, spawner: Spawner, alive: (pid?: n
   const { root, client } = repoClient(ctx);
   if ([o.run, o.robot, o.fabricJob].filter(Boolean).length > 1) throw new DpekError("pass one of --run, --robot or --fabric-job");
   if (o.pr || o.branch) throw new DpekError("--run, --robot and --fabric-job follow one run; do not combine them with --pr or --branch");
-  const target: RunTarget = o.fabricJob ? parseFabricJob(o.fabricJob) : { kind: o.robot ? "robot" : "run", build: parseRunRef((o.robot ?? o.run)!) };
+  const target: RunTarget = o.fabricJob ? parseFabricJob(o.fabricJob) : { kind: o.robot ? "robot" : "run", build: runInWatchProject((o.robot ?? o.run)!, client.remote) };
   const label = targetLabel(target);
   const times = watchTimes(o, { timeoutMs: 4 * 3_600_000, intervalMs: 30_000, floorMs: 10_000 });
   const now = (ctx.now ?? Date.now)();
-  const dup = cloneWatches(ctx.env, root, client.remote).map((w) => w.spec).find((s) => isLive(s, now, alive) && sameTarget(s.target, target));
+  const dup = cloneWatches(ctx.env, root, client.remote).map((w) => w.spec).find((s) => isLive(s, now, alive) && sameTarget(s.target, target) && (!s.runProject || sameRunProject(s.runProject, client.remote)));
   if (dup) return o.json ? JSON.stringify({ id: dup.id, existing: true }) : `already following ${label} (watch ${dup.id}); stop it with: dpek watch stop --id ${dup.id}`;
   if (o.notify) register();
   const spec = createSpec(root, {
     until: "done",
     target,
+    ...(target.kind === "fabric" ? {} : { runProject: { org: client.remote.org, project: client.remote.project } }),
     notify: !!o.notify,
     timeoutMs: times.timeoutMs,
     intervalMs: times.intervalMs,

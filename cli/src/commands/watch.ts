@@ -59,7 +59,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return void ctx.out(removeAtLogon(undefined, undefined, ctx.env));
   }
   if (v.mine) {
-    if (v.pr || v.branch) throw new DpekError("--mine watches everything that needs you; do not combine it with --pr or --branch");
+    if (v.pr || v.branch || v.run || v.robot || v["fabric-job"])
+      throw new DpekError("--mine watches everything that needs you; do not combine it with an explicit target");
     // at logon the network may not be up yet: the watch starts anyway and keeps trying; a missing sign-in is said now
     const warning = await signInProblem(ctx);
     const out = startMine(ctx, { notify: v.notify, interval: v.interval, client: v.client, session: v.session, includeExisting: v["include-existing"], json: v.json, warning }, undefined, undefined, () => ensureProtocol());
@@ -71,12 +72,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return;
   }
   // a watch of one thing that cannot sign in would read nothing and end at its first look: say so now
-  const signedIn = async () => {
-    const problem = await signInProblem(ctx);
+  const signedIn = async (target?: string) => {
+    const problem = await signInProblem(ctx, target);
     if (problem) throw new DpekError(`${problem} (no watch was started)`);
   };
   if (v.run || v.robot || v["fabric-job"]) {
-    if (!v["fabric-job"]) await signedIn();
+    if (!v["fabric-job"]) await signedIn(v.run ?? v.robot);
     ctx.out(startWatch(ctx, { run: v.run, robot: v.robot, fabricJob: v["fabric-job"], pr: v.pr, branch: v.branch, notify: v.notify, timeout: v.timeout, interval: v.interval, client: v.client, session: v.session, json: v.json }, undefined, undefined, () => ensureProtocol()));
     return;
   }
