@@ -172,7 +172,7 @@ describe("starting the background follow", () => {
     const s = setup([]);
     const started: string[] = [];
     const spawner = (_root: string, id: string) => (started.push(id), 4242);
-    const out = startWatch(s.ctx, { run: "https://dev.azure.com/o/p/_build/results?buildId=77&view=logs", notify: true }, spawner, () => true);
+    const out = startWatch(s.ctx, { run: "https://dev.azure.com/ferron-org/test-project/_build/results?buildId=77&view=logs", notify: true }, spawner, () => true);
     expect(out).toContain("following run 77 in the background");
     expect(started).toHaveLength(1);
     const specs = readSpecs(s.dir);
@@ -189,7 +189,7 @@ describe("starting the background follow", () => {
     const nop = () => 1;
     expect(() => startWatch(s.ctx, { run: "1", robot: "2" }, nop)).toThrow(/one of/);
     expect(() => startWatch(s.ctx, { run: "1", pr: "5" }, nop)).toThrow(/do not combine/);
-    expect(() => startWatch(s.ctx, { run: "abc" }, nop)).toThrow(/not a run id/);
+    expect(() => startWatch(s.ctx, { run: "abc" }, nop)).toThrow(/full Azure DevOps build link/);
     expect(() => parseFabricJob("ws/item")).toThrow(/needs <workspace>/);
     expect(parseFabricJob("a/b/c")).toEqual({ kind: "fabric", workspace: "a", item: "b", job: "c" });
   });

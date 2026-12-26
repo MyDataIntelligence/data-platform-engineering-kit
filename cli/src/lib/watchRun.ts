@@ -9,7 +9,7 @@ import { tagOf } from "./toast.js";
 import { summarize, type Build } from "./robot.js";
 import { loadTeam } from "./team.js";
 import { heartbeat } from "./jobs.js";
-import { backoffRounds, cannotHeal, endsWatch, errorLine, LAST_LOOK_MS, LAST_LOOKS, logEvent, nextLookIn, osNotify, type Notifier, type WatchSpec } from "./watch.js";
+import { backoffRounds, cannotHeal, endsWatch, errorLine, LAST_LOOK_MS, LAST_LOOKS, logEvent, nextLookIn, osNotify, sameRunProject, type Notifier, type WatchSpec } from "./watch.js";
 import { isNeverStoryBranch } from "./workitems.js";
 import type { RawBuild } from "./pipelineView.js";
 
@@ -102,6 +102,12 @@ export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDe
   let lastError: string | undefined;
   let lastBuild: RunPhaseObservation | undefined;
   const logLabel = `run/${targetLabel(target).replace(/\s+/g, "-")}`;
+  const projectChanged = (c: AdoClient) => !!spec.runProject && !sameRunProject(spec.runProject, c.remote);
+  const stopForProjectChange = () => {
+    logEvent(root, now(), logLabel, "watch stopped: this checkout no longer points to the run's project");
+    return { reason: "stopped" };
+  };
+  if (projectChanged(client)) return stopForProjectChange();
   const finish = async (o: Outcome) => {
     if (deps.record === false) return { reason: o.failed ? "failed" : "done", outcome: o.message };
     logEvent(root, now(), logLabel, o.message);
@@ -151,6 +157,8 @@ export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDe
         }
       } else {
         const b = await client.get<Build & { sourceBranch?: string; definition?: { name?: string } }>(`build/builds/${target.build}`);
+        if (b.id !== target.build && b.status === "completed")
+          throw new DpekError(`Azure DevOps returned a different build for run ${target.build}`);
         readOk();
         if (deps.record === false)
           lastBuild = b.id === target.build ? { id: b.id, status: b.status, result: b.result } : undefined;
@@ -182,7 +190,9 @@ export async function runTargetWatch(ctx: Ctx, spec: WatchSpec, deps: RunWatchDe
         // a sign-in that failed stays failed for the life of a client: the next look signs in afresh
         if (!deps.client && target.kind !== "fabric") {
           try {
-            client = repoClientAt(ctx, root).client;
+            const fresh = repoClientAt(ctx, root).client;
+            if (projectChanged(fresh)) return stopForProjectChange();
+            client = fresh;
           } catch {
             /* the next look uses the client it had */
           }

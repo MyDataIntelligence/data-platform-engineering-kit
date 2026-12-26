@@ -1,7 +1,7 @@
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError, WAIT_AGAIN_EXIT } from "../lib/errors.js";
-import { parseDuration } from "../lib/pipeline.js";
+import { parseDuration, parseRunAddress } from "../lib/pipeline.js";
 import type { AdoClient, AdoRemote, PullRequest } from "../lib/ado.js";
 import type { SnapshotReads } from "../lib/watch.js";
 import type { reviewSummary } from "../lib/waitReview.js";
@@ -105,12 +105,17 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   // the answer still comes within the shell limit. A test with its own clock (ctx.sleep) keeps its reads
   if (!v.background && !ctx.sleep) ctx = { ...ctx, fetch: endsWithSlice(ctx.fetch, maxMs + SLICE_GRACE_MS) };
   const wr = await import("../lib/watchRun.js");
-  const { parseRunRef, runLinkPlace } = await import("../lib/pipeline.js");
+  const runThing = (kind: "run" | "robot") => (ref: string): Thing => {
+    const { run, place } = parseRunAddress(ref);
+    return { kind: "run", target: { kind, build: run }, ...(place.project ? { place } : {}) };
+  };
+  const runThings = [...runs.map(runThing("run")), ...robots.map(runThing("robot"))];
   const { parsePrRef } = await import("../lib/pr.js");
   const { monitoringPrLink } = await import("../lib/prRef.js");
   let localRemote: AdoRemote | undefined;
-  if (prs.some(monitoringPrLink)) {
-    // Identify same-repository links without requiring a clone for external link waits.
+  const mixed = runThings.some((t) => t.kind === "run" && t.place) && runThings.some((t) => t.kind === "run" && !t.place);
+  if (prs.some(monitoringPrLink) || mixed) {
+    // Identify local addresses without requiring a clone for external link waits.
     try { localRemote = (await import("../lib/context.js")).repoClient(ctx).client.remote; } catch { /* a full link is enough */ }
   }
   const prThing = (ref: string): Thing => {
@@ -125,8 +130,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return { kind: "pr", pr: parsePrRef(ref.trim()) };
   };
   const things: Thing[] = [
-    ...runs.map((r): Thing => ({ kind: "run", target: { kind: "run", build: parseRunRef(r) }, place: runLinkPlace(r) })),
-    ...robots.map((r): Thing => ({ kind: "run", target: { kind: "robot", build: parseRunRef(r) } })),
+    ...runThings,
     ...fabric.map((f): Thing => ({ kind: "run", target: wr.parseFabricJob(f) })),
     ...prs.map(prThing),
     ...branches.map((b): Thing => ({ kind: "branch", branch: b })),
@@ -232,6 +236,19 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (v.json) ctx.out(JSON.stringify({ done: true, what: r.what, failed: r.failed, outcome: r.reason === "no-checks" ? "no checks" : r.message, review: r.review }));
     else ctx.out(r.message.toLowerCase().includes(r.what.toLowerCase()) ? r.message : `${r.what}: ${r.message}`);
   };
+  const labelCounts = new Map<string, number>();
+  for (const t of todo) {
+    if (t.kind === "run" && t.target.kind !== "fabric") {
+      const label = wr.targetLabel(t.target);
+      labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+    }
+  }
+  const scopeLabel = (t: Thing, label: string) => {
+    if (t.kind !== "run" || t.target.kind === "fabric" || (labelCounts.get(wr.targetLabel(t.target)) ?? 0) < 2)
+      return label;
+    const place = t.place ?? localRemote;
+    return place?.org && place.project ? `${label} (${place.org}/${place.project})` : `${label} (current project)`;
+  };
   const results = await Promise.all(
     todo.map(async (t) => {
       let r: Result;
@@ -246,9 +263,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         // anything else that cannot be read ends the whole wait now: the others stop too, so nothing polls on after the answer
         stopAll();
         if (!watch.cannotHeal(e)) throw e;
-        const what = whatOf(t, wr.targetLabel);
+        const what = scopeLabel(t, whatOf(t, wr.targetLabel));
         return { what, reason: "error" as const, message: `could not read ${what} (${watch.errorLine(e)})`, failed: false };
       }
+      r.what = scopeLabel(t, r.what);
       if (r.reason === "timeout" || r.reason === "stopped" || r.reason === "error") return r;
       if (stopped) return { ...r, reason: "stopped" as const };
       answered.push(r);
@@ -339,7 +357,10 @@ function keyOf(t: Thing, local?: AdoRemote): string {
   if (t.kind === "branch") return `branch:${t.branch}`;
   if (t.kind === "job") return `job:${t.id}`;
   if (t.kind === "tests") return `tests:${t.root}`;
-  return `run:${JSON.stringify(t.target)}`;
+  const place = t.place;
+  const scoped = place?.project && (!local || place.org?.toLowerCase() !== local.org.toLowerCase() ||
+    place.project.toLowerCase() !== local.project.toLowerCase());
+  return `run:${JSON.stringify(t.target)}${scoped ? `:${JSON.stringify([place.org?.toLowerCase(), place.project?.toLowerCase()])}` : ""}`;
 }
 
 /** --id: the story's open pull requests (any repository) and the open jobs on its board. */
