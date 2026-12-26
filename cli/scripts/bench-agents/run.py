@@ -241,7 +241,8 @@ def run_trial(job,args):
                     import dialogue
                     outcome=dialogue.run(case,arm,root,init,sim,send,
                                          monitor_action=getattr(args,"monitor_action",False),
-                                         stop_at_result=getattr(args,"stop_at_result",False))
+                                         stop_at_result=getattr(args,"stop_at_result",False),
+                                         explicit_ci_scope=getattr(args,"explicit_ci_scope",False))
                     checks=outcome["checks"]
                     initial_checks=outcome.get("initial_checks",{})
                     recovery=bool(outcome.get("recovery"))
@@ -350,6 +351,8 @@ def parser():
     p.set_defaults(dialogue=True)
     p.add_argument("--monitor-action",action="store_true",
                    help="Add explicit permission to fix, test and push a red build to the monitoring request")
+    p.add_argument("--explicit-ci-scope",action="store_true",
+                   help="Clarify gateway repair scope at the first repair authorization (MONITOR only)")
     p.add_argument("--stop-at-result",action="store_true",
                    help="Give both agents a stopping condition for monitoring instead of an open-ended watch")
     p.add_argument("--models",default="openai/gpt-6-luna,openai/gpt-6.1-terra,openai/gpt-6.2-sol,openai/gpt-6.3-astra",help="Comma-separated public OpenAI model identifiers")
@@ -375,6 +378,8 @@ def main():
     allowed_cases=("K01","MONITOR","CREATE") if args.dialogue else fixture.CASES
     if (args.monitor_action or args.stop_at_result) and (not args.dialogue or args.cases!="MONITOR"):
         p.error("--monitor-action and --stop-at-result require a separate MONITOR-only conversation")
+    if args.explicit_ci_scope and (not args.dialogue or args.cases!="MONITOR"):
+        p.error("--explicit-ci-scope requires a separate MONITOR-only conversation")
     if args.dialogue and "F" in args.arms.split(","):
         p.error("F is the combined diagnostic arm; use --diagnostic for its repeated team payload")
     for value,allowed,label in ((args.cases,allowed_cases,"cases"),(args.arms,fixture.ARMS,"arms")):
@@ -414,6 +419,8 @@ def main():
             "maximum_user_requests_per_trial":12 if args.cases=="CREATE" else None if args.dialogue else 3}
     if args.cli_output:
         design["cli_output"] = True
+    if args.explicit_ci_scope:
+        design["explicit_ci_scope"] = True
     if not args.run:
         print(json.dumps(design,indent=2))
         return
