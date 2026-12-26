@@ -39,7 +39,7 @@ import { describePr, prBodyWithSummary } from "./prDescription.js";
 import { prLanguage, teamLanguage } from "./language.js";
 import { impactWarning } from "./prImpact.js";
 import { cutElsewhereNote, derivedNote, targetFor } from "./baseBranch.js";
-import { knownPrTarget, rememberPrTarget } from "./prTarget.js";
+import { knownPrTarget, rememberPrTarget, sawActivePr } from "./prTarget.js";
 import { fullDescription, lostRestLine, overflowNotVerified, postOverflow, writeDescription } from "./prWrite.js";
 import { PLAIN_PATHS } from "./gitx.js";
 import { spawnSync } from "./proc.js";
@@ -541,8 +541,54 @@ export async function resolvePr(ctx: Ctx, client: AdoClient, root: string, ref?:
   return getRequestedPr(client, pr.pullRequestId, rawDescription);
 }
 
+/** An implicit write requires the sole active PR of the current branch, including across pages. */
+async function resolveImplicitPrForWrite(client: AdoClient, root: string, rawDescription: boolean): Promise<PullRequest> {
+  const branch = currentBranch(root);
+  const source = `refs/heads/${branch}`;
+  const fork = (pr: PullRequest) => !!(pr as PullRequest & { forkSource?: unknown }).forkSource;
+  const invalid = () => new DpekError(`cannot verify the active PR for '${branch}'; pass --pr <number|url>: nothing written`);
+  let selected: PullRequest | undefined;
+  let token: string | null = null;
+  const seen = new Set<string>();
+  for (let page = 0; page < 10; page++) {
+    const { data, headers }: { data: { value?: PullRequest[] }; headers: Headers } = await client.request("GET", `${client.repoPath()}/pullrequests`, { query: {
+      "searchCriteria.sourceRefName": source, "searchCriteria.status": "active",
+      ...(token ? { continuationToken: token } : {}),
+    } });
+    if (!Array.isArray(data?.value)) throw invalid();
+    for (const pr of data.value) {
+      if (!pr || !Number.isSafeInteger(pr.pullRequestId) || pr.pullRequestId <= 0 ||
+          pr.status !== "active" || pr.sourceRefName !== source || typeof pr.targetRefName !== "string" ||
+          !pr.targetRefName.startsWith("refs/heads/") || pr.targetRefName.length <= "refs/heads/".length ||
+          fork(pr) || !matchesPrRepository(client, pr)) throw invalid();
+      if (selected) throw new DpekError(`more than one active pull request for '${branch}'; pass --pr <number|url>: nothing written`);
+      selected = pr;
+    }
+    token = headers.get("x-ms-continuationtoken");
+    if (!token) break;
+    if (seen.has(token)) throw invalid();
+    seen.add(token);
+  }
+  if (token) throw invalid();
+  if (!selected) {
+    sawActivePr(client, branch, undefined);
+    throw new DpekError(`no active pull request for branch '${branch}'; pass --pr <number|url> or run 'dpek pr create'`);
+  }
+  const pr = await getRequestedPr(client, selected.pullRequestId, rawDescription);
+  if (pr.status !== "active" || pr.sourceRefName !== source || pr.targetRefName !== selected.targetRefName) {
+    throw new DpekError(`PR !${pr.pullRequestId} changed state or branches; inspect it and pass --pr <number|url>: nothing written`);
+  }
+  const changedId = (listed?: string, detailed?: string) =>
+    listed && detailed && listed.toLowerCase() !== detailed.toLowerCase();
+  if (fork(pr) || changedId(selected.repository?.id, pr.repository?.id) ||
+      changedId(selected.repository?.project?.id, pr.repository?.project?.id) || !matchesPrRepository(client, pr)) throw invalid();
+  sawActivePr(client, branch, pr);
+  return pr;
+}
+
 /** A read may omit linked context on conflicting metadata. A change must stop. */
 export async function resolvePrForWrite(ctx: Ctx, client: AdoClient, root: string, ref?: string, rawDescription = false): Promise<PullRequest> {
+  if (!ref) return resolveImplicitPrForWrite(client, root, rawDescription);
   const pr = await resolvePr(ctx, client, root, ref, rawDescription);
   if (!matchesPrRepository(client, pr)) throw new DpekError(`PR !${pr.pullRequestId} returned a different project or repository: nothing changed`);
   return pr;
