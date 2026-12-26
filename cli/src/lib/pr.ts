@@ -758,17 +758,19 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   }
   // what this call changes in the text itself: the title follows that, not a TL;DR that was made fresh
   const edited = changed.length > 0;
+  // A scoped edit cannot change other PR fields. Compare the validated output byte for byte with the live detail.
+  const unchangedSection = !!o.keepRest && description === before;
   // the TL;DR on top follows every write of the description (prTldr.ts); a PR that has the block also when only its title,
   // draft state or target changes
   const wantsTldr = edited || ((!!o.title || o.draft !== undefined || !!o.target) && tl.hasTldr(description));
   // one read of the build policies, side by side with the title's reads below, to name a check that failed on the old
   // description after the write. Pipeline state does not belong in the persisted block.
-  const policiesP = wantsTldr ? tl.policiesQuietly(client, pr) : undefined;
+  const policiesP = wantsTldr && !unchangedSection ? tl.policiesQuietly(client, pr) : undefined;
   // over the Azure DevOps cap: shortened, the rest goes to one PR comment (written before the description)
   const lang = prLanguage(loadTeam(root));
   let fit: { description: string; overflow?: string } = changed.length ? splitOverflow(description, lang) : { description };
   // a criteria table without rows (cut, or left by an older version) is no table: that section goes
-  if (changed.length) patch.description = o.keepRest ? fit.description : ps.withoutBrokenCriteria(fit.description);
+  if (changed.length && !unchangedSection) patch.description = o.keepRest ? fit.description : ps.withoutBrokenCriteria(fit.description);
   if (o.title) (patch.title = o.title), changed.push("title");
   // the title follows what the PR does now: dpek's own title is written again (team pattern, story, summary, release
   // level); a title written by hand keeps its words (only the level is added, and dpek says what it would give)
@@ -825,7 +827,14 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   // the overflow comment first, then the PR: a comment that fails leaves the description as it was
   const { description: shortened, ...fields } = patch as { description?: string };
   const policiesBeforeWrite = shortened !== undefined ? await policiesP : undefined;
-  const overflow = shortened === undefined ? (await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch), undefined) : await writeDescription(client, pr.pullRequestId, { description: shortened, overflow: fit.overflow }, lang, fields);
+  let overflow: string | undefined;
+  if (!unchangedSection) {
+    if (shortened === undefined) await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch);
+    else overflow = await writeDescription(client, pr.pullRequestId, { description: shortened, overflow: fit.overflow }, lang, fields);
+  } else {
+    changed.length = 0;
+    said.push(`section ${updatedSection} already up to date`);
+  }
   // after the write, side by side: what dpek remembers on the PR, the checks and the review threads
   const rememberP = rememberProps(client, pr.pullRequestId, { ...(ownTitle ? { [TITLE_PROPERTY]: ownTitle } : {}), ...remember }, stored);
   const url = client.prUrl(pr.pullRequestId);
@@ -867,7 +876,8 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   const noiseLine = noise.length ? `\n${noiseText(noise, pr.pullRequestId)}` : "";
   const pendingLine = pending ? `\n${pendingHint(pending)}` : "";
   const devLine = devOnly ? `\n${devOnly}` : "";
-  return `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${said.map((s) => `\n${s}`).join("")}${again}${noiseLine}${pendingLine}${devLine}${review ? `\n${review}` : ""}`;
+  const result = unchangedSection ? `unchanged: ${url}` : `updated: ${url} (${changed.join(", ")})`;
+  return `PR !${pr.pullRequestId} ${result}${said.map((s) => `\n${s}`).join("")}${again}${noiseLine}${pendingLine}${devLine}${review ? `\n${review}` : ""}`;
 }
 
 /** Branch notes without the lines a reviewer does not need (counts, lint, files, refs): those stay private, the rest is woven in. */
