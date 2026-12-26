@@ -299,6 +299,12 @@ describe("worktree set: --all-repos", () => {
     const s = makeSet(nested);
     write(s.b, "b.txt", "2\n");
     const listing = await run(s.a, ["worktree", "list"]);
+    const all = await run(s.a, ["worktree", "list", "--all", "--refresh"]);
+    const overview = all.out.split("\nrepositories (")[0];
+    expect(all.code).toBe(0);
+    expect(overview).toContain("story 5");
+    expect(overview.includes(s.b)).toBe(nested);
+    expect(overview).not.toContain(s.bMain);
     const status = await run(s.a, ["status", "--all-repos"]);
     for (const result of [listing, status]) {
       expect(result.code).toBe(0);
