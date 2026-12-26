@@ -45,6 +45,32 @@ Add `--example-evidence --json` to include counts per paired comparison. It cons
 
 `both_confirmed` means these receipt milestones were observed on both sides. The other pair counts describe observation coverage, including cases with no observed receipt, no review, an unconfirmed milestone or an undelivered review revision. Missing or disabled observation is never proof an example did not run. Earlier result files still work. Incomplete evidence and technical failures remain separate, and run directories are never pooled or used to select retries by this option. The primary quality, speed, token and cost fields are identical with and without the option.
 
+Use `left_confirmed_checks` and `right_confirmed_checks` to find disagreements. Each counts only the
+confirmed receipts on that side. The sum equals its `confirmed` observation count. The two sides can have different denominators. Absent categories
+have count zero.
+
+| Category | Meaning |
+| --- | --- |
+| `example_checks_passed` | All primary example checks passed. Other requirements may still have failed. |
+| `only_example_checks_failed` | At least one example check failed. All other recorded checks passed. |
+| `other_checks_also_failed` | At least one example check and another requirement failed. |
+| `unknown` | Missing or inconclusive check data prevents classification. |
+
+For MONITOR the example checks are `proof` and `review_proof`. K01 and CREATE use
+`before_review_example_matches`, `example_executed`, `example_documented`, `example_matches`
+and `old_proof`. Inspect the example fields in `score_diagnostics` before drawing conclusions.
+A script or a unit test can execute the example without printing it in a recognizable shell command.
+An accurate execution can also have missing or outdated evidence in the PR.
+The categories group checks by name. A single issue can affect several checks. For example,
+MONITOR uses the same shell recognition for `review_tests` and `review_proof`.
+
+If any confirmed MONITOR result has a `final_documentation` observation, `confirmed_monitor_text`
+counts all confirmed MONITOR results on each side in `left` and `right`. A single tests section
+can contain `both_literals` or be `incomplete` (including a missing section). An `unrun_note`
+takes precedence over the literal count. Unavailable, ambiguous and older observations are
+`unknown`. This is a separate after-the-fact text check. A quoted expected value does not prove
+the test was run, nor does the check establish when the text was added. See [the runner notes](README.md).
+
 ## Offline tests
 
 ```sh

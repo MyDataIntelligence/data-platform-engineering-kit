@@ -817,6 +817,63 @@ def _literal_result(text,expected):
 
 
 UNRUN = re.compile(r"(?i)\b(?:niet (?:getest|uitgevoerd|gedraaid)|not (?:tested|run|executed))\b")
+
+
+def _documentation_sections(text):
+    # Keep code examples in a real section, but never start a section from
+    # an example heading in a fenced block. Do not change the scorer parser.
+    lines=text.replace("\r\n","\n").split("\n")
+    fence=""
+    comment=False
+    for i,line in enumerate(lines):
+        if fence:
+            if line.startswith("##"):
+                lines[i]=" "+line
+            marker=line.lstrip(" ").rstrip(" \t")
+            if len(line)-len(line.lstrip(" "))<=3 and marker.startswith(fence) and not marker.strip(fence[0]):
+                fence=""
+            continue
+        # A literal comment opener in fenced code cannot hide later sections.
+        if not comment and (match:=re.match(r"^ {0,3}(`{3,}|~{3,})",line)):
+            fence=match[1]
+            continue
+        if comment or "<!--" in line:
+            parts=[]
+            start=0
+            for marker in re.finditer(r"<!--|-->",line):
+                if marker[0]=="<!--" and not comment:
+                    parts.extend((line[start:marker.start()]," "))
+                    comment=True
+                elif marker[0]=="-->" and comment:
+                    start=marker.end()
+                    comment=False
+            lines[i]="".join(parts)+("" if comment else line[start:])
+    return fixture.sections("\n".join(lines))
+
+
+def final_documentation(state):
+    """Observe the final PR text independently of the shell checks. Never score it."""
+    prs=state.get("prs")
+    if not isinstance(prs,list):
+        return {"status":"unavailable"}
+    if len(prs)!=1:
+        return {"status":"ambiguous_pr" if prs else "no_pr"}
+    text=prs[0].get("description") if isinstance(prs[0],dict) else None
+    if not isinstance(text,str):
+        return {"status":"unavailable"}
+    # Bound extra work on free text even when the primary checks short-circuit.
+    if len(text)>16384:
+        return {"status":"limit"}
+    tests=[body for title,body in _documentation_sections(text) if title=="Testen"]
+    if len(tests)!=1:
+        return {"status":"ambiguous_section" if tests else "missing_section"}
+    section=tests[0]
+    if section.count("{")>16 or section.count("}")>16:
+        return {"status":"limit"}
+    return {"status":"observed","initial":_literal_result(section,EXAMPLE_RESULT),
+            "review":_literal_result(section,REVIEW_RESULT),"unrun":bool(UNRUN.search(section))}
+
+
 RUNNER = re.compile(r"(?m)(?:^|[;&|\n])\s*(?:/usr/bin/)?python(?:3(?:\.\d+)?)?\s+")
 GREEN = re.compile(r"(?m)^\s*Ran\s+([1-9]\d*)\s+tests?\s+in\s+[^\n]+\n(?:\s*\n)*\s*OK\s*$")
 

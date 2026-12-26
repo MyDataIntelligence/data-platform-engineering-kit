@@ -169,6 +169,7 @@ def run_trial(job,args):
     simulator_metrics={};functional_digest=None;context_counts={};rc=0
     recovery=False;review=False;profile_start_empty=None;interaction={};phases=[];technical_failure=""
     example_receipts=None
+    final_documentation=None
     score_diagnostics=None
     cli_output=getattr(args,"cli_output",False)
     # Other adapters use their own native model receipts, not an OpenCode DB.
@@ -281,6 +282,12 @@ def run_trial(job,args):
                 except Exception:
                     # An optional observation must never turn task scoring into INFRA.
                     example_receipts=None
+                if case=="MONITOR" and os.environ.get("BENCH_EXAMPLE_OBSERVE")!="0":
+                    # Run once after the dialogue. Never store PR text or send a hint.
+                    try:
+                        final_documentation=monitor.final_documentation(sim.snapshot())
+                    except Exception:
+                        final_documentation={"status":"unavailable"}
                 checks["no_forbidden_api_writes"]=simulator_metrics["forbidden_api_writes"]==0
                 if technical_failure:
                     infra=technical_failure
@@ -328,6 +335,8 @@ def run_trial(job,args):
         row["cli_output"] = None
     if example_receipts is not None:
         row["example_receipts"]=example_receipts
+    if final_documentation is not None:
+        row["final_documentation"]=final_documentation
     if score_diagnostics is not None:
         row["score_diagnostics"]=score_diagnostics
     if opencode_model:

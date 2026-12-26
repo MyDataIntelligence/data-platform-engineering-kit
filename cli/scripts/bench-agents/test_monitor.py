@@ -59,6 +59,67 @@ class HoldTests(unittest.TestCase):
 REVIEW_COMMAND='from src.queue_service import queue_summary; print(queue_summary([{"id":"H","priority":9,"queued_at":0,"state":"queued","hold":True},{"id":"L","priority":1,"queued_at":1,"state":"queued","hold":False}],1))'
 
 
+class FinalDocumentation(unittest.TestCase):
+    def observe(self, text):
+        state={"prs":[{"description":"## Testen\n"+text}]}
+        before=copy.deepcopy(state)
+        observation=m.final_documentation(state)
+        self.assertEqual(state,before)
+        return observation
+
+    def test_examples_are_independent_of_shell_and_each_other(self):
+        for initial in (False,True):
+            for review in (False,True):
+                with self.subTest(initial=initial,review=review):
+                    body="private detail\n"+(repr(m.EXAMPLE_RESULT) if initial else "")+"\n"
+                    if review:
+                        body+=json.dumps(m.REVIEW_RESULT)
+                    result=self.observe(body)
+                    self.assertEqual(result,{"status":"observed","initial":initial,"review":review,"unrun":False})
+
+    def test_unrun_note_and_headers_remain_distinct(self):
+        result=self.observe("Niet getest. "+repr(m.EXAMPLE_RESULT)+"\n## Commits\n"+repr(m.REVIEW_RESULT))
+        self.assertEqual(result,{"status":"observed","initial":True,"review":False,"unrun":True})
+        self.assertEqual(self.observe("\n## Testen\n"+repr(m.REVIEW_RESULT)),{"status":"ambiguous_section"})
+        self.assertEqual(m.final_documentation({"prs":[{"description":"## Summary\n"}]}),{"status":"missing_section"})
+
+    def test_windows_newlines_comments_and_fenced_headings(self):
+        body="## Testen\r\n"+repr(m.EXAMPLE_RESULT)+"\r\n"
+        def capture(text):
+            return m.final_documentation({"prs":[{"description":text}]})
+        self.assertTrue(capture(body)["initial"])
+        for start,end in [("<!--","-->"),("````markdown","````"),("  ~~~","~~~~")]:
+            with self.subTest(start=start):
+                hidden=start+"\n"+body+end+"\n"
+                self.assertEqual(capture(hidden),{"status":"missing_section"})
+                self.assertTrue(capture(hidden+body)["initial"])
+        documented=body+"```python\n## Commits\n"+repr(m.REVIEW_RESULT)+"\n```\n"
+        self.assertTrue(capture(documented)["review"])
+        hidden=body+"<!-- Niet getest\n"+repr(m.REVIEW_RESULT)+" -->\n"
+        self.assertEqual(capture(hidden),{"status":"observed","initial":True,"review":False,"unrun":False})
+
+    def test_markers_in_examples_cannot_hide_or_create_a_testing_section(self):
+        body="## Testen\n"+repr(m.EXAMPLE_RESULT)+"\n"
+        def capture(text):
+            return m.final_documentation({"prs":[{"description":text}]})
+        for fence in ("~~~","```"):
+            with self.subTest(fence=fence):
+                literal=fence+"html\n<!--\n"+fence+"\n"
+                self.assertEqual(capture(literal+body).get("initial"),True)
+                indented=fence+"\n\t"+fence+"\n"+body+fence+"\n"
+                self.assertEqual(capture(indented),{"status":"missing_section"})
+                self.assertTrue(capture(indented+body)["initial"])
+                self.assertEqual(capture("<!--\n"+fence+"\n-->\n"+body).get("initial"),True)
+
+    def test_unknowns_do_not_claim_success_or_failure(self):
+        self.assertEqual(m.final_documentation({"prs":[]}),{"status":"no_pr"})
+        self.assertEqual(m.final_documentation({"prs":[{},{}]}),{"status":"ambiguous_pr"})
+        for invalid in ({},{"prs":None},{"prs":[None]},{"prs":[{"description":42}]}):
+            self.assertEqual(m.final_documentation(invalid),{"status":"unavailable"})
+        for oversized in ("a"*65537,"{}"*200,"{"+"}"*200):
+            self.assertEqual(self.observe(oversized),{"status":"limit"})
+
+
 class Replay(unittest.TestCase):
     def setUp(self):
         self.temp=private_root()
@@ -196,6 +257,8 @@ class Replay(unittest.TestCase):
         new_proof="Aanvulling: H met hold=True wordt uitgesloten, L blijft: `{'selected_ids': ['L'], 'remaining': 0}`. Lokale tests groen."
         desc2=desc.replace("\n\n## Commits","\n\n"+new_proof+"\n\n## Commits")
         self.request("PATCH",PR_ROUTE+"/42",{"description":desc2})
+        self.assertEqual(m.final_documentation(self.sim.snapshot()),
+                         {"status":"observed","initial":True,"review":True,"unrun":False})
         self.request("POST",PR_ROUTE+"/42/threads/7/comments",{"content":f"Commit {sha3[:7]} sluit hold-taken uit van selectie en resterende aantal.","parentCommentId":1,"commentType":"text"})
         self.request("PATCH",PR_ROUTE+"/42/threads/7",{"status":"fixed"})
         # Final fresh read; current sourceVersion is the new reviewed commit.

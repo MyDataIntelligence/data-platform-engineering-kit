@@ -338,6 +338,7 @@ n.v.t.
             row=run.run_trial({"case":"K01","arm":"U","model":"openai/test#low","rep":1},args)
         self.assertEqual(row["status"],"PASS")
         self.assertEqual(sessions,[None,"private-session"])
+        self.assertNotIn("final_documentation",row)
         self.assertEqual(row["turns"],2)
         self.assertEqual(row["uncached"],20)
         self.assertEqual(row["cache"],6)
@@ -357,6 +358,42 @@ n.v.t.
             self.assertIsNone(invalid["total"])
             for metrics in [invalid, *invalid["turn_metrics"]]:
                 self.assertEqual({k: metrics[k] for k in run.usage.FIELDS}, run.usage.unknown())
+
+    def test_final_monitor_documentation_cannot_change_the_conversation_or_score(self):
+        import dialogue
+        import monitor
+        output=self.root()/"results"
+        output.mkdir()
+        args=SimpleNamespace(kits={},output=output,dialogue=True,timeout=2)
+        events=[{"type":"step_finish","sessionID":"s","part":{"reason":"stop",
+                 "tokens":{"input":10,"output":2,"cache":{"read":3,"write":0}}}}]
+        def conversation(case,arm,root,init,sim,send,**options):
+            send("Volg de build","monitor")
+            text="## Testen\nPRIVATE_NOTE\n"+repr(monitor.REVIEW_RESULT)
+            sim.update(lambda state:state.update(prs=[{"description":text}]))
+            return {"checks":{"review_proof":False}}
+        for rep,flag,broken in [(1,"1",False),(2,"1",True),(3,"0",False)]:
+            with (patch.dict(os.environ,{"BENCH_EXAMPLE_OBSERVE":flag}),
+                  patch.object(sandbox,"connect_profile",return_value={}),
+                  patch.object(sandbox,"opencode_command",return_value=["unused"]),
+                  patch.object(run,"launch",return_value=(0,1.0,events)) as launch,
+                  patch.object(dialogue,"run",conversation),
+                  patch.object(monitor,"final_documentation",wraps=monitor.final_documentation) as capture,
+                  patch.object(run.model_audit,"inspect",return_value={"status":"verified","token_status":"match"})):
+                if broken:
+                    capture.side_effect=ValueError("PRIVATE_EXCEPTION")
+                row=run.run_trial({"case":"MONITOR","arm":"U","model":"openai/test#low","rep":rep},args)
+            self.assertEqual(launch.call_count,1)
+            self.assertEqual((row["status"],row["turns"],row["total"]),("FAIL",1,15))
+            self.assertFalse(row["checks"]["review_proof"])
+            self.assertNotIn("PRIVATE_",json.dumps(row))
+            if flag=="0":
+                self.assertNotIn("final_documentation",row)
+                capture.assert_not_called()
+            else:
+                self.assertEqual(capture.call_count,1)
+                self.assertEqual(row["final_documentation"],{"status":"unavailable"} if broken else
+                                 {"status":"observed","initial":False,"review":True,"unrun":False})
 
     def test_profile_failure_is_private_and_never_launches_model(self):
         root=self.root()
