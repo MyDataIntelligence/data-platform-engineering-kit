@@ -1196,7 +1196,7 @@ async function sinceGreenPart(ctx: Ctx, client: AdoClient, build: Build, steps: 
     const { compareSinceGreen, formatSinceGreen } = await import("./pipelineSinceGreen.js");
     // Match standalone since-green's default error window, even when logs --failed was given an explicit --tail.
     const errors = errorLines(tailLogs(steps, LOGS_TAIL).join("\n"), 5);
-    const d = await compareSinceGreen(ctx, client, build, errors);
+    const d = await compareSinceGreen(ctx, client.limited(), build, errors);
     // its first line and the error repeat the head: from the comparison on
     const text = formatSinceGreen(d)
       .split("\n")
