@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -51,6 +51,20 @@ function homes(): Record<string, string> {
   };
 }
 const home = homes();
+
+type PackManifest = { filename: string; files: { path: string }[] };
+let packed: PackManifest | undefined;
+function archive(): PackManifest {
+  if (!packed) {
+    const npm = { ...process.env, ...home, npm_config_cache: join(home.HOME, "npm-cache"),
+      npm_config_userconfig: join(home.HOME, "user.npmrc"), npm_config_globalconfig: join(home.HOME, "global.npmrc"),
+      npm_config_offline: "true", npm_config_update_notifier: "false" };
+    const r = spawnSync("npm", ["pack", "--json", "--ignore-scripts"], { cwd: pkg, encoding: "utf8", shell: true, env: npm });
+    expect(r.status, r.stderr).toBe(0);
+    packed = JSON.parse(r.stdout)[0] as PackManifest;
+  }
+  return packed;
+}
 
 const run = (args: string[], cwd: string, env: Record<string, string> = {}) =>
   spawnSync(process.execPath, [bin, ...args], { cwd, encoding: "utf8", env: { ...process.env, ...home, ...env } });
@@ -124,9 +138,7 @@ describe("built cli", () => {
   });
 
   it("npm pack lists the bundled skills and commands", () => {
-    const r = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: pkg, encoding: "utf8", shell: true });
-    expect(r.status).toBe(0);
-    const files = (JSON.parse(r.stdout)[0].files as { path: string }[]).map((f) => f.path.replace(/\\/g, "/"));
+    const files = archive().files.map((f) => f.path.replace(/\\/g, "/"));
     expect(files).toContain("pack/skills/start-here/SKILL.md");
     expect(files).toContain("pack/skills/_shared/references/team.schema.yaml");
     expect(files).toContain("pack/commands/opencode/pr.md");
@@ -135,6 +147,50 @@ describe("built cli", () => {
     // one file per folder the installer copies from: a folder missing from the package would leave colleagues without it
     for (const f of ["pack/agents/opencode/dpek.md", "pack/agents/opencode2/dpek.md", "pack/agents/copilot/dpek.agent.md", "pack/agents/codex/dpek.toml", "pack/agents/claude/dpek.md", "pack/plugins/opencode/dpek-run-state.js", "pack/plugins/opencode2/dpek-run-state.js", "pack/extras/i-have-adhd/LICENSE", "pack/guidelines/python.md", "pack/prompts/story-run.md", "pack/commands/copilot/pr.prompt.md"]) expect(files, f).toContain(f);
     expect(files).toContain("dist/cli.js");
+  });
+  it("resumes a postponed agent refresh on a normal invocation of the packed CLI", () => {
+    const target = tmp("dpek-smoke-extracted-");
+    const extracted = spawnSync("tar", ["-xzf", join(pkg, archive().filename), "-C", target], { encoding: "utf8" });
+    expect(extracted.status, extracted.stderr).toBe(0);
+    const app = join(target, "package");
+    const meta = join(app, "package.json");
+    const packageJson = readFileSync(meta, "utf8");
+    const profile = homes();
+    const env: NodeJS.ProcessEnv = { ...process.env, ...profile, CI: "true" };
+    delete env.VITEST; // exercise production startup maintenance
+    const invoke = (...args: string[]) => {
+      const result = spawnSync(process.execPath, [join(app, "dist", "cli.js"), ...args], { cwd: target, encoding: "utf8", env });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stderr;
+    };
+    // Seed a prior version using this archive's own installer, with no registry or historical package.
+    const old = "0.0.0";
+    writeFileSync(meta, JSON.stringify({ ...JSON.parse(packageJson), version: old }));
+    invoke("skills", "install", "--client", "codex");
+    invoke("prefs", "list");
+    writeFileSync(meta, packageJson);
+
+    const stamp = join(profile.DPEK_CONFIG_HOME, "cli-version");
+    const pending = stamp + ".retry.json";
+    const agent = join(profile.CODEX_HOME, "agents", "dpek.toml");
+    const edited = join(profile.CODEX_HOME, "skills", "pr", "SKILL.md");
+    const userContent = readFileSync(edited, "utf8") + "\nA local preference.\n";
+    writeFileSync(edited, userContent);
+    expect(readFileSync(stamp, "utf8").trim()).toBe(old);
+    expect(readFileSync(agent, "utf8")).toContain(`# dpek ${old}`);
+    rmSync(agent);
+    mkdirSync(agent); // an existing directory at the managed path postpones this file
+    expect(invoke("prefs", "list")).toContain("were not refreshed");
+    expect(readFileSync(stamp, "utf8").trim()).toBe(old);
+    expect(existsSync(pending)).toBe(true);
+    rmSync(agent, { recursive: true });
+
+    expect(invoke("prefs", "list")).toContain("skills and agents of codex refreshed");
+    expect(readFileSync(agent, "utf8")).toContain(`# dpek ${version}`);
+    expect(readFileSync(edited, "utf8")).toBe(userContent);
+    expect(readFileSync(stamp, "utf8").trim()).toBe(version);
+    expect(existsSync(pending)).toBe(false);
+    expect(invoke("prefs", "list")).toBe("");
   });
 });
 
