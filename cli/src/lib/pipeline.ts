@@ -72,10 +72,18 @@ async function definitionId(client: AdoClient, name: string): Promise<number> {
   return (await (await import("./pipelineAdmin.js")).resolveDefinition(client, ref)).id;
 }
 
-async function buildsFor(client: AdoClient, branchName: string | undefined, def: number | undefined, top: number): Promise<Build[]> {
+/** Narrow the server page when the repository id is already known. Still check the returned rows. */
+export function repoBuildFilter(repositoryId?: string) {
+  return typeof repositoryId === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(repositoryId)
+    ? { repositoryId, repositoryType: "TfsGit" }
+    : {};
+}
+
+async function buildsFor(client: AdoClient, branchName: string | undefined, def: number | undefined, top: number, repositoryId?: string): Promise<Build[]> {
   const r = await client.get<{ value?: Build[] }>("build/builds", {
     ...(branchName ? { branchName } : {}),
     ...(def ? { definitions: def } : {}),
+    ...repoBuildFilter(repositoryId),
     queryOrder: "queueTimeDescending",
     $top: top,
   });
@@ -114,23 +122,32 @@ export async function selectBuilds(client: AdoClient, root: string, o: SelectOpt
     const active = await findActivePr(client, branch);
     if (active) prId = active.pullRequestId;
   }
-  if (prId) {
-    let queriedBranch = `refs/pull/${prId}/merge`;
-    // A caller which already read the complete PR (watch) can share that snapshot.
-    const [pr, mergeBuilds] = await Promise.all([
-      knownPr ? Promise.resolve(knownPr).then((pr) => pr.pullRequestId === prId ? pr : getPr(client, prId) as Promise<PipelinePr>) : getPr(client, prId) as Promise<PipelinePr>,
-      buildsFor(client, queriedBranch, def, top),
-    ]);
-    let builds = mergeBuilds;
-    if (!builds.length && !hasFork(pr) && typeof pr.sourceRefName === "string") {
-      queriedBranch = branchRef(shortBranch(pr.sourceRefName));
-      builds = await buildsFor(client, queriedBranch, def, top);
-    }
-    // a pull request from a fork: its branch is not in this repository
-    return { builds, label: `PR !${prId}`, source: hasFork(pr) || typeof pr.sourceRefName !== "string" ? undefined : shortBranch(pr.sourceRefName), prHead: pr.lastMergeSourceCommit?.commitId, prId, pr, queriedBranch };
-  }
+  if (prId) return selectPrBuilds(client, prId, def, top, knownPr);
   const queriedBranch = branchRef(branch!);
   return { builds: await buildsFor(client, queriedBranch, def, top), label: `branch ${branch}`, source: shortBranch(branch!), queriedBranch };
+}
+
+async function selectPrBuilds(client: AdoClient, prId: number, def: number | undefined, top: number, knownPr?: PipelinePr | Promise<PipelinePr>): Promise<Selection> {
+  let queriedBranch = `refs/pull/${prId}/merge`;
+  // A caller which already read the complete PR (watch) can share that snapshot.
+  const [pr, mergeBuilds] = await Promise.all([
+    knownPr ? Promise.resolve(knownPr).then((pr) => pr.pullRequestId === prId ? pr : getPr(client, prId) as Promise<PipelinePr>) : getPr(client, prId) as Promise<PipelinePr>,
+    buildsFor(client, queriedBranch, def, top),
+  ]);
+  // Only definite mismatches count as an empty page. Never substitute a source run for a
+  // merge run whose owner is still unknown. No extra reads on an ordinary merge page.
+  const owner = identity(pr.repository?.id);
+  const allForeign = owner && mergeBuilds.every(b => {
+    const id = identity(b.repository?.id);
+    return id && id !== owner;
+  });
+  let builds = allForeign ? [] : mergeBuilds;
+  if (!builds.length && !hasFork(pr) && typeof pr.sourceRefName === "string") {
+    queriedBranch = branchRef(shortBranch(pr.sourceRefName));
+    builds = await buildsFor(client, queriedBranch, def, top, pr.repository?.id);
+  }
+  // a pull request from a fork: its branch is not in this repository
+  return { builds, label: `PR !${prId}`, source: hasFork(pr) || typeof pr.sourceRefName !== "string" ? undefined : shortBranch(pr.sourceRefName), prHead: pr.lastMergeSourceCommit?.commitId, prId, pr, queriedBranch };
 }
 
 const mergeRef = (ref: unknown): boolean => typeof ref === "string" && ref.startsWith("refs/pull/");
@@ -315,28 +332,16 @@ export async function currentBuildPolicy(client: AdoClient, sel: { prId?: number
   }
 }
 
-/** Resolve a current selection without allowing a newer historical run (or another repository's matching branch name)
- * to masquerade as the latest run of the pushed commit. Exact PR merge SHA is preferred: an unchanged source SHA does
- * not make an older merge against a different target current. A newest unknown run must remain unknown until verified. */
-export async function currentBuildSelection(client: AdoClient, sel: Selection, o: { explicitRun?: boolean; checkPolicy?: boolean } = {}): Promise<CurrentSelection> {
-  if (o.explicitRun) return { runs: sel.builds.map((build) => ({ build, freshness: "current", commit: commitOf(build) })) };
-  const expectedTarget = sel.pr?.lastMergeTargetCommit?.commitId;
+/** Share the repository lookup across every definition in this one response. */
+function repositoryMatcher(client: AdoClient, sel: Pick<Selection, "pr" | "queriedBranch" | "prId">) {
   const fork = hasFork(sel.pr);
-  const verifyTarget = (fork || !!sel.pr?.lastMergeTargetCommit) && sel.builds.some((b) =>
-    mergeRef(b.sourceBranch ?? sel.queriedBranch));
-  // A move on either branch invalidates an old merge. Use exact, bounded
-  // ref reads rather than a repository-wide list; when the source cannot be
-  // verified, an additional target read cannot prove this result anyway.
-  const head = await headCommit(client, sel);
-  const target = head && verifyTarget && sel.pr?.targetRefName ? await refCommit(client, sel.pr.targetRefName) : undefined;
-  if (!sel.builds.length) return { head, runs: [], ...(o.checkPolicy ? { policy: await currentBuildPolicy(client, sel, []) } : {}) };
   const ownName = client.remote.repo.toLowerCase();
   const ownId = identity(sel.pr?.repository?.id);
   let resolvedId: Promise<string | undefined> | undefined;
-  const belongs = async (b: Build): Promise<boolean | undefined> => {
+  return async (b: Build): Promise<boolean | undefined> => {
     // A project-scoped branch query may also return the branch of another repository. A fork's source branch cannot
     // be substituted by a same-named branch in the target repository if its PR merge has no runs.
-    if (b.sourceBranch !== undefined && typeof b.sourceBranch !== "string") return undefined;
+    if (malformedIdentity(b.sourceBranch)) return undefined;
     if (sel.queriedBranch && b.sourceBranch && b.sourceBranch !== sel.queriedBranch) return false;
     if (fork && !mergeRef(b.sourceBranch)) return false;
     if (malformedIdentity(sel.pr?.repository?.id) || malformedIdentity(b.repository?.id) || malformedIdentity(b.repository?.name)) return undefined;
@@ -356,6 +361,81 @@ export async function currentBuildSelection(client: AdoClient, sel: Selection, o
     const actual = await resolvedId;
     return actual ? id === actual : undefined;
   };
+}
+
+/** Build lists are project-wide. Check ownership before selecting a run, reading logs or choosing a definition.
+ * Summary views can reject a known old PR snapshot without doing a live poll. The watcher still checks both refs. */
+export async function repositoryBuilds(client: AdoClient, sel: Selection, snapshot = false) {
+  const belongs = repositoryMatcher(client, sel);
+  const builds: Build[] = [];
+  const decided = new Set<number | string>();
+  const stale = new Set<number | string>();
+  let uncertain = false;
+  const mismatchedPr = sel.pr && sel.prId !== undefined && sel.pr.pullRequestId !== sel.prId;
+  if (mismatchedPr) return { builds, uncertain: true };
+  for (const row of sel.builds) {
+    // Newest first. Ignore older history after a decision for this definition. A stale
+    // revision can be superseded by a matching run, an unknown owner cannot.
+    const key = row.definition?.id ?? `run:${row.id}`;
+    if (snapshot && decided.has(key)) continue;
+    const build = row.sourceBranch === undefined && sel.queriedBranch ? { ...row, sourceBranch: sel.queriedBranch } : row;
+    const own = await belongs(build);
+    if (own === false) continue;
+    if (own === undefined) {
+      uncertain = true;
+      if (snapshot) decided.add(key);
+      continue;
+    }
+    if (snapshot && sel.pr) {
+      const expected = mergeRef(build.sourceBranch) ? sel.pr.lastMergeCommit?.commitId : sel.prHead;
+      const source = commitOf(build);
+      if ((expected && !equalSha(expected, build.sourceVersion)) || (sel.prHead && source && !equalSha(source, sel.prHead))) {
+        stale.add(key);
+        continue;
+      }
+      // A filtered branch name is not revision evidence. A shortened PR response might
+      // omit the merge SHA. In that case the source must be verifiable on both sides.
+      if (!equalSha(expected, build.sourceVersion) && !equalSha(sel.prHead, source)) {
+        uncertain = true;
+        if (build.status === "completed" && (build.result === "succeeded" || build.result === "partiallySucceeded")) {
+          decided.add(key);
+          continue;
+        }
+      }
+    }
+    builds.push(build);
+    if (snapshot) {
+      decided.add(key);
+      stale.delete(key);
+    }
+  }
+  return { builds, uncertain: uncertain || stale.size > 0 };
+}
+
+export const INCOMPLETE_BUILDS = "one or more builds could not be verified for this repository and PR revision";
+
+/** A PR already returned by work or crossrepo. No second PR read and no source fallback for a fork. */
+export async function prBuilds(client: AdoClient, pr: PipelinePr) {
+  const sel = await selectPrBuilds(client, pr.pullRequestId, undefined, 10, pr);
+  return repositoryBuilds(client, sel, true);
+}
+
+/** Resolve a current selection without allowing a newer historical run (or another repository's matching branch name)
+ * to masquerade as the latest run of the pushed commit. Exact PR merge SHA is preferred: an unchanged source SHA does
+ * not make an older merge against a different target current. A newest unknown run must remain unknown until verified. */
+export async function currentBuildSelection(client: AdoClient, sel: Selection, o: { explicitRun?: boolean; checkPolicy?: boolean } = {}): Promise<CurrentSelection> {
+  if (o.explicitRun) return { runs: sel.builds.map((build) => ({ build, freshness: "current", commit: commitOf(build) })) };
+  const expectedTarget = sel.pr?.lastMergeTargetCommit?.commitId;
+  const fork = hasFork(sel.pr);
+  const verifyTarget = (fork || !!sel.pr?.lastMergeTargetCommit) && sel.builds.some((b) =>
+    mergeRef(b.sourceBranch ?? sel.queriedBranch));
+  // A move on either branch invalidates an old merge. Use exact, bounded
+  // ref reads rather than a repository-wide list; when the source cannot be
+  // verified, an additional target read cannot prove this result anyway.
+  const head = await headCommit(client, sel);
+  const target = head && verifyTarget && sel.pr?.targetRefName ? await refCommit(client, sel.pr.targetRefName) : undefined;
+  if (!sel.builds.length) return { head, runs: [], ...(o.checkPolicy ? { policy: await currentBuildPolicy(client, sel, []) } : {}) };
+  const belongs = repositoryMatcher(client, sel);
   const classify = async (row: Build): Promise<CurrentRun> => {
     // The branch filter itself identifies the response when an abbreviated build omits sourceBranch.
     const build = row.sourceBranch === undefined && sel.queriedBranch ? { ...row, sourceBranch: sel.queriedBranch } : row;
@@ -684,7 +764,9 @@ export async function pipelineFollow(ctx: Ctx, o: SelectOpts & { timeout?: strin
 
 export async function pipelineRuns(ctx: Ctx, o: SelectOpts & { json?: boolean }): Promise<string> {
   const { root, client } = pipelinePlace(ctx, o);
-  const { builds, label } = await selectBuilds(client, root, { ...o, top: o.top ?? 10 });
+  const sel = await selectBuilds(client, root, { ...o, top: o.top ?? 10 });
+  const { label } = sel;
+  const builds = o.run ? sel.builds : (await repositoryBuilds(client, sel)).builds;
   const rows = builds.slice(0, o.top ?? 10);
   if (o.json) return JSON.stringify(rows.map((b) => ({ id: b.id, result: stateOf(b), branch: b.sourceBranch && shortBranch(b.sourceBranch), time: b.queueTime, reason: b.reason, pipeline: defName(b) })));
   if (!rows.length) return `${label}: no pipeline runs found`;
@@ -976,7 +1058,11 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   if (o.run) build = await client.get<Build>(`build/builds/${parseRunRef(o.run)}`);
   else {
     selection = await selectBuilds(client, root!, {});
+    const scoped = await repositoryBuilds(client, selection);
+    selection.builds = scoped.builds;
     build = selection.builds.find((b) => b.status === "completed" && b.result === "failed");
+    if (!build && scoped.uncertain)
+      throw new DpekError("cannot confirm the repository of every run. Check the pipeline and pass --run <id> to read its logs.");
     if (!build) return "no failed run on this branch";
   }
   const branch = shortBranch(build.sourceBranch ?? "");
@@ -985,10 +1071,21 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   let history: Build[] | undefined = [];
   if (build.sourceBranch && !build.sourceBranch.startsWith("refs/pull/")) {
     try {
-      // The unfiltered selection already read the same branch's newest 20 runs; count the newest 10 as before.
-      history = selection?.queriedBranch === build.sourceBranch
-        ? selection.builds.slice(0, 10)
-        : await buildsFor(client, build.sourceBranch, undefined, 10);
+      if (selection?.queriedBranch === build.sourceBranch) {
+        history = selection.builds.slice(0, 10);
+      } else {
+        // An explicit run can be in another repository. Its own identity anchors the optional history.
+        const selected = build;
+        const list = await buildsFor(client, build.sourceBranch, undefined, 10, selected.repository?.id);
+        history = list.filter(b => {
+          if (b.sourceBranch !== undefined && b.sourceBranch !== selected.sourceBranch) return false;
+          if (b.id === selected.id) return true;
+          const a = selected.repository, r = b.repository;
+          if (malformedIdentity(a?.id) || malformedIdentity(r?.id)) return false;
+          if (a?.id && r?.id) return identity(a.id) === identity(r.id);
+          return !!identity(a?.name) && identity(a?.name) === identity(r?.name);
+        });
+      }
     } catch (e) {
       // An explicit run and its actual logs can be available even when the optional branch list is absent.
       // AdoClient emits this exact DpekError for a 404 on this endpoint; do not mask sign-in, access or other failures.
@@ -1052,6 +1149,18 @@ async function sinceGreenPart(ctx: Ctx, client: AdoClient, build: Build, steps: 
   }
 }
 
+/** A rerun writes in this checkout's project. Do not reinterpret a different project's build id here. */
+function rerunId(client: AdoClient, input: string): number {
+  const value = input.trim();
+  if (/^\d+$/.test(value)) return parseRunRef(value);
+  const place = runLinkPlace(value);
+  if (!place.org || !place.project || identity(place.org) !== identity(client.remote.org) || identity(place.project) !== identity(client.remote.project))
+    throw new DpekError("use a run number or a build link from the current project");
+  const ids = new URL(value).searchParams.getAll("buildId");
+  if (ids.length !== 1 || !/^\d+$/.test(ids[0])) throw new DpekError("use a link with one numeric buildId");
+  return parseRunRef(ids[0]);
+}
+
 /**
  * After a fix is pushed: the run of the failed pipeline for the pushed commit. When the push started one (a CI trigger)
  * that run is returned; otherwise the pipeline of the failed run is queued again on this branch. One command instead of
@@ -1061,22 +1170,66 @@ export async function pipelineRerun(ctx: Ctx, o: { run?: string; allowApply?: bo
   const { client, root } = repoClient(ctx);
   const branch = currentBranch(root);
   const head = git(root, ["rev-parse", "HEAD"]).trim();
-  const { builds } = await selectBuilds(client, root, { branch });
-  const failed = o.run ? await client.get<Build>(`build/builds/${parseRunRef(o.run)}`) : builds.find((b) => b.status === "completed" && b.result === "failed");
+  const ref = branchRef(branch);
+  const belongs = repositoryMatcher(client, {});
+  const unknown = () => new DpekError("cannot verify the repository of a run on this branch. Check pipeline status before queuing another run.");
+  const recent = async (build?: Build) =>
+    (await buildsFor(client, ref, build?.definition?.id, 20, build?.repository?.id))
+      .filter(b => b.sourceBranch === undefined || b.sourceBranch === ref);
+  let failed: Build | undefined;
+  let builds: Build[] | undefined;
+  if (o.run) {
+    const id = rerunId(client, o.run);
+    failed = await client.get<Build>(`build/builds/${id}`);
+    if (failed.id !== id || !(await belongs(failed))) throw unknown();
+  } else {
+    builds = await recent();
+    for (const b of builds) {
+      if (b.status !== "completed" || b.result !== "failed") continue;
+      const owner = await belongs(b);
+      if (owner === undefined) throw unknown();
+      if (owner) {
+        failed = b;
+        break;
+      }
+    }
+  }
   if (!failed?.definition) throw new DpekError(`no failed run on ${branch} to run again; pass --run <id>`);
+  if (!Number.isSafeInteger(failed.definition.id) || failed.definition.id <= 0) throw new DpekError("the run has no valid pipeline definition id");
   const pipeline = failed.definition.name;
   refuseNeverTouchPipelineAt(ctx.cwd, "starts", pipeline, failed.definition.id);
-  const ownOf = (list: Build[]) => list.find((b) => b.definition?.id === failed.definition!.id && b.sourceVersion === head && b.id !== failed.id && isDeepStrictEqual(b.templateParameters ?? {}, failed.templateParameters ?? {}));
-  let own = ownOf(builds);
+  const original = failed;
+  const ownOf = async (list: Build[]) => {
+    let ambiguous = false;
+    for (const b of list) {
+      if (b.id === original.id || b.definition?.id !== original.definition!.id || b.sourceVersion !== head ||
+        !isDeepStrictEqual(b.templateParameters ?? {}, original.templateParameters ?? {})) continue;
+      const owner = await belongs(b);
+      if (owner) return b;
+      if (owner === undefined) ambiguous = true;
+    }
+    if (ambiguous) throw unknown();
+  };
+  let own = await ownOf(builds ?? await recent(failed));
   // a CI trigger needs a few seconds after the push to create its run: look twice more before queuing a second one
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (let i = 0; !own && i < 2; i++) {
     await sleep(5000);
-    own = ownOf((await selectBuilds(client, root, { branch })).builds);
+    own = await ownOf(await recent(failed));
   }
   if (own) return { id: own.id, pipeline, branch, queued: false };
+  // A definition can be pointed at another repository after the original run. Check the
+  // live id before writing. A matching display name on its own cannot authorize a queue.
+  const checked = await client.get<import("./tfGuard.js").PipelineDefinition>(`build/definitions/${failed.definition.id}`);
+  const owner = identity(checked?.repository?.id);
+  if (checked?.id !== failed.definition.id || !owner || !repoBuildFilter(owner).repositoryId ||
+      (checked.repository?.type !== undefined && identity(checked.repository.type) !== "tfsgit") ||
+      (failed.repository?.id && owner !== identity(failed.repository.id)) ||
+      !(await belongs({ id: failed.id, repository: { id: owner } })))
+    throw new DpekError("cannot confirm the current pipeline definition belongs to this repository. No run queued.");
+  if (checked.name && checked.name !== pipeline) refuseNeverTouchPipelineAt(ctx.cwd, "starts", checked.name, checked.id);
   // an agent: no parameters copied into a Terraform pipeline, and an apply pipeline only after the user's yes (--allow-apply)
-  await (await import("./tfGuard.js")).guardTfPipeline(ctx, client, root, { id: failed.definition.id, name: pipeline }, { what: "opnieuw gestart", params: Object.keys(failed.templateParameters ?? {}).length > 0, allowApply: o.allowApply });
+  await (await import("./tfGuard.js")).guardTfPipeline(ctx, client, root, checked, { what: "opnieuw gestart", params: Object.keys(failed.templateParameters ?? {}).length > 0, allowApply: o.allowApply, checked });
   const b = await client.post<Build>("build/builds", {
     definition: { id: failed.definition.id },
     sourceBranch: branchRef(branch),

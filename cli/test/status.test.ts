@@ -68,13 +68,14 @@ describe("dpek status", () => {
   it("summarises story, PR, pipeline and open threads for a resumed session", async () => {
     const { dir } = makeRepo();
     sh(dir, ["checkout", "-b", "feature/7-csv"]);
-    const pr = { pullRequestId: 5, title: "7 CSV", status: "active", isDraft: false, sourceRefName: "refs/heads/feature/7-csv", targetRefName: "refs/heads/main" };
+    const merge = "a".repeat(40);
+    const pr = { pullRequestId: 5, title: "7 CSV", status: "active", isDraft: false, sourceRefName: "refs/heads/feature/7-csv", targetRefName: "refs/heads/main", lastMergeCommit: { commitId: merge } };
     const routes: Route[] = [
       { match: /_apis\/wit\/workitems\/7\?/, respond: () => ({ body: { id: 7, fields: { "System.Title": "CSV export", "System.State": "Active", "System.WorkItemType": "User Story" } } }) },
       { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [pr] } }) },
       { match: /pullrequests\/5\/threads/, respond: () => ({ body: { value: [{ id: 1, status: "active", comments: [{ id: 1, author: { displayName: "Anna" }, content: "why?" }] }] } }) },
       { match: /pullrequests\/5\?/, respond: () => ({ body: pr }) },
-      { match: /build\/builds\?/, respond: () => ({ body: { value: [{ id: 9, status: "completed", result: "succeeded", definition: { id: 1, name: "ci" } }] } }) },
+      { match: /build\/builds\?/, respond: () => ({ body: { value: [{ id: 9, sourceVersion: merge, status: "completed", result: "succeeded", definition: { id: 1, name: "ci" } }] } }) },
     ];
     const { ctx, lines, errs } = ctxFor(dir, fakeFetch(routes).fn);
     expect(await main(["status"], ctx)).toBe(0);

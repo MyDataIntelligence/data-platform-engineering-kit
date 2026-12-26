@@ -7,7 +7,7 @@ import { DpekError } from "./errors.js";
 import { fetchBranch, git, gitRaw, withTempWorktree } from "./git.js";
 import { gitErrorLine } from "./gitError.js";
 import { anyGlob } from "./glob.js";
-import { latestPerDefinition, type Build } from "./pipeline.js";
+import { INCOMPLETE_BUILDS, latestPerDefinition, prBuilds, type Build } from "./pipeline.js";
 import { followBuild, queueRobot, robotDefinitionId, summarize } from "./robot.js";
 import { codeKindOf, editSection, parseSections } from "./templates.js";
 import { changeWithTldr } from "./prTldr.js";
@@ -28,6 +28,7 @@ export interface RepoStatus {
   pipelines: { name: string; state: string }[];
   /** the runs could not be read (no access to that project's pipelines, ...): this row says so, the others still come */
   pipelinesError?: string;
+  pipelineWarning?: string;
   url: string;
 }
 
@@ -43,13 +44,11 @@ export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean; 
     const c = clientForRepo(ctx, client.remote, repo);
     const branch = shortBranch(p.sourceRefName);
     const statsP = c.get<{ aheadCount?: number; behindCount?: number }>(`${c.repoPath()}/stats/branches`, { name: branch }).catch(() => undefined); // branch gone (merged and deleted)
-    const q = async (branchName: string) => (await c.get<{ value?: Build[] }>("build/builds", { branchName, queryOrder: "queueTimeDescending", $top: 10 })).value ?? [];
     let pipelinesError: string | undefined;
     // one repository whose runs cannot be read must not hide the status of the others
-    const buildsP = q(`refs/pull/${p.pullRequestId}/merge`)
-      .then(async (b) => (b.length ? b : q(p.sourceRefName)))
-      .catch((e: Error) => ((pipelinesError = e.message), [] as Build[]));
-    const [s, builds] = await Promise.all([statsP, buildsP]);
+    const buildsP = prBuilds(c, p)
+      .catch((e: Error) => ((pipelinesError = e.message), { builds: [] as Build[], uncertain: false }));
+    const [s, { builds, uncertain }] = await Promise.all([statsP, buildsP]);
     const ahead = s?.aheadCount;
     const behind = s?.behindCount;
     return {
@@ -63,6 +62,7 @@ export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean; 
       behind,
       pipelines: latestPerDefinition(builds).map((b) => ({ name: b.definition?.name ?? "pipeline", state: b.status === "completed" ? (b.result ?? "completed") : (b.status ?? "unknown") })),
       ...(pipelinesError ? { pipelinesError } : {}),
+      ...(uncertain ? { pipelineWarning: INCOMPLETE_BUILDS } : {}),
       url: c.prUrl(p.pullRequestId),
     };
   });
@@ -73,7 +73,7 @@ export function formatStatus(story: number, rows: RepoStatus[]): string {
   for (const r of rows) {
     const ab = r.ahead === undefined ? "branch gone" : `ahead ${r.ahead} behind ${r.behind ?? 0}`;
     const pipes = r.pipelinesError ? `pipelines not readable: ${r.pipelinesError.split("\n")[0]}` : r.pipelines.length ? r.pipelines.map((p) => `${p.name} ${p.state}`).join(", ") : "no pipeline run";
-    lines.push(`${r.repo}: ${r.branch} -> ${r.target}  ${ab}  PR !${r.pr} ${r.prStatus}  ${pipes}`);
+    lines.push(`${r.repo}: ${r.branch} -> ${r.target}  ${ab}  PR !${r.pr} ${r.prStatus}  ${pipes}${r.pipelineWarning ? ` (${r.pipelineWarning})` : ""}`);
     lines.push(`  ${r.url}`);
   }
   return lines.join("\n");

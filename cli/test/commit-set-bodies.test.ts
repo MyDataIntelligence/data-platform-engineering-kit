@@ -17,7 +17,7 @@ const bodyText = (index: number) => `## Tests\n\n${PROOFS[index]}\n`;
 
 const LATE_CONTEXT = "The reviewer supplied additional operational context.";
 
-function setup(count = 2, duringFirstPublish?: () => void, statusFixture?: "complete" | "partial receipt" | "partial list") {
+function setup(count = 2, duringFirstPublish?: () => void, statusFixture?: "complete" | "partial receipt" | "partial list" | "unknown build") {
   const parent = newParent();
   const folder = join(parent, "worktrees", "story-5");
   const input = join(parent, "evidence files");
@@ -78,7 +78,7 @@ function setup(count = 2, duringFirstPublish?: () => void, statusFixture?: "comp
   if (statusFixture) routes.push({
     match: /build\/builds\?/,
     respond: c => ({ body: { value: new URL(c.url).searchParams.get("branchName") === `refs/heads/${BRANCH}` ?
-      [{ id: 61, definition: { id: 1 }, status: "inProgress" }] : [] } }),
+      repos.map((r, i) => ({ id: 61 + i, definition: { id: 1 }, repository: i === 0 && statusFixture === "unknown build" ? undefined : { name: r.name, id: r.name + "-id" }, status: "inProgress" })) : [] } }),
   });
   const http = fakeFetch([...routes, ...storyRoutes(5, { title: "Keep route labels", state: "Active" })]);
   const { ctx, lines, errs } = ctxFor(repos[0].dir, http.fn);
@@ -318,6 +318,13 @@ describe("commit --pr --all-repos --body-dir", () => {
 });
 
 describe("live batch status after opening a PR", () => {
+  it("explains an unverified build below the table instead of just reporting none", async () => {
+    const t = setup(2, undefined, "unknown build");
+    expect(await t.run("--body-dir", t.input), t.errs.join("\n")).toBe(0);
+    expect(t.lines.join("\n")).toMatch(/repo-a: one or more builds could not be verified/);
+    expect(t.links).toHaveLength(2);
+  });
+
   it.each(["complete", "partial receipt", "partial list"] as const)("keeps builds, review and cross-link observations with a %s response", async response => {
     const t = setup(2, undefined, response);
     expect(await t.run("--body-dir", t.input, "--json"), t.errs.join("\n")).toBe(0);

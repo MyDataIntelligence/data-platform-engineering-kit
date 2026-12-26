@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 import { dpekDir } from "./dpekDir.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { latestPerDefinition, runCommit, selectBuilds, sha7, type Build } from "./pipeline.js";
+import { latestPerDefinition, repositoryBuilds, runCommit, selectBuilds, sha7, type Build } from "./pipeline.js";
 import { explainRow, formatSection, readPlanLog, safeRows, terraformLine, totalsOf, type NoPlan, type ParsedPlan, type PlanTotals, type SafeRow } from "./tfPlan.js";
 
 interface Rec {
@@ -156,13 +156,19 @@ export async function readPrPlan(ctx: Ctx, o: { pr: string }): Promise<PlanPrRes
   const { client, root } = repoClient(ctx);
   const sel = await selectBuilds(client, root, { pr: o.pr });
   const pr = sel.prId ?? Number(o.pr);
-  const latest = latestPerDefinition(sel.builds);
+  const scoped = await repositoryBuilds(client, sel);
+  const latest = latestPerDefinition(scoped.builds);
+  if (scoped.uncertain || (sel.builds.length && !latest.length))
+    return { pr, sameCommit: "onbekend", sections: [], none: `Geen build bevestigd voor de repository van PR !${pr}. Controleer de build voordat je het plan beoordeelt.` };
   const builds = latest.slice(0, MAX_BUILDS);
   if (!builds.length) return { pr, sameCommit: "onbekend", sections: [], none: `PR !${pr} heeft nog geen build. Zonder build met een plan-stap is er niets te lezen.` };
   const unread: string[] = latest.slice(MAX_BUILDS).map((b) => `pipeline ${b.definition?.name ?? "?"} (run ${b.id}): meer dan ${MAX_BUILDS} pipelines; niet gelezen`);
   const head = sel.prHead;
   const read: { b: Build; steps: Awaited<ReturnType<typeof planSteps>>["steps"]; commit?: string; same: "ja" | "nee" | "onbekend" }[] = [];
   for (const b of builds) {
+    const merge = sel.pr?.lastMergeCommit?.commitId;
+    if (merge && b.sourceBranch === `refs/pull/${pr}/merge` && b.sourceVersion?.toLowerCase() !== merge.toLowerCase())
+      return { pr, sameCommit: "onbekend", sections: [], none: `Run ${b.id} bevestigt de huidige merge van PR !${pr} niet. Wacht op de nieuwe build en vraag het dan opnieuw.` };
     const { steps, unread: u } = await planSteps(client, b);
     const name = b.definition?.name ?? `run ${b.id}`;
     unread.push(...u.map((x) => (builds.length > 1 ? `${name}: ${x}` : x)));

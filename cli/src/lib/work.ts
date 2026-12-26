@@ -1,6 +1,6 @@
 import { shortBranch, type AdoClient, type PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
-import { latestPerDefinition, type Build } from "./pipeline.js";
+import { INCOMPLETE_BUILDS, latestPerDefinition, prBuilds } from "./pipeline.js";
 import { storyTypeFor } from "./storyType.js";
 import { loadTeam } from "./team.js";
 
@@ -22,12 +22,6 @@ async function openThreads(client: AdoClient, id: number): Promise<number> {
   return threads.filter((t) => !t.isDeleted && (t.status === "active" || t.status === "pending") && t.comments?.[0]?.commentType !== "system").length;
 }
 
-async function prBuilds(client: AdoClient, pr: PullRequest): Promise<Build[]> {
-  const q = (branchName: string) => client.get<{ value?: Build[] }>("build/builds", { branchName, queryOrder: "queueTimeDescending", $top: 10 }).then((r) => r.value ?? []);
-  const b = await q(`refs/pull/${pr.pullRequestId}/merge`);
-  return b.length ? b : q(pr.sourceRefName);
-}
-
 export async function work(ctx: Ctx, o: { json?: boolean }): Promise<string> {
   const { root, client } = repoClient(ctx);
   const team = loadTeam(root);
@@ -47,8 +41,8 @@ export async function work(ctx: Ctx, o: { json?: boolean }): Promise<string> {
     const prs = await listPrs(client, { mine: true });
     return Promise.all(
       prs.map(async (pr) => {
-        const [threads, builds] = await Promise.all([openThreads(client, pr.pullRequestId), prBuilds(client, pr)]);
-        const b = latestPerDefinition(builds);
+        const [threads, scoped] = await Promise.all([openThreads(client, pr.pullRequestId), prBuilds(client, pr)]);
+        const b = latestPerDefinition(scoped.builds);
         return {
           id: pr.pullRequestId,
           title: pr.title,
@@ -56,6 +50,7 @@ export async function work(ctx: Ctx, o: { json?: boolean }): Promise<string> {
           target: shortBranch(pr.targetRefName),
           status: pr.isDraft ? "draft" : pr.status,
           openThreads: threads,
+          ...(scoped.uncertain ? { pipelineWarning: INCOMPLETE_BUILDS } : {}),
           pipelines: b.map((x) => ({ name: x.definition?.name ?? "pipeline", number: x.buildNumber, state: x.status === "completed" ? (x.result ?? "completed") : x.status })),
         };
       }),
@@ -69,7 +64,7 @@ export async function work(ctx: Ctx, o: { json?: boolean }): Promise<string> {
   out.push(`My pull requests (${prs.length})`);
   for (const p of prs) {
     const pl = p.pipelines.length ? p.pipelines.map((x) => `${x.name} #${x.number}: ${x.state}`).join("; ") : "no run";
-    out.push(`  !${p.id} ${p.status} ${p.source} -> ${p.target}  open threads: ${p.openThreads}  pipeline: ${pl}`);
+    out.push(`  !${p.id} ${p.status} ${p.source} -> ${p.target}  open threads: ${p.openThreads}  pipeline: ${pl}${p.pipelineWarning ? ` (${p.pipelineWarning})` : ""}`);
   }
   return out.join("\n");
 }

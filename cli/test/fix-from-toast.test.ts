@@ -15,6 +15,7 @@ const build = (id: number, branch: string, extra: object = {}) => ({
   status: "completed",
   result: "failed",
   sourceBranch: `refs/heads/${branch}`,
+  repository: { id: "11111111-1111-1111-1111-111111111111", name: "test-repo" },
   definition: { id: 3, name: "ci" },
   ...extra,
 });
@@ -92,6 +93,16 @@ describe("dpek pipeline logs --failed", () => {
     const j = ctxFor(dir, fakeFetch(routes).fn);
     await main(["pipeline", "logs", "--failed", "--run", "12", "--json"], j.ctx);
     expect(JSON.parse(j.lines.join("")).errors).toEqual(["BENCH-abc123-PIPE: tabel klanten mist de kolom klantnummer"]);
+  });
+
+  it("never adds an unverified run or a different repository with the same display name to the failure count", async () => {
+    const r = world("feature/x", [
+      build(12, "feature/x"),
+      build(11, "feature/x", { repository: { id: "22222222-2222-2222-2222-222222222222", name: "test-repo" } }),
+      build(10, "feature/x", { repository: undefined }),
+    ]);
+    expect(await main(["pipeline", "logs", "--failed", "--run", "12", "--json"], r.ctx)).toBe(0);
+    expect(JSON.parse(r.lines.join(""))).toMatchObject({ run: 12, red: 1 });
   });
 
   it("reports three red rounds and a protected branch as facts, never as an order to stop", async () => {

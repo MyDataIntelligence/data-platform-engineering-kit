@@ -11,12 +11,18 @@ function world() {
   return { dir, head: sh(dir, ["rev-parse", "HEAD"]) };
 }
 
-const failed = { id: 40, status: "completed", result: "failed", sourceBranch: "refs/heads/feature/7-fix", sourceVersion: "0".repeat(40), definition: { id: 3, name: "ci-red" } };
+const failed = { id: 40, status: "completed", result: "failed", sourceBranch: "refs/heads/feature/7-fix", repository: { name: "test-repo" }, sourceVersion: "0".repeat(40), definition: { id: 3, name: "ci-red" } };
+const owner = { id: "11111111-1111-1111-1111-111111111111", type: "TfsGit", name: "test-repo" };
+const live = (repository: unknown = owner): Route[] => [
+  { match: /repositories\/test-repo\?/, respond: () => ({ body: owner }) },
+  { match: /build\/definitions\/3\?/, respond: () => ({ body: { ...failed.definition, repository } }) },
+];
 
 describe("dpek pipeline rerun: the run of the pushed fix in one command", () => {
   it("queues the pipeline of the failed run again on this branch when the push started nothing", async () => {
     const { dir, head } = world();
     const routes: Route[] = [
+      ...live(),
       { match: /build\/builds\?/, respond: () => ({ body: { value: [failed] } }) },
       { method: "POST", match: /build\/builds\?/, respond: (c) => ({ body: { id: 41, definition: c.body.definition } }) },
     ];
@@ -25,6 +31,24 @@ describe("dpek pipeline rerun: the run of the pushed fix in one command", () => 
     expect(r).toEqual({ id: 41, pipeline: "ci-red", branch: "feature/7-fix", queued: true });
     const post = f.calls.find((c) => c.method === "POST")!;
     expect(post.body).toEqual({ definition: { id: 3 }, sourceBranch: "refs/heads/feature/7-fix", sourceVersion: head });
+    expect(f.calls.filter(c => c.url.includes("/build/definitions/3?"))).toHaveLength(1);
+  });
+
+  it.each([
+    { ...owner, id: "22222222-2222-2222-2222-222222222222" },
+    { ...owner, type: "GitHub" },
+    { name: owner.name },
+    { id: owner.name },
+    null,
+  ])("requires the live definition to match the checkout even when the run name matches (%o)", async repository => {
+    const { dir } = world();
+    const f = fakeFetch([
+      ...live(repository),
+      { match: /build\/builds\/40/, respond: () => ({ body: failed }) },
+      { match: /build\/builds\?/, respond: () => ({ body: { value: [failed] } }) },
+    ]);
+    await expect(pipelineRerun(ctxFor(dir, f.fn).ctx, { run: "40" })).rejects.toThrow(/pipeline definition.*repository/);
+    expect(f.calls.some(c => c.method === "POST")).toBe(false);
   });
 
   it("preserves template parameters and skips a run with different inputs at the same revision", async () => {
@@ -33,6 +57,7 @@ describe("dpek pipeline rerun: the run of the pushed fix in one command", () => 
     const original = { ...failed, templateParameters };
     const other = { ...failed, id: 41, sourceVersion: head };
     const f = fakeFetch([
+      ...live(),
       { match: /build\/builds\/40/, respond: () => ({ body: original }) },
       { match: /build\/builds\?/, respond: () => ({ body: { value: [other, original] } }) },
       { method: "POST", match: /build\/builds\?/, respond: () => ({ body: { id: 42 } }) },
@@ -43,7 +68,7 @@ describe("dpek pipeline rerun: the run of the pushed fix in one command", () => 
 
   it("returns the run the push already started for this commit, and queues nothing", async () => {
     const { dir, head } = world();
-    const started = { id: 42, status: "inProgress", sourceBranch: "refs/heads/feature/7-fix", sourceVersion: head, definition: { id: 3, name: "ci-red" } };
+    const started = { id: 42, status: "inProgress", sourceBranch: "refs/heads/feature/7-fix", repository: { name: "test-repo" }, sourceVersion: head, definition: { id: 3, name: "ci-red" } };
     const f = fakeFetch([{ match: /build\/builds\?/, respond: () => ({ body: { value: [started, failed] } }) }]);
     const r = await pipelineRerun(ctxFor(dir, f.fn).ctx, {});
     expect(r).toMatchObject({ id: 42, queued: false });
@@ -52,7 +77,7 @@ describe("dpek pipeline rerun: the run of the pushed fix in one command", () => 
 
   it("waits a moment for the run a CI trigger creates after the push instead of queuing a second one", async () => {
     const { dir, head } = world();
-    const started = { id: 43, status: "notStarted", sourceBranch: "refs/heads/feature/7-fix", sourceVersion: head, definition: { id: 3, name: "ci-red" } };
+    const started = { id: 43, status: "notStarted", sourceBranch: "refs/heads/feature/7-fix", repository: { name: "test-repo" }, sourceVersion: head, definition: { id: 3, name: "ci-red" } };
     let reads = 0;
     const f = fakeFetch([{ match: /build\/builds\?/, respond: () => ({ body: { value: ++reads === 1 ? [failed] : [started, failed] } }) }]);
     const r = await pipelineRerun(ctxFor(dir, f.fn).ctx, {});

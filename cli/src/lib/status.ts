@@ -10,7 +10,7 @@ import { repoState, type RepoState } from "./gitx.js";
 import { operationNextStep, type GitOperation } from "./gitOperation.js";
 import { readNotes } from "./notes.js";
 import { ago, lastStep, pushWayOut } from "./resume.js";
-import { latestPerDefinition, selectBuilds, type Build } from "./pipeline.js";
+import { INCOMPLETE_BUILDS, latestPerDefinition, repositoryBuilds, selectBuilds, type Build } from "./pipeline.js";
 import { findSet } from "./setInfo.js";
 import { isProtected, loadTeam } from "./team.js";
 import { getWorkItem, isNeverStoryBranch } from "./workitems.js";
@@ -178,8 +178,11 @@ export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean; onLocal?: 
     active ? remote("threads", () => getThreads(client, active.pullRequestId, undefined, true)) : undefined,
   ]);
   const pr = active ?? done;
-  const latest = latestPerDefinition(sel?.builds ?? []);
-  const checks = checksOf(latest);
+  const verified = sel && await repositoryBuilds(client, sel, true);
+  const latest = latestPerDefinition(verified?.builds ?? []);
+  const result = checksOf(latest);
+  const checks = verified?.uncertain && result === "green" ? "none" : result;
+  if (verified?.uncertain) warnings.push(`pipeline: ${INCOMPLETE_BUILDS}`);
 
   const openThreads = threads?.filter(isOpenThread).length ?? 0;
   let review: string | undefined;
@@ -224,6 +227,8 @@ export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean; onLocal?: 
     operation: git.operation,
     pushWayOut: pushWayOut(step0),
   });
+  if (verified?.uncertain && checks === "none" && !dirty && !unpushed && active && !openThreads && !git.operation)
+    step.next = `check the current build with dpek pipeline status --pr ${active.pullRequestId} before requesting review`;
 
   return {
     repo: client.remote.repo,
