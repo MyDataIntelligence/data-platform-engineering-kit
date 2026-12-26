@@ -208,7 +208,7 @@ export async function reviewTodosFor(ctx: Ctx, client: AdoClient, pr: number, re
 }
 
 /** After `dpek comments reply`: a resolved thread closes its point, an answer that leaves the thread open makes it wait. */
-export function markReplied(ctx: Ctx, pr: number, replies: { threadId: number; text?: string; status?: string }[], repo?: string): void {
+export function markReplied(ctx: Ctx, pr: number, replies: { threadId: number; text?: string; status?: string; seenLimit?: number }[], repo?: string): void {
   if (isJobWorker(ctx)) return;
   try {
     const ref = listWhenOn(ctx);
@@ -226,8 +226,8 @@ export function markReplied(ctx: Ctx, pr: number, replies: { threadId: number; t
       for (const r of replies) {
         const item = l.items.find((i) => mine(i) && i.review!.thread === r.threadId);
         if (!item) continue;
-        // the agent's own reply is no new reply of the reviewer
-        if (r.text) item.review = { ...item.review!, seen: item.review!.seen + 1 };
+        // A replayed answer adds no comment. Counting it twice can hide the next reviewer reply.
+        if (r.text && item.review!.seen < (r.seenLimit ?? Infinity)) item.review = { ...item.review!, seen: item.review!.seen + 1 };
         // the user declined a Sonar rule: the next finding of that rule gets the same answer
         const rule = item.review!.sonar;
         if (r.status === "wontFix" && rule && rule !== "?" && !repo) declined.push([rule, r.text ?? ""]);

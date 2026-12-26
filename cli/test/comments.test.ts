@@ -70,6 +70,14 @@ describe("dpek comments reply", () => {
     expect(() => parseReplies("- threadId: 7\n  status: done\n  text: x\n")).toThrow(/status 'done'/);
     expect(() => parseReplies("- text: x\n")).toThrow(/threadId/);
     expect(() => parseReplies("- threadId: 7\n")).toThrow(/text and\/or status/);
+    expect(parseReplies("- thread: '7'\n  resolve: true\n")).toEqual([{ threadId: 7, status: "fixed", text: undefined }]);
+    expect(parseReplies("- threadId: 7\n  thread: '07'\n  text: ok\n")[0].threadId).toBe(7);
+    for (const id of ["true", "[7]", "'1e1'", "9007199254740993", "'  '"]) {
+      expect(() => parseReplies(`- threadId: ${id}\n  status: fixed`)).toThrow(/threadId/);
+    }
+    expect(() => parseReplies("- threadId: 7\n  thread: 9\n  status: active")).toThrow(/threadId.*thread/);
+    expect(() => parseReplies("- null")).toThrow(/replies\[0\]/);
+    expect(() => parseReplies("- threadId: 7\n  text: { body: ok }")).toThrow(/text/);
   });
 
   it("posts a reply and sets the status, UTF-8 intact", async () => {
@@ -93,11 +101,14 @@ describe("dpek comments reply", () => {
   });
 
   /** Threads that keep what was posted; the first reply POST to `failOn` fails, the first status PATCH of `failPatchOn` too. */
-  function liveThreads(failOn?: number, failPatchOn?: number) {
+  function liveThreads(failOn?: number, failPatchOn?: number, identity = "me") {
     const threads = (fixture("threads.json").value as any[]).map((t) => ({ ...t, comments: [...t.comments] }));
     let failed = false;
     let patchFailed = false;
     const f = fakeFetch([
+      { match: /_apis\/connectionData\?/, respond: () => identity === "denied"
+        ? { status: 403, body: { message: "no identity available" } }
+        : { body: { authenticatedUser: { id: identity } } } },
       {
         method: "PATCH",
         match: new RegExp(PR + "/threads/\\d+\\?"),
@@ -117,7 +128,7 @@ describe("dpek comments reply", () => {
           const id = Number(/threads\/(\d+)\/comments/.exec(c.url)![1]);
           if (id === failOn && !failed) return (failed = true), { status: 500, body: { message: "Internal Server Error" } };
           const t = threads.find((x) => x.id === id)!;
-          t.comments.push({ id: t.comments.length + 1, content: c.body.content, commentType: "text" });
+          t.comments.push({ id: t.comments.length + 1, content: c.body.content, commentType: "text", author: { id: "ME" } });
           return { body: { id: t.comments.length } };
         },
       },
@@ -138,7 +149,7 @@ describe("dpek comments reply", () => {
     const args = ["comments", "reply", "--pr", "42", "--reply", "7:fixed:Aangepast.", "--reply", "9:wontFix:Bewust zo."];
     const one = ctxFor(repo(), f.fn);
     expect(await main(args, one.ctx)).toBe(1);
-    expect(one.errs.join("\n")).toMatch(/!42: posted 7=fixed; NOT posted: 9 \(.*500.*\); run the same command again/);
+    expect(one.errs.join("\n")).toMatch(/!42.*confirmed 7=fixed.*unconfirmed 9 \(.*500.*\).*new replies/i);
     const two = ctxFor(repo(), f.fn);
     expect(await main(args, two.ctx)).toBe(0);
     expect(two.lines).toEqual(["!42: 1 reply posted (9=wontFix); in the thread already, not posted again: 7=fixed"]);
@@ -152,7 +163,7 @@ describe("dpek comments reply", () => {
     const args = ["comments", "reply", "--pr", "42", "--reply", "7:fixed:Aangepast.", "--reply", "9::Klopt."];
     const one = ctxFor(repo(), f.fn);
     expect(await main(args, one.ctx)).toBe(1);
-    expect(one.errs.join("\n")).toMatch(/!42: posted 7 \(reply only\); NOT posted: 7=fixed \(status\), 9 \(.*500.*\)/);
+    expect(one.errs.join("\n")).toMatch(/!42.*confirmed 7 \(reply only\).*unconfirmed 7=fixed \(status\), 9 \(.*500.*\)/i);
     const two = ctxFor(repo(), f.fn);
     expect(await main(args, two.ctx)).toBe(0);
     expect(two.lines).toEqual(["!42: 1 reply posted (9); status set: 7=fixed (the reply was in the thread already)"]);
@@ -171,5 +182,132 @@ describe("dpek comments reply", () => {
     expect(two.lines).toEqual(["!42: 1 reply posted (7=fixed)"]);
     expect(f.calls.filter((c) => c.method === "POST" && c.url.includes("/threads/7/") && c.body.content === "Aangepast.")).toHaveLength(2);
     expect(t7.status).toBe("fixed");
+  });
+
+  it("compares the reply actually sent on retry after a failed status write", async () => {
+    const f = liveThreads(undefined, 7);
+    const args = ["comments", "reply", "--pr", "42", "--reply", "7:fixed:Controle toegevoegd.\n\n---\n*Written by AI*"];
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(1);
+    const second = ctxFor(repo(), f.fn);
+    expect(await main(args, second.ctx)).toBe(0);
+    expect(f.calls.filter((c) => c.method === "POST").map((c) => c.body.content)).toEqual(["Controle toegevoegd."]);
+    expect(f.calls.filter((c) => c.method === "PATCH").map((c) => c.body.status)).toEqual(["fixed", "fixed"]);
+    expect(second.lines.join("\n")).toContain("status set: 7=fixed");
+  });
+
+  it("recognizes the same multiline text from YAML after newline normalization", async () => {
+    const f = liveThreads();
+    const note = join(tmp(), "replies.yaml");
+    writeFileSync(note, "- threadId: 7\n  text: |\n    Een.\n    Twee.\n    Generated by GitHub Copilot\n");
+    const args = ["comments", "reply", "--pr", "42", "--replies-file", note];
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(0);
+    const last = f.threads.find((t) => t.id === 7)!.comments.at(-1)!;
+    expect(last.content).toBe("Een.\nTwee.");
+    last.content = "Een.\r\nTwee.\r\n";
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(0);
+    expect(f.calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+
+  it("rejects a signature-only reply before posting an earlier reply or setting any status", async () => {
+    const f = liveThreads();
+    const one = ctxFor(repo(), f.fn);
+    const args = ["comments", "reply", "--pr", "42", "--reply", "7:fixed:Goed.", "--reply", "9:closed:Written by AI"];
+    expect(await main(args, one.ctx)).toBe(1);
+    expect(one.errs.join("\n")).toMatch(/9.*signature/);
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("keeps the posted text and status in sync for a repeated thread in one batch", async () => {
+    const f = liveThreads();
+    const args = ["comments", "reply", "--pr", "42", "--reply", "7:fixed:Goed.\nWritten by AI", "--reply", "7:fixed:Goed."];
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(0);
+    expect(f.calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    expect(f.calls.filter((c) => c.method === "PATCH")).toHaveLength(1);
+  });
+
+  it("does not use a coerced thread id to resolve someone else's review point", async () => {
+    const f = liveThreads();
+    const note = join(tmp(), "replies.yaml");
+    writeFileSync(note, "- threadId: 9\n  text: Eerste.\n- threadId: [7]\n  status: fixed\n");
+    const { ctx } = ctxFor(repo(), f.fn);
+    expect(await main(["comments", "reply", "--pr", "42", "--replies-file", note], ctx)).toBe(1);
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("does not treat a reviewer's identical text as the caller's posted answer", async () => {
+    const f = liveThreads();
+    const thread = f.threads.find((t) => t.id === 7)!;
+    thread.comments.push({ id: 2, content: "Goed.", author: { id: "reviewer" } });
+    const args = ["comments", "reply", "--pr", "42", "--reply", "7:fixed:Goed.\nWritten by AI"];
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(0);
+    expect(f.calls.filter((c) => c.method !== "GET").map((c) => c.method)).toEqual(["POST", "PATCH"]);
+  });
+
+  it("matches the caller once for a batch of retries and never for new text", async () => {
+    const f = liveThreads();
+    const args = ["comments", "reply", "--pr", "42", "--reply", "7:fixed:A", "--reply", "9::B"];
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(0);
+    expect(f.calls.filter((c) => c.url.includes("connectionData"))).toHaveLength(0);
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(0);
+    expect(f.calls.filter((c) => c.url.includes("connectionData"))).toHaveLength(1);
+    expect(f.calls.filter((c) => c.method !== "GET").map((c) => c.method)).toEqual(["POST", "PATCH", "POST"]);
+  });
+
+  it("recognizes the caller's full sequence after a late failure on a repeated thread", async () => {
+    const f = liveThreads(undefined, 7);
+    const args = ["comments", "reply", "--pr", "42", "--reply", "7::A", "--reply", "7:fixed:B\nWritten by AI", "--reply", "9::C"];
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(1);
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(0);
+    expect(f.calls.filter((c) => c.method === "POST").map((c) => c.body.content)).toEqual(["A", "B", "C"]);
+    expect(f.calls.filter((c) => c.method === "PATCH")).toHaveLength(2);
+    expect(f.calls.filter((c) => c.url.includes("connectionData"))).toHaveLength(1);
+  });
+
+  it("does not restore intermediate statuses when a confirmed conversation is replayed", async () => {
+    const f = liveThreads();
+    const args = ["comments", "reply", "--pr", "42", "--reply", "7:fixed:A", "--reply", "9::C", "--reply", "7:active:B"];
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(0);
+    expect(f.calls.filter((c) => c.method === "PATCH").map((c) => c.body.status)).toEqual(["fixed", "active"]);
+    const start = f.calls.length;
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(0);
+    expect(f.calls.slice(start).filter((c) => c.method !== "GET")).toHaveLength(0);
+  });
+
+  it("repairs only the final status after a late failure on a repeated thread", async () => {
+    const f = liveThreads();
+    const thread = f.threads.find((t) => t.id === 7)!;
+    thread.status = "active";
+    thread.comments.push(...["A", "B"].map((content, i) => ({ id: i + 2, content, author: { id: "me" } })));
+    const args = ["comments", "reply", "--pr", "42", "--reply", "7:fixed:A", "--reply", "7:closed:B"];
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(0);
+    expect(f.calls.filter((c) => c.method !== "GET").map((c) => c.body.status)).toEqual(["closed"]);
+  });
+
+  it("only skips the confirmed prefix when another thread failed between two answers", async () => {
+    const f = liveThreads(9);
+    const args = ["comments", "reply", "--pr", "42", "--reply", "7::A", "--reply", "9::B", "--reply", "7::C"];
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(1);
+    expect(await main(args, ctxFor(repo(), f.fn).ctx)).toBe(0);
+    expect(f.calls.filter((c) => c.method === "POST").map((c) => c.body.content)).toEqual(["A", "B", "B", "C"]);
+  });
+
+  it("never promises a failed POST was rejected by the server", async () => {
+    const f = liveThreads(7);
+    const { ctx, errs } = ctxFor(repo(), f.fn);
+    expect(await main(["comments", "reply", "--pr", "42", "--reply", "7::Goed"], ctx)).toBe(1);
+    expect(errs.join("\n")).toContain("unconfirmed 7");
+    expect(errs.join("\n")).not.toMatch(/nothing was posted|not posted twice/i);
+  });
+
+  it("stops the batch before any write when a matching reply has no verifiable author", async () => {
+    for (const identity of ["me", "denied", ""]) {
+      const f = liveThreads(undefined, undefined, identity);
+      const thread = f.threads.find((t) => t.id === 7)!;
+      thread.comments.push({ id: 2, content: "Goed.", author: identity === "me" ? {} : { id: "a" } });
+      const { ctx, errs } = ctxFor(repo(), f.fn);
+      expect(await main(["comments", "reply", "--pr", "42", "--reply", "9::Eerst", "--reply", "7:fixed:Goed."], ctx)).toBe(1);
+      expect(errs.join("\n")).toMatch(/thread 7.*author.*nothing posted/i);
+      expect(f.calls.filter((c) => c.method !== "GET")).toHaveLength(0);
+    }
   });
 });

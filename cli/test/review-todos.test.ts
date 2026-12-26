@@ -14,6 +14,7 @@ describe("review threads and the to-do list", () => {
     let threads: unknown[] = [fix, ask, { id: 13, status: "fixed", comments: [{ id: 1, author: { displayName: "Anna Test" }, content: "Typo" }] }];
     const posted: string[] = [];
     const routes: Route[] = [
+      { match: /_apis\/connectionData\?/, respond: () => ({ body: { authenticatedUser: { id: "agent" } } }) },
       { match: /_apis\/wit\/workitems\/7\?/, respond: () => ({ body: { id: 7, fields: { "System.Title": "CSV export", "System.State": "Active" } } }) },
       { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [pr] } }) },
       { method: "POST", match: /pullrequests\/5\/threads\/\d+\/comments/, respond: (c) => (posted.push(`post ${c.url}`), { body: { id: 2 } }) },
@@ -58,12 +59,16 @@ describe("review threads and the to-do list", () => {
     expect(todo).toContain("[x] 2 review PR !5 thread 11");
     expect(todo).toMatch(/\[\?\] 3 review PR !5 thread 12 .* - waits: answered, waits for the reviewer: Kopregel komt uit de template/);
 
-    threads = [{ ...fix, status: "fixed", comments: [...fix.comments, { id: 2, author: { displayName: "Agent" }, content: "Scheidingsteken is nu ;" }] }, { ...ask, comments: [...ask.comments, { id: 2, author: { displayName: "Agent" }, content: "Kopregel komt uit de template" }] }];
+    threads = [{ ...fix, status: "fixed", comments: [...fix.comments, { id: 2, author: { displayName: "Agent" }, content: "Scheidingsteken is nu ;" }] }, { ...ask, comments: [...ask.comments, { id: 2, author: { id: "agent", displayName: "Agent" }, content: "Kopregel komt uit de template; zal ik hem toevoegen?" }] }];
     const shown = await run(["pr", "threads", "--todo"]);
     expect(shown).toContain("PR !5: 1 open review thread(s), 1 resolved");
     expect(shown).toContain("[11] fixed /src/export.py:12 Anna Test: Gebruik ; als scheidingsteken. -> point 2 done: fixed: Scheidingsteken is nu ; (commit abc1234)");
     expect(shown).toContain("[12] active (general) Ben Test: Waarom geen kopregel? -> point 3 waiting: answered");
 
+    // Replaying the same answer must not move the cursor past the next reply.
+    const beforeRetry = posted.length;
+    await run(["comments", "reply", "--pr", "5", "--reply", "12::Kopregel komt uit de template; zal ik hem toevoegen?"]);
+    expect(posted.length).toBe(beforeRetry);
     // the reviewer answers the question: the point is open again with the new words
     threads = [threads[0], { ...ask, comments: [...(threads[1] as typeof ask).comments, { id: 3, author: { displayName: "Ben Test" }, content: "Ja, graag toevoegen." }] }];
     expect(await run(["status"])).toMatch(/review: new reply on PR !5 3/);
