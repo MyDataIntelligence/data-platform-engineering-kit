@@ -3,7 +3,7 @@ import type { Ctx } from "../lib/context.js";
 import { DpekError, WAIT_AGAIN_EXIT } from "../lib/errors.js";
 import { parseDuration, parseRunAddress } from "../lib/pipeline.js";
 import type { AdoClient, AdoRemote, PullRequest } from "../lib/ado.js";
-import type { SnapshotReads } from "../lib/watch.js";
+import type { Snapshot, SnapshotReads } from "../lib/watch.js";
 import type { reviewSummary } from "../lib/waitReview.js";
 import type { Board } from "../lib/jobs.js";
 import type { RunPhaseObservation, RunTarget } from "../lib/watchRun.js";
@@ -36,6 +36,14 @@ interface Result {
   prId?: number;
   runs?: { id: number; ok: boolean }[];
   review?: ReturnType<typeof reviewSummary>;
+  branchPipeline?: BranchPipelineOutcome;
+}
+
+/** The final, verified branch snapshot for the hook. It has no pipeline names or event history. */
+export interface BranchPipelineOutcome {
+  state: "succeeded" | "failed" | "partial" | "canceled" | "blocked" | "unknown";
+  commit?: string;
+  run?: number;
 }
 
 const USAGE =
@@ -54,7 +62,7 @@ const USAGE =
  * A thing that cannot be read (not signed in, no such run, no network at the first look) ends the wait with exit 1 and the
  * cause; with --json also `{ done: false, what, error }`.
  */
-export async function run(argv: string[], ctx: Ctx): Promise<void> {
+export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: BranchPipelineOutcome) => void): Promise<void> {
   const v = parse(argv, {
     run: { type: "string", multiple: true },
     robot: { type: "string", multiple: true },
@@ -206,6 +214,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     }
     if (r.reason === "error") unread([r]);
     wm.waitEnded(ctx.env, waitKey, now());
+    if (r.branchPipeline) observeBranch?.(r.branchPipeline);
     ctx.out(v.json ? JSON.stringify({ done: true, what: r.what, failed: r.failed, outcome: r.reason === "no-checks" ? "no checks" : r.message, review: r.review }) : r.message);
     await card();
     return;
@@ -637,5 +646,24 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   const failed = (o.until === "done" && w.last
     ? watch.currentRuns(w.last).some((b) => b.done && b.bad) || w.last.policy?.state === "blocked"
     : w.events.some((e) => e.kind === "vote" && e.bad));
-  return { what, reason: failed ? "failed" : "done", message: last.length ? last.join("; ") : w.reason, failed, ...(w.last?.prId ? { prId: w.last.prId, runs: watch.finishedRuns(w.last) } : {}) };
+  const branchPipeline = branch && o.until === "done" && w.last
+    ? branchPipelineOutcome(w.last, watch.currentRuns(w.last), watch.unconfirmed(w.last)) : undefined;
+  return { what, reason: failed ? "failed" : "done", message: last.length ? last.join("; ") : w.reason, failed, branchPipeline,
+    ...(w.last?.prId ? { prId: w.last.prId, runs: watch.finishedRuns(w.last) } : {}) };
+}
+
+function branchPipelineOutcome(
+  snap: Snapshot, builds: Snapshot["builds"], unconfirmed: boolean,
+): BranchPipelineOutcome | undefined {
+  if (!builds.length || builds.some((b) => !b.done)) return undefined;
+  const commit = snap.head && /^[a-f0-9]{7,64}$/i.test(snap.head) ? snap.head.slice(0, 7) : undefined;
+  const failed = builds.find((b) => b.state === "failed");
+  if (failed) return { state: "failed", commit, run: Number.isSafeInteger(failed.id) && failed.id > 0 ? failed.id : undefined };
+  if (snap.policy?.state === "blocked") return { state: "blocked", commit };
+  if (unconfirmed || !commit || builds.some((b) => b.freshness !== "current")) return { state: "unknown", commit };
+  const full = builds.every((b) => b.state === "succeeded");
+  if (full) return { state: "succeeded", commit };
+  if (builds.some((b) => /^(?:canceled|cancelled)$/i.test(b.state))) return { state: "canceled", commit };
+  if (builds.every((b) => b.state === "succeeded" || b.state === "partiallySucceeded")) return { state: "partial", commit };
+  return { state: "unknown", commit };
 }

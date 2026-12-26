@@ -14,6 +14,8 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, wr
 import { join } from "node:path";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
+import type { CommandFn } from "../router.js";
+import type { BranchPipelineOutcome } from "./wait.js";
 import { configHome } from "../lib/configHome.js";
 import { trace } from "../lib/trace.js";
 import { DpekError } from "../lib/errors.js";
@@ -32,10 +34,12 @@ export class HookReport extends DpekError {
 }
 
 /** Another dpek command in this process, its output kept: the hook builds its answer from it. */
-async function capture(argv: string[], ctx: Ctx): Promise<{ code: number; out: string }> {
+async function capture(argv: string[], ctx: Ctx, override?: CommandFn): Promise<{ code: number; out: string }> {
   const { main, commands } = await import("../router.js");
   const lines: string[] = [];
-  const code = await main(argv, { ...ctx, poll: true, out: (l: string) => void lines.push(l), err: (l: string) => void lines.push(l) }, commands);
+  const record = (line: string) => void lines.push(line);
+  const registry = override ? { ...commands, [argv[0]]: override } : commands;
+  const code = await main(argv, { ...ctx, poll: true, out: record, err: record }, registry);
   return { code, out: lines.join("\n").trim() };
 }
 
@@ -220,15 +224,29 @@ async function watch(ctx: Ctx, data: Record<string, any>, command: string | unde
   if (!release) return;
   try {
     if (delaySeconds > 0) await (ctx.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))))(delaySeconds * 1000);
-    const r = await capture(["wait", "--branch", branch, "--background", "--max", "90m"], ctx);
-    // a wait that could not run (no Azure DevOps remote, not signed in) wakes no chat: the agent follows the pipeline itself
-    if (r.code !== 0 || !r.out) return;
+    const wait = await import("./wait.js");
+    const observed: { outcome?: BranchPipelineOutcome } = {};
+    const r = await capture(["wait", "--branch", branch, "--background", "--max", "90m"], ctx,
+      (args, child) => wait.run(args, child, (outcome) => { observed.outcome = outcome; }));
+    // No result after a timeout, a closed PR, no current run or a failed read.
+    const outcome = observed.outcome;
+    if (r.code !== 0 || !outcome) return;
     const nl = await dutch(ctx);
-    const red = /\b(failed|failure|rood|red|canceled|cancelled|error)\b/i.test(r.out);
-    const next = red
-      ? nl ? "Rood: zoek eerst de oorzaak (dpek pipeline since-green --run <id>), fix alles in één keer en push opnieuw." : "Red: find the cause first (dpek pipeline since-green --run <id>), fix everything at once and push again."
-      : nl ? "Klaar: ga verder met het doel (dpek goal check)." : "Done: go on with the goal (dpek goal check).";
-    throw new HookReport(`${nl ? `de pipeline van ${branch} is klaar` : `the pipeline of ${branch} is done`}:\n${r.out}\n${next}`);
+    const commit = outcome.commit ? ` (commit ${outcome.commit})` : "";
+    const status = {
+      succeeded: nl ? "Geslaagd" : "Succeeded",
+      failed: nl ? "Mislukt" : "Failed",
+      partial: nl ? "Gedeeltelijk geslaagd" : "Partially succeeded",
+      canceled: nl ? "Geannuleerd" : "Canceled",
+      blocked: nl ? "Geblokkeerd door buildbeleid" : "Blocked by build policy",
+      unknown: nl ? "Geen geverifieerd resultaat" : "No verified result",
+    }[outcome.state];
+    const next = outcome.state === "succeeded"
+      ? nl ? "Ga verder met het doel (dpek goal check)." : "Continue with the goal (dpek goal check)."
+      : outcome.state === "failed" && outcome.run
+        ? `${nl ? "Controleer de oorzaak met" : "Inspect the failure with"} dpek pipeline since-green --run ${outcome.run}.`
+        : nl ? "Controleer de actuele pipeline voordat je verdergaat." : "Check the current pipeline before continuing.";
+    throw new HookReport(`${nl ? "Pipeline voor" : "Pipeline for"} ${branch}${commit}: ${status}. ${next}`);
   } finally {
     try {
       release();
