@@ -52,6 +52,7 @@ function adoRoutes(extra: Route[] = [], opts: { existing?: any } = {}): Route[] 
       }),
     },
     { match: new RegExp(PR_BASE + "\\?.*searchCriteria"), respond: () => ({ body: { value: opts.existing ? [opts.existing] : [] } }) },
+    { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: opts.existing }) },
   ];
 }
 
@@ -134,7 +135,7 @@ describe("dpek pr create", () => {
     const { fn, calls } = fakeFetch(
       adoRoutes(
         [{ method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: {} }) }],
-        { existing: { pullRequestId: 42 } },
+        { existing: { pullRequestId: 42, status: "active", sourceRefName: "refs/heads/feature/1234-zoekfunctie", targetRefName: "refs/heads/main" } },
       ),
     );
     const { ctx, lines } = ctxFor(dir, fn);

@@ -4,9 +4,9 @@ import { join, resolve } from "node:path";
 import { spawn, spawnSync } from "./proc.js";
 import { configHome } from "./configHome.js";
 import { DpekError } from "./errors.js";
-import { bareHint, originSha, trackOrigin, type GitResult } from "./git.js";
+import { bareHint, freshBranchRef, freshRefSha, originSha, trackOrigin, type GitResult } from "./git.js";
 import { gitCommonDir } from "./storyWorktrees.js";
-import { gitGate } from "./trace.js";
+import { gitGate, trace } from "./trace.js";
 import { pool } from "./pool.js";
 import { answerFromFiles } from "./gitFiles.js";
 import { gitErrorLine, gitStartError } from "./gitError.js";
@@ -161,20 +161,45 @@ const one = () => {
 Promise.all(Array.from({ length: Math.min(Number(n) || 1, dirs.length) }, one)).then(() => process.exit(0));
 `;
 
-/** pushIfNeeded without blocking (the push of `pr create` may run a pre-push hook): true when a push happened. */
-export async function pushIfNeededAsync(cwd: string, branch: string, noVerify = false): Promise<boolean> {
-  const remoteSha = originSha(cwd, branch); // the remote-tracking ref, not a network call (see originSha)
-  // HEAD and the upstream from the .git files (gitFiles.ts): no git process unless the files cannot answer
-  const head = fromFiles(cwd, ["rev-parse", "HEAD"]);
-  const local = (head?.status === 0 ? head.stdout : await gitAsync(cwd, ["rev-parse", "HEAD"])).trim();
-  const pushArgs = ["push", ...(noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`];
-  if (remoteSha === local) {
-    // on origin already: still make origin/<branch> the upstream (see pushIfNeeded)
+/** A hook or a concurrent checkout can change HEAD between the commit, push and PR request. */
+export function checkPrSource(cwd: string, branch: string, head: string, pushed = false): void {
+  if (trace.dryRun) return;
+  if (!head || freshBranchRef(cwd) !== `refs/heads/${branch}` || freshRefSha(cwd, "HEAD") !== head)
+    throw new DpekError(`${pushed ? "pushed to " + branch : "not pushed"}, PR not changed: the checked-out branch or commit changed. Check the checkout before retrying.`);
+}
+
+/** Push only the checked commit. An empty lease accepts a new branch or an unchanged tip,
+ * never a fast-forward of an unseen remote branch. A SHA refspec needs explicit upstream tracking. */
+export async function pushPrSource(cwd: string, branch: string, head: string, noVerify: boolean, createOnly: boolean, env?: Record<string, string>) {
+  checkPrSource(cwd, branch, head);
+  const dst = `refs/heads/${branch}`;
+  const lease = createOnly ? [`--force-with-lease=${dst}:`] : [];
+  const r = await gitRawAsync(cwd, ["push", "--porcelain", ...lease, ...(noVerify ? ["--no-verify"] : []), "origin", `${head}:${dst}`], env);
+  const updated = /^[ *+]\t/m.test(r.stdout);
+  if (r.status !== 0) {
+    if (updated) throw new DpekError(`pushed '${branch}' to some destinations only. Inspect all push destinations before retrying. PR not changed.`);
+    // Omit the destination URLs from the diagnostic.
+    return { ...r, stdout: r.stdout.split("\n").filter(l => l.startsWith("!\t")).join("\n"), pushed: false };
+  }
+  checkPrSource(cwd, branch, head, updated);
+  try {
+    if (!trace.dryRun && !(await upstreamIsOrigin(cwd, branch))) await gitAsync(cwd, trackOrigin(branch));
+  } catch {
+    throw new DpekError(`${updated ? "pushed" : "already on origin"}, PR not changed: cannot set the upstream of '${branch}'. Check the remote tracking configuration.`);
+  }
+  return { ...r, pushed: updated };
+}
+
+/** pushIfNeeded without blocking (the push of `pr create` may run a pre-push hook). */
+export async function pushIfNeededAsync(cwd: string, branch: string, noVerify = false, head = freshRefSha(cwd, "HEAD")): Promise<boolean> {
+  if (!head) throw new DpekError("cannot identify HEAD before PR creation");
+  if (originSha(cwd, branch) === head) {
     if (!(await upstreamIsOrigin(cwd, branch))) await gitAsync(cwd, trackOrigin(branch));
     return false;
   }
-  await gitAsync(cwd, pushArgs);
-  return true;
+  const r = await pushPrSource(cwd, branch, head, noVerify, false);
+  if (r.status !== 0) throw new DpekError(`git push failed: ${gitErrorLine(r.stderr)}`);
+  return r.pushed;
 }
 
 /**

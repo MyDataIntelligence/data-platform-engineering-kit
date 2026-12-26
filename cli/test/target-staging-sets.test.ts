@@ -168,9 +168,11 @@ describe("the target of the branch's open pull request", () => {
     sh(a, ["commit", "-m", "feat: own"]);
     sh(a, ["push", "-q", "origin", "feature/82-open"]);
     const patched: unknown[] = [];
+    const pr = { pullRequestId: 43, title: "Open", status: "active", sourceRefName: "refs/heads/feature/82-open", targetRefName: "refs/heads/staging" };
     const routes: Route[] = [
       { match: /_apis\/wit\/workitems\/82\?/, respond: () => ({ body: { fields: { "System.Title": "Open" }, relations: [] } }) },
-      { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [{ pullRequestId: 43, title: "Open", status: "active", sourceRefName: "refs/heads/feature/82-open", targetRefName: "refs/heads/staging" }] } }) },
+      { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [pr] } }) },
+      { match: /pullrequests\/43\?/, respond: () => ({ body: pr }) },
       { method: "PATCH", match: /pullrequests\/43/, respond: (c) => (patched.push(c.body), { body: { pullRequestId: 43 } }) },
       { match: /.*/, respond: () => ({ body: { value: [] } }) },
     ];

@@ -73,6 +73,21 @@ Read `warnings` and `next`, then select the intended PR with `dpek pr checks --p
 The CLI skips the pipeline and review reads in this case. The values `checks: "none"`, `pipeline: []` and `openThreads: 0`
 are compatibility defaults. They say nothing about the health or open threads of any of the listed PRs.
 
+## Choosing the PR to create or update
+
+When several PRs share the same source branch, `dpek pr create` and `dpek commit --pr` require an explicit
+`--target` that selects exactly one of them. A default branch from the team configuration cannot make this choice.
+The target selects the PR whose text is updated. Pushing a new commit advances the shared source branch for every PR on it.
+To change only one description, use `dpek pr update --pr <id>`.
+
+On a tracked branch `commit --pr` checks the selection before staging and again after the push. If it changed,
+the command reports a successful push separately and leaves the PRs alone. For a first push without a local
+tracking ref, Git checks that the remote branch does not already exist. If it exists, fetch and inspect its PRs
+before retrying. An identical remote commit needs no update. This also applies to each repository in a set.
+
+The CLI pins the commit to push. If a hook switches branches or moves the local commit, the PR step stops.
+If Git published to only some configured destinations, inspect the remote refs before retrying.
+
 ## Repository sets
 
 For a change with separate PR evidence in each repository, put one file per changed repository in a temporary directory outside every checkout.
