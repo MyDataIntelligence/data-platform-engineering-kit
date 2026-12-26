@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -70,6 +70,14 @@ describe("dpek hook start: a new chat starts with where the work stands", () => 
 });
 
 describe("dpek hook watch: after a push the pipeline is waited for", () => {
+  it("ignores examples, help and dry runs before looking up a branch or starting a delay", async () => {
+    const { dir, env } = await withGoal();
+    for (const command of ["dpek pr create --help", "dpek pr create --dry-run", "dpek commit --preview; echo --push"]) {
+      const result = await hook(dir, env, ["watch", "--client", "claude"], JSON.stringify({ tool_input: { command } }));
+      expect(result).toMatchObject({ code: 0, out: "" });
+    }
+  });
+
   it("a command that pushes nothing starts no wait; a wait that cannot run wakes no chat and leaves no lock", async () => {
     const { dir, env } = await withGoal();
     const none = await hook(dir, env, ["watch", "--client", "claude"], JSON.stringify({ tool_input: { command: "dpek status" } }));
@@ -77,7 +85,9 @@ describe("dpek hook watch: after a push the pipeline is waited for", () => {
     // a push, but no Azure DevOps remote here: the wait fails, the chat is not woken
     const push = await hook(dir, env, ["watch", "--client", "claude"], JSON.stringify({ tool_input: { command: 'dpek commit --type fix --subject "x" --push' } }));
     expect(push.code).toBe(0);
-    expect(existsSync(join(env.DPEK_CONFIG_HOME!, "sessions", "watch-feature-12-load.json"))).toBe(false);
+    const sessions = join(env.DPEK_CONFIG_HOME!, "sessions");
+    const locks = existsSync(sessions) ? readdirSync(sessions).filter(file => file.startsWith("watch-")) : [];
+    expect(locks).toEqual([]);
   });
 });
 
@@ -114,6 +124,40 @@ describe("dpek hooks install|remove|status", () => {
 });
 
 describe("opencode plugin dpek-watch.js", () => {
+  it("does not spawn for read-only commands or snippets in comments and arguments", async () => {
+    const m = await import(pathToFileURL(plugin).href);
+    for (const command of [
+      "dpek pr create --help", "dpek pr create -h", "dpek pr create --help --full | head",
+      "dpek pr create --summary-text sample --dry-run", "dpek --dry-run pr create", "dpek commit --preview; echo --push",
+      "dpek commit --push --help", 'dpek commit --subject "uses --push"', "dpek commit --subject a | printf %s --push",
+      "dpek pipeline run --help", "dpek pipeline run-again --run 2 --plan", "dpek pipeline runs --mine",
+      "dpek commit --subject x --pr", "echo 'dpek pr create'", "printf '%s' 'dpek pipeline run'",
+      "echo dpek pr create", "# dpek pr create", "dpek status # dpek pr create", "dpek pr create-old",
+      "cat <<'EOF'\ndpek pr create --summary-text example\nEOF\n", "dpek hook watch --command 'dpek commit --push'",
+    ]) {
+      const event = { type: "session.tool.called", data: { sessionID: "test", input: { command } }, location: { directory: "/work/repo" } };
+      const starts: string[] = [];
+      expect(m.onWatchEvent("/work/repo", new Set(), event, (_: string, kind: string) => starts.push(kind), {}), command).toBe(false);
+      expect(starts).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["dpek pr create --help && dpek commit --push", "dpek commit --push"],
+    ['dpek commit --subject "fix; example: dpek pr create --help" --push', "dpek commit --push"],
+    ["cd repo && dpek pr create --draft --summary-text 'local check' >pr.log", "dpek pr create"],
+    ["FOO=1 dpek --json pr create --body-file proof.md", "dpek pr create"],
+    ["dpek pr create --dry-run\ndpek pipeline run --name processing", "dpek pipeline run"],
+    ["dpek pipeline run-again --run 21", "dpek pipeline run"],
+    ["# dpek pr create\ndpek commit --push # --help", "dpek commit --push"],
+    ["bash -lc 'dpek commit --type fix --subject x --push'", "dpek commit --push"],
+    ['& "C:\\Program Files\\dpek.cmd" pr create --draft', "dpek pr create"],
+    ["cat <<'END'\ndpek pr create\nEND\ndpek pipeline run --name x", "dpek pipeline run"],
+  ])("watches an actual command in %s", async (command, kind) => {
+    const m = await import(pathToFileURL(plugin).href);
+    expect(m.watched(command)).toBe(kind);
+  });
+
   it("a push, a new PR or a pipeline run of this folder's chats starts a watcher; a new chat or a summary gets the context", async () => {
     const m = await import(pathToFileURL(plugin).href);
     expect(m.watched('dpek commit --type fix --subject "x; y" --push')).toBe("dpek commit --push");
