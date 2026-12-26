@@ -323,7 +323,7 @@ n.v.t.
             return ["never-executed"]
         def launch(command,root,turn,timeout):
             events=[{"type":"text","sessionID":"private-session","part":{"text":"PRIVATE_ANSWER_DO_NOT_PERSIST"}},
-                    {"type":"step_finish","sessionID":"private-session","part":{"reason":"stop","tokens":{"input":10,"output":2,"cache":{"read":3}}}}]
+                    {"type":"step_finish","sessionID":"private-session","part":{"reason":"stop","tokens":{"input":10,"output":2,"cache":{"read":3,"write":0}}}}]
             return 0,1.0,events
         def conversation(case,arm,root,init,sim,send,monitor_action=None,stop_at_result=None):
             first=send("Story request","story")
@@ -333,17 +333,29 @@ n.v.t.
             self.assertEqual(second["session_count"],1)
             return {"checks":{"synthetic":True},"initial_checks":{"synthetic":True},"recovery":False,"review":True,
                     "interaction":{"user_turns":2},"phases":[{"kind":"story"},{"kind":"publish"}]}
-        with patch.object(sandbox,"connect_profile",return_value={}),patch.object(sandbox,"opencode_command",command),patch.object(run,"launch",launch),patch.object(dialogue,"run",conversation):
+        with patch.object(sandbox,"connect_profile",return_value={}),patch.object(sandbox,"opencode_command",command),patch.object(run,"launch",launch),patch.object(dialogue,"run",conversation),patch.object(run.model_audit,"inspect",return_value={"status":"verified","token_status":"match"}):
             row=run.run_trial({"case":"K01","arm":"U","model":"openai/test#low","rep":1},args)
         self.assertEqual(row["status"],"PASS")
         self.assertEqual(sessions,[None,"private-session"])
         self.assertEqual(row["turns"],2)
         self.assertEqual(row["uncached"],20)
         self.assertEqual(row["cache"],6)
+        self.assertEqual([row[k] for k in run.usage.FIELDS], [10, 3, 10, 3])
+        self.assertEqual([[t[k] for k in run.usage.FIELDS] for t in row["turn_metrics"]], [[10, 3, 0, 0], [10, 3, 0, 0]])
         self.assertEqual(row["user_chars"],len("Story requestMaak een PR"))
         result=next(output.glob("*/result.json")).read_text()
         self.assertNotIn("PRIVATE_ANSWER",result)
         self.assertNotIn("private-session",result)
+        # A late model/token audit must also invalidate the supplemental turn
+        # metrics, without changing the existing score or usage rules.
+        for rep, audit in ((2, {"status":"verified","token_status":"mismatch"}),
+                           (3, {"status":"mismatch","token_status":"match"})):
+            with patch.object(sandbox,"connect_profile",return_value={}),patch.object(sandbox,"opencode_command",command),patch.object(run,"launch",launch),patch.object(dialogue,"run",conversation),patch.object(run.model_audit,"inspect",return_value=audit):
+                invalid=run.run_trial({"case":"K01","arm":"U","model":"openai/test#low","rep":rep},args)
+            self.assertEqual(invalid["status"], "PASS" if rep==2 else "INFRA")
+            self.assertIsNone(invalid["total"])
+            for metrics in [invalid, *invalid["turn_metrics"]]:
+                self.assertEqual({k: metrics[k] for k in run.usage.FIELDS}, run.usage.unknown())
 
     def test_profile_failure_is_private_and_never_launches_model(self):
         root=self.root()

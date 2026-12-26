@@ -18,6 +18,7 @@ import time
 import fixture
 import sandbox
 import model_audit
+import usage
 from api import Simulator
 
 # Only public command names, never model-provided argument values, are retained.
@@ -126,6 +127,7 @@ def metric(events):
 
 def safe_metrics(events):
     result=metric(events)
+    result.update(usage.input_breakdown(events, result))
     result.pop("session",None)
     result.pop("first",None)
     result.pop("last",None)
@@ -298,6 +300,12 @@ def run_trial(job,args):
         # The observed prefix is still useful. Never present it as a full run.
         for key in ("total","uncached","cache","cache_write","output","reasoning","cost"):
             totals[key]=None
+    # A complete step transcript is insufficient after a failed or mismatched
+    # attempt. Drop only the new diagnostics, including otherwise valid turns.
+    if infra or totals.get("total") is None:
+        totals.update(usage.unknown())
+        for turn in turns:
+            turn.update(usage.unknown())
     row={"tag":tag,**job,"kit":getattr(args,"kit_info",{}).get(arm),"status":"INFRA" if infra else "PASS" if checks and all(checks.values()) else "FAIL",
          "infra":infra,"error_type":error_type,"rc":rc,"functional_digest":functional_digest,
          "profile_prepared":profile_prepared,"profile_start_empty":profile_start_empty,"profile_initial_counts":profile_initial,
