@@ -32,12 +32,15 @@ export function limiter(n: number): Limiter {
   const waiting: (() => void)[] = [];
   return async <T>(fn: () => Promise<T>): Promise<T> => {
     if (active >= n) await new Promise<void>((r) => waiting.push(r));
-    active++;
+    else active++;
     try {
       return await fn();
     } finally {
-      active--;
-      waiting.shift()?.();
+      // Hand the slot directly to the oldest waiter. A new call can arrive
+      // before its continuation runs, so the reserved slot stays active.
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
     }
   };
 }
