@@ -13,6 +13,7 @@ import { dispatch } from "./fixture.mjs";
 
 const stateFile = process.env.DPEK_BENCH_STATE;
 const traceFile = process.env.DPEK_BENCH_TRACE;
+const fixtureDispatch = process.env.DPEK_BENCH_SET === "1" ? (await import("./set-fixture.mjs")).dispatchSet : dispatch;
 if (!stateFile || !traceFile) throw new Error("Missing isolated benchmark state");
 const record = event => appendFileSync(traceFile, JSON.stringify(event) + "\n", "utf8");
 const blocked = reason => {
@@ -31,12 +32,12 @@ globalThis.fetch = async (input, init = {}) => {
     await delay(Number(process.env.DPEK_BENCH_DELAY || 0));
     const state = JSON.parse(readFileSync(stateFile, "utf8"));
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
-    const readHead = filter => {
-      const sha = readFileSync(join(process.env.DPEK_BENCH_BARE, "refs", ...filter.split("/")), "utf8").trim();
+    const readHead = (filter, bare = process.env.DPEK_BENCH_BARE) => {
+      const sha = readFileSync(join(bare, "refs", ...filter.split("/")), "utf8").trim();
       if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new Error("Invalid synthetic bare ref");
       return sha;
     };
-    const result = dispatch(state, method, url, body, readHead);
+    const result = fixtureDispatch(state, method, url, body, readHead);
     ({ injected, phase } = result);
     route = result.route;
     status = result.status;

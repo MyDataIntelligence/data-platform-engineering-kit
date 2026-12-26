@@ -85,7 +85,7 @@ export function command(program, args, cwd, env) {
   return result;
 }
 
-export function prepare(root, mode) {
+export function prepare(root, mode, name = "test-repo") {
   const env = envFor(root);
   const dir = join(root, "work");
   const bare = join(root, "remote.git");
@@ -104,14 +104,15 @@ export function prepare(root, mode) {
   git("config", "user.email", "benchmark@example.invalid");
   git("config", "commit.gpgsign", "false");
   git("config", "core.autocrlf", "false");
-  git("config", "remote.origin.url", ADO_URL);
+  const url = ADO_URL.slice(0, ADO_URL.lastIndexOf("/") + 1) + name;
+  git("config", "remote.origin.url", url);
   git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
-  git("config", "url." + bare.replaceAll("\\", "/") + ".insteadOf", ADO_URL);
+  git("config", "url." + bare.replaceAll("\\", "/") + ".insteadOf", url);
   file(dir, "package.json", '{"type":"module"}\n');
   file(dir, "src/export.js", BASE);
   file(dir, "tests/export.test.js", TEST_START);
   file(dir, ".azuredevops/pull_request_template.md", TEMPLATE);
-  file(dir, ".agents/skills/_shared/references/team.yaml", TEAM);
+  file(dir, ".agents/skills/_shared/references/team.yaml", TEAM.replace("name: test-repo", "name: " + name));
   git("add", ".");
   git("commit", "-qm", "chore: base");
   git("push", "origin", "main");
@@ -156,7 +157,7 @@ export function prepare(root, mode) {
     state: readState(),
   });
   const initial = snapshot();
-  return { root, dir, env, main, git, remote, snapshot, initial, trace, proof: join(root, "proof.md"), section: join(root, "section.md"), second: join(root, "second.md") };
+  return { root, dir, bare, env, main, git, remote, snapshot, initial, trace, proof: join(root, "proof.md"), section: join(root, "section.md"), second: join(root, "second.md") };
 }
 
 export async function makeProof(world) {

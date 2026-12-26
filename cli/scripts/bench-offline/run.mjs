@@ -8,11 +8,13 @@ import { createHash } from "node:crypto";
 import { prepare, command, makeProof } from "./repo.mjs";
 import { BRANCH, EXISTING, EXISTING_TITLE, PROOF, PROOF_TWO, SUMMARY, TITLE, LOST_CASES } from "./fixture.mjs";
 import { validateCase, compareRoutes, metrics } from "./validate.mjs";
+import { SET_CASE } from "./set-fixture.mjs";
+import { inspectSet, makeSetProof, prepareSet, setArgs } from "./set.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = resolve(here, "../../dist/cli.js");
 const preload = pathToFileURL(join(here, "preload.mjs")).href;
-export const CASES = ["combined", "split", "late-proof", "scoped", "properties", "property-repair", "test-stop", "explain", ...LOST_CASES, "wait-review"];
+export const CASES = ["combined", "split", "late-proof", "scoped", "properties", "property-repair", "test-stop", "explain", ...LOST_CASES, "wait-review", SET_CASE];
 
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -22,9 +24,11 @@ export async function benchmarkCase(mode, delayMs = 0) {
   assert.ok(existsSync(cli), "Build the CLI first (npm run build in cli/)");
   const root = mkdtempSync(join(tmpdir(), "dpek-bench-offline-"));
   try {
-    const world = prepare(root, mode);
+    const set = mode === SET_CASE;
+    const world = set ? prepareSet(root) : prepare(root, mode);
     world.env.DPEK_BENCH_DELAY = String(delayMs);
-    const exampleVerified = mode !== "test-stop" ? await makeProof(world) : false;
+    if (set) await makeSetProof(world);
+    const exampleVerified = !set && mode !== "test-stop" ? await makeProof(world) : false;
     const steps = [];
     let explain, recovered, recoveryError, stale, waited, lastError;
     const run = (label, args, expectedExit = 0) => {
@@ -42,6 +46,12 @@ export async function benchmarkCase(mode, delayMs = 0) {
       lastError = p.stderr;
       return p.stdout;
     };
+    if (set) {
+      const reported = JSON.parse(run("commit-set", setArgs(world)));
+      const measured = metrics(steps);
+      const { checks, observations } = inspectSet(world, reported, measured, steps[0].events);
+      return resultFor(mode, delayMs, steps, checks, observations);
+    }
     const commit = ["commit", "--type", "fix", "--subject", TITLE];
     const draft = ["--draft", "--summary-text", SUMMARY];
     const update = ["pr", "update", "--pr", "42", "--section", "Tests"];
@@ -73,20 +83,24 @@ export async function benchmarkCase(mode, delayMs = 0) {
     const final = world.snapshot();
     const observation = { mode, exampleVerified, initial: world.initial, final, steps, explain, recovered, recoveryError, stale, waited };
     const checks = validateCase(observation);
-    const measured = metrics(steps);
     // Outcome digest intentionally excludes wall time, process IDs and transient test timestamps.
     const functional = {
       head: final.head, tree: final.tree, branch: final.branch, status: final.status,
       mainRemote: final.mainRemote, refs: final.refs, state: final.state,
     };
-    return { case: mode, delayMs, checks, ok: Object.values(checks).every(Boolean), metrics: measured, functionalDigest: digest(functional), steps: steps.map(({ events, ...step }) => ({ ...step, ...metrics([{ ...step, events }]) })) };
+    return resultFor(mode, delayMs, steps, checks, functional);
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 }
 
+function resultFor(mode, delayMs, steps, checks, functional) {
+  return { case: mode, delayMs, checks, ok: Object.values(checks).every(Boolean), metrics: metrics(steps),
+    functionalDigest: digest(functional), steps: steps.map(({ events, ...step }) => ({ ...step, ...metrics([{ ...step, events }]) })) };
+}
+
 function options(argv) {
-  const result = { cases: CASES, repeat: 1, delay: 0, json: false };
+  const result = { cases: CASES.filter(mode => mode !== SET_CASE), repeat: 1, delay: 0, json: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--json") result.json = true;

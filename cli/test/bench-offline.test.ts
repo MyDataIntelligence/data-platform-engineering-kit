@@ -6,6 +6,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { BRANCH, EXISTING, EXISTING_TITLE, initialState, dispatch, PROOF, SUMMARY, CURRENT_MERGE, LATE_REVIEW } from "../scripts/bench-offline/fixture.mjs";
 import { compareRoutes, metrics, validateCase } from "../scripts/bench-offline/validate.mjs";
 import { command, envFor } from "../scripts/bench-offline/repo.mjs";
+import { SET_REPOS } from "../scripts/bench-offline/set-fixture.mjs";
+import { inspectSet } from "../scripts/bench-offline/set.mjs";
 
 const ADO = "https://dev.azure.com/ferron-test/test-project/_apis/git/repositories/test-repo/pullrequests";
 const request = (method: string, route: string, start = 1, end = 2, status = 200) => ({ kind: "request", method, route, start, end, status, pid: 1 });
@@ -177,6 +179,48 @@ describe("offline CLI benchmark scoring", () => {
     expect(compareRoutes([combined,split])).toEqual({ sameCombinedAndSplit: true, combinedFewerCliNoExtraApi: true });
     expect(compareRoutes([combined,{ ...split, functionalDigest: "different" }]).sameCombinedAndSplit).toBe(false);
     expect(compareRoutes([combined,{ ...split, ok: false }]).sameCombinedAndSplit).toBe(false);
+  });
+});
+
+describe("offline publication in three repositories", () => {
+  it("rejects misplaced proof, missing links and a borrowed build independently", () => {
+    const repos = SET_REPOS.map((name: string, i: number) => {
+      const refs = [`refs/heads/${BRANCH} tip${i}`, "refs/heads/main base"].sort();
+      const final = {
+        ...initial(), head: "tip" + i, status: "", commitsAhead: 1, refs, localRefs: [...refs],
+        changed: ["src/export.js", "tests/export.test.js"], testLoads: 1, localRuns: [{ exit: 0, tree: "base-tree" }],
+      };
+      return { name, proofText: "example " + i, initial: initial(), snapshot: () => final };
+    });
+    const prs = repos.map((repo, i) => ({
+      repository: { name: repo.name }, title: "Keep invoice ids", pullRequestId: 42 + i, status: "active", isDraft: true,
+      sourceRefName: "refs/heads/" + BRANCH, targetRefName: "refs/heads/main", description: "",
+      lastMergeSourceCommit: { commitId: "tip" + i }, lastMergeTargetCommit: { commitId: "base" },
+    }));
+    const original = Object.fromEntries(repos.map(r => [r.name, r.proofText]));
+    for (const [i, pr] of prs.entries()) {
+      const links = prs.filter(p => p !== pr).map(p => {
+        const name = p.repository.name;
+        const url = `https://dev.azure.com/ferron-test/test-project/_git/${name}/pullrequest/${p.pullRequestId}`;
+        return `- [${name} !${p.pullRequestId}](${url}) ${p.title}`;
+      });
+      pr.description = repos[i].proofText + "\n## Related PRs\n" + links.join("\n");
+    }
+    const rows = repos.map(({ name }, i) => ({
+      repo: name, prId: 42 + i, pipeline: ["green", "red", "running"][i],
+      status: { pipeline: [{ name: name + " CI", state: ["succeeded", "failed", "inProgress"][i] }] },
+    }));
+    const events = repos.flatMap(() => [child("test"), testResult(), request("POST", "pr-create"),
+      request("PATCH", "properties"), request("PATCH", "pr-patch")]);
+    const inspect = () => inspectSet({ repos, readState: () => ({ prs, original }) },
+      { repos: rows }, metrics([step(events)]), events).checks;
+    expect(Object.values(inspect()).every(Boolean)).toBe(true);
+    prs[0].description = prs[0].description.replace(repos[0].proofText, repos[2].proofText);
+    prs[1].description = prs[1].description.split("\n").slice(0, -1).join("\n");
+    rows[2].status = rows[0].status;
+    rows[2].pipeline = "green";
+    expect(Object.entries(inspect()).filter(([, pass]) => !pass).map(([name]) => name))
+      .toEqual(["test-repo.proof", "test-repo-audit.links", "test-repo-web.build"]);
   });
 });
 
