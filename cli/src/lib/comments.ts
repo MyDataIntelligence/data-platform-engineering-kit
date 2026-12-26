@@ -2,8 +2,8 @@ import { parse } from "yaml";
 import { AdoHttpError, type AdoClient, type PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { parsePrRef, resolvePr } from "./pr.js";
-import { prClient } from "./prRef.js";
+import { parsePrRef, resolvePr, resolvePrForWrite } from "./pr.js";
+import { matchesPrRepository, prClient } from "./prRef.js";
 import { editorThreads } from "./prThreads.js";
 import { readUtf8 } from "./team.js";
 import { cleanUntrusted, hiddenNote } from "./untrusted.js";
@@ -245,12 +245,7 @@ async function linkedStory(client: AdoClient, id: number): Promise<ContextStory>
 function matchesPrContext(client: AdoClient, pr: PullRequest, ref?: string): boolean {
   const id = workId(pr.pullRequestId);
   if (!id || (ref && id !== parsePrRef(ref))) return false;
-  const matches = (value: string, metadata?: { id?: string; name?: string }): boolean => {
-    const byId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
-    const known = byId ? metadata?.id : metadata?.name;
-    return typeof known !== "string" || !known || known.toLowerCase() === value.toLowerCase();
-  };
-  return matches(client.remote.repo, pr.repository) && matches(client.remote.project, pr.repository?.project);
+  return matchesPrRepository(client, pr);
 }
 
 async function storyContext(client: AdoClient, pr: PullRequest, ref?: string): Promise<CommentContext> {
@@ -379,7 +374,7 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
   const replies = [...(o.repliesFile ? parseReplies(readUtf8(o.repliesFile)) : []), ...(o.replies ?? []).map(parseInlineReply)];
   if (!replies.length) throw new DpekError("dpek comments reply needs --replies-file <file.yaml> or one or more --reply \"<threadId>:<status>:<text>\"");
   const { root, client } = prPlace(ctx, o.pr);
-  const pr = await resolvePr(ctx, client, root, o.pr);
+  const pr = await resolvePrForWrite(ctx, client, root, o.pr);
   const base = `${client.repoPath()}/pullrequests/${pr.pullRequestId}/threads`;
   // the threads read once before the first write: an id that is not there stops everything, and a reply that is there
   // already (a run before that failed later) is not posted twice

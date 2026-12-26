@@ -11,8 +11,7 @@ import { branchRef, findActivePr, getPr, shortBranch, type AdoClient, type PullR
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError, WaitAgain } from "./errors.js";
 import { currentBranch, git } from "./git.js";
-import { parsePrRef } from "./pr.js";
-import { prClient, monitoringPrLink } from "./prRef.js";
+import { prClient, monitoringPrLink, prIdIn } from "./prRef.js";
 import { readUtf8, refuseNeverTouchPipelineAt } from "./team.js";
 import { trace } from "./trace.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
@@ -109,7 +108,7 @@ export async function selectBuilds(client: AdoClient, root: string, o: SelectOpt
   const def = o.definition ? await definitionId(client, o.definition) : undefined;
   let branch = o.branch;
   let prId: number | undefined;
-  if (o.pr) prId = parsePrRef(o.pr);
+  if (o.pr) prId = prIdIn(client, o.pr);
   else if (!branch) {
     branch = currentBranch(root);
     const active = await findActivePr(client, branch);

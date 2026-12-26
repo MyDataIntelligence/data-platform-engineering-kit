@@ -28,7 +28,7 @@ describe("parseSources", () => {
     expect(parseSources("42,pr:7,https://dev.azure.com/o/p/_git/r/pullrequest/9,story:5,AB#6,abc1234")).toEqual([
       { kind: "pr", id: 42 },
       { kind: "pr", id: 7 },
-      { kind: "pr", id: 9 },
+      { kind: "pr", id: 9, ref: "https://dev.azure.com/o/p/_git/r/pullrequest/9" },
       { kind: "story", id: 5 },
       { kind: "story", id: 6 },
       { kind: "commit", sha: "abc1234" },
@@ -123,6 +123,42 @@ describe("cherry-pick", () => {
     expect(post.body.workItemRefs).toEqual([{ id: "4321" }]);
     expect(post.body.description).toMatch(/## Samenvatting\n+Zet de fix ook op de release\./);
     expect(post.body.description).not.toContain("AB#4321"); // linked as work item above
+  });
+
+  it.each([
+    "https://dev.azure.com/other-org/test-project/_git/test-repo/pullrequest/42",
+    "https://dev.azure.com/ferron-org/other-project/_git/test-repo/pullrequest/42",
+    "https://dev.azure.com/ferron-org/test-project/_git/another-repo/pullrequest/42",
+    "https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/42extra",
+  ])("rejects foreign or malformed source %s before resolving any source", async ref => {
+    const { dir, bare } = scenario();
+    const merged = commit(dir, "feat.txt", "f\n", "squashed feature");
+    sh(dir, ["push", "origin", "main"]);
+    const f = fakeFetch([{ match: /pullrequests\/42\?/, respond: () => ({ body: {
+      pullRequestId: 42, status: "completed", sourceRefName: "refs/heads/x", targetRefName: "refs/heads/main",
+      lastMergeCommit: { commitId: merged },
+    } }) }]);
+    const before = sh(bare, ["show-ref"]);
+    const { ctx } = ctxFor(dir, f.fn);
+    expect(await main(["cherry-pick", "--from", `42,${ref}`, "--to", "release/1.2", "--no-pr"], ctx, commands)).toBe(1);
+    expect(f.calls).toEqual([]);
+    expect(sh(bare, ["show-ref"])).toBe(before);
+  });
+
+  it("rejects a conflicting PR detail id before using its merge commit", async () => {
+    const { dir, bare } = scenario();
+    const merged = commit(dir, "feat.txt", "f\n", "squashed feature");
+    sh(dir, ["push", "origin", "main"]);
+    const f = fakeFetch([{ match: /pullrequests\/42\?/, respond: () => ({ body: {
+      pullRequestId: 43, status: "completed", sourceRefName: "refs/heads/x", targetRefName: "refs/heads/main",
+      lastMergeCommit: { commitId: merged },
+    } }) }]);
+    const before = sh(bare, ["show-ref"]);
+    const { ctx, errs } = ctxFor(dir, f.fn);
+    expect(await main(["cherry-pick", "--from", "42", "--to", "release/1.2", "--no-pr"], ctx, commands)).toBe(1);
+    expect(errs.join("\n")).toContain("did not return PR !42");
+    expect(f.calls.map(c => c.method)).toEqual(["GET"]);
+    expect(sh(bare, ["show-ref"])).toBe(before);
   });
 
   it("resolves a completed PR to its merge commit and pushes --direct (protected is refused)", async () => {

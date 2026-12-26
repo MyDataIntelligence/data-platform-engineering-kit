@@ -36,6 +36,8 @@ Pull requests of the repositories in `team.yaml` (all repositories of the projec
 
 ## `dpek pr show --pr <n|url> [--json]`
 
+Pass a positive PR number such as `42` or `!42` for this repository. A full Azure DevOps URL must end in `/_git/<repo>/pullrequest/42`, optionally followed by a slash, query or fragment. `pr show` and `comments get` can follow a link to another repository. Commands that depend on the checkout, such as `pr update`, require its organisation, project and repository to match the link. Run those commands from the corresponding clone.
+
 The same fields plus:
 
 ```json

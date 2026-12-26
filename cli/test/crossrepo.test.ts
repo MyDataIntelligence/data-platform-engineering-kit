@@ -207,6 +207,38 @@ describe("dpek port", () => {
     expect(JSON.parse(c2.lines.join("")).result).toBe("nothing-to-port");
   });
 
+  it.each([
+    { linkRepo: "test-project", wrongCheckout: false, allowed: true },
+    { linkRepo: "test-developers", wrongCheckout: false, allowed: false },
+    { linkRepo: "test-project", wrongCheckout: true, allowed: false },
+  ])("checks source link $linkRepo against the selected origin (different project: $wrongCheckout)", async ({ linkRepo, wrongCheckout, allowed }) => {
+    const w = seeded();
+    const sha = commit(w.a.dir, { "src/app/a.py": "one\nTWO\nthree\n" }, "fix: change two");
+    push(w.a.dir);
+    const targetBefore = sh(w.b.bare, ["show-ref"]);
+    if (wrongCheckout) {
+      const wrong = `${ORG.replace("/test-project/_git", "/other-project/_git")}/test-project`;
+      sh(w.a.dir, ["config", "remote.origin.url", wrong]);
+      sh(w.a.dir, ["config", "--add", `url.${w.a.bare.replace(/\\/g, "/")}.insteadOf`, wrong]);
+    }
+    const f = fakeFetch([{ match: /repositories\/test-project\/pullrequests\/5\?/, respond: () => ({ body: {
+      pullRequestId: 5, status: "completed", sourceRefName: "refs/heads/feature/7-x", targetRefName: "refs/heads/main",
+      lastMergeCommit: { commitId: sha },
+    } }) }]);
+    // Start in the target clone. A matching link names --from-repo, not this directory or --to-repo.
+    const { ctx, errs } = ctxFor(w.b.dir, f.fn);
+    const args = ["port", "--from-repo", "test-project", "--from", `${ORG}/${linkRepo}/pullrequest/5?_a=files`,
+      "--to-repo", "test-developers", "--path-map", MAP];
+    expect(await main(args, ctx, commands), errs.join("\n")).toBe(allowed ? 0 : 1);
+    if (allowed) {
+      expect(f.calls.map(c => new URL(c.url).pathname)).toEqual([`${API}git/repositories/test-project/pullrequests/5`]);
+      expect(show(w.b.bare, "feature/pr5-from-test-project", "lib/app/a.py")).toBe("one\nTWO\nthree");
+    } else {
+      expect(f.calls).toEqual([]);
+      expect(sh(w.b.bare, ["show-ref"])).toBe(targetBefore);
+    }
+  });
+
   it("ports a completed PR and creates a PR per the target repo template, linked to the source PR and story", async () => {
     const w = seeded();
     write(w.b.dir, ".azuredevops/pull_request_template.md", "## Beschrijving\n\n## Commits\n\n## Gerelateerde PR's\n");

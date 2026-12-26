@@ -35,6 +35,42 @@ function go(dir: string, args: string[]) {
 }
 
 describe("dpek learn change", () => {
+  const prUrl = "https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/5";
+
+  it.each([
+    "5",
+    "!5",
+    prUrl,
+    prUrl + "?commentId=123#discussion-99",
+    "https://ferron-org.visualstudio.com/DefaultCollection/Test-Project/_git/TEST-REPO/pullrequest/5/?commentId=9",
+  ])("reads only PR 5 in the current clone for %s", async (ref) => {
+    const dir = world();
+    const f = fakeFetch([{
+      match: /pullrequests\/\d+\?/,
+      respond: () => ({ body: { pullRequestId: 5, sourceRefName: "refs/heads/feature/42-guard", targetRefName: "refs/heads/main" } }),
+    }]);
+    const { ctx, lines } = ctxFor(dir, f.fn);
+    expect(await main(["learn", "change", "--pr", ref, "--json"], ctx)).toBe(0);
+    expect(JSON.parse(lines[0]).source).toMatchObject({ pr: 5, branch: "feature/42-guard", range: "origin/main...feature/42-guard" });
+    expect(f.calls.map(c => [c.method, new URL(c.url).pathname])).toEqual([
+      ["GET", "/ferron-org/test-project/_apis/git/repositories/test-repo/pullrequests/5"],
+    ]);
+  });
+
+  it.each([
+    [prUrl.replace("ferron-org", "other-org"), "run this command in a clone"],
+    [prUrl.replace("test-project", "other-project"), "run this command in a clone"],
+    [prUrl.replace("test-repo", "other-repo"), "run this command in a clone"],
+    [prUrl + "/comments/123", "pass a pull request number"],
+    ["issue-5", "pass a pull request number"],
+  ])("rejects foreign or malformed PR %s before an API read", async (ref, reason) => {
+    const f = fakeFetch([]);
+    const { ctx, errs } = ctxFor(world(), f.fn);
+    expect(await main(["learn", "change", "--pr", ref], ctx)).toBe(1);
+    expect(errs.join("\n")).toContain(reason);
+    expect(f.calls).toEqual([]);
+  });
+
   it("shows the pull request language only in the human-readable change summary", async () => {
     const dir = world();
     write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");

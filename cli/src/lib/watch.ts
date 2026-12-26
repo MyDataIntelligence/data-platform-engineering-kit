@@ -16,7 +16,7 @@ import {
   currentBuildPolicy, currentBuildSelection, failedSteps, NO_RUN_FOR_HEAD_MS,
   parseDuration, selectBuilds, sha7, type Build, type BuildPolicyState, type CurrentSelection, type PipelinePr, type RunFreshness,
 } from "./pipeline.js";
-import { parsePrRef } from "./pr.js";
+import { prIdIn } from "./prRef.js";
 
 export type Until = "done" | "comment" | "vote";
 export const UNTILS: Until[] = ["done", "comment", "vote"];
@@ -796,7 +796,7 @@ export function startWatch(
   const until = (o.until ?? "done") as Until;
   if (!UNTILS.includes(until)) throw new DpekError(`--until must be one of ${UNTILS.join(", ")}`);
   if (o.pr && o.branch) throw new DpekError("pass --pr or --branch, not both");
-  const pr = o.pr ? parsePrRef(o.pr) : undefined;
+  const pr = o.pr ? prIdIn(client, o.pr) : undefined;
   const branch = pr ? undefined : (o.branch ?? currentBranch(root));
   const now = (ctx.now ?? Date.now)();
   const dup = cloneWatches(ctx.env, root, client.remote).map((w) => w.spec).find((s) => isLive(s, now, alive) && !s.mine && s.pr === pr && s.branch === branch && s.until === until);
