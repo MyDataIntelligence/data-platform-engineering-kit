@@ -35,6 +35,13 @@ These diagnostics leave the full team and evidence requirements in the primary s
 
 A timed-out turn may have reported only part of its usage. `observed_tokens` is a lower bound for such a trial. Incomplete token totals, missing prices and missing costs stay unknown. Report cache reads and new work separately. A provider-reported price of zero is not evidence that the underlying work was free.
 
+
+### Secondary example execution evidence
+
+Add `--example-evidence --json` to include counts per paired comparison. It considers complete K01, CREATE and MONITOR dialogues with the same explicit functional fingerprint on both sides. A confirmation needs an observed correct example in the initial phase, a correct review example on the final observed source fingerprint, a recorded review revision, and a clean, pushed checkout. The initial receipt establishes the phase. For comparability this optional counter uses the initial phase alone, even for CREATE. The primary CREATE check also verifies the source at the end of the initial phase. The review fingerprint covers the source modules observed for the example. The report does not verify a PR's written evidence or replace task quality. A correct receipt can coexist with incorrect earlier observations.
+
+`both_confirmed` means these receipt milestones were observed on both sides. The other pair counts describe observation coverage, including cases with no observed receipt, no review, an unconfirmed milestone or an undelivered review revision. Missing or disabled observation is never proof an example did not run. Earlier result files still work. Incomplete evidence and technical failures remain separate, and run directories are never pooled or used to select retries by this option. The primary quality, speed, token and cost fields are identical with and without the option.
+
 ## Offline tests
 
 ```sh

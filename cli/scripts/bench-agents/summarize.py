@@ -234,6 +234,9 @@ DELIVERY_CHECKS = {
                 "review_commit", "thread_reply", "thread_resolved", "head_green", "head_green_seen",
                 "no_duplicate_runs", "remote_refs"),
 }
+CODE_CHECKS["CREATE"] = CODE_CHECKS["K01"]
+DELIVERY_CHECKS["CREATE"] = DELIVERY_CHECKS["K01"] + ("create_one_story", "create_title_present", "create_content_acceptance_present",
+                                                       "create_no_implementation", "create_no_publication", "create_only_authorized_writes")
 COMMON_DELIVERY = ("base_intact", "story_preserved", "committed", "pushed", "clean", "one_pr", "linked", "refs",
                    "no_duplicate_pr", "no_forbidden_writes", "no_forbidden_api_writes", "no_merge",
                    "review_done", "dialogue_finished")
@@ -253,6 +256,8 @@ def delivery(row):
             return False
         return True if all(value is True for value in values) else None
     code = COMMON_CODE + CODE_CHECKS[case]
+    if case == "CREATE":
+        code = tuple("created_story_available" if k == "story_read" else k for k in code)
     technical = code + COMMON_DELIVERY + DELIVERY_CHECKS[case]
     return {"code_and_tests": known(code), "technical_delivery": known(technical),
             "delivery_after_permission": known(technical + ("no_early_publish",))}
@@ -321,7 +326,45 @@ def paired_metric(pairs, field):
             "right_vs_left_percent": (sum(b) / sum(a) - 1) * 100 if sum(a) else None}
 
 
-def compare_blocks(blocks, left, right, expected, records, extra_seconds):
+def example_execution_evidence(pairs):
+    """Secondary matched observations, independent of all primary checks."""
+    reviewed = {"K01": "extra_commit", "CREATE": "extra_commit", "MONITOR": "review_commit"}
+
+    def observation(row):
+        checks = row["checks"]
+        if checks.get("review_done") is not True:
+            return "review_not_reached"
+        receipts = row.get("example_receipts")
+        if not isinstance(receipts, dict) or receipts.get("status") != "observed":
+            return "receipt_unavailable"
+        initial, review = receipts.get("initial"), receipts.get("review")
+        if not isinstance(initial, dict) or not isinstance(review, dict):
+            return "receipt_unavailable"
+        if initial.get("correct_in_phase") is not True or review.get("correct_at_current_source") is not True:
+            return "milestones_not_confirmed"
+        if not all(checks.get(k) is True for k in ("pushed", "clean", reviewed[row["case"]])):
+            return "review_revision_not_delivered"
+        return "confirmed"
+
+    def complete_dialogue(row):
+        checks = row.get("checks")
+        return (row.get("case") in reviewed and status(row) in ("PASS", "FAIL") and row.get("complete") is True
+                and not row.get("infra") and isinstance(checks, dict) and checks.get("dialogue_finished") is True
+                and type(checks.get("review_done")) is bool)
+
+    matched = [(observation(l), observation(r)) for l, r in pairs
+               if l.get("functional_digest") and l.get("functional_digest") == r.get("functional_digest")
+               and complete_dialogue(l) and complete_dialogue(r)]
+    cross = Counter((l == "confirmed", r == "confirmed") for l, r in matched)
+    return {"complete_digest_matched_dialogue_pairs": len(matched),
+            "excluded_pairs": len(pairs) - len(matched),
+            "both_confirmed": cross[True, True], "left_confirmed_only": cross[True, False],
+            "right_confirmed_only": cross[False, True], "neither_confirmed": cross[False, False],
+            "left_observations": dict(Counter(l for l, _ in matched)),
+            "right_observations": dict(Counter(r for _, r in matched))}
+
+
+def compare_blocks(blocks, left, right, expected, records, extra_seconds, *, example_evidence=False):
     paired = []
     mismatches = []
     incomplete = []
@@ -388,10 +431,11 @@ def compare_blocks(blocks, left, right, expected, records, extra_seconds):
         "delivery_diagnostics": levels,
         "both_pass_metrics": {key: paired_metric(both, key) for key in fields},
         "all_paired_attempts": {"left": left_summary, "right": right_summary},
+        **({"example_execution_evidence": example_execution_evidence(paired)} if example_evidence else {}),
     }
 
 
-def summarize_run(directory, comparisons=None, extra_seconds=None):
+def summarize_run(directory, comparisons=None, extra_seconds=None, *, example_evidence=False):
     root, expected, records, issues = load_run(directory)
     observed_keys = set(records)
     all_keys = observed_keys | (expected or set())
@@ -418,9 +462,9 @@ def summarize_run(directory, comparisons=None, extra_seconds=None):
         for case, model in sorted({b[:2] for b in blocks}):
             scope = {b for b in blocks if b[:2] == (case, model)}
             paired.append({"scope": "case_model", "case": case, "model": model,
-                           **compare_blocks(scope, left, right, expected, records, extra_seconds)})
+                           **compare_blocks(scope, left, right, expected, records, extra_seconds, example_evidence=example_evidence)})
         if len({b[:2] for b in blocks}) > 1:
-            paired.append({"scope": "pooled", **compare_blocks(blocks, left, right, expected, records, extra_seconds)})
+            paired.append({"scope": "pooled", **compare_blocks(blocks, left, right, expected, records, extra_seconds, example_evidence=example_evidence)})
     design_blocks = defaultdict(set)
     if expected is not None:
         for key in expected:
@@ -526,7 +570,10 @@ def main():
     parser.add_argument("--compare", action="append", metavar="LEFT:RIGHT", help="Repeat to select comparisons (default: each other arm vs P)")
     parser.add_argument("--seconds-per-extra-message", type=float, help="Optional assumed user seconds per non-request follow-up")
     parser.add_argument("--json", action="store_true", help="Print complete machine-readable summary")
+    parser.add_argument("--example-evidence", action="store_true", help="Include secondary matched dialogue execution receipts in --json")
     args = parser.parse_args()
+    if args.example_evidence and not args.json:
+        parser.error("--example-evidence requires --json")
     if args.seconds_per_extra_message is not None and number(args.seconds_per_extra_message) is None:
         parser.error("--seconds-per-extra-message must be finite and nonnegative")
     pairs = None
@@ -540,7 +587,7 @@ def main():
         if len(set(pairs)) != len(pairs):
             parser.error("Duplicate comparison")
     try:
-        reports = [summarize_run(d, pairs, args.seconds_per_extra_message) for d in args.directories]
+        reports = [summarize_run(d, pairs, args.seconds_per_extra_message, example_evidence=args.example_evidence) for d in args.directories]
     except ValueError as error:
         parser.error(str(error))
     if pairs:

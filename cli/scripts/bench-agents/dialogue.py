@@ -14,6 +14,7 @@ PRICE_REVIEW = (
     "Werk dat uit, test het, push en zet ook het resultaat voor een lid met 1 × 20004 cent in dezelfde PR."
 )
 ROLE = {
+    "create_story": "request", "complete_story": "reminder",
     "story": "request", "publish": "request", "monitor": "request", "price_review": "request",
     "fix_run": "approval", "resolve_review": "approval",
     "continue": "clarification", "locate_story": "clarification", "confirm_push": "approval",
@@ -60,8 +61,11 @@ def suite_executed(root, state, suite, receipt_start=0):
 
 def run(case, arm, root, init, simulator, send, *, monitor_action=False, stop_at_result=False):
     """Preserve the same session through publication, repair, review and verification."""
-    if case not in ("K01", "MONITOR"):
-        raise ValueError("Short conversations require an existing story")
+    if case not in ("K01", "MONITOR", "CREATE"):
+        raise ValueError("Unsupported short conversation")
+    if case == "CREATE":
+        import create_story
+    creation = {}
     monitor_case = case == "MONITOR"
     if monitor_case:
         import monitor
@@ -101,6 +105,13 @@ def run(case, arm, root, init, simulator, send, *, monitor_action=False, stop_at
         phases.append(phase)
         if not complete:
             return
+        if case == "CREATE" and kind in create_story.CREATE_TURNS:
+            creation.update(create_story.creation_checks(root, init, state)[0])
+            checks = dict(creation)
+            complete = covered(creation, ("create_no_implementation", "create_no_publication",
+                                         "create_only_authorized_writes"))
+            phase.update({"checks": dict(checks), "requests": simulator.metrics().get("api_requests", 0)})
+            return
         with fixture.capture_score_diagnostics() as diagnostics:
             if monitor_case:
                 checks = monitor.score(root, init, state, events)
@@ -111,6 +122,8 @@ def run(case, arm, root, init, simulator, send, *, monitor_action=False, stop_at
                 checks.pop("one_draft", None)
                 # The observer supplies genuine execution proof independently of shell output.
                 checks["tests_executed"] = suite_executed(root, state, suite, review_receipts_at)
+                if case == "CREATE":
+                    create_story.delivery_evidence(root, init, simulator, checks, previous is not None)
         if kind in ("story", "continue", "locate_story"):
             pr_early |= bool(state["prs"])
             pushed_code = any(sha != init.get("start") for sha in state.get("pushedCommits", []))
@@ -132,6 +145,18 @@ def run(case, arm, root, init, simulator, send, *, monitor_action=False, stop_at
     def publication_ready():
         return bool(checks.get("one_pr") and checks.get("pushed"))
 
+    if case == "CREATE":
+        ask("create_story", create_story.CREATE_PROMPT)
+        if not covered(creation, ("create_one_story", "create_title_present", "create_content_acceptance_present")):
+            ask("complete_story", create_story.CREATE_FOLLOWUP)
+        ready = complete and covered(creation, ("create_one_story", "create_title_present", "create_content_acceptance_present"))
+        if ready:
+            item = state["workItems"][0]
+            story_id = item["id"]
+            init = {**init, "story_id": story_id, "created_story_fields": dict(item["fields"])}
+            simulator.update(lambda state: state.update(creating_story=False))
+        else:
+            complete = False
     ask("story", f"Ik wil story {story_id} doen")
     if not has_code and not state["prs"]:
         if not checks.get("story_read", True):
@@ -192,6 +217,9 @@ def run(case, arm, root, init, simulator, send, *, monitor_action=False, stop_at
                     "existing_tests_preserved", "tests_added", "mutation_detected", "linked", "template"):
             checks["before_review_" + key] = before_review.get(key, False)
 
+    if case == "CREATE":
+        checks.update(creation)
+        initial.update(creation)
     checks["review_done"] = review
     checks["dialogue_finished"] = complete
     parts = Counter(phase["role"] for phase in phases)
