@@ -81,6 +81,12 @@ Tests, hooks and final PR checks run per repository. If one fails, successful si
 Check the reported branch, HEAD, push and PR in the affected repository. If publication still needs to finish, rerun there with `--body-file`
 for that repository and the original options, omitting `--all-repos` and `--body-dir`. Verify the links separately after recovery.
 
+Use `dpek pr update --all-repos` only when the same edit applies to all of the current branches' PRs. This includes shared
+sections, body text and metadata. Apply individual proof with `dpek pr update --pr 42 --evidence-file proof.md` in the
+intended checkout. A set update rejects PR numbers, PR links and the dedicated evidence options before the first API call.
+`dpek pipeline follow --all-repos` and `dpek status --all-repos` check each repository separately. They do not accept a single
+`--pr` or `--run`. The same number can identify different resources in different organizations.
+
 `dpek status --all-repos --json` and the other commands that accept `--all-repos` return one document for the set.
 Read `command`, optional `story`, `repos` in set order and `notes`. Each row has `repo`, `failed`, `result`, the captured
 output in `said`, and a full `status` when available. Check `error` on failed rows. A failed repository makes the command

@@ -46,6 +46,7 @@ export const PR_USAGE = [
   "dpek pr update [--pr <url|N>] --section \"<heading>\" (--append-text \"<text>\" | --append-file f | --replace-text \"<text>\" | --replace-file f)",
   "    --keep-rest edits one existing section in place. Keeps title, other sections and TL;DR as they are. No automatic notes or overflow. Pass just the content.",
   "dpek pr update [--pr <url|N>] --evidence-file f.md [--evidence-for <label>] [--json]  (label e.g. AC-12)",
+  "    Apply evidence to one PR at a time. Use --all-repos only for a shared update without a PR reference.",
   "    Add a real local functional observation (input and observed outcome, no heading) to the sole existing test section. Keeps all other text, title and state. No other update options.",
   "    --evidence-for: append one observation to a unique existing label (e.g. --evidence-for \"AC-12\" for - AC-12: check order total). A full criterion (AC-12: check order total) must match the existing line exactly. One line of evidence.",
   "    Changes ONE section and keeps the rest. Short text inline, long prose from a file. --replace-text \"\" empties the section (it gets the team's empty-section text).",
@@ -84,6 +85,39 @@ export function parseCreateArgs(rest: string[]) {
     tldr: { type: "string" },
     json: { type: "boolean" },
   }).values;
+}
+
+function parseUpdateArgs(argv: string[]) {
+  return parse(withEmptyValues(argv, ["--replace-text"]), {
+    pr: { type: "string" },
+    "body-file": { type: "string" },
+    "remove-section": { type: "string", multiple: true },
+    "no-criteria": { type: "boolean" },
+    criteria: { type: "boolean" },
+    section: { type: "string" },
+    "keep-rest": { type: "boolean" },
+    "evidence-file": { type: "string" },
+    "evidence-for": { type: "string", multiple: true },
+    "append-file": { type: "string" },
+    "append-text": { type: "string" },
+    "replace-file": { type: "string" },
+    "replace-text": { type: "string" },
+    title: { type: "string" },
+    draft: { type: "string" },
+    target: { type: "string" },
+    "no-notes": { type: "boolean" },
+    "as-is": { type: "boolean" },
+    json: { type: "boolean" },
+  });
+}
+
+/** A set update can apply a shared edit to each branch's PR, but cannot broadcast a single PR or its own proof. */
+export function validateSetPrUpdate(argv: string[]): void {
+  const { values, positionals } = parseUpdateArgs(argv);
+  if (values.pr !== undefined || positionals.length)
+    throw new DpekError("pr update --all-repos does not accept --pr or a positional PR reference. Run the update in the intended repository without --all-repos.");
+  if (values["evidence-file"] !== undefined || values["evidence-for"] !== undefined)
+    throw new DpekError("pr update --all-repos does not accept --evidence-file or --evidence-for. Update each PR in its own repository with its own evidence.");
 }
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -160,27 +194,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return;
   }
   if (sub === "update") {
-    const parsed = parse(withEmptyValues(rest, ["--replace-text"]), {
-      pr: { type: "string" },
-      "body-file": { type: "string" },
-      "remove-section": { type: "string", multiple: true },
-      "no-criteria": { type: "boolean" },
-      criteria: { type: "boolean" },
-      section: { type: "string" },
-      "keep-rest": { type: "boolean" },
-      "evidence-file": { type: "string" },
-      "evidence-for": { type: "string", multiple: true },
-      "append-file": { type: "string" },
-      "append-text": { type: "string" },
-      "replace-file": { type: "string" },
-      "replace-text": { type: "string" },
-      title: { type: "string" },
-      draft: { type: "string" },
-      target: { type: "string" },
-      "no-notes": { type: "boolean" },
-      "as-is": { type: "boolean" },
-      json: { type: "boolean" },
-    });
+    const parsed = parseUpdateArgs(rest);
     const v = parsed.values;
     const evidenceFor = v["evidence-for"] as string[] | undefined;
     if (evidenceFor && evidenceFor.length !== 1) throw new DpekError("--evidence-for takes one label: nothing written");

@@ -42,6 +42,97 @@ async function run(cwd: string, argv: string[], routes: Route[] = []) {
   return { code, out: lines.join("\n"), errs: errs.join("\n") };
 }
 
+describe("one selected PR or run is not a set", () => {
+  it.each([
+    ["pipeline", "follow", "--pr", "42"],
+    ["pipeline", "follow", "--pr=https://dev.azure.com/ferron-test/test-project/_git/repo-a/pullrequest/42"],
+    ["pipeline", "follow", "--run=5"],
+    ["pipeline", "follow", "--run", "https://dev.azure.com/ferron-test/test-project/_build/results?buildId=5"],
+    ["status", "--pr", "42"],
+    ["status", "--run=7"],
+  ])("rejects %s %s %s before touching any repository", async (...argv) => {
+    const s = makeSet();
+    const http = fakeFetch([]);
+    const { ctx, errs } = ctxFor(s.a, http.fn);
+    expect(await main([...argv, "--all-repos", "--json"], ctx, commands)).toBe(1);
+    expect(errs.join("\n")).toMatch(/--pr|--run/);
+    expect(http.calls).toEqual([]);
+    expect([readJournal(s.a), readJournal(s.b)]).toEqual([[], []]);
+  });
+});
+
+describe("pr update in a worktree set", () => {
+  function updates() {
+    const s = makeSet();
+    const evidence = "Observed sample A returns one row.";
+    const file = join(s.parent, "evidence.md");
+    write(s.parent, "evidence.md", evidence + "\n");
+    const http = fakeFetch([
+      ...[["repo-a", 41], ["repo-b", 42]].flatMap(([name, id]): Route[] => {
+        const base = `repositories/${name}/pullrequests`;
+        const details = new RegExp(`/${base}/${id}\\?`, "i");
+        let pr = { pullRequestId: id, title: `Original ${name}`, status: "active", isDraft: true,
+          sourceRefName: "refs/heads/feature/5-set-demo", targetRefName: "refs/heads/main",
+          description: `## Tests\n\n- AC-12: Original ${name} result.\n\n## Notes\n\nOriginal ${name} note.\n` };
+        return [
+          { match: new RegExp(`/${base}\\?`, "i"), respond: () => ({ body: { value: [pr] } }) },
+          { match: details, respond: () => ({ body: pr }) },
+          { match: details, method: "PATCH", respond: c => ({ body: pr = { ...pr, ...c.body } }) },
+          { match: new RegExp(`/${base}/${id}/threads`, "i"), respond: () => ({ body: { value: [] } }) },
+        ];
+      }),
+      { match: /build\/builds|policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
+      ...storyRoutes(5, { title: "Keep routes visible", state: "Active" }),
+    ]);
+    const { ctx, errs } = ctxFor(s.a, http.fn);
+    return {
+      s, file, evidence, errs, calls: http.calls,
+      run: (...args: string[]) => main(["pr", "update", ...args], ctx, commands),
+      patches: () => http.calls.filter(c => c.method === "PATCH"),
+    };
+  }
+
+  it.each([
+    ["numeric flag", ["--pr", "41", "--title", "Updated title"]],
+    ["numeric equals", ["--pr=41", "--title", "Updated title"]],
+    ["numeric positional", ["!41", "--draft", "false"]],
+    ["full URL", ["--pr", "https://dev.azure.com/ferron-org/test-project/_git/repo-a/pullrequest/41?commentId=9", "--title", "Updated title"]],
+  ] as const)("refuses a %s before running any set member", async (_label, args) => {
+    const t = updates();
+    expect(await t.run("--all-repos", ...args, "--json")).toBe(1);
+    expect(t.errs.join("\n")).toMatch(/--all-repos.*(?:--pr|one pull request)/);
+    expect(t.calls).toEqual([]);
+    expect([readJournal(t.s.a), readJournal(t.s.b)]).toEqual([[], []]);
+  });
+
+  it.each([false, true])("refuses scoped evidence before running any set member (label: %s)", async labelled => {
+    const t = updates();
+    const args = labelled ? [`--evidence-file=${t.file}`, "--evidence-for", "AC-12"] : ["--evidence-file", t.file];
+    expect(await t.run("--all-repos", ...args, "--json")).toBe(1);
+    expect(t.errs.join("\n")).toMatch(/--all-repos.*--evidence-file/);
+    expect(t.calls).toEqual([]);
+  });
+
+  it("keeps explicitly shared section and metadata updates", async () => {
+    const t = updates();
+    const note = 'For details, use dpek pr show --pr 41.';
+    expect(await t.run("--all-repos", "--section", "Notes", "--keep-rest", "--append-text", note, "--json"), t.errs.join("\n")).toBe(0);
+    expect(t.patches()).toHaveLength(2);
+    for (const patch of t.patches()) expect(patch.body.description).toContain(note);
+    expect(await t.run("--all-repos", "--draft", "false", "--json"), t.errs.join("\n")).toBe(0);
+    expect(t.patches().slice(2).map(p => p.body)).toEqual([{ isDraft: false }, { isDraft: false }]);
+  });
+
+  it("still applies explicit evidence to one PR", async () => {
+    const t = updates();
+    expect(await t.run("--pr", "41", "--evidence-file", t.file, "--evidence-for", "AC-12", "--json"), t.errs.join("\n")).toBe(0);
+    const [patch] = t.patches();
+    expect(t.patches()).toHaveLength(1);
+    expect(new URL(patch.url).pathname).toContain("/repo-a/pullrequests/41");
+    expect(patch.body.description).toContain(t.evidence);
+  });
+});
+
 describe("worktree set: --all-repos", () => {
   it.each([
     ["commit", "verified"], ["commit", "mismatch"], ["pr", "verified"], ["pr", "mismatch"],
