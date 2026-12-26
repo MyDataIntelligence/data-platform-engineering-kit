@@ -92,6 +92,12 @@ Read `command`, optional `story`, `repos` in set order and `notes`. Each row has
 output in `said`, and a full `status` when available. Check `error` on failed rows. A failed repository makes the command
 exit nonzero. Read stdout first and retry only the failed step in the affected repository.
 
+Use `dpek status --resume --all-repos --json` for a local handoff in one call. It reads Git and each branch's
+journal without contacting Azure. The document has `mode: "resume"`. Each successful row contains `resume` with
+the single-checkout resume fields and the target if known. A nonstandard checkout also has `path`. A missing
+checkout or unreadable local state makes the command exit nonzero while preserving available results.
+Read `notes` and per-row errors before continuing. Use regular status for current PR and build details.
+
 A repository with only local Git information has `local` instead of `status`. This includes checkouts without an
 Azure DevOps remote. The PR and pipeline columns show `?` for unknown. If even the local state is unreadable,
 `status --all-repos` reports a failed row. A failed follow-up read never asks the agent to repeat a completed write.

@@ -524,6 +524,70 @@ describe("journal and resume", () => {
     expect(readJournal(s.a)[0].command).toContain("decided to keep the old API");
   });
 
+  it.each([false, true])("resumes each branch from the set folder without HTTP and without mixing journals (json: %s)", async json => {
+    const s = makeSet(true);
+    await run(s.a, ["note", "add", "check the route"]);
+    await run(s.b, ["note", "add", "check the invoice"]);
+    await run(s.aMain, ["note", "add", "unrelated main change"]);
+    write(s.b, "new.txt", "help\n");
+    const before = [readJournal(s.a), readJournal(s.b)];
+    const { fn, calls } = fakeFetch([]);
+    const { ctx, lines, errs } = ctxFor(s.folder, fn);
+    expect(await main(["status", "--all-repos", "--resume", ...(json ? ["--json"] : [])], ctx, commands), errs.join("\n")).toBe(0);
+    expect(calls).toHaveLength(0);
+    expect([readJournal(s.a), readJournal(s.b)]).toEqual(before);
+    expect(lines.join("\n")).not.toContain("unrelated main change");
+    if (json) {
+      expect(lines).toHaveLength(1);
+      const doc = JSON.parse(lines[0]);
+      expect(doc).toMatchObject({
+        command: "status", mode: "resume", story: 5, notes: [],
+        repos: [
+          { repo: "repo-a", failed: false, resume: { dirty: false, note: "check the route" } },
+          { repo: "repo-b", failed: false, resume: { dirty: true, note: "check the invoice" } },
+        ],
+      });
+      for (const [i, dir] of [s.a, s.b].entries()) {
+        const single = await run(dir, ["status", "--resume", "--json"]);
+        expect(doc.repos[i].resume).toMatchObject(JSON.parse(single.out));
+        expect(doc.repos[i]).not.toHaveProperty("status");
+      }
+    } else {
+      const out = lines.join("\n");
+      expect(out).toMatch(/repo-a[\s\S]*check the route[\s\S]*repo-b[\s\S]*check the invoice/);
+      expect(out).toContain("linked checkouts");
+      expect(out).not.toContain("Set: story-5");
+    }
+  });
+
+  it("mentions a missing checkout without suppressing available local results", async () => {
+    const s = makeSet();
+    const meta = JSON.parse(readFileSync(join(s.folder, ".dpek-set.json"), "utf8"));
+    meta.repos.push({ name: "lost", source: join(s.folder, "source"), path: join(s.folder, "lost") });
+    write(s.folder, ".dpek-set.json", JSON.stringify(meta));
+    const { fn, calls } = fakeFetch([]);
+    const { ctx, lines } = ctxFor(s.a, fn);
+    expect(await main(["status", "--all-repos", "--resume", "--json"], ctx, commands)).toBe(1);
+    expect(calls).toHaveLength(0);
+    const doc = JSON.parse(lines[0]);
+    expect(doc.repos).toHaveLength(2);
+    expect(doc.notes[0]).toContain("Missing 1 checkout");
+  });
+
+  it("keeps local results if a sibling cannot resume, and never falls back to remote status", async () => {
+    const s = makeSet();
+    sh(s.b, ["checkout", "--detach"]);
+    const { fn, calls } = fakeFetch([]);
+    const { ctx, lines } = ctxFor(s.a, fn);
+    expect(await main(["status", "--resume", "--all-repos", "--json"], ctx, commands)).toBe(1);
+    expect(calls).toHaveLength(0);
+    const doc = JSON.parse(lines[0]);
+    expect(doc.repos[0].resume.branch).toBe("feature/5-set-demo");
+    expect(doc.repos[1].failed).toBe(true);
+    expect(doc.repos[1].error).toMatch(/detached HEAD/);
+    expect(doc.repos[1]).not.toHaveProperty("resume");
+  });
+
   it("status --resume prints last time, plan done/left and next step without any network call", async () => {
     const s = makeSet();
     write(s.a, "x.txt", "1\n");
