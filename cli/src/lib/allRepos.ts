@@ -2,7 +2,8 @@ import { resolve } from "node:path";
 import type { CommandFn } from "../router.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { currentBranch, repoRoot, workItemFromBranch } from "./git.js";
+import { branchRef, type PullRequest } from "./ado.js";
+import { currentBranch, freshRefSha, repoRoot, workItemFromBranch } from "./git.js";
 import { ARTIFACT_EXCLUDES, isInside, mustGit, tryGit, type RepoState } from "./gitx.js";
 import { linkPrs } from "./crossRepoOps.js";
 import { resolveRepoDirs } from "./repos.js";
@@ -122,6 +123,25 @@ function aheadOfTarget(dir: string, ctx: Ctx): number {
   return Number.isFinite(n) ? n : 1;
 }
 
+/** A clean checkout with an unused body can also be the result of a failed earlier publication. */
+function skippedPrIssue(ctx: Ctx, branch: string | undefined, pr: PullRequest | undefined, target?: string): string | undefined {
+  try {
+    if (pr) {
+      if (!branch || pr.sourceRefName !== branchRef(branch)) return "the active PR does not confirm the source branch";
+      if (target && pr.targetRefName !== branchRef(target)) return "the active PR does not confirm the requested target";
+      const sha = pr.lastMergeSourceCommit?.commitId;
+      if (!sha || sha !== freshRefSha(ctx.cwd, "HEAD")) return "the active PR does not confirm the current HEAD";
+      return;
+    }
+    // Unknown or missing refs must not be interpreted as a zero commit count.
+    const base = targetHere(ctx, ctx.cwd, { flag: target, branch }).target.replace(/^refs\/heads\//, "");
+    if (tryGit(ctx.cwd, ["merge-base", "--is-ancestor", "HEAD", `refs/remotes/origin/${base}`]).ok) return;
+  } catch {
+    // Preserve the results of other repositories if local branch detection fails.
+  }
+  return "no active PR confirmed and HEAD not verified on the target";
+}
+
 function table(rows: Row[], withNext: boolean): string[] {
   const head = ["repo", "changed", "pushed", "PR", "pipeline", withNext ? "next step" : "result"];
   const body = rows.map((r) => [r.repo, r.changed, r.pushed, r.pr, r.pipeline, r.result]);
@@ -157,16 +177,29 @@ function rowOf(name: string, dir: string, s: Status | undefined, local: RepoStat
 /** Run one command in every repository of the set and print one table: skips repositories without changes, continues after an error. */
 export async function runAllRepos(name: string, args: string[], ctx: Ctx, registry: Record<string, CommandFn>): Promise<void> {
   if (name === "commit" && args.some((a) => a === "--body-file" || a.startsWith("--body-file=")))
-    throw new DpekError("use --body-file per repository so each pull request gets its own evidence");
+    throw new DpekError("use --body-file per repository so each pull request gets its own evidence, or --body-dir <folder> with one <repository>.md per changed repo");
   const { dirs, set, story } = repoDirsFor(ctx);
-  const rest = args.filter((a) => a !== "--all-repos");
+  let rest = args.filter((a) => a !== "--all-repos");
+  let inputs: ReturnType<typeof import("./setPrBodies.js").setPrBodies> | undefined;
+  let target: string | undefined;
+  if (name === "commit" && rest.some((arg) => arg === "--body-dir" || arg.startsWith("--body-dir="))) {
+    if (set && set.total !== dirs.length) throw new DpekError("--body-dir requires all checkouts of the worktree set to be present");
+    const { takeBodyDir, setPrBodies } = await import("./setPrBodies.js");
+    const parsed = takeBodyDir(rest);
+    rest = parsed.rest;
+    const { parseCommitArgs } = await import("../commands/commit.js");
+    target = parseCommitArgs(rest).values.target;
+    const repos = dirs.map((d, i) => ({ dir: d.dir, name: set?.repos[i].name ?? d.name }));
+    inputs = setPrBodies(resolve(ctx.cwd, parsed.dir), repos, changedFiles);
+  }
   const sub = name === "pr" || name === "pipeline" ? rest.find((x) => !x.startsWith("--")) : undefined;
   // pipeline follow prints its verdict last; the router reads its lines from the end too
   const said = (lines: string[]) => (name === "pipeline" && sub === "follow" ? [...lines].reverse() : lines);
   // the repositories at the same time (at most parallelRepos; worktrees of one clone one after the other); the table keeps their order
   const rows: Row[] = await perRepository(dirs, (d) => d.dir, parallelRepos(ctx.env), async (d) => {
     const lines: string[] = [];
-    const child: Ctx = { ...ctx, cwd: d.dir, allRepos: {}, out: (l) => lines.push(l), err: (l) => lines.push(l) };
+    const body = inputs?.bodies.get(d.dir);
+    const child: Ctx = { ...ctx, cwd: d.dir, allRepos: body ? { body } : {}, out: (l) => lines.push(l), err: (l) => lines.push(l) };
     let result = "";
     let failed = false;
     let error: string | undefined;
@@ -174,13 +207,13 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     try {
       if (name === "status") {
         result = "";
-      } else if (name === "commit" && changedFiles(d.dir) === 0) {
+      } else if (name === "commit" && (inputs ? !body : changedFiles(d.dir) === 0)) {
         skippedCleanPush = rest.includes("--push") && !rest.includes("--pr");
         result = "skipped: nothing to commit";
       } else if (name === "pr" && sub === "create" && aheadOfTarget(d.dir, ctx) === 0) {
         result = "skipped: no commits ahead of the target";
       } else {
-        await registry[name](rest, child);
+        await registry[name](body ? [...rest, "--body-file", body.file] : rest, child);
         // the line a single-repository run journals (the commit line, not a note printed before it)
         result = tellingLine(name, said(lines)).trim() || "ok";
       }
@@ -191,8 +224,9 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     }
     let status: Status | undefined;
     let local: RepoState | undefined;
+    let active: PullRequest | undefined;
     try {
-      status = await getStatus(child, { onLocal: git => { local = git; } });
+      status = await getStatus(child, { onLocal: git => { local = git; }, onActive: pr => { active = pr; } });
     } catch (e) {
       // An unavailable follow-up status must never turn a completed write into a failed write.
       if (name === "status" && local) {
@@ -202,6 +236,17 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
         failed = true;
         error = (e as Error).message;
         result = `failed: ${error.split("\n")[0]}`;
+      }
+    }
+    // A previous attempt can leave a local commit and a clean tree after a
+    // failed push. Never push it implicitly or imply that its PR was created.
+    const unused = inputs?.unused.get(d.dir);
+    if (unused && !failed) {
+      const issue = skippedPrIssue(child, local?.branch, active, target);
+      if (issue) {
+        failed = true;
+        result = "skipped: publication not confirmed";
+        error = `${unused} was not used because ${issue}. Check HEAD, the remote branch and the PR. If publication is still needed, run dpek commit --pr in this repository only with the original options and --body-file pointing to ${unused}, without --all-repos or --body-dir.`;
       }
     }
     const pushSkipped = skippedCleanPush ? skippedPush(d.dir, local) : undefined;

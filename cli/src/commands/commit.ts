@@ -7,18 +7,15 @@ import { otherChatsLine } from "../lib/otherChats.js";
 
 export const COMMIT_USAGE =
   "dpek commit --preview [--json]   local file and identifier changes against HEAD, for a specific commit subject. No stage, commit or push.\n" +
-  'dpek commit --type <type> --subject "<what changed>" [--scope s] [--story id] [--push] [--no-add] [--skip-hooks id,id] [--no-verify]\n' +
-  'dpek commit --pr --subject "<what changed>" [--summary-text "<1-2 sentences, functional>"] [--type t] [--target b] [--draft | --anyway] [--body-file <temporary file outside the repository>]\n' +
+  'dpek commit --type <type> --subject "<what changed>" [--scope s] [--story id] [--push] [--all-repos] [--no-add] [--skip-hooks id,id] [--no-verify]\n' +
+  'dpek commit --pr --subject "<what changed>" [--summary-text "<1-2 sentences, functional>"] [--type t] [--target b] [--draft | --anyway] [--body-file <file> | --all-repos [--body-dir <folder>]]\n' +
+  "    Save PR text outside all repositories. Use --body-file for one repo or --body-dir with one <repository>.md per changed repo, each with its own test evidence.\n" +
   "    Unproven acceptance criteria (exit 5): test first, or repeat with the user's explicit choice of --draft or --anyway. Neither option skips tests or hooks.\n" +
   "    The fast path from a fix to a PR in one call: on a target or protected branch it first makes feature/<subject>; Ruff and only the tests of the changed files before the commit; commit, push; creates the PR (or updates the open one) with the team template filled (and the release level in the title of a release PR); one line back: PR link, tested, not tested.\n" +
   "    One call: stages everything (a new file named like a local secret, .env or a key, or like text written for a dpek command, add.md, pr.md, replies.yaml, is left out and named, a secret also ignored from then on; --skip-hooks left-out takes them, only when the user says so; with --no-add a text file staged by name commits and a staged secret stops), never while a merge, rebase, cherry-pick or revert waits on a conflict, nor with conflict markers in the lines of the commit; builds the message from the team's commits.format in team.yaml (story id from the branch name, scope from the changed folder), commits, optionally pushes (dpek commit --push alone pushes the commits that are there); the answer names the files of the commit, new ones first. Prints a line before the repository's git hooks run and how long they took; A hook that stops the commit or the push is reported with the failed check, its first lines and the choices: fix and run again (a run with nothing new to commit only pushes), --skip-hooks <ids> (pre-commit hook ids) or --no-verify (all hooks); the last two only when the user says so. Hooks that only reformatted files get one automatic second try. Before the commit it checks the guidelines on the lines of this commit (the team's linters and the rules with a check): a violation stops it with the lines to fix (--skip-hooks guidelines only when the user says so); so no separate dpek guidelines check after every step. A commit or push hook that runs the test suite (pre-commit framework; also one named like unit-tests with its own script): dpek first runs only the tests of the changed files and then skips just that hook (SKIP); the other hooks run, the whole suite runs in CI.";
 
-export async function run(argv: string[], ctx: Ctx): Promise<void> {
-  if (argv.includes("--help") || argv[0] === "help") {
-    ctx.out(COMMIT_USAGE);
-    return;
-  }
-  const parsed = parse(argv, {
+export function parseCommitArgs(argv: string[]) {
+  return parse(argv, {
     preview: { type: "boolean" },
     type: { type: "string" },
     scope: { type: "string" },
@@ -36,6 +33,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     target: { type: "string" },
     json: { type: "boolean" },
   }, true);
+}
+
+export async function run(argv: string[], ctx: Ctx): Promise<void> {
+  if (argv.includes("--help") || argv[0] === "help") {
+    ctx.out(COMMIT_USAGE);
+    return;
+  }
+  const parsed = parseCommitArgs(argv);
   const v = parsed.values;
   if (v.preview) {
     if (parsed.positionals.length || Object.keys(v).some((key) => key !== "preview" && key !== "json"))

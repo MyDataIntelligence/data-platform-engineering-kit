@@ -55,6 +55,24 @@ worktree set is `{set: {folder, story, branch, group, repos: [{name, path, branc
 
 ## Repository sets
 
+For a change with separate PR evidence in each repository, put one file per changed repository in a temporary directory outside every checkout.
+Use the exact repository name followed by `.md`, for example `test-project.md`. Write the actual input and result under the team's functional test heading.
+Use UTF-8 or UTF-16 with a byte order mark. Each file must be a regular file, without links. The directory can be relative to the original working directory.
+
+```sh
+dpek commit --pr --all-repos --draft --subject "preserve route labels" --body-dir ../pr-texts --json
+```
+
+Only run this command when the user requested publication for the set. Confirm membership before running it.
+The CLI checks the names and reads all selected texts before staging. It cannot verify that an author put the right results in a file.
+Clean checkouts are skipped. The single-repository `--body-file` cannot be shared across the set.
+If a clean checkout still has an input file, the CLI checks for an earlier partial publication.
+It reports an unconfirmed result if it cannot verify that HEAD is already on the target or that the active PR
+matches this branch, HEAD and any requested target. It never pushes a clean checkout or applies its unused text.
+Tests, hooks and final PR checks run per repository. If one fails, successful siblings keep their work and the CLI skips cross-linking.
+Check the reported branch, HEAD, push and PR in the affected repository. If publication still needs to finish, rerun there with `--body-file`
+for that repository and the original options, omitting `--all-repos` and `--body-dir`. Verify the links separately after recovery.
+
 `dpek status --all-repos --json` and the other commands that accept `--all-repos` return one document for the set.
 Read `command`, optional `story`, `repos` in set order and `notes`. Each row has `repo`, `failed`, `result`, the captured
 output in `said`, and a full `status` when available. Check `error` on failed rows. A failed repository makes the command
