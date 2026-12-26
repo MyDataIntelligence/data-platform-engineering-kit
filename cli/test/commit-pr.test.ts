@@ -61,6 +61,20 @@ describe("dpek commit --pr: from a fix to a filled PR in one call", () => {
     expect(sh(bare, ["show", "--format=", "--name-only", "feature/lege-regels-overslaan"])).toBe("src/export.py");
   });
 
+  it.each(["--draft", "--anyway"])("%s preserves a failing changed-file test before commit and push", async choice => {
+    const { dir, bare } = setup();
+    sh(dir, ["switch", "-c", "feature/read-rows"]);
+    write(dir, "rec.js", "process.exit(1);\n");
+    write(dir, "src/export.py", "def per_day(rows):\n    return list(rows)\n");
+    const before = [sh(dir, ["rev-parse", "HEAD"]), sh(bare, ["show-ref"])];
+    const posted: any[] = [];
+    const { ctx, errs } = ctxFor(dir, fakeFetch(routes(posted)).fn);
+    expect(await main(["commit", "--pr", "--subject", "read rows", choice], ctx, commands), errs).toBe(1);
+    expect(errs.join("\n")).toContain("tests of the changed files failed before the commit");
+    expect([sh(dir, ["rev-parse", "HEAD"]), sh(bare, ["show-ref"])]).toEqual(before);
+    expect(posted).toEqual([]);
+  });
+
   it("reads the new target template when a commit hook moves the tracking ref", async () => {
     const { dir } = setup();
     sh(dir, ["switch", "-c", "next-template"]);

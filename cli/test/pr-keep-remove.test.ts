@@ -478,6 +478,34 @@ describe("dpek pr create: the criteria in the PR text", () => {
     expect(patched[0].description).toContain("0/2 acceptance criteria proven");
   });
 
+  it("refuses contradictory draft and publish-anyway choices before contacting Azure or changing Git", async () => {
+    const dir = setup({ branch: BRANCH, team: gateTeam });
+    const before = sh(dir, ["ls-remote", "--heads", "origin"]);
+    const patched: any[] = [];
+    const http = fakeFetch(routes(patched));
+    const t = ctxFor(dir, http.fn);
+    expect(await main(["pr", "create", "--target", "staging", "--draft", "--anyway"], t.ctx, commands)).toBe(1);
+    expect(t.errs.join("\n")).toContain("choose either --draft or --anyway");
+    expect(sh(dir, ["ls-remote", "--heads", "origin"])).toBe(before);
+    expect(http.calls).toEqual([]);
+  });
+
+  it("honors a first explicit --anyway without converting missing criteria or body prose into proof", async () => {
+    const dir = setup({ branch: BRANCH, team: gateTeam });
+    const body = join(dir, "proof.md");
+    writeFileSync(body, "## Tests\n\nInput: Monday. Observed: one output row.\n");
+    const patched: any[] = [];
+    const run = async (...choice: string[]) => {
+      const t = ctxFor(dir, fakeFetch(routes(patched)).fn);
+      return main(["pr", "create", "--target", "staging", "--body-file", body, ...choice], t.ctx, commands);
+    };
+    expect(await run("--anyway")).toBe(0);
+    expect(patched[0].isDraft).not.toBe(true);
+    expect(patched[0].description).toContain("0/2 acceptance criteria proven");
+    expect(await run()).toBe(5);
+    expect(patched).toHaveLength(1);
+  });
+
   it("team.yaml pullRequest.draftUntilCriteriaProven: true brings the stop back (exit 5; --draft makes the draft)", async () => {
     const dir = setup({ branch: BRANCH, team: "pullRequest:\n  draftUntilCriteriaProven: true\n" });
     const patched: any[] = [];
