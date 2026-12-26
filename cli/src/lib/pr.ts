@@ -842,9 +842,9 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   // the TL;DR on top follows every write of the description (prTldr.ts); a PR that has the block also when only its title,
   // draft state or target changes
   const wantsTldr = edited || ((!!o.title || o.draft !== undefined || !!o.target) && tl.hasTldr(description));
-  // one read of the build policies, side by side with the title's reads below, to name a check that failed on the old
-  // description after the write. Pipeline state does not belong in the persisted block.
-  const policiesP = wantsTldr && !unchangedSection ? tl.policiesQuietly(client, pr) : undefined;
+  // Overlap the policy read with the title reads for a known description edit.
+  // A metadata change only needs that read if refreshing the TL;DR changes the description.
+  const policiesP = edited && !unchangedSection ? tl.policiesQuietly(client, pr) : undefined;
   // over the Azure DevOps cap: shortened, the rest goes to one PR comment (written before the description)
   const lang = prLanguage(loadTeam(root));
   let fit: { description: string; overflow?: string } = changed.length ? splitOverflow(description, lang) : { description };
@@ -905,7 +905,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
 
   // the overflow comment first, then the PR: a comment that fails leaves the description as it was
   const { description: shortened, ...fields } = patch as { description?: string };
-  const policiesBeforeWrite = shortened !== undefined ? await policiesP : undefined;
+  const policiesBeforeWrite = shortened !== undefined ? await (policiesP ?? tl.policiesQuietly(client, pr)) : undefined;
   let overflow: string | undefined;
   if (!unchangedSection) {
     if (shortened === undefined) await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch);
