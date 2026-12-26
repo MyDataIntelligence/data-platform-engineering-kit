@@ -147,9 +147,14 @@ describe("dpek review and pr", () => {
 
   it("pr explain gives compact facts", async () => {
     const { dir } = makeNamedRepo(newParent(), "test-repo");
+    const merge = "a".repeat(40);
     const routes: Route[] = [
+      { match: /pullrequests\/5\?/, respond: () => ({ body: PR(5, { lastMergeCommit: { commitId: merge } }) }) },
       { match: /_apis\/wit\/workitems\/1234\?/, respond: () => ({ body: { fields: { "System.Title": "Zoeken", "System.State": "Active" } } }) },
-      { match: /_apis\/build\/builds\?/, respond: () => ({ body: { value: [{ definition: { name: "ci" }, status: "completed", result: "succeeded" }, { definition: { name: "ci" }, status: "completed", result: "failed" }] } }) },
+      { match: /_apis\/build\/builds\?/, respond: () => ({ body: { value: [
+        { definition: { id: 1, name: "ci" }, sourceVersion: merge, status: "completed", result: "succeeded" },
+        { definition: { id: 1, name: "ci" }, sourceVersion: merge, status: "completed", result: "failed" },
+      ] } }) },
       ...prRoutes(5),
     ];
     const r = await run(dir, routes, ["pr", "explain", "--pr", "5"]);
@@ -159,9 +164,22 @@ describe("dpek review and pr", () => {
     expect(r.out).toContain("Pipelines: ci succeeded");
     expect(r.out).toContain("Threads: 1 (1 open)");
     // without --pr: the open pull request of the current branch
+    sh(dir, ["switch", "-c", "feature/1234-zoek"]);
     const own = await run(dir, [{ match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [PR(5)] } }) }, ...routes], ["pr", "explain"]);
     expect(own.errs).toEqual([]);
     expect(own.out).toContain("Story: AB#1234 Zoeken (Active)");
+  });
+
+  it("pr explain asks for a number when one branch has two active pull requests", async () => {
+    const { dir } = makeNamedRepo(newParent(), "test-repo");
+    sh(dir, ["switch", "-c", "feature/1234-zoek"]);
+    const r = await run(dir, [
+      { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [PR(5), PR(6, { targetRefName: "refs/heads/next" })] } }) },
+      ...prRoutes(5),
+    ], ["pr", "explain"]);
+    expect(r.code).toBe(1);
+    expect(r.errs.join(" ")).toContain("more than one active pull request");
+    expect(r.calls).toHaveLength(1);
   });
 
   it("a completed PR: explain says at once that it can no longer be changed; pr update and pr fill stop with that line, before any write", async () => {

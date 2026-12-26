@@ -46,6 +46,15 @@ The same fields plus:
  "threads":{"total":2,"open":1}}
 ```
 
+## `dpek pr explain [--pr <n|url>] --json`
+
+Without a number the current source branch must have one unambiguous active PR. The CLI
+checks the details against that selection before reading the rest. `pipelines` summarizes
+the five most recent merge runs returned for the PR, scoped to its repository and reported
+revision. An optional `pipelineWarning` indicates missing or unverifiable results.
+An empty list with a warning cannot confirm that no builds exist. For a live check of
+the pushed revision and its policies, use `dpek wait --pr 42` with the requested PR number.
+
 ## `dpek status --json`
 
 `pr` is `null` or `{id, title, status, draft, url, reviewers:[{name, vote, voteName, required}]}` (other fields as before: `repo, branch, story, pipeline, checks, openThreads, dirty, unpushed, notes, done, next, warnings`; `changed`: how many changed and untracked entries `git status` names). `watch?` (a string) is there only when `watch --mine` is set to start at logon but does not run now: that, and how to start it.
