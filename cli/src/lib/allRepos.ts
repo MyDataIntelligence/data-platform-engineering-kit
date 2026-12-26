@@ -184,6 +184,11 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
   const creating = name === "pr" && sub === "create";
   if ((name === "commit" || creating) && args.some((a) => a === "--body-file" || a.startsWith("--body-file=")))
     throw new DpekError("use --body-file per repository so each pull request gets its own evidence, or --body-dir <folder> with one <repository>.md per changed repo");
+  if (name === "pr" && sub === "update")
+    (await import("../commands/pr.js")).validateSetPrUpdate(rest.slice(1));
+  // IDs are scoped to a project or organization. Following an explicit PR can also refresh its description.
+  if ((name === "pipeline" || name === "status") && rest.some(a => /^--(?:pr|run)(?:=|$)/.test(a)))
+    throw new DpekError("--all-repos cannot select one --pr or --run. Use dpek pipeline follow in the intended repository, or omit the selector to check each repository's own branch.");
   const { dirs, set, story } = repoDirsFor(ctx);
   const hasBodies = (name === "commit" || creating) && rest.some((arg) => arg === "--body-dir" || arg.startsWith("--body-dir="));
   if (hasBodies && set && set.total !== dirs.length) throw new DpekError("--body-dir requires all checkouts of the worktree set to be present");
