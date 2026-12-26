@@ -8,7 +8,7 @@ import { iterationsList, labelsChange, labelsList, prCancelAuto, prIdOf, prSetDr
 export const PR_ADMIN_SUBS = ["abandon", "reactivate", "publish", "draft", "reviewers", "vote", "labels", "status", "workitems", "iterations", "autocomplete"];
 
 export const USAGE =
-  "dpek pr abandon|reactivate|publish|draft [--pr N] | reviewers list|add|remove [--reviewers a,b] [--required] | vote --vote approve|approve-with-suggestions|wait|reject|reset | labels list|add|remove [--labels a,b] | status list|post [--state s --name n] | workitems list|add|remove [--work-item N] | iterations [--iteration n] | autocomplete --cancel   (--pr defaults to the active PR of the checked-out branch; --pr <full link> works for a PR of any repository or project of that organisation; pr status without list|post = pr explain)";
+  "dpek pr abandon|reactivate|publish|draft [--pr N] | reviewers list|add|remove [--reviewers a,b] [--required] | vote --vote approve|approve-with-suggestions|wait|reject|reset | labels list|add|remove [--labels a,b] | status list|post [--state s --name n] | workitems list|add|remove [--pr N] [--work-item N] | iterations [--iteration n] | autocomplete --cancel   (--pr defaults to the only matching PR of the checked-out branch. --pr <full link> works for a PR of any repository or project of that organisation; pr status without list|post = pr explain)";
 
 /** Pull request administration: abandon, reactivate, draft state, reviewers, votes, labels, statuses, linked work items, iterations. */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {

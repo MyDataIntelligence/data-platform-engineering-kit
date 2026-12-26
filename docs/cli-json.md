@@ -36,6 +36,12 @@ Pull requests of the repositories in `team.yaml` (all repositories of the projec
 
 ## `dpek pr show --pr <n|url> [--json]`
 
+When a command infers a PR from a source branch, the list must finish and identify a single match.
+If several PRs are active, select one by number or URL on commands that accept `--pr`.
+For `pr reactivate` the same rule applies to abandoned PRs. An explicit branch link to a story
+can still succeed without adding a PR link. In that case `story link` reports the skipped PR in
+`messages` and `stories link` includes an optional `warnings` array.
+
 Pass a positive PR number such as `42` or `!42` for this repository. A full Azure DevOps URL must end in `/_git/<repo>/pullrequest/42`, optionally followed by a slash, query or fragment. `pr show` and `comments get` can follow a link to another repository. Commands that depend on the checkout, such as `pr update`, require its organisation, project and repository to match the link. Run those commands from the corresponding clone.
 
 The same fields plus:

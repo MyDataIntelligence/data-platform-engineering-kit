@@ -2,7 +2,7 @@ import { branchRef, findActivePr, repoDefaultBranch, type AdoClient, type PullRe
 import { ensureBranch, findStoryBranchNames } from "./branches.js";
 import { allowedBranch, allowedPrefixes, hasAllowedPrefix } from "./branchPrefix.js";
 import { repoClient, type Ctx } from "./context.js";
-import { DpekError } from "./errors.js";
+import { DpekError, PrSelectionError } from "./errors.js";
 import { currentBranch, gitRaw, workItemFromBranch } from "./git.js";
 import { findSet } from "./setInfo.js";
 import { siblingTargets, targetOf } from "./target.js";
@@ -356,7 +356,11 @@ export async function linkStory(ctx: Ctx, o: LinkOpts): Promise<string> {
   const dry = trace.dryRun;
   const would = (text: string) => (dry ? `would: ${text}` : text);
   out.push((await addArtifactLink(client, wi, branchArtifact(info, branch), "Branch")) ? would(`branch '${branch}' linked to story ${o.id}`) : `branch '${branch}' was already linked to story ${o.id}`);
-  const pr = await findActivePr(client, branch);
+  const pr = await findActivePr(client, branch).catch((e) => {
+    if (!(e instanceof PrSelectionError)) throw e;
+    out.push(`PR link skipped (${e.problem}). To link a specific PR, use dpek pr workitems add --pr <number> --work-item ${o.id}`);
+    return undefined;
+  });
   if (pr) {
     out.push((await addArtifactLink(client, wi, prArtifact(info, pr.pullRequestId), "Pull Request")) ? would(`PR !${pr.pullRequestId} linked`) : `PR !${pr.pullRequestId} was already linked`);
   }
@@ -417,7 +421,15 @@ export async function finishStory(ctx: Ctx, o: FinishOpts): Promise<string> {
       const base = branchTargetFor(team, branch)?.target ?? repoBase;
       anyBranch = true;
       const tag = `${r.name}/${branch}`;
-      const active = await findActivePr(client, branch);
+      let active: PullRequest | undefined;
+      try {
+        active = await findActivePr(client, branch);
+      } catch (e) {
+        if (!(e instanceof PrSelectionError)) throw e;
+        allMerged = false;
+        lines.push(`${tag}: kept, ${e.problem}`);
+        continue;
+      }
       if (active) {
         allMerged = false;
         lines.push(`${tag}: kept, PR !${active.pullRequestId} is still active`);

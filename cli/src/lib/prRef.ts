@@ -1,4 +1,4 @@
-import { AdoClient, findActivePr, getPr, parseRemote, shortBranch, type AdoRemote, type PullRequest } from "./ado.js";
+import { AdoClient, findActivePr, getPr, parseRemote, shortBranch, singleBranchPr, type AdoRemote, type PullRequest } from "./ado.js";
 import { makeAuth } from "./auth.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError, PrSelectionError } from "./errors.js";
@@ -78,31 +78,11 @@ const unverifiedBranchPr = (source: string) =>
 
 /** A branch alone identifies a PR only when the complete active list has exactly one match. */
 export async function uniqueActiveBranchPr(client: AdoClient, source: string): Promise<PullRequest | undefined> {
-  const branch = shortBranch(source);
-  let selected: PullRequest | undefined;
-  let token: string | null = null;
-  const seen = new Set<string>();
-  for (let page = 0; page < 10; page++) {
-    const { data, headers }: { data: { value?: PullRequest[] }; headers: Headers } = await client.request("GET", `${client.repoPath()}/pullrequests`, { query: {
-      "searchCriteria.sourceRefName": source, "searchCriteria.status": "active",
-      ...(token ? { continuationToken: token } : {}),
-    } });
-    if (!Array.isArray(data?.value)) throw unverifiedBranchPr(source);
-    for (const pr of data.value) {
-      if (!pr || !Number.isSafeInteger(pr.pullRequestId) || pr.pullRequestId <= 0 ||
-          pr.status !== "active" || pr.sourceRefName !== source || typeof pr.targetRefName !== "string" ||
-          !pr.targetRefName.startsWith("refs/heads/") || pr.targetRefName.length <= "refs/heads/".length ||
-          isForkPr(pr) || !matchesPrRepository(client, pr)) throw unverifiedBranchPr(source);
-      if (selected) throw new PrSelectionError(`more than one active pull request for '${branch}'`);
-      selected = pr;
-    }
-    token = headers.get("x-ms-continuationtoken");
-    if (!token) break;
-    if (seen.has(token)) throw unverifiedBranchPr(source);
-    seen.add(token);
-  }
-  if (token) throw unverifiedBranchPr(source);
-  return selected;
+  const pr = await singleBranchPr(client, source, "active");
+  if (pr && (pr.status !== "active" || pr.sourceRefName !== source || typeof pr.targetRefName !== "string" ||
+      !pr.targetRefName.startsWith("refs/heads/") || pr.targetRefName.length <= "refs/heads/".length ||
+      isForkPr(pr) || !matchesPrRepository(client, pr))) throw unverifiedBranchPr(source);
+  return pr;
 }
 
 /** Check the detail against the selection before taking an implicit action on behalf of this branch. */

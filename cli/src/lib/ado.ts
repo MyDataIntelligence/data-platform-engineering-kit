@@ -1,5 +1,5 @@
 import { dpekMarks } from "./aihubMarks.js";
-import { DpekError } from "./errors.js";
+import { DpekError, PrSelectionError } from "./errors.js";
 import { isRestWrite, summarizeBody, trace } from "./trace.js";
 import { ADO_PARALLEL, limiter, type Limiter } from "./pool.js";
 import { sawActivePr } from "./prTarget.js";
@@ -378,16 +378,43 @@ export interface PullRequest {
 export const branchRef = (b: string) => (b.startsWith("refs/") ? b : `refs/heads/${b}`);
 export const shortBranch = (r: string) => r.replace(/^refs\/heads\//, "");
 
+/** A branch query must finish before the result can identify a single PR. In particular an
+ * incomplete page is not evidence that the branch has no PR and it is safe to create one. */
+export async function singleBranchPr(c: AdoClient, source: string, status: "active" | "abandoned", target?: string): Promise<PullRequest | undefined> {
+  const branch = shortBranch(source);
+  const fail = (reason = `cannot verify the ${status} PR for '${branch}'`): never => {
+    if (status === "active") sawActivePr(c, branch, undefined);
+    throw new PrSelectionError(reason, "; pass --pr <number|url>");
+  };
+  let selected: PullRequest | undefined;
+  let token: string | null = null;
+  const seen = new Set<string>();
+  for (let page = 0; page < 10; page++) {
+    const { data, headers }: { data: { value?: PullRequest[] }; headers: Headers } = await c.request("GET", `${c.repoPath()}/pullrequests`, { query: {
+      "searchCriteria.sourceRefName": branchRef(source), "searchCriteria.status": status,
+      ...(target ? { "searchCriteria.targetRefName": branchRef(target) } : {}),
+      ...(token ? { continuationToken: token } : {}),
+    } });
+    if (!Array.isArray(data?.value)) return fail();
+    for (const pr of data.value) {
+      if (!pr || !Number.isSafeInteger(pr.pullRequestId) || pr.pullRequestId <= 0) return fail();
+      if (selected) return fail(`more than one ${status} pull request for '${branch}'`);
+      selected = pr;
+    }
+    token = headers.get("x-ms-continuationtoken");
+    if (!token) return selected;
+    if (seen.has(token)) return fail();
+    seen.add(token);
+  }
+  return fail();
+}
+
 export async function findActivePr(c: AdoClient, source: string, target?: string): Promise<PullRequest | undefined> {
-  const prs = await c.list<PullRequest>(`${c.repoPath()}/pullrequests`, {
-    "searchCriteria.sourceRefName": branchRef(source),
-    "searchCriteria.status": "active",
-    ...(target ? { "searchCriteria.targetRefName": branchRef(target) } : {}),
-  });
+  const pr = await singleBranchPr(c, source, "active", target);
   // where this branch's pull request goes is remembered for the commands that work without a call (prTarget.ts); a search
   // narrowed to one target says nothing about a pull request to another target
-  if (!target || prs[0]) sawActivePr(c, source, prs[0]);
-  return prs[0] ? ownMarks(prs[0]) : undefined;
+  if (!target || pr) sawActivePr(c, source, pr);
+  return pr ? ownMarks(pr) : undefined;
 }
 
 export const getPr = (c: AdoClient, id: number, rawDescription = false) => c.get<PullRequest>(`${c.repoPath()}/pullrequests/${id}`).then((pr) => rawDescription ? pr : ownMarks(pr));
