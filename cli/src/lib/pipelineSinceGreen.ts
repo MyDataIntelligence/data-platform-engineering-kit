@@ -235,7 +235,10 @@ export async function compareSinceGreen(ctx: Ctx, client: AdoClient, run: Build,
   const { green, repos: before } = picked;
   data.green = { id: green.id, branch: shortBranch(green.sourceBranch ?? ""), commit: green.sourceVersion ?? "", finished: green.finishTime, why: picked.why, differs: picked.differs };
   const words = errorWords(errors);
-  data.repos = await diffRepos(client, before, after, words);
+  // The comparison and the proof run can share exact Git objects in this report.
+  // Build/test state, PR links and failed file reads still have their own reads.
+  const observedFiles = new Map<string, string[]>();
+  data.repos = await diffRepos(client, before, after, words, observedFiles);
 
   // the test set: the green run proves nothing for a failing test it did not have (9 scenarios against 13)
   const red = await runTests(client, run.id);
@@ -263,7 +266,7 @@ export async function compareSinceGreen(ctx: Ctx, client: AdoClient, run: Build,
           why: `the failing tests passed here (${best.passed.length}/${missing.length})`,
           differs: runDifferences(run.templateParameters, best.b.templateParameters, after, repos),
           passed: best.passed,
-          repos: await diffRepos(client, repos, after, words),
+          repos: await diffRepos(client, repos, after, words, observedFiles),
         };
       }
     }
@@ -273,7 +276,7 @@ export async function compareSinceGreen(ctx: Ctx, client: AdoClient, run: Build,
 
 
 /** Per repository of the red run: the commits and pull requests since the green run, the ones named in the error first. */
-async function diffRepos(client: AdoClient, before: RunRepo[], after: RunRepo[], words: string[]): Promise<RepoDiff[]> {
+async function diffRepos(client: AdoClient, before: RunRepo[], after: RunRepo[], words: string[], observedFiles: Map<string, string[]>): Promise<RepoDiff[]> {
   const out: RepoDiff[] = [];
   for (const a of after) {
     const b = before.find((x) => (a.id && x.id === a.id) || x.alias === a.alias || x.name === a.name);
@@ -286,7 +289,7 @@ async function diffRepos(client: AdoClient, before: RunRepo[], after: RunRepo[],
     if (!diff.changed) continue;
     try {
       const repoId = a.id ?? (a.alias === "self" ? undefined : a.name);
-      const between = await commitsBetween(client, b.version, a.version, repoId);
+      const between = await commitsBetween(client, b.version, a.version, repoId, observedFiles);
       const prs = await pullRequestsOf(client, between.commits, repoId);
       diff.changes = rankByError(groupChanges(between.commits, prs.prs, prs.byCommit), words);
       if (between.capped) diff.capped = true;

@@ -17,6 +17,7 @@ import { ADO_PARALLEL, pool } from "./pool.js";
 export const MAX_RUNS = 30;
 /** How many commits of the window are read. */
 export const MAX_COMMITS = 50;
+const MAX_FILE_CHANGES = 500;
 
 export interface DeployEnv {
   name: string;
@@ -209,7 +210,7 @@ export async function commitTitle(c: AdoClient, sha: string, repositoryId?: stri
  * the range), so the first answer is checked against that and the two are swapped once when it does not. `confirmed` is
  * false when neither answer holds `after`.
  */
-export async function commitsBetween(c: AdoClient, before: string, after: string, repositoryId?: string): Promise<{ commits: CommitInfo[]; capped: boolean; confirmed: boolean }> {
+export async function commitsBetween(c: AdoClient, before: string, after: string, repositoryId?: string, observedFiles?: Map<string, string[]>): Promise<{ commits: CommitInfo[]; capped: boolean; confirmed: boolean }> {
   const rc = repoClientFor(c, repositoryId);
   type Row = { commitId: string; comment?: string };
   const range = async (item: string, compare: string): Promise<Row[]> => {
@@ -239,8 +240,16 @@ export async function commitsBetween(c: AdoClient, before: string, after: string
   const commits: CommitInfo[] = await pool(list.slice(0, MAX_COMMITS), ADO_PARALLEL, async (x) => {
     let paths: string[] = [];
     try {
-      const ch = await rc.get<{ changes?: { item?: { path?: string; isFolder?: boolean } }[] }>(`${rc.repoPath()}/commits/${x.commitId}/changes`, { $top: 500 });
-      paths = (ch.changes ?? []).filter((y) => y.item?.path && !y.item.isFolder).map((y) => y.item!.path!.replace(/^\/+/, ""));
+      const key = observedFiles && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(x.commitId)
+        ? JSON.stringify([rc.remote.orgUrl, rc.remote.project, rc.repoPath(), x.commitId]) : undefined;
+      const observed = key && observedFiles?.get(key);
+      if (observed) paths = observed.slice();
+      else {
+        const ch = await rc.get<{ changes?: { item?: { path?: string; isFolder?: boolean } }[] }>(`${rc.repoPath()}/commits/${x.commitId}/changes`, { $top: MAX_FILE_CHANGES });
+        paths = (ch.changes ?? []).filter((y) => y.item?.path && !y.item.isFolder).map((y) => y.item!.path!.replace(/^\/+/, ""));
+        // A missing or capped response is not a complete observation for the second comparison.
+        if (key && Array.isArray(ch.changes) && ch.changes.length < MAX_FILE_CHANGES) observedFiles?.set(key, paths.slice());
+      }
     } catch {
       /* a commit without its file list is still listed */
     }
