@@ -2,21 +2,15 @@
 // one `dpek hook watch` waits in the background for the branch's pipeline (it starts after a minute, so the push and the
 // build are there, and waits at most 90 minutes). When it has something to say (exit 2), the chat gets the outcome as a
 // message and goes on: green, on with the goal; red, the cause first. One process per push, none otherwise; the CLI keeps
-// one watcher per branch.
+// one watcher per checkout and branch.
 // A new chat of this folder, and one that was just summarised (compaction), gets where the work stands and the open criteria
 // of its goal (`dpek hook start`, local files only) as a message that starts no model call: no "waar was ik" round trip.
 // Not for a subagent's chat. Off: DPEK_HOOKS=off.
 import { spawn } from "./lib/hidden-process.js";
 import { resolve } from "node:path";
+import { watched } from "./lib/watch-command.mjs";
 
-/** The kind of command that is worth a watcher, as a fixed text: what the user typed never goes to a shell. */
-export function watched(command) {
-  const c = String(command || "");
-  if (/\bdpek\s+pr\s+create\b/.test(c)) return "dpek pr create";
-  if (/\bdpek\s+commit\b[^\n]*--push\b/.test(c)) return "dpek commit --push";
-  if (/\bdpek\s+pipeline\s+run\b/.test(c)) return "dpek pipeline run";
-  return undefined;
-}
+export { watched };
 
 const same = (a, b) => {
   const n = (p) => resolve(String(p)).replace(/[\\/]+$/, "").toLowerCase();
