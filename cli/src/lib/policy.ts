@@ -3,7 +3,7 @@ import { getThreads } from "./comments.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { parsePrRef, projectIdOf } from "./pr.js";
-import { getPrIn, prClient } from "./prRef.js";
+import { getPrIn, prClient, verifiedBranchPr, verifiedImplicitBranchPr } from "./prRef.js";
 import { repoInfo } from "./workitems.js";
 
 /** The policy evaluation endpoints are preview-only. */
@@ -132,12 +132,13 @@ export interface Checks {
   canComplete: boolean;
 }
 
-export async function prChecks(ctx: Ctx, o: { pr: string; json?: boolean }): Promise<string> {
+export async function prChecks(ctx: Ctx, o: { pr?: string; json?: boolean }): Promise<string> {
   // a full link: the PR of the repository it names (any project of the organisation); a number: of this repository
   const place = prClient(ctx, o.pr);
   const { client } = place;
-  const id = parsePrRef(o.pr);
-  const pr = (await getPrIn(place, id)) as PullRequest & { mergeStatus?: string };
+  const pr = (o.pr !== undefined ? await getPrIn(place, parsePrRef(o.pr)) :
+    await verifiedImplicitBranchPr(client, place.root ?? ctx.cwd)) as PullRequest & { mergeStatus?: string };
+  const id = pr.pullRequestId;
   const [policies, threads] = await Promise.all([
     evaluations(client, id, projectIdOf(pr)),
     pr.status === "active" ? getThreads(client, id, undefined, false) : [],
@@ -177,13 +178,15 @@ export async function prChecks(ctx: Ctx, o: { pr: string; json?: boolean }): Pro
   return L.join("\n");
 }
 
-export async function prRequeue(ctx: Ctx, o: { pr: string; policy?: string; json?: boolean }): Promise<string> {
+export async function prRequeue(ctx: Ctx, o: { pr?: string; policy?: string; json?: boolean }): Promise<string> {
   const place = prClient(ctx, o.pr);
   const { client } = place;
-  const id = parsePrRef(o.pr);
-  const all = await evaluations(client, id);
+  const explicit = o.pr === undefined ? undefined : parsePrRef(o.pr);
+  const selected = explicit === undefined ? await verifiedImplicitBranchPr(client, place.root ?? ctx.cwd) : undefined;
+  const id = explicit ?? selected!.pullRequestId;
+  const all = await evaluations(client, id, selected && projectIdOf(selected));
   // no policy at all for a bare number: the PR may be in another repository (the read says so, with what to pass)
-  if (!all.length && !place.linked) await getPrIn(place, id);
+  if (!all.length && !place.linked && !selected) await getPrIn(place, id);
   const needle = o.policy?.toLowerCase();
   // without --policy only the failed ones, and never a build the team set to a manual trigger (an integration test): that one runs when it is named
   // an expired build counts as failed: it runs again only when it is requeued (its status may read queued)
@@ -194,7 +197,15 @@ export async function prRequeue(ctx: Ctx, o: { pr: string; policy?: string; json
   }
   for (const p of pick) await client.patch(`policy/evaluations/${p.evaluationId}`, {}, PREVIEW);
   // a build that runs again is not green any more: a TL;DR of an older dpek that still says so loses it (prTldr.ts)
-  if (!place.linked && place.root) await (await import("./prTldr.js")).refreshTldr(ctx, client, id, { root: place.root, takeBackGreen: true });
+  if (!place.linked && place.root) {
+    const tl = await import("./prTldr.js");
+    if (!selected) await tl.refreshTldr(ctx, client, id, { root: place.root, takeBackGreen: true });
+    else if (tl.readTldr(selected.description ?? "").block?.checks.some(c => c.kind === "pipeline" && c.state === "green")) {
+      // A legacy block may need a write of its own. Do not write from a description read before the requeue.
+      const current = await verifiedBranchPr(client, selected, selected.sourceRefName).catch(() => undefined);
+      if (current) await tl.refreshTldr(ctx, client, id, { root: place.root, pr: current, takeBackGreen: true });
+    }
+  }
   return o.json ? JSON.stringify({ pr: id, requeued: pick.map((p) => p.name) }) : `PR !${id}: requeued ${pick.map((p) => p.name).join(", ")}; follow with dpek pipeline follow --pr ${id}`;
 }
 
