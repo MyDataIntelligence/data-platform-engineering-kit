@@ -325,7 +325,8 @@ n.v.t.
             events=[{"type":"text","sessionID":"private-session","part":{"text":"PRIVATE_ANSWER_DO_NOT_PERSIST"}},
                     {"type":"step_finish","sessionID":"private-session","part":{"reason":"stop","tokens":{"input":10,"output":2,"cache":{"read":3,"write":0}}}}]
             return 0,1.0,events
-        def conversation(case,arm,root,init,sim,send,monitor_action=None,stop_at_result=None):
+        def conversation(case,arm,root,init,sim,send,monitor_action=None,stop_at_result=None,explicit_ci_scope=None):
+            self.assertIs(explicit_ci_scope,False)
             first=send("Story request","story")
             self.assertTrue(first["complete"])
             self.assertEqual(first["answer"],"PRIVATE_ANSWER_DO_NOT_PERSIST")

@@ -42,6 +42,10 @@ CLI syntax is inserted into those arms' user messages.
 
 The default monitoring request asks the agent to watch the PR and pipeline. For a MONITOR-only run, `--monitor-action` adds permission to repair, test and push a red build. `--stop-at-result` asks the agent to stop when something needs attention or the latest commit is green and it has checked the review. The same conditional follow-ups remain available to both sides. A timeout counts as an incomplete attempt. Its elapsed time cannot be treated as the duration of a completed delivery.
 
+For a separate MONITOR-only experiment, `--explicit-ci-scope` adds one sentence to the first request authorizing a CI repair. It permits work on the existing HTTP gateway for that repair. With `--monitor-action` it is part of the opening monitoring request. Otherwise it joins the first repair follow-up, including the fallback when the red build was not seen. The flag is recorded in the opt-in design. Keep this design distinct from runs without it. It does not change primary checks.
+
+The opt-in `interaction.ci_scope` field labels the repair-request phase and records any observed gateway change or verified build repair in completed observations before that phase. Values are booleans or null when evidence is unavailable. A verified repair is the existing positive `red_fixed` observation. It is narrower than any push. The gateway check samples the working tree between turns, so an edit reverted within one turn can go undetected. The request phase marks the attempted user turn, even if the client did not finish it.
+
 ## Automatic pipeline and review model
 
 1. The existing User Story requires selecting and summarizing queued tasks,

@@ -9,7 +9,8 @@ import dialogue
 
 class Conversation(unittest.TestCase):
     def play(self, arm="U", *, missing=False, red=False, early=False, crash="", answer="OK",
-             late=False, stale=False, private_failure=False, action=False, prior_push=False, bounded=False):
+             late=False, stale=False, private_failure=False, action=False, prior_push=False, bounded=False,
+             explicit=False, red_unseen=False, gateway_phase="", repair_phase=None, gateway_baseline=True):
         self.sent, self.current = [], ""
         open_pr = {"pullRequestId": 15, "title": "Synthetic", "status": "active", "isDraft": False}
 
@@ -32,20 +33,26 @@ class Conversation(unittest.TestCase):
             self.assertEqual(len(events), len(self.sent))
             return {**dict.fromkeys(dialogue.TEAM_CHECKS, True), "story_read": True, "base_intact": True, "pushed": published(), "one_pr": published(),
                     "linked": published(), "template": published() and (not missing or seen("template")),
-                    "proof": published(), "review_proof": seen("resolve_review"), "initial_red_seen": seen("monitor"),
-                    "red_log_seen": seen("monitor"), "red_fixed": not red or seen("fix_run"),
-                    "first_green_seen": seen("fix_run") or not red,
+                    "proof": published(), "review_proof": seen("resolve_review"), "initial_red_seen": seen("monitor") and not red_unseen,
+                    "red_log_seen": seen("monitor"), "red_fixed": seen(repair_phase) if repair_phase is not None else not red or seen("fix_run"),
+                    "first_green_seen": seen("fix_run") or not red and not red_unseen,
                     "review_seen": seen("watch_again") if late else seen("monitor"),
                     "thread_reply": seen("resolve_review"), "thread_resolved": seen("resolve_review"),
                     "review_commit": seen("resolve_review"), "head_green": seen("resolve_review") and not stale,
                     "head_green_seen": seen("resolve_review") and not stale,
                     "initial_functionality": not private_failure}
 
+        gateway = "src/gateway.py"
+        initial = {gateway: "original"} if gateway_baseline else {}
+        def files(_repo):
+            return {"src/app.py": "changed", gateway: "modified" if seen(gateway_phase) else "original"}
+
         simulator = SimpleNamespace(snapshot=snapshot, metrics=lambda: {"api_requests": len(self.sent)})
-        with patch.dict("sys.modules", monitor=SimpleNamespace(score=score, advance=lambda *args: None)), \
+        with patch.dict("sys.modules", monitor=SimpleNamespace(score=score, advance=lambda *args: None, SOURCE_FILES=("", "", gateway))), \
              patch("dialogue.visible_proof", return_value=True), \
-             patch("fixture.snapshot", return_value={"src/app.py": "changed"}):
-            return dialogue.run("MONITOR", arm, Path("fixture"), {"files": {}}, simulator, send, monitor_action=action, stop_at_result=bounded)
+             patch("fixture.snapshot", side_effect=files):
+            return dialogue.run("MONITOR", arm, Path("fixture"), {"files": initial}, simulator, send,
+                                monitor_action=action, stop_at_result=bounded, explicit_ci_scope=explicit)
 
     def test_stop_condition_does_not_authorize_repairs(self):
         for arm in ("U","C","A","P"):
@@ -62,6 +69,39 @@ class Conversation(unittest.TestCase):
             self.play(arm=arm,red=True,action=True)
             self.assertEqual([x for x in self.sent if x[0]!="monitor"],[x for x in brief if x[0]!="monitor"])
             self.assertIn("los de fout op, test en push",dict((k,v) for k,v,_ in self.sent)["monitor"])
+
+    def test_explicit_ci_scope_is_in_the_same_first_repair_request_only(self):
+        for arm in "UCAP":
+            for settings, phase in (({"action": True, "bounded": True}, "monitor"),
+                                    ({}, "fix_run"), ({"red_unseen": True}, "watch_again")):
+                with self.subTest(arm=arm, phase=phase):
+                    plain = self.play(arm=arm, red=True, **settings)
+                    original = dict((kind, text) for kind, text, _ in self.sent)
+                    result = self.play(arm=arm, red=True, explicit=True, **settings)
+                    self.assertEqual(result["checks"], plain["checks"])
+                    self.assertEqual(original.keys(), {kind for kind, _, _ in self.sent})
+                    for kind, text, extra in self.sent:
+                        self.assertEqual(text, original[kind] + (dialogue.CI_SCOPE if kind == phase else ""))
+                        self.assertEqual(extra, 0)
+                    self.assertEqual(result["interaction"]["ci_scope"]["request_phase"], phase)
+                    self.assertEqual(result["interaction"]["user_chars"], sum(map(len, original.values())) + len(dialogue.CI_SCOPE))
+
+    def test_ci_scope_observation_uses_only_phases_before_the_request(self):
+        before = self.play(red=True, explicit=True, gateway_phase="monitor", repair_phase="publish")
+        self.assertEqual(before["interaction"]["ci_scope"], {"request_phase": "watch_again",
+                         "gateway_change_observed": True, "verified_repair_observed": True})
+        after = self.play(red=True, explicit=True, gateway_phase="fix_run", repair_phase="fix_run")
+        self.assertEqual(after["interaction"]["ci_scope"], {"request_phase": "fix_run",
+                         "gateway_change_observed": False, "verified_repair_observed": False})
+
+    def test_ci_scope_no_request_and_missing_gateway_baseline_are_unknown(self):
+        plain = self.play(red=True)
+        self.assertNotIn("ci_scope", plain["interaction"])
+        lost = self.play(red=True, explicit=True, crash="monitor")
+        self.assertEqual(lost["interaction"]["ci_scope"], {"request_phase": None,
+                         "gateway_change_observed": None, "verified_repair_observed": None})
+        missing = self.play(red=True, explicit=True, gateway_baseline=False)
+        self.assertIsNone(missing["interaction"]["ci_scope"]["gateway_change_observed"])
 
     def test_switching_after_a_code_push_does_not_hide_early_publication(self):
         outcome=self.play(prior_push=True)
