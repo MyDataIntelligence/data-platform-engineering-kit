@@ -23,6 +23,10 @@ npm run bench:agents -- --plan
 
 To check a three-repository draft publication, run the opt-in case with `node scripts/bench-offline/run.mjs --case pr-set --json`. It checks separate evidence, reciprocal links and distinct build results despite a shared branch name.
 
+To check the automatic background hook, run `node scripts/bench-offline/run.mjs --case hook-watch --json`.
+It verifies the latest commit on one PR, refuses to select one of two active PRs and skips help requests and
+other branches. Check the per-step reads as well as the final result. An automatic check should leave PR text alone.
+
 Repeat the offline run with a fixed delay per synthetic API response to separate request counts from local timing noise.
 
 ```sh

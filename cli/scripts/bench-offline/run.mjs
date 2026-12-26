@@ -10,11 +10,12 @@ import { BRANCH, EXISTING, EXISTING_TITLE, PROOF, PROOF_TWO, SUMMARY, TITLE, LOS
 import { validateCase, compareRoutes, metrics } from "./validate.mjs";
 import { SET_CASE } from "./set-fixture.mjs";
 import { inspectSet, makeSetProof, prepareSet, setArgs } from "./set.mjs";
+import { HOOK_CASE, exerciseHook } from "./hook.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = resolve(here, "../../dist/cli.js");
 const preload = pathToFileURL(join(here, "preload.mjs")).href;
-export const CASES = ["combined", "split", "late-proof", "scoped", "properties", "property-repair", "test-stop", "explain", ...LOST_CASES, "wait-review", SET_CASE];
+export const CASES = ["combined", "split", "late-proof", "scoped", "properties", "property-repair", "test-stop", "explain", ...LOST_CASES, "wait-review", SET_CASE, HOOK_CASE];
 
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -28,7 +29,7 @@ export async function benchmarkCase(mode, delayMs = 0) {
     const world = set ? prepareSet(root) : prepare(root, mode);
     world.env.DPEK_BENCH_DELAY = String(delayMs);
     if (set) await makeSetProof(world);
-    const exampleVerified = !set && mode !== "test-stop" ? await makeProof(world) : false;
+    const exampleVerified = !set && mode !== "test-stop" && mode !== HOOK_CASE ? await makeProof(world) : false;
     const steps = [];
     let explain, recovered, recoveryError, stale, waited, lastError;
     const run = (label, args, expectedExit = 0) => {
@@ -39,13 +40,17 @@ export async function benchmarkCase(mode, delayMs = 0) {
       const events = world.trace().slice(first);
       const step = { label, status: p.status, expectedExit, wallMs, stdoutBytes: Buffer.byteLength(p.stdout), stderrBytes: Buffer.byteLength(p.stderr), events };
       steps.push(step);
-      if (p.status !== expectedExit) {
+      if (mode !== HOOK_CASE && p.status !== expectedExit) {
         const sanitize = text => String(text).replaceAll(root, "<fixture>").slice(-1000);
         throw new Error(label + ": exit " + p.status + ", expected " + expectedExit + "; " + sanitize(p.stderr || p.stdout));
       }
       lastError = p.stderr;
-      return p.stdout;
+      return mode === HOOK_CASE ? p.stderr : p.stdout;
     };
+    if (mode === HOOK_CASE) {
+      const { checks, observations } = exerciseHook(world, run, steps);
+      return resultFor(mode, delayMs, steps, checks, observations);
+    }
     if (set) {
       const reported = JSON.parse(run("commit-set", setArgs(world)));
       const measured = metrics(steps);
@@ -100,7 +105,7 @@ function resultFor(mode, delayMs, steps, checks, functional) {
 }
 
 function options(argv) {
-  const result = { cases: CASES.filter(mode => mode !== SET_CASE), repeat: 1, delay: 0, json: false };
+  const result = { cases: CASES.filter(mode => mode !== SET_CASE && mode !== HOOK_CASE), repeat: 1, delay: 0, json: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--json") result.json = true;

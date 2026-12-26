@@ -20,18 +20,21 @@ export const LATE_REVIEW = "Keep the amount unchanged when escaping an invoice i
 const reviewThread = (id, content) => ({ id, status: "active", comments: [{ id: 1, content, author: { displayName: "Example reviewer" } }] });
 
 export function initialState(mode, heads = {}) {
-  const hasPr = ["scoped", "properties", "property-repair", "explain", "wait-review"].includes(mode);
+  const hasPr = ["scoped", "properties", "property-repair", "explain", "wait-review", "hook-watch"].includes(mode);
   const pr = structuredClone(PR);
   if (mode === "explain") {
     pr.workItemRefs = [{ id: "1234" }];
   }
-  if (mode === "wait-review") Object.assign(pr, {
+  if (mode === "wait-review" || mode === "hook-watch") Object.assign(pr, {
     isDraft: false,
     lastMergeSourceCommit: { commitId: heads.current },
     lastMergeTargetCommit: { commitId: heads.main },
     lastMergeCommit: { commitId: CURRENT_MERGE },
   });
+  if (mode === "hook-watch") pr.description =
+    "<!-- dpek:tldr -->\n> **TL;DR** Previous verification.\n> ✅ pipeline green\n\n" + EXISTING;
   return {
+    ...(mode === "hook-watch" ? { hookWatch: true } : {}),
     ...(LOST_CASES.includes(mode) ? { lost: { mode, previousHead: heads.previous } } : {}),
     ...(mode === "wait-review" ? { monitor: { reads: 0, oldHead: heads.previous } } : {}),
     prs: hasPr ? [pr] : [],
@@ -53,7 +56,7 @@ export function dispatch(state, method, input, body, readHead) {
   const read = method === "GET";
   if ((path === repo + "/refs" || path === repo.replace("test-repo", "repo-guid") + "/refs") && read) {
     const filter = u.searchParams.get("filter");
-    if (!["heads/" + BRANCH, "heads/main"].includes(filter)) throw new Error("offline fixture: unknown ref");
+    if (!["heads/" + BRANCH, "heads/main"].includes(filter) && !(state.hookWatch && filter === "heads/release")) throw new Error("offline fixture: unknown ref");
     return { route: filter === "heads/main" ? "target-ref" : "source-ref", status: 200, body: value([{ name: "refs/" + filter, objectId: readHead(filter) }]) };
   }
   if (path === repo && read) return { route: "repository", status: 200, body: REPO };
@@ -77,6 +80,10 @@ export function dispatch(state, method, input, body, readHead) {
     state.prs.push(created);
     return { route: "pr-create", status: 200, body: created };
   }
+  if (state.hookWatch && path === knownPr + "/43" && read)
+    return { route: "other-pr", status: state.prs[1] ? 200 : 404, body: state.prs[1] ?? {} };
+  if (state.hookWatch && path === knownPr + "/43/threads" && read)
+    return { route: "other-threads", status: 200, body: value([]) };
   if (path === prPath && read) return { route: "pr", status: state.prs.length ? 200 : 404, body: state.prs[0] ?? { message: "PR missing" } };
   if (path === prPath && method === "PATCH") {
     const pr = state.prs[0];
@@ -112,6 +119,17 @@ export function dispatch(state, method, input, body, readHead) {
   }
   if (path === "/ferron-test/test-project/_apis/policy/configurations" && read) return { route: "policy-configurations", status: 200, body: value([]) };
   if (path === "/ferron-test/test-project/_apis/wit/workitems/1234" && read && u.searchParams.get("fields") === "System.Title,System.State") return { route: "story", status: 200, body: { id: 1234, fields: { "System.Title": "Invoice export", "System.State": "Active" } } };
+  if (state.hookWatch && path === "/ferron-test/test-project/_apis/build/builds" && read) {
+    const branch = u.searchParams.get("branchName");
+    const pr = state.prs.find(p => branch === `refs/pull/${p.pullRequestId}/merge`);
+    const src = branch === "refs/heads/" + BRANCH;
+    if (pr || src) return { route: pr?.pullRequestId === 43 ? "other-builds" : src ? "source-builds" : "builds", status: 200,
+      body: value([{ id: pr?.pullRequestId === 43 ? 23 : 22, definition: { id: 1, name: "CI" }, repository: REPO,
+        sourceBranch: branch, sourceVersion: pr?.lastMergeCommit.commitId ?? readHead("heads/" + BRANCH),
+        status: "completed", result: pr?.pullRequestId === 43 ? "failed" : "succeeded" }]) };
+  }
+  if (state.hookWatch && path === "/ferron-test/test-project/_apis/build/builds/23/timeline" && read)
+    return { route: "other-timeline", status: 200, body: { records: [] } };
   if (state.monitor && path === "/ferron-test/test-project/_apis/build/builds" && read && u.searchParams.get("branchName") === "refs/pull/42/merge" && u.searchParams.get("queryOrder") === "queueTimeDescending" && u.searchParams.get("$top") === "20") {
     const current = ++state.monitor.reads >= 3;
     const run = (now) => ({ id: now ? 22 : 21, definition: { id: 1, name: "CI" }, repository: REPO, sourceBranch: "refs/pull/42/merge", sourceVersion: now ? CURRENT_MERGE : OLD_MERGE, triggerInfo: { "pr.sourceSha": now ? state.prs[0].lastMergeSourceCommit.commitId : state.monitor.oldHead }, status: "completed", result: "succeeded" });

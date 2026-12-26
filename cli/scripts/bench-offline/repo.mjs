@@ -112,12 +112,14 @@ export function prepare(root, mode, name = "test-repo") {
   file(dir, "src/export.js", BASE);
   file(dir, "tests/export.test.js", TEST_START);
   file(dir, ".azuredevops/pull_request_template.md", TEMPLATE);
-  file(dir, ".agents/skills/_shared/references/team.yaml", TEAM.replace("name: test-repo", "name: " + name));
+  file(dir, ".agents/skills/_shared/references/team.yaml", TEAM.replace("name: test-repo", "name: " + name)
+    .replace("tldr: false", mode === "hook-watch" ? "tldr: true" : "tldr: false"));
   git("add", ".");
   git("commit", "-qm", "chore: base");
   git("push", "origin", "main");
   git("remote", "set-head", "origin", "main");
   const main = git("rev-parse", "HEAD");
+  if (mode === "hook-watch") remote("update-ref", "refs/heads/release", main);
   git("switch", "-q", "-c", BRANCH);
   if (mode === "wait-review") {
     file(dir, "src/export.js", BROKEN);
@@ -127,7 +129,7 @@ export function prepare(root, mode, name = "test-repo") {
   const previous = git("rev-parse", "HEAD");
   file(dir, "src/export.js", mode === "test-stop" ? BROKEN : FIXED);
   file(dir, "tests/export.test.js", TESTS);
-  if (["scoped", "properties", "property-repair", "explain", "wait-review"].includes(mode)) {
+  if (["scoped", "properties", "property-repair", "explain", "wait-review", "hook-watch"].includes(mode)) {
     git("add", ".");
     git("commit", "-qm", "fix: Quote invoice identifiers");
     git("push", "origin", BRANCH);
