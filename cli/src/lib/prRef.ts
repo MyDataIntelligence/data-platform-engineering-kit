@@ -11,25 +11,65 @@ import { currentBranch, repoRoot } from "./git.js";
  * (`pr abandon --pr N` gave a 404 for a PR of another repository, and the agent went to `az`).
  */
 
-/** The repository and number a full pull request link names; undefined for a bare number (or a link without a repository). */
+/** The exact repository and positive number of a full Azure DevOps PR link. */
 export function prLinkOf(ref: string | undefined): { remote: AdoRemote; id: number } | undefined {
-  const m = /^(https?:\/\/.+?\/_git\/[^/?#]+)\/pullrequest\/(\d+)/i.exec(String(ref ?? "").trim());
-  if (!m) return undefined;
+  const value = ref?.trim();
+  if (!value || !/^https?:\/\//i.test(value)) return undefined;
   try {
-    return { remote: parseRemote(m[1]), id: Number(m[2]) };
-  } catch {
-    return undefined;
-  }
+    const url = new URL(value);
+    const m = /^(.*\/_git\/[^/]+)\/pullrequest\/(\d+)\/?$/i.exec(url.pathname);
+    if (!m) return undefined;
+    const id = Number(m[2]);
+    if (Number.isSafeInteger(id) && id > 0) return { remote: parseRemote(url.origin + m[1]), id };
+  } catch { /* malformed or unsupported Azure DevOps URL */ }
+  return undefined;
 }
 
-/** A monitoring target must name the exact PR path. Never reduce a malformed link to a local number. */
-export function monitoringPrLink(ref: string) {
+/** Monitoring also requires the exact linked repository and PR number. */
+export const monitoringPrLink = prLinkOf;
+
+export function parsePrRef(ref: string): number {
   const link = prLinkOf(ref);
-  if (!link || !Number.isSafeInteger(link.id) || link.id <= 0) return undefined;
-  try {
-    if (/\/pullrequest\/\d+\/?$/i.test(new URL(ref.trim()).pathname)) return link;
-  } catch { /* malformed URL */ }
-  return undefined;
+  if (link) return link.id;
+  const number = /^!?(\d+)$/.exec(ref.trim());
+  const id = Number(number?.[1]);
+  if (Number.isSafeInteger(id) && id > 0) return id;
+  throw new DpekError("pass a pull request number or a full Azure DevOps pull request URL");
+}
+
+/** These commands use the checkout for rules, review files or other local state. */
+export function prIdIn(client: AdoClient, ref: string): number {
+  const link = prLinkOf(ref);
+  if (!link) return parsePrRef(ref);
+  const own = client.remote;
+  const different = (["org", "project", "repo"] as const).some((key) => link.remote[key].toLowerCase() !== own[key].toLowerCase());
+  if (different) {
+    const { remote, id } = link;
+    const label = (name: string) => name.replace(/[\u0000-\u001f\u007f]/g, " ");
+    const repo = label(remote.repo);
+    const org = remote.org.toLowerCase() === own.org.toLowerCase() ? "" : `, organisation ${label(remote.org)}`;
+    const canonical = `${remote.orgUrl}/${encodeURIComponent(remote.project)}/_git/${encodeURIComponent(remote.repo)}/pullrequest/${id}`;
+    throw new DpekError(`PR !${id} is in repository '${repo}' (project ${label(remote.project)}${org}), not in '${label(own.repo)}' of this folder: run this command in a clone of '${repo}' (to read it from here: dpek pr show --pr ${canonical})`);
+  }
+  return link.id;
+}
+
+/** Keep a mismatched detail response from silently replacing the requested number. */
+export async function getRequestedPr(client: AdoClient, id: number, rawDescription = false): Promise<PullRequest> {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new DpekError("expected a positive pull request number");
+  const pr = await getPr(client, id, rawDescription);
+  if (pr?.pullRequestId !== id) throw new DpekError(`Azure DevOps did not return PR !${id}: nothing changed`);
+  return pr;
+}
+
+/** Compare only like identifiers. Some detail responses omit names or only include GUIDs. */
+export function matchesPrRepository(client: AdoClient, pr: PullRequest): boolean {
+  const matches = (value: string, metadata?: { id?: string; name?: string }): boolean => {
+    const byId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+    const known = byId ? metadata?.id : metadata?.name;
+    return typeof known !== "string" || !known || known.toLowerCase() === value.toLowerCase();
+  };
+  return matches(client.remote.repo, pr.repository) && matches(client.remote.project, pr.repository?.project);
 }
 
 export interface PrPlace {
@@ -82,4 +122,4 @@ export async function prRefOrBranch(ctx: Ctx, ref: string | undefined): Promise<
 }
 
 /** The pull request of a reference, read from the place the reference means. */
-export const getPrIn = (place: Pick<PrPlace, "client" | "linked">, id: number): Promise<PullRequest> => inPlace(place, id, () => getPr(place.client, id));
+export const getPrIn = (place: Pick<PrPlace, "client" | "linked">, id: number): Promise<PullRequest> => inPlace(place, id, () => getRequestedPr(place.client, id));

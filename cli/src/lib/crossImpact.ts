@@ -6,7 +6,7 @@ import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { crossRepoConfig, findRepoEntry, isGitDir, mapPaths, repoNameAt, type PathMapping, type RepoEntry } from "./crossRepo.js";
 import { changesOf, latestIteration } from "./review.js";
-import { parsePrRef } from "./pr.js";
+import { prIdIn } from "./prRef.js";
 import { loadTeam } from "./team.js";
 
 /**
@@ -35,7 +35,7 @@ export async function changedFilesOf(client: AdoClient, from: string): Promise<{
     const r = await client.get<{ changes?: { item?: { path?: string; isFolder?: boolean } }[] }>(`${client.repoPath()}/commits/${from}/changes`);
     return { label: `commit ${from.slice(0, 7)}`, files: (r.changes ?? []).filter((c) => c.item?.path && !c.item.isFolder).map((c) => c.item!.path!.replace(/^\//, "")) };
   }
-  const id = parsePrRef(from);
+  const id = prIdIn(client, from);
   const it = await latestIteration(client, id);
   const changes = await changesOf(client, id, it);
   return { label: `!${id}`, files: changes.map((c) => c.path.replace(/^\//, "")) };

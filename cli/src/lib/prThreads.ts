@@ -1,7 +1,8 @@
 import { type AdoClient } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { parsePrRef, resolvePr } from "./pr.js";
+import { resolvePr } from "./pr.js";
+import { parsePrRef, prIdIn } from "./prRef.js";
 import { whoAmI, type Me } from "./watchMine.js";
 
 /**
@@ -207,16 +208,16 @@ async function fetchLines(client: AdoClient, path: string, commit: string): Prom
 }
 
 /** "repo-a:812" -> { repo, pr }; "812" or a pull request URL -> the current repository. */
-export function parseRepoPr(s: string): { repo?: string; pr: number } {
+export function parseRepoPr(s: string, client?: AdoClient): { repo?: string; pr: number } {
   const m = /^([^:/\\]+):(\d+)$/.exec(s.trim());
   if (m) return { repo: m[1], pr: Number(m[2]) };
-  return { pr: parsePrRef(s) };
+  return { pr: client ? prIdIn(client, s) : parsePrRef(s) };
 }
 
 export async function commentsThreads(ctx: Ctx, o: { prs?: string[] }): Promise<string> {
   const { root, client } = repoClient(ctx);
   const here = client.repoPath().split("/").pop() ?? "";
-  const wanted = o.prs?.length ? o.prs.map(parseRepoPr) : [{ repo: undefined, pr: (await resolvePr(ctx, client, root)).pullRequestId }];
+  const wanted = o.prs?.length ? o.prs.map((ref) => parseRepoPr(ref, client)) : [{ repo: undefined, pr: (await resolvePr(ctx, client, root)).pullRequestId }];
   const files = new Map<string, Promise<string[] | undefined>>();
   const meP: Promise<Me | undefined> = whoAmI(client).catch(() => undefined);
   // the pull requests are read side by side: one process, one sign-in, many requests

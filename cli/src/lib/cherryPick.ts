@@ -1,14 +1,14 @@
-import { branchRef, getPr, getWorkItemPrIds, shortBranch, type AdoClient, type PullRequest } from "./ado.js";
+import { branchRef, getWorkItemPrIds, shortBranch, type AdoClient, type PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { fetchBranch, git, gitRaw, withTempWorktree } from "./git.js";
 import { gitErrorLine } from "./gitError.js";
-import { parsePrRef } from "./pr.js";
+import { getRequestedPr, parsePrRef, prIdIn } from "./prRef.js";
 import { branchPr, checkPrText, notMade, type BranchPr } from "./prOpen.js";
 import { isProtected, loadTeam, protectedWhy, readUtf8, type TeamConfig } from "./team.js";
 import { prefixFor } from "./branchPrefix.js";
 
-export type Source = { kind: "pr"; id: number } | { kind: "story"; id: number } | { kind: "commit"; sha: string };
+export type Source = { kind: "pr"; id: number; ref?: string } | { kind: "story"; id: number } | { kind: "commit"; sha: string };
 
 /**
  * `--from` items, comma separated: `42` / `pr:42` / a pullrequest URL = PR; `story:7` / `AB#7` / a _workitems URL = story;
@@ -18,7 +18,8 @@ export function parseSources(from: string): Source[] {
   const out: Source[] = [];
   for (const raw of from.split(",").map((s) => s.trim()).filter(Boolean)) {
     let m: RegExpExecArray | null;
-    if ((m = /pullrequest\/(\d+)/i.exec(raw)) || (m = /^(?:pr:|!)(\d+)$/i.exec(raw))) out.push({ kind: "pr", id: Number(m[1]) });
+    if (/pullrequest\//i.test(raw)) out.push({ kind: "pr", id: parsePrRef(raw), ref: raw });
+    else if ((m = /^(?:pr:|!)(\d+)$/i.exec(raw))) out.push({ kind: "pr", id: parsePrRef(m[1]) });
     else if ((m = /_workitems\/edit\/(\d+)/i.exec(raw)) || (m = /^(?:story:|AB#)(\d+)$/i.exec(raw))) out.push({ kind: "story", id: Number(m[1]) });
     else if (/^\d{1,6}$/.test(raw)) out.push({ kind: "pr", id: parsePrRef(raw) });
     else if (/^[0-9a-f]{7,40}$/i.test(raw)) out.push({ kind: "commit", sha: raw.toLowerCase() });
@@ -26,6 +27,11 @@ export function parseSources(from: string): Source[] {
   }
   if (!out.length) throw new DpekError("--from is empty");
   return out;
+}
+
+/** Validate all full links before any source is read or fetched. */
+export function checkSourceLinks(client: AdoClient, sources: Source[]): void {
+  for (const source of sources) if (source.kind === "pr" && source.ref) prIdIn(client, source.ref);
 }
 
 export interface PickCommit {
@@ -49,7 +55,7 @@ function commitInfo(root: string, sha: string): PickCommit {
 }
 
 async function resolvePrCommits(client: AdoClient, root: string, id: number, seen?: { source?: string }): Promise<PickCommit[]> {
-  const pr = (await getPr(client, id)) as PullRequest & { lastMergeCommit?: { commitId: string } };
+  const pr = (await getRequestedPr(client, id)) as PullRequest & { lastMergeCommit?: { commitId: string } };
   const tgt = shortBranch(pr.targetRefName);
   const src = shortBranch(pr.sourceRefName);
   if (seen && !seen.source) seen.source = src;
@@ -139,7 +145,9 @@ export async function cherryPick(ctx: Ctx, o: CherryOpts): Promise<void> {
   // the author's text is checked before anything is picked or pushed: a refused text is not fixed by running again
   if (!o.direct && o.pr !== false) checkPrText(team, o.summaryText, o.bodyFile ? readUtf8(o.bodyFile) : undefined);
 
-  const src = await resolveSources(client, root, parseSources(o.from));
+  const sources = parseSources(o.from);
+  checkSourceLinks(client, sources);
+  const src = await resolveSources(client, root, sources);
   if (!src.commits.length) throw new DpekError("nothing to cherry-pick: the source has no commits");
 
   const results: TargetResult[] = [];

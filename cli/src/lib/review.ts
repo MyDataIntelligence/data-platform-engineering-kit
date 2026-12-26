@@ -3,7 +3,7 @@ import { presentation } from "./personalOutput.js";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { parse, stringify } from "yaml";
-import { closedPrLine, findActivePr, getPr, type AdoClient, type PullRequest, shortBranch } from "./ado.js";
+import { closedPrLine, findActivePr, type AdoClient, type PullRequest, shortBranch } from "./ado.js";
 import { dpekDir, ensureDir } from "./dpekDir.js";
 import { getThreads, type ThreadView } from "./comments.js";
 import { repoClient, type Ctx } from "./context.js";
@@ -13,7 +13,8 @@ import { DpekError } from "./errors.js";
 import { neverDeleted, removeLocalAfterComplete } from "./branchCleanup.js";
 import { currentBranch, originDefaultBranch, workItemFromBranch } from "./git.js";
 import { evaluations } from "./policy.js";
-import { parsePrRef, projectIdOf } from "./pr.js";
+import { projectIdOf } from "./pr.js";
+import { getRequestedPr, parsePrRef, prIdIn } from "./prRef.js";
 import { loadTeam, readUtf8, type TeamConfig } from "./team.js";
 import { untrustedBlock } from "./untrusted.js";
 import { stripSignature } from "./noSignature.js";
@@ -41,7 +42,7 @@ export interface FileChange {
   diff?: string;
 }
 
-const getFull = (c: AdoClient, id: number) => getPr(c, id) as Promise<PrFull>;
+const getFull = (c: AdoClient, id: number) => getRequestedPr(c, id) as Promise<PrFull>;
 
 export async function latestIteration(c: AdoClient, id: number): Promise<Iteration | undefined> {
   const its = await c.list<Iteration>(`${c.repoPath()}/pullrequests/${id}/iterations`);
@@ -98,7 +99,7 @@ export interface ShowOpts {
 
 export async function reviewShow(ctx: Ctx, o: ShowOpts): Promise<string> {
   const { client, root } = repoClient(ctx);
-  const id = parsePrRef(o.pr);
+  const id = prIdIn(client, o.pr);
   const pr = await getFull(client, id);
   const it = await latestIteration(client, id);
   const changes = await changesOf(client, id, it);
@@ -250,7 +251,7 @@ async function postThreads(client: AdoClient, id: number, comments: (ReviewComme
 export async function reviewPost(ctx: Ctx, o: { pr: string; commentsFile: string; json?: boolean }): Promise<string> {
   const comments = parseReviewComments(readUtf8(o.commentsFile));
   const { client } = repoClient(ctx);
-  const id = parsePrRef(o.pr);
+  const id = prIdIn(client, o.pr);
   await getFull(client, id);
   const { created, there } = await postThreads(client, id, comments);
   const again = there.length ? `; on the PR already, not posted again: thread ${there.map((t) => t.threadId).join(", ")}` : "";
@@ -277,8 +278,8 @@ export const findingsPath = (root: string, pr: number): string => dpekDir(root, 
 
 /** `dpek review prepare --pr N`: the PR compactly (description, changed files with numbered diff lines, open threads) and where to write the findings. */
 export async function reviewPrepare(ctx: Ctx, o: { pr: string; maxFiles?: number; maxDiffLines?: number; json?: boolean }): Promise<string> {
-  const { root } = repoClient(ctx);
-  const id = parsePrRef(o.pr);
+  const { root, client } = repoClient(ctx);
+  const id = prIdIn(client, o.pr);
   const path = findingsPath(root, id);
   // the folder exists, so writing the findings file right away works
   ensureDir(dirname(path));
@@ -335,7 +336,7 @@ const findingText = (f: Finding): string => `[${f.severity}] ${f.text}${f.sugges
 /** `dpek review post --pr N [--findings-file f] [--pick 1,3,5]`: without --pick it lists the findings and posts nothing. */
 export async function reviewPostPicked(ctx: Ctx, o: { pr: string; findingsFile?: string; pick?: string; json?: boolean }): Promise<string> {
   const { root, client } = repoClient(ctx);
-  const id = parsePrRef(o.pr);
+  const id = prIdIn(client, o.pr);
   const file = o.findingsFile ?? findingsPath(root, id);
   if (!existsSync(file)) throw new DpekError(`no findings file at ${file}; run 'dpek review prepare --pr ${id}' and write the findings there`);
   const findings = parseFindings(readUtf8(file));
@@ -476,7 +477,7 @@ function teamOrNone(root: string): TeamConfig {
 
 export async function prComplete(ctx: Ctx, o: CompleteOpts): Promise<string> {
   const { client, root } = repoClient(ctx);
-  const id = parsePrRef(o.pr);
+  const id = prIdIn(client, o.pr);
   // in a Terraform repository merging is applying: only a person completes a PR there, also not auto-complete
   (await import("./tfGuard.js")).refuseAgentComplete(root, id, !!o.auto);
   const pr = await getFull(client, id);

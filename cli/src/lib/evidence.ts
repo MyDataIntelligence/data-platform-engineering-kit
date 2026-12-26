@@ -3,7 +3,7 @@ import { basename, extname } from "node:path";
 import { getPr } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { parsePrRef } from "./pr.js";
+import { prIdIn } from "./prRef.js";
 import { linkNotAdded } from "./prWrite.js";
 import { changeWithTldr } from "./prTldr.js";
 import { loadTeam } from "./team.js";
@@ -37,7 +37,7 @@ export async function addEvidence(ctx: Ctx, o: EvidenceOpts): Promise<string> {
   }
   if (size > MAX_BYTES) throw new DpekError(`${basename(o.file)} is ${(size / 1048576).toFixed(1)} MB; the limit is 20 MB`);
   const { root, client } = repoClient(ctx);
-  const id = parsePrRef(o.pr);
+  const id = prIdIn(client, o.pr);
   const pr = await getPr(client, id);
   const name = basename(o.file).replace(/\s+/g, "-");
   const up = await client.sendBytes<{ url?: string }>("POST", `${client.repoPath()}/pullrequests/${id}/attachments/${encodeURIComponent(name)}`, readFileSync(o.file));

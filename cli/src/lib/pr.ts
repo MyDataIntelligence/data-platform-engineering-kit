@@ -12,6 +12,7 @@ import { AdoWriteUncertain, closedPrLine,
   type PullRequest,
 } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
+import { getRequestedPr, matchesPrRepository, notHereError, prIdIn, prLinkOf } from "./prRef.js";
 import { DpekError } from "./errors.js";
 import { trace } from "./trace.js";
 import {
@@ -72,11 +73,7 @@ export interface CreateOpts {
   notes?: string[];
 }
 
-export function parsePrRef(ref: string): number {
-  const m = /pullrequest\/(\d+)/i.exec(ref) ?? /^!?(\d+)$/.exec(ref.trim());
-  if (!m) throw new DpekError(`'${ref}' is not a pull request number or URL`);
-  return Number(m[1]);
-}
+export { parsePrRef } from "./prRef.js";
 
 /** The Changes section when the agent wrote none: the commit subjects in plain words (no `type(scope):`, no hash), marked as dpek's own. */
 export function changesText(commits: { sha: string; subject: string }[], diff?: string): string | undefined {
@@ -515,25 +512,25 @@ export interface UpdateOpts {
 
 export async function resolvePr(ctx: Ctx, client: AdoClient, root: string, ref?: string, rawDescription = false): Promise<PullRequest> {
   if (ref) {
-    // a number that is not in this repository: the message says to pass the link. A link of another repository than the
-    // client's: this command works on the clone (template, branch), so it says where to run it
-    const { prLinkOf, notHereError } = await import("./prRef.js");
-    const id = parsePrRef(ref);
+    const id = prIdIn(client, ref);
     try {
-      return await getPr(client, id, rawDescription);
+      return await getRequestedPr(client, id, rawDescription);
     } catch (e) {
-      if (!/\(404\)/.test((e as Error).message)) throw e;
-      const link = prLinkOf(ref);
-      const same = !link || (link.remote.repo.toLowerCase() === client.remote.repo.toLowerCase() && link.remote.project.toLowerCase() === client.remote.project.toLowerCase());
-      if (!link) throw notHereError(client, id);
-      if (!same) throw new DpekError(`PR !${id} is in repository '${link.remote.repo}' (project ${link.remote.project}), not in '${client.remote.repo}' of this folder: run this command in a clone of '${link.remote.repo}' (to read it from here: dpek pr show --pr ${ref})`);
+      if (/\(404\)/.test((e as Error).message) && !prLinkOf(ref)) throw notHereError(client, id);
       throw e;
     }
   }
   const branch = currentBranch(root);
   const pr = await findActivePr(client, branch);
   if (!pr) throw new DpekError(`no active pull request for branch '${branch}'; pass --pr <number|url> or run 'dpek pr create'`);
-  return getPr(client, pr.pullRequestId, rawDescription);
+  return getRequestedPr(client, pr.pullRequestId, rawDescription);
+}
+
+/** A read may omit linked context on conflicting metadata. A change must stop. */
+export async function resolvePrForWrite(ctx: Ctx, client: AdoClient, root: string, ref?: string, rawDescription = false): Promise<PullRequest> {
+  const pr = await resolvePr(ctx, client, root, ref, rawDescription);
+  if (!matchesPrRepository(client, pr)) throw new DpekError(`PR !${pr.pullRequestId} returned a different project or repository: nothing changed`);
+  return pr;
 }
 
 const testAlias = (heading: string): string | undefined => {
@@ -569,7 +566,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
     const text = shellSafeText(readUtf8(o.evidenceFile).replace(/\r/g, "\n"), "updated");
     checkNoise(text, "updated");
     const { root, client } = repoClient(ctx);
-    const pr = await resolvePr(ctx, client, root, o.pr, true);
+    const pr = await resolvePrForWrite(ctx, client, root, o.pr, true);
     const closed = closedPrLine(pr.pullRequestId, pr.status);
     if (closed) throw new DpekError(`PR !${pr.pullRequestId} is ${closed}`);
     const before = pr.description ?? "";
@@ -589,7 +586,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
       throw new DpekError("--keep-rest needs --section with one append or replace option and no other PR changes");
   }
   const { root, client } = repoClient(ctx);
-  const pr = await resolvePr(ctx, client, root, o.pr, !!o.keepRest);
+  const pr = await resolvePrForWrite(ctx, client, root, o.pr, !!o.keepRest);
   const closed = closedPrLine(pr.pullRequestId, pr.status);
   if (closed) throw new DpekError(`PR !${pr.pullRequestId} is ${closed}`);
   // the whole text: what an earlier write moved to the overflow comment is put back before anything changes

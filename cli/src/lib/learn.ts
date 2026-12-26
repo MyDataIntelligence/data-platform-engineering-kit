@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { findActivePr, getPr, shortBranch } from "./ado.js";
+import { findActivePr, shortBranch } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
+import { getRequestedPr, prIdIn } from "./prRef.js";
 import { loadTeam } from "./team.js";
 import { targetHere } from "./baseBranch.js";
 import { git, hasRef, repoRoot, workItemFromBranch } from "./git.js";
@@ -100,9 +101,8 @@ export async function resolveRange(ctx: Ctx, o: RangeInput): Promise<ChangeFacts
   }
   if (o.pr) {
     const { client } = repoClient(ctx);
-    const id = Number(String(o.pr).replace(/^.*\/pullrequest\//, "").replace(/\D/g, ""));
-    if (!id) throw new DpekError(`--pr needs a number or a pull request link, got '${o.pr}'`);
-    const pr = await getPr(client, id);
+    const id = prIdIn(client, o.pr);
+    const pr = await getRequestedPr(client, id);
     const src = shortBranch(pr.sourceRefName);
     const tgt = shortBranch(pr.targetRefName);
     const head = tipRef(root, src);

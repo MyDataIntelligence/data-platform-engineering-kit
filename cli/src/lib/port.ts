@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AdoClient } from "./ado.js";
-import { repoClient, type Ctx } from "./context.js";
-import { changedFiles, ownBranchOnOrigin, ownMessages, parseSources, resolveSources, squashedPr, type Source } from "./cherryPick.js";
+import { repoClient, repoClientAt, type Ctx } from "./context.js";
+import { changedFiles, checkSourceLinks, ownBranchOnOrigin, ownMessages, parseSources, resolveSources, squashedPr, type Source } from "./cherryPick.js";
 import { crossRepoConfig, mapPaths, parsePathMap, resolveRepo, slug, storyPrs, type PathMapping, type RepoHandle } from "./crossRepo.js";
 import { DpekError } from "./errors.js";
 import { fetchBranch, git, gitRaw, withTempWorktree } from "./git.js";
@@ -135,11 +135,18 @@ export async function port(ctx: Ctx, o: PortOpts): Promise<PortResult> {
   const maps = resolveMaps(team, o);
   // the author's text is checked before anything is ported or pushed: a refused text is not fixed by running again
   if (o.pr && o.bodyFile) checkPrText(team, undefined, readUtf8(o.bodyFile), "--body-file");
+  const input = parseSources(o.from);
   const a = resolveRepo(ctx, team, o.fromRepo);
-  const b = resolveRepo(ctx, team, o.toRepo);
+  let b: RepoHandle | undefined;
   try {
+    if (input.some((s) => s.kind === "pr" && s.ref)) {
+      // The selected clone supplies Git objects, and the selected API client supplies the PR.
+      checkSourceLinks(a.client, input);
+      checkSourceLinks(repoClientAt(ctx, a.root).client, input);
+    }
+    b = resolveRepo(ctx, team, o.toRepo);
     if (a.root === b.root) throw new DpekError("--from-repo and --to-repo are the same repository; use dpek cherry-pick for branches");
-    const sources = await expandStories(client, a.name, parseSources(o.from));
+    const sources = await expandStories(client, a.name, input);
     const src = await resolveSources(a.client, a.root, sources);
     if (!src.commits.length) throw new DpekError("nothing to port: the source has no commits");
     const label = src.label;
@@ -157,7 +164,7 @@ export async function port(ctx: Ctx, o: PortOpts): Promise<PortResult> {
     return res;
   } finally {
     a.release();
-    b.release();
+    b?.release();
   }
 }
 
