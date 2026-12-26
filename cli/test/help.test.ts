@@ -96,7 +96,7 @@ describe("dpek <command> [<sub>] --help", () => {
     const follow = (await run("pipeline", "follow", "--help")).out.split("\n").find((l) => l.startsWith("dpek pipeline follow"))!;
     expect(follow).toContain("--timeout");
     expect(follow).not.toContain("[--json]");
-    expect((await run("pipeline", "status", "--help")).out).toContain("dpek pipeline status|runs [--name P] [--branch B] [--pr <n>] [--run N] [--json]");
+    expect((await run("pipeline", "status", "--help")).out).toContain("dpek pipeline status|runs [--name P] [--branch B] [--pr <n>] [--run <id|link>] [--json]");
   });
 
   it("init --help is the usage, not 'Unknown option'; a sub shows only its own lines", async () => {

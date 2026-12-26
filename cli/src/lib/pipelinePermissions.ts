@@ -5,7 +5,7 @@ import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { emit, encode, table, type Flags } from "./devops.js";
 import { inferEnv } from "./fabric.js";
-import { parseRunRef, runLinkPlace } from "./pipeline.js";
+import { parseRunAddress } from "./pipeline.js";
 import { resolveDefinition } from "./pipelineAdmin.js";
 import { askFor, isNoAdminRight, renderAsks, type Ask, type Need } from "./permissionAsk.js";
 import { systemClipboard } from "./standup.js";
@@ -70,17 +70,20 @@ interface Level {
 
 // ---- who the pipeline runs as ------------------------------------------------------------------------------------------
 
-async function pipelineOf(c: AdoClient, ref: string): Promise<{ c: AdoClient; def: Def }> {
-  let client = c;
-  let id = ref;
-  if (/buildId=\d+/i.test(ref)) {
-    const place = runLinkPlace(ref);
-    if (place.project && place.project.toLowerCase() !== c.remote.project.toLowerCase()) client = c.forProject(place.project);
-    const b = await client.get<{ definition?: { id: number } }>(`build/builds/${parseRunRef(ref)}`);
-    if (!b.definition?.id) throw new DpekError(`run ${parseRunRef(ref)} names no pipeline`);
-    id = String(b.definition.id);
-  }
-  return { c: client, def: await resolveDefinition<Def>(client, id) };
+const looksLikeRunLink = (ref: string): boolean => /^[a-z][a-z0-9+.-]*:\/\//i.test(ref.trim()) || /[?&]buildId=/i.test(ref);
+
+async function pipelineOf(c: AdoClient, ref: string, v: Flags): Promise<{ c: AdoClient; def: Def }> {
+  if (!looksLikeRunLink(ref)) return { c, def: await resolveDefinition<Def>(c, ref) };
+  const { run, place } = parseRunAddress(ref, {
+    org: typeof v.org === "string" ? v.org : undefined,
+    project: typeof v.project === "string" ? v.project : undefined,
+  });
+  if (place.org?.toLowerCase() !== c.remote.org.toLowerCase())
+    throw new DpekError("the build link belongs to another organisation; use its checkout or pass matching --org and --project");
+  const client = c.forProject(place.project!);
+  const b = await client.get<{ definition?: { id: number } }>(`build/builds/${run}`);
+  if (!b.definition?.id) throw new DpekError(`run ${run} names no pipeline`);
+  return { c: client, def: await resolveDefinition<Def>(client, String(b.definition.id)) };
 }
 
 async function identityOf(c: AdoClient, def: Def): Promise<{ identity: Identity; name: string; scope: "project" | "collection"; why: string }> {
@@ -242,7 +245,7 @@ async function repoRef(c: AdoClient, name: string): Promise<{ id: string; name: 
 }
 
 export async function permissionsShow(c0: AdoClient, ctx: Ctx, v: Flags, ref: string, root = ctx.cwd): Promise<void> {
-  const { c, def } = await pipelineOf(c0, ref);
+  const { c, def } = await pipelineOf(c0, ref, v);
   const projectId = def.project?.id ?? "";
   const who = await identityOf(c, def);
   const groups = await groupNames(c, who.identity.memberOf ?? []);
@@ -333,13 +336,15 @@ function refuseAccPrd(...names: (string | undefined)[]): void {
 }
 
 export async function permissionsSet(c0: AdoClient, ctx: Ctx, v: Flags, ref: string, root = ctx.cwd): Promise<void> {
+  if (looksLikeRunLink(ref))
+    throw new DpekError("permissions set needs a pipeline name or definition ID in the selected project. Inspect the build link with dpek pipeline permissions first.");
   const scope = String(v.scope ?? "");
   if (!["git", "build", "resource"].includes(scope)) throw new DpekError("--scope git|build|resource is required");
   const modes = (["allow", "deny", "reset"] as const).filter((m) => typeof v[m] === "string");
   if (modes.length !== 1) throw new DpekError("give one of --allow <action>, --deny <action> or --reset <action>");
   const mode = modes[0];
   const actionKey = String(v[mode]).toLowerCase();
-  const { c, def } = await pipelineOf(c0, ref);
+  const { c, def } = await pipelineOf(c0, ref, v);
   const target = typeof v.target === "string" ? v.target : "";
   refuseAccPrd(def.project?.name ?? c.remote.project, def.name, target);
   const command = `dpek pipeline permissions set --pipeline ${def.id} --scope ${scope}${target ? ` --target ${target}` : ""} --${mode} ${actionKey}`;
