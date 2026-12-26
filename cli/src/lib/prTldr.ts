@@ -388,33 +388,36 @@ export function pipelineFromPolicies(policies: PolicyView[], o: { draft?: boolea
   return seen.every((p) => p.status === "approved") ? "green" : "notRun";
 }
 
-interface RawBuild {
-  id: number;
-  status?: string;
-  result?: string;
-  sourceVersion?: string;
-  definition?: { id?: number };
-  repository?: { name?: string };
-}
-
 /**
  * Without a build policy: the runs of exactly the commit the pull request is at, the newest per pipeline. The branch has
  * runs but none of that commit (right after a push, or a path filter): the pipeline did not run on it, which is never the
  * green of the commit before. No run of this branch at all: no pipeline dpek knows of, no item.
  */
-async function headRuns(client: AdoClient, pr: PullRequest): Promise<PipelineState | undefined> {
+async function headRuns(client: AdoClient, pr: PullRequest): Promise<PipelineState | undefined | "unknown"> {
   const head = pr.lastMergeSourceCommit?.commitId?.toLowerCase();
   if (!head) return undefined;
-  const r = await client.get<{ value?: RawBuild[] }>("build/builds", { branchName: pr.sourceRefName, queryOrder: "queueTimeDescending", $top: 20 });
-  const repo = client.remote.repo.toLowerCase();
-  // the runs of a branch name are of every repository of the project that has that branch
-  const here = (r.value ?? []).filter((b) => !b.repository?.name || b.repository.name.toLowerCase() === repo);
+  if ("forkSource" in pr && pr.forkSource != null) return "unknown";
+  if (!pr.sourceRefName) return "unknown";
+  const { repoBuildFilter, repositoryBuilds } = await import("./pipeline.js");
+  const r = await client.get<{ value?: import("./pipeline.js").Build[] }>("build/builds", {
+    branchName: pr.sourceRefName, ...repoBuildFilter(pr.repository?.id), queryOrder: "queueTimeDescending", $top: 20,
+  });
+  const { builds: here, uncertain } = await repositoryBuilds(client, {
+    builds: r.value ?? [], label: `PR !${pr.pullRequestId}`, pr, prId: pr.pullRequestId, queriedBranch: pr.sourceRefName,
+  });
+  if (uncertain) return "unknown";
   if (!here.length) return undefined;
-  const seen = new Set<number>();
-  const runs = here.filter((b) => b.sourceVersion?.toLowerCase() === head && !seen.has(b.definition?.id ?? 0) && !!seen.add(b.definition?.id ?? 0));
+  const seen = new Set<number | string>();
+  const runs = here.filter((b) => {
+    const key = b.definition?.id ?? `run:${b.id}`;
+    if (typeof b.sourceVersion !== "string" || b.sourceVersion.toLowerCase() !== head || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   if (!runs.length) return "notRun";
   if (runs.some((b) => b.status === "completed" && b.result !== "succeeded" && b.result !== "partiallySucceeded")) return "failed";
-  return runs.every((b) => b.status === "completed") ? "green" : "running";
+  if (runs.some(b => b.status !== "completed")) return "running";
+  return here.every(b => seen.has(b.definition?.id ?? `run:${b.id}`)) ? "green" : "unknown";
 }
 
 /**

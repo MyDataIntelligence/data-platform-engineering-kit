@@ -119,6 +119,13 @@ interface DefRepo {
   type?: string;
 }
 
+export interface PipelineDefinition {
+  id: number;
+  name?: string;
+  repository?: DefRepo;
+  process?: { yamlFilename?: string };
+}
+
 const lower = (s: string | undefined) => (s ?? "").toLowerCase();
 
 /** The `org/project/repo` key of a clone's origin, or undefined. */
@@ -151,12 +158,13 @@ function cloneOf(ctx: Ctx | undefined, root: string | undefined, repo: DefRepo |
  * What the pipeline definition `id` does with Terraform, from its YAML in the local clone of the repository it builds; one read
  * of the definition. Nothing known (no definition, no clone of its repository, no YAML) is never "not Terraform": then it can apply.
  */
-export async function tfPipelineFacts(client: AdoClient, root: string | undefined, id: number | undefined, ctx?: Ctx): Promise<TfPipelineFacts> {
+export async function tfPipelineFacts(client: AdoClient, root: string | undefined, id: number | undefined, ctx?: Ctx, checked?: PipelineDefinition): Promise<TfPipelineFacts> {
   const unknown = (why: string): TfPipelineFacts => ({ terraform: true, apply: "kan", where: why });
   if (!id) return unknown("de pipeline-definitie is niet bekend");
-  let def: { process?: { yamlFilename?: string }; repository?: DefRepo };
+  let def: PipelineDefinition;
   try {
-    def = await client.get<typeof def>(`build/definitions/${id}`);
+    // A rerun just read the full definition to check that this is still the right repository.
+    def = checked?.id === id ? checked : await client.get<PipelineDefinition>(`build/definitions/${id}`);
   } catch {
     return unknown(`definitie ${id} niet te lezen`);
   }
@@ -178,9 +186,9 @@ export async function tfPipelineFacts(client: AdoClient, root: string | undefine
  * Before an agent starts, reruns or retries a pipeline: a Terraform pipeline gets no parameters from an agent, and one with an
  * apply or destroy step starts only with --allow-apply (after the user's yes for this one start). Nothing for a person.
  */
-export async function guardTfPipeline(ctx: Ctx | undefined, client: AdoClient, root: string | undefined, def: { id?: number; name?: string }, o: { what: string; params?: boolean; allowApply?: boolean }): Promise<void> {
+export async function guardTfPipeline(ctx: Ctx | undefined, client: AdoClient, root: string | undefined, def: { id?: number; name?: string }, o: { what: string; params?: boolean; allowApply?: boolean; checked?: PipelineDefinition }): Promise<void> {
   if (!trace.agent) return;
-  const f = await tfPipelineFacts(client, root, def.id, ctx);
+  const f = await tfPipelineFacts(client, root, def.id, ctx, o.checked);
   if (!f.terraform) return;
   const name = def.name ?? `pipeline ${def.id}`;
   if (o.params) throw new DpekError(`${name} niet ${o.what}: een agent geeft nooit parameters, variabelen of over te slane stages mee aan een Terraform-pipeline (zoals action: destroy). Laat de gebruiker hem zelf starten als dat nodig is.`);

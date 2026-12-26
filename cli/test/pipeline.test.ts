@@ -351,7 +351,7 @@ const bigRoutes = (): Route[] => [
     }),
   },
   { match: /build\/builds\/20\/logs\/\d/, respond: (c) => ({ text: /logs\/3/.test(c.url) ? "all fine\n" : bigLog(Number(/logs\/(\d)/.exec(c.url)![1])) }) },
-  { match: /build\/builds\/20\?/, respond: () => ({ body: build(20, "completed", "failed", { sourceBranch: "refs/heads/feature/5-x" }) }) },
+  { match: /build\/builds\/20\?/, respond: () => ({ body: build(20, "completed", "failed", { sourceBranch: "refs/heads/feature/5-x", repository: { name: "test-repo" } }) }) },
   { match: /build\/builds\?/, respond: () => ({ body: { value: [] } }) },
 ];
 
@@ -617,7 +617,7 @@ describe("pipeline logs --failed: branch history is optional only for an explici
     respond: () => ({ status, body: { message: "branch history is not available" } }),
   });
   const prList: Route = { match: /pullrequests\?/, respond: () => ({ body: { value: [] } }) };
-  const branchRun = (id: number, status: string, result?: string) => build(id, status, result, { sourceBranch: branch });
+  const branchRun = (id: number, status: string, result?: string) => build(id, status, result, { sourceBranch: branch, repository: { name: "test-repo" } });
 
   it("keeps a known red count and reads each run detail, branch history, timeline and failed log once", async () => {
     const history: Route = {
@@ -732,7 +732,7 @@ describe("pipeline logs --failed: branch history is optional only for an explici
       match: /build\/builds\?/,
       respond: (call) => {
         const sourceBranch = new URL(call.url).searchParams.get("branchName");
-        const row = (id: number, result: string) => build(id, "completed", result, { sourceBranch });
+        const row = (id: number, result: string) => build(id, "completed", result, { sourceBranch, repository: { name: "test-repo" } });
         return { body: { value: [row(20, "failed"), row(19, "failed"), row(18, "succeeded")] } };
       },
     };

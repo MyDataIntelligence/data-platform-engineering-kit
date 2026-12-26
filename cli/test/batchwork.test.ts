@@ -107,7 +107,7 @@ describe("work", () => {
       { match: /connectionData/, respond: () => ({ body: { authenticatedUser: { id: "me" } } }) },
       { method: "POST", match: /wit\/wiql/, respond: () => ({ body: { workItems: [{ id: 55 }] } }) },
       { match: /wit\/workitems\?/, respond: () => ({ body: { value: [{ id: 55, fields: { "System.State": "Active", "System.Title": "Zoeken" } }] } }) },
-      { match: /pullrequests\?/, respond: () => ({ body: { value: [{ pullRequestId: 5, title: "t", status: "active", sourceRefName: "refs/heads/feature/5-x", targetRefName: "refs/heads/main" }] } }) },
+      { match: /pullrequests\?/, respond: () => ({ body: { value: [{ pullRequestId: 5, title: "t", lastMergeCommit: { commitId: "a".repeat(40) }, status: "active", sourceRefName: "refs/heads/feature/5-x", targetRefName: "refs/heads/main" }] } }) },
       {
         match: /pullrequests\/5\/threads/,
         respond: () => ({
@@ -120,7 +120,7 @@ describe("work", () => {
           },
         }),
       },
-      { match: /build\/builds\?/, respond: () => ({ body: { value: [{ id: 9, buildNumber: "9", status: "completed", result: "succeeded", definition: { id: 3, name: "test-project-ci" } }] } }) },
+      { match: /build\/builds\?/, respond: () => ({ body: { value: [{ id: 9, buildNumber: "9", sourceVersion: "a".repeat(40), status: "completed", result: "succeeded", definition: { id: 3, name: "test-project-ci" } }] } }) },
     ]);
     const { ctx, lines } = ctxFor(dir, f.fn);
     expect(await main(["work"], ctx, commands)).toBe(0);

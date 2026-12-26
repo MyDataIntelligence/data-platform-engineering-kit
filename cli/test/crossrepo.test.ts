@@ -438,7 +438,7 @@ describe("dpek crossrepo test-resources", () => {
 
 describe("dpek crossrepo status and link-prs", () => {
   const rel = (repoGuid: string, id: number) => ({ rel: "ArtifactLink", url: `vstfs:///Git/PullRequestId/proj-1%2F${repoGuid}%2F${id}`, attributes: { name: "Pull Request" } });
-  const prA = { pullRequestId: 11, title: "Orders export", description: "## Beschrijving\n\nA kant\n", status: "active", sourceRefName: "refs/heads/feature/7-x", targetRefName: "refs/heads/main", repository: { id: "r-a", name: "test-project", project: { id: "proj-1" } } };
+  const prA = { pullRequestId: 11, title: "Orders export", lastMergeCommit: { commitId: "a".repeat(40) }, description: "## Beschrijving\n\nA kant\n", status: "active", sourceRefName: "refs/heads/feature/7-x", targetRefName: "refs/heads/main", repository: { id: "r-a", name: "test-project", project: { id: "proj-1" } } };
   const prB = { pullRequestId: 12, title: "Orders export (developers)", description: "## Beschrijving\n\nB kant\n\n## Gerelateerde PR's\n\n- oud\n", status: "completed", sourceRefName: "refs/heads/feature/7-x", targetRefName: "refs/heads/main", repository: { id: "r-b", name: "test-developers", project: { id: "proj-1" } } };
   const storyRoute = (rels: object[]): Route => ({ match: /wit\/workitems\/7\?/, respond: () => ({ body: { relations: rels } }) });
   const prRoutes: Route[] = [
@@ -453,7 +453,7 @@ describe("dpek crossrepo status and link-prs", () => {
       ...prRoutes,
       { match: /repositories\/test-project\/stats\/branches\?/, respond: () => ({ body: { aheadCount: 3, behindCount: 1 } }) },
       { match: /repositories\/test-developers\/stats\/branches\?/, respond: () => ({ status: 404, body: { message: "gone" } }) },
-      { match: /build\/builds\?.*pull%2F11%2Fmerge/, respond: () => ({ body: { value: [{ id: 5, status: "completed", result: "failed", definition: { id: 1, name: "tp-ci" } }] } }) },
+      { match: /build\/builds\?.*pull%2F11%2Fmerge/, respond: () => ({ body: { value: [{ id: 5, sourceVersion: "a".repeat(40), status: "completed", result: "failed", definition: { id: 1, name: "tp-ci" } }] } }) },
       { match: /build\/builds\?/, respond: () => ({ body: { value: [] } }) },
     ];
     const { ctx, lines } = ctxFor(w.a.dir, fakeFetch(routes).fn);
@@ -472,7 +472,7 @@ describe("dpek crossrepo status and link-prs", () => {
       ...prRoutes,
       { match: /stats\/branches\?/, respond: () => ({ body: { aheadCount: 1, behindCount: 0 } }) },
       { match: /build\/builds\?.*pull%2F12%2Fmerge/, respond: () => ({ status: 403, body: { message: "no access to the builds" } }) },
-      { match: /build\/builds\?.*pull%2F11%2Fmerge/, respond: () => ({ body: { value: [{ id: 5, status: "completed", result: "succeeded", definition: { id: 1, name: "tp-ci" } }] } }) },
+      { match: /build\/builds\?.*pull%2F11%2Fmerge/, respond: () => ({ body: { value: [{ id: 5, sourceVersion: "a".repeat(40), status: "completed", result: "succeeded", definition: { id: 1, name: "tp-ci" } }] } }) },
     ];
     const { ctx, lines } = ctxFor(w.a.dir, fakeFetch(routes).fn);
     expect(await main(["crossrepo", "status", "--story", "7"], ctx, commands)).toBe(0);

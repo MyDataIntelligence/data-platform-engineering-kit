@@ -9,6 +9,7 @@ import { linkPrs } from "./crossRepoOps.js";
 import { resolveRepoDirs } from "./repos.js";
 import { appendJournal, tellingLine } from "./journal.js";
 import { parallelRepos, perRepository } from "./parallel.js";
+import { INCOMPLETE_BUILDS } from "./pipeline.js";
 import { customSetPath, findSet, reposWithBranch, type SetInfo } from "./setInfo.js";
 import { getStatus, setFoldersLine, type Status } from "./status.js";
 import { isProtected, loadTeam, teamOrStop } from "./team.js";
@@ -268,11 +269,15 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     if (json) notes.push(line);
     else ctx.out(line);
   };
+  const reportUnverified = (row: Row) => {
+    if (row.status?.warnings.includes(`pipeline: ${INCOMPLETE_BUILDS}`)) ctx.out(`${row.repo}: ${INCOMPLETE_BUILDS}`);
+  };
   // one repository: what the command itself says, in full (hook digest, choices, notes), no table
   if (!json && rows.length === 1 && name !== "status") {
     for (const l of rows[0].said) ctx.out(l);
     if (rows[0].error) throw new DpekError(rows[0].error);
     if (!rows[0].said.length) ctx.out(`${rows[0].repo}: ${rows[0].pushSkipped?.message ?? rows[0].result}`);
+    reportUnverified(rows[0]);
     return;
   }
   if (!json) {
@@ -286,6 +291,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     // under the table in full: each failure (which check, its lines, the choices, the file with the whole output) and the notes
     // about switched-off tests and about a branch cut from another branch than its target, which a short table cell would cut off
     for (const r of rows) {
+      reportUnverified(r);
       for (const n of r.said.filter((l) => /^note: .*(switch tests off|was cut from)/.test(l))) ctx.out(`${r.repo}: ${n}`);
       if (r.error) ctx.out([`${r.repo}:`, ...r.error.split("\n").map((l) => `  ${l}`)].join("\n"));
     }
