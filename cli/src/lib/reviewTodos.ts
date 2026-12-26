@@ -59,12 +59,13 @@ export interface ReviewSync {
 }
 
 const pointOf = (pr: number, repo?: string) => (i: TodoItem) => i.review?.pr === pr && (i.review.repo ?? "") === (repo ?? "");
+const isJobWorker = (ctx: Ctx) => !!ctx.env.DPEK_JOB?.trim();
 
 /** Puts the open threads on the list, opens a point again on a new reply, closes the point of a thread resolved on the PR. */
 export function syncReviewTodos(ctx: Ctx, pr: number, threads: ReviewThread[], repo?: string): ReviewSync {
   const out: ReviewSync = { pr, added: [], reopened: [], closed: [] };
   // a subagent never writes the main agent's list
-  if (ctx.env.DPEK_JOB?.trim()) return out;
+  if (isJobWorker(ctx)) return out;
   const ref = listWhenOn(ctx);
   const mine = pointOf(pr, repo);
   // nothing open and no point of this PR: no lock, no write
@@ -197,6 +198,8 @@ export function reviewLine(s: ReviewSync): string {
 
 /** One read of the PR's threads (open and resolved), then the list: for `pr update` and `wait --pr`. Never fails the command. */
 export async function reviewTodosFor(ctx: Ctx, client: AdoClient, pr: number, repo?: string, threads?: ReviewThread[]): Promise<string> {
+  // Job workers never sync the main agent's review list or report its updates.
+  if (isJobWorker(ctx)) return "";
   try {
     return reviewLine(syncReviewTodos(ctx, pr, threads ?? await getThreads(client, pr, undefined, true), repo));
   } catch {
@@ -206,7 +209,7 @@ export async function reviewTodosFor(ctx: Ctx, client: AdoClient, pr: number, re
 
 /** After `dpek comments reply`: a resolved thread closes its point, an answer that leaves the thread open makes it wait. */
 export function markReplied(ctx: Ctx, pr: number, replies: { threadId: number; text?: string; status?: string }[], repo?: string): void {
-  if (ctx.env.DPEK_JOB?.trim()) return;
+  if (isJobWorker(ctx)) return;
   try {
     const ref = listWhenOn(ctx);
     const mine = pointOf(pr, repo);
