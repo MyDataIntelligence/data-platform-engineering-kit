@@ -61,6 +61,19 @@ export function freshRefSha(cwd: string, ref: string): string | undefined {
   return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha) ? sha : undefined;
 }
 
+/** Full local source for a write. --abbrev-ref HEAD can return heads/topic when a tag has the same name.
+ * Bypass the volatile command cache, just like freshRefSha, both before and after a network read. */
+export function freshBranchRef(cwd: string): string | undefined {
+  const local = process.env.DPEK_GIT_FROM_FILES === "0" ? undefined :
+    answerFromFiles(cwd, ["branch", "--show-current"], process.env, true);
+  if (local?.status === 0) {
+    const branch = local.stdout.trimEnd();
+    return branch ? `refs/heads/${branch}` : undefined;
+  }
+  const ref = gitRaw(cwd, ["symbolic-ref", "--quiet", "HEAD"], {});
+  return ref.status === 0 && ref.stdout.startsWith("refs/heads/") ? ref.stdout : undefined;
+}
+
 /** Object reads may be shared across phases only in a normal complete repository. A shallow boundary, graft or
  * replacement ref can change a tree or ancestry even when HEAD and the target object ids have not moved. */
 export function canReuseGitObjects(cwd: string): boolean {

@@ -218,7 +218,7 @@ describe("dpek <command> [<sub>] --help", () => {
   it("a parse error shows the one usage line of its subcommand", async () => {
     const a = await run("pr", "update", "--sectoin", "x");
     expect(a.code).toBe(1);
-    expect(a.err).toBe("dpek: Unknown option '--sectoin'\nusage: dpek pr update [--pr <url|N>] --section \"<heading>\" (--append-text \"<text>\" | --append-file f | --replace-text \"<text>\" | --replace-file f)");
+    expect(a.err).toBe("dpek: Unknown option '--sectoin'\nusage: dpek pr update [--pr <url|N>] --section \"<heading>\" (--append-text \"<text>\" | --append-file f | --replace-text \"<text>\" | --replace-file f) [--keep-rest]");
   });
   it("uses a recognised commit mode when a different flag fails to parse", async () => {
     const preview = await run("commit", "--preview", "--fiel");
@@ -310,6 +310,17 @@ describe("help never drops a flag", () => {
     for (const f of ["--run", "--board", "--first", "--all", "--until", "--max", "--background", "--tests", "--review", "--json"]) expect(h.out, f).toContain(f);
     expect(h.out).toContain("One call waits at most 100 s");
     expect(bytes(h.out)).toBeLessThanOrEqual(HELP_MAX_BYTES);
+  });
+
+  it("pr update compact help includes how to preserve other sections and supply evidence", async () => {
+    const { code, out } = await run("pr", "update", "--help");
+    expect(code).toBe(0);
+    expect(bytes(out)).toBeLessThanOrEqual(HELP_MAX_BYTES);
+    expect(out).toMatch(/--section .+\[--keep-rest\]/);
+    expect(out).toContain("Input/result");
+    expect(out).toContain("no heading");
+    expect(out).toContain("--verify-head");
+    expect(out).toContain("--all-repos: shared edits, no PR ref.");
   });
 
   it("pr update keeps every form, errors learn its --error, browse change lists its actions; what was cut is named with the call that shows it", async () => {
