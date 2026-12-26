@@ -17,7 +17,7 @@ const bodyText = (index: number) => `## Tests\n\n${PROOFS[index]}\n`;
 
 const LATE_CONTEXT = "The reviewer supplied additional operational context.";
 
-function setup(count = 2, duringFirstPublish?: () => void, statusFixture?: "complete" | "partial receipt" | "partial list" | "unknown build") {
+function setup(count = 2, duringFirstPublish?: () => void, statusFixture?: "complete" | "partial receipt" | "partial list" | "unknown build" | "closed") {
   const parent = newParent();
   const folder = join(parent, "worktrees", "story-5");
   const input = join(parent, "evidence files");
@@ -50,7 +50,9 @@ function setup(count = 2, duringFirstPublish?: () => void, statusFixture?: "comp
     routes.push(
       { match: api(""), respond: () => ({ body: repository }) },
       { match: api("/pullrequests"), respond: () => ({ body: { value: pr ? [
-        statusFixture ? { ...pr, title: "Current PR title", ...(statusFixture === "partial list" ? { sourceRefName: undefined } : {}) } : pr,
+        statusFixture ? { ...pr, title: "Current PR title",
+          ...(statusFixture === "partial list" ? { sourceRefName: undefined } : {}),
+          ...(statusFixture === "closed" ? { status: "completed" } : {}) } : pr,
       ] : [] } }) },
       { method: "POST", match: api("/pullrequests"), respond: c => {
         if (index === 0) duringFirstPublish?.();
@@ -330,11 +332,13 @@ describe("live batch status after opening a PR", () => {
     expect(await t.run("--body-dir", t.input, "--json"), t.errs.join("\n")).toBe(0);
     expect(JSON.parse(t.lines[0]).repos).toMatchObject(t.repos.map(r => ({
       repo: r.name, pipeline: "running",
-      status: { checks: "running", openThreads: 1, pr: { id: r.id, title: "Current PR title", draft: true } },
+      status: { checks: "running", openThreads: 1, pr: { id: r.id, title: "Current PR title", draft: true },
+        story: { id: 5, title: "Keep route labels", state: "Active" } },
     })));
     expect(t.links).toHaveLength(2);
     for (const link of t.links) expect(link.body.description).toContain(LATE_CONTEXT);
     const gets = t.calls.filter(c => c.method === "GET");
+    expect(gets.filter(c => c.url.includes("/wit/workitems/5?"))).toHaveLength(4);
     for (const r of t.repos) {
       expect(gets.filter(c => c.url.includes(`/repositories/${r.name}/pullrequests/${r.id}?`)))
         .toHaveLength(response === "complete" ? 1 : 2);
@@ -342,5 +346,29 @@ describe("live batch status after opening a PR", () => {
     const buildRefs = gets.filter(c => c.url.includes("/build/builds?"))
       .map(c => new URL(c.url).searchParams.get("branchName")).sort();
     expect(buildRefs).toEqual([`refs/heads/${BRANCH}`, `refs/heads/${BRANCH}`, "refs/pull/41/merge", "refs/pull/42/merge"].sort());
+  });
+});
+
+describe("the text table after PR publication", () => {
+  it.each(["complete", "partial receipt", "closed"] as const)("keeps live status with a %s response", async response => {
+    const t = setup(2, undefined, response);
+    expect(await t.run("--body-dir", t.input), t.errs.join("\n")).toBe(0);
+    for (const r of t.repos) {
+      const state = response === "closed" ? "completed" : "active";
+      expect(t.lines.find(line => line.startsWith(r.name + " "))).toMatch(
+        new RegExp(`^${r.name}\\s+no\\s+yes\\s+!${r.id} ${state} \\(draft\\)\\s+running\\s+`),
+      );
+    }
+    const gets = t.calls.filter(c => c.method === "GET");
+    const workItems = gets.filter(c => c.url.includes("/wit/workitems/5?"));
+    expect(workItems).toHaveLength(response === "partial receipt" ? 4 : 2);
+    expect(gets.filter(c => c.url.includes("searchCriteria.status=all"))).toHaveLength(2);
+    expect(gets.filter(c => c.url.includes("/threads?"))).toHaveLength(response === "closed" ? 0 : 2);
+    const buildRefs = gets.filter(c => c.url.includes("/build/builds?"))
+      .map(c => new URL(c.url).searchParams.get("branchName")).sort();
+    const mergeRefs = response === "closed" ? [] : ["refs/pull/41/merge", "refs/pull/42/merge"];
+    expect(buildRefs).toEqual([`refs/heads/${BRANCH}`, `refs/heads/${BRANCH}`, ...mergeRefs].sort());
+    expect(t.links).toHaveLength(2);
+    for (const link of t.links) expect(link.body.description).toContain(LATE_CONTEXT);
   });
 });

@@ -193,6 +193,8 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     const repos = dirs.map((d, i) => ({ dir: d.dir, name: set?.repos[i].name ?? d.name }));
     inputs = setPrBodies(resolve(ctx.cwd, parsed.dir), repos, changedFiles);
   }
+  const json = rest.includes("--json");
+  const textCommitPr = !json && name === "commit" && rest.includes("--pr");
   const sub = name === "pr" || name === "pipeline" ? rest.find((x) => !x.startsWith("--")) : undefined;
   // pipeline follow prints its verdict last; the router reads its lines from the end too
   const said = (lines: string[]) => (name === "pipeline" && sub === "follow" ? [...lines].reverse() : lines);
@@ -227,7 +229,12 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     let local: RepoState | undefined;
     let active: PullRequest | undefined;
     try {
-      status = await getStatus(child, { onLocal: git => { local = git; }, onActive: pr => { active = pr; } });
+      status = await getStatus(child, {
+        onLocal: git => { local = git; },
+        onActive: pr => { active = pr; },
+        // The text publication table has no story title, state or next-step column.
+        omitStoryDetails: textCommitPr && !failed && !!child.allRepos?.createdPr,
+      });
     } catch (e) {
       // An unavailable follow-up status must never turn a completed write into a failed write.
       if (name === "status" && local) {
@@ -263,7 +270,6 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     if (name !== "status") appendJournal(d.dir, name, rest, !failed, lines.some((l) => l.trim()) ? said(lines) : [result || (status?.next ?? "")], failed ? (error ?? result) : "", (ctx.now ?? Date.now)());
     return row;
   });
-  const json = rest.includes("--json");
   const notes: string[] = [];
   const report = (line: string) => {
     if (json) notes.push(line);

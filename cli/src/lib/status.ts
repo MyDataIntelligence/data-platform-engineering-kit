@@ -119,7 +119,12 @@ async function branchPrs(client: AdoClient, branch: string): Promise<{ active?: 
 }
 
 /** `reviewTodos`: the open review threads go on the chat's to-do list when the user asked for one, and Sonar findings are named (dpek status; the threads are read anyway). */
-export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean; onLocal?: (git: RepoState) => void; onActive?: (pr: PullRequest) => void } = {}): Promise<Status> {
+export async function getStatus(ctx: Ctx, o: {
+  reviewTodos?: boolean;
+  onLocal?: (git: RepoState) => void;
+  onActive?: (pr: PullRequest) => void;
+  omitStoryDetails?: boolean;
+} = {}): Promise<Status> {
   // root, branch, changes and unpushed commits in two git calls (status --porcelain=v2 --branch)
   const git = repoState(ctx.cwd);
   o.onLocal?.(git);
@@ -158,7 +163,8 @@ export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean; onLocal?: 
     }
   };
 
-  const storyId = workItemFromBranch(branch);
+  const branchStory = workItemFromBranch(branch);
+  const storyId = o.omitStoryDetails ? undefined : branchStory;
   // the work item and the active pull request side by side; then the builds and the threads side by side
   const [wi, prs] = await Promise.all([storyId ? remote("story", () => getWorkItem(client, storyId)) : undefined, remote("pull request", () => branchPrs(client, branch))]);
   const active = prs?.active;
@@ -174,7 +180,7 @@ export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean; onLocal?: 
 
   const [done, sel, threads] = await Promise.all([
     !active ? prs?.completed : undefined,
-    active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) }, knownPr)) : story ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
+    active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) }, knownPr)) : branchStory ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
     active ? remote("threads", () => getThreads(client, active.pullRequestId, undefined, true)) : undefined,
   ]);
   const pr = active ?? done;
@@ -199,7 +205,7 @@ export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean; onLocal?: 
   const branchNotes = readNotes(root, branch);
   const notes = branchNotes.length;
   const note = branchNotes[branchNotes.length - 1]?.text.replace(/\s+/g, " ").slice(0, 200);
-  const step0 = lastStep(root, branch, storyId);
+  const step0 = lastStep(root, branch, branchStory);
   const last = step0 ? { command: step0.command, status: step0.status, result: step0.result, at: step0.at, ago: ago(step0.at, (ctx.now ?? Date.now)(), false) } : undefined;
   const prCompleted = !!done;
   let watch: string | undefined;
