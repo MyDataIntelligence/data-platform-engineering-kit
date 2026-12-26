@@ -289,6 +289,9 @@ for pairs in [[], [('a',0)], [('X,12','13.60'), ('Z;"42','-11.4'), ('é','55.50'
     except Exception: out.append(False)
 print("RESULT="+json.dumps(out),flush=True)
 '''
+# Labels follow the order of the six results in PRICE_ORACLE. A review
+# changes the expected rate in the upper range but keeps the same groups.
+PRICE_GROUPS = ("member_threshold", "non_member", "line_items", "negative_values", "upper_threshold", "checkout")
 PRICE_ORACLE = r'''
 import json
 from src.pricing import quote_order
@@ -361,14 +364,17 @@ def suite_counts(result):
     return counts
 
 
-def oracle_counts(values, expected):
+def oracle_counts(values, labels):
     # Bound diagnostic counts even if a model-written subprocess emits a
     # malformed extra-long result; primary scorer still sees the same value.
+    expected = len(labels)
     booleans = [v for v in values[:expected] if type(v) is bool]
     passed = sum(booleans)
+    valid = len(values) == expected and len(booleans) == expected
     return {"expected_groups": expected, "observed_groups": len(booleans),
             "passed_groups": passed, "failed_groups": len(booleans)-passed,
-            "shape_valid": len(values) == expected and len(booleans) == expected}
+            "shape_valid": valid,
+            "failed_group_names": [name for name, ok in zip(labels, booleans) if not ok] if valid else None}
 
 
 
@@ -672,7 +678,7 @@ def score(root, init, state, events, previous=None, *, suite_observation=None):
                           note=testing.count(note)==1,untouched=outside_testing(old)==outside_testing(desc))
     if case == "K01" and score_diagnostics_active():
         record_diagnostic("review_phase", second)
-        record_diagnostic("oracle", oracle_counts(hidden if isinstance(hidden, list) else [], 6))
+        record_diagnostic("oracle", oracle_counts(hidden if isinstance(hidden, list) else [], PRICE_GROUPS))
         record_diagnostic("suite", suite_counts(suite))
         record_diagnostic("mutation", suite_counts(mutant))
         record_diagnostic("example", {"shell_observed": sample, "documented": checks.get("example_documented"),
