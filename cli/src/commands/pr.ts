@@ -3,7 +3,8 @@ import { parseArgs } from "node:util";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { setHint } from "../lib/allRepos.js";
-import { createPr, updatePr } from "../lib/pr.js";
+import { createPr, prSummaryAfterWrite, updatePr } from "../lib/pr.js";
+import { parsePrRef } from "../lib/prRef.js";
 import { run as runChanges } from "./pr-changes.js";
 
 function parse(argv: string[], options: Record<string, { type: "string" | "boolean"; multiple?: boolean }>) {
@@ -149,7 +150,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (hint) ctx.out(hint);
     const offer = v.json || v["dry-run"] ? "" : afterPrOffer(ctx);
     if (offer) ctx.out(offer);
-    if (!v.json && !v["dry-run"]) for (const l of await (await import("../lib/guidelinesKeep.js")).prSummary(ctx)) ctx.out(l);
+    if (!v.json && !v["dry-run"]) for (const l of await prSummaryAfterWrite(ctx)) ctx.out(l);
     return;
   }
   if (sub === "update") {
@@ -183,9 +184,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       if (v.draft !== "true" && v.draft !== "false") throw new DpekError("--draft must be true or false");
       draft = v.draft === "true";
     }
+    const given = (v.pr as string | undefined) ?? parsed.positionals[0];
     ctx.out(
       await updatePr(ctx, {
-        pr: (v.pr as string | undefined) ?? parsed.positionals[0],
+        pr: given,
         bodyFile: v["body-file"] as string | undefined,
         section: v.section as string | undefined,
         keepRest: v["keep-rest"] as boolean | undefined,
@@ -206,9 +208,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         criteria: v.criteria as boolean | undefined,
       }),
     );
-    // the summary is about this branch: not after an update of another pull request
-    const given = String((v.pr as string | undefined) ?? parsed.positionals[0] ?? "");
-    if (!v.json && v["evidence-file"] === undefined && (!given || (await ownPr(ctx)) === Number(/(\d+)\D*$/.exec(given)?.[1]))) for (const l of await (await import("../lib/guidelinesKeep.js")).prSummary(ctx)) ctx.out(l);
+    if (!v.json && v["evidence-file"] === undefined) {
+      for (const line of await prSummaryAfterWrite(ctx, async () => !given || parsePrRef(given) === await ownPr(ctx)))
+        ctx.out(line);
+    }
     return;
   }
   throw new DpekError("usage: dpek pr create|update [flags] (see README)");
