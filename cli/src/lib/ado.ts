@@ -81,6 +81,13 @@ function reachError(e: unknown, method: string, path: string, url: string, limit
   return err instanceof Error ? err : new Error(text);
 }
 
+/** HTTP status from the response, independent of the service's free-form error body. */
+export class AdoHttpError extends DpekError {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 /**
  * A write was attempted, but the service's answer does not establish whether it took effect.
  * A caller may verify the effect by reading. This never authorizes sending the write again.
@@ -251,7 +258,7 @@ export class AdoClient {
     if (res.status === 401 || res.status === 203 || (html && (!isRestWrite(method, path) || /sign[ -]?in|login\.microsoftonline\.com|_signin/i.test(text)))) {
       throw new DpekError(this.auth.advice?.() ?? NOT_SIGNED_IN);
     }
-    if (!res.ok) throw responseError(new DpekError(httpMessage(res.status, text, method, path)), method, path, res.status);
+    if (!res.ok) throw responseError(new AdoHttpError(httpMessage(res.status, text, method, path), res.status), method, path, res.status);
     if (opts.raw) return { data: text as unknown as T, headers: res.headers };
     if (!text) return { data: {} as T, headers: res.headers };
     try {
@@ -365,6 +372,7 @@ export interface PullRequest {
   sourceRefName: string;
   targetRefName: string;
   lastMergeSourceCommit?: { commitId: string };
+  repository?: { id?: string; name?: string; project?: { id?: string; name?: string } };
 }
 
 export const branchRef = (b: string) => (b.startsWith("refs/") ? b : `refs/heads/${b}`);

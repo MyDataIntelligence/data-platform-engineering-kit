@@ -1,8 +1,8 @@
 import { parse } from "yaml";
-import { type AdoClient } from "./ado.js";
+import { AdoHttpError, type AdoClient, type PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { resolvePr } from "./pr.js";
+import { parsePrRef, resolvePr } from "./pr.js";
 import { prClient } from "./prRef.js";
 import { editorThreads } from "./prThreads.js";
 import { readUtf8 } from "./team.js";
@@ -49,6 +49,7 @@ export async function getThreads(
   prId: number,
   sourceCommit: string | undefined,
   includeResolved: boolean,
+  observedSource?: { commit: string; files: ReadonlyMap<string, string> },
 ): Promise<ThreadView[]> {
   const threads = await client.list<RawThread>(`${client.repoPath()}/pullrequests/${prId}/threads`);
   const files = new Map<string, string[] | undefined>();
@@ -63,7 +64,10 @@ export async function getThreads(
     const line = t.threadContext?.rightFileStart?.line;
     let code: ThreadView["code"];
     if (file && line && sourceCommit) {
-      if (!files.has(file)) files.set(file, await fetchLines(client, file, sourceCommit));
+      if (!files.has(file)) {
+        const observed = observedSource?.commit === sourceCommit ? observedSource.files.get(file) : undefined;
+        files.set(file, await fetchLines(client, file, sourceCommit, observed));
+      }
       const lines = files.get(file);
       if (lines) {
         const end = t.threadContext?.rightFileEnd?.line ?? line;
@@ -87,9 +91,9 @@ export async function getThreads(
   return out;
 }
 
-async function fetchLines(client: AdoClient, path: string, commit: string): Promise<string[] | undefined> {
+async function fetchLines(client: AdoClient, path: string, commit: string, observed?: string): Promise<string[] | undefined> {
   try {
-    const text = await client.getText(`${client.repoPath()}/items`, {
+    const text = observed ?? await client.getText(`${client.repoPath()}/items`, {
       path,
       "versionDescriptor.version": commit,
       "versionDescriptor.versionType": "commit",
@@ -174,11 +178,14 @@ function localWorkRef(client: AdoClient, ref: WorkItemRef, id: number): boolean 
   }
 }
 
+/** Only locally generated validation errors may be printed verbatim in context. */
+class StoryContextError extends DpekError {}
+
 function contextFailure(e: unknown): string {
-  const message = (e as Error)?.message ?? "";
-  const http = /\((\d{3})\)/.exec(message)?.[1];
-  if (http === "401" || http === "403") return `access refused (HTTP ${http})`;
-  if (http === "404") return "work item or links not found (HTTP 404)";
+  if (e instanceof StoryContextError) return e.message;
+  const http = e instanceof AdoHttpError ? e.status : undefined;
+  if (http === 401 || http === 403) return `access refused (HTTP ${http})`;
+  if (http === 404) return "work item or links not found (HTTP 404)";
   return http ? `could not read (HTTP ${http})` : "could not read from Azure DevOps";
 }
 
@@ -203,12 +210,12 @@ async function linkedStory(client: AdoClient, id: number): Promise<ContextStory>
   // Work item ids belong to the organisation, not a particular project. A PR can link a story of another project;
   // the full, org-level response identifies the project's actual name without a second project lookup.
   const { data: item } = await client.request<{ id?: number; fields?: Record<string, unknown> }>("GET", `wit/workitems/${id}`, { orgLevel: true, query: { fields: fields.join(",") } });
-  if (workId(item?.id ?? item?.fields?.["System.Id"]) !== id || !item?.fields) throw new DpekError("linked work item's identity could not be verified");
+  if (workId(item?.id ?? item?.fields?.["System.Id"]) !== id || !item?.fields) throw new StoryContextError("linked work item's identity could not be verified");
   const f = item.fields;
   const title = storyContextText(f["System.Title"]);
   const project = storyContextText(f["System.TeamProject"]);
   const type = storyContextText(f["System.WorkItemType"]);
-  if (!project.text || !title.text) throw new DpekError("linked work item's project or title could not be read");
+  if (!project.text || !title.text) throw new StoryContextError("linked work item's project or title could not be read");
   const { htmlToMd, isAcceptanceHeading } = await import("./story.js");
   const body = storyContextText(f[DESCRIPTION], htmlToMd);
   const criteria = storyContextText(f[ACCEPTANCE_FIELD], htmlToMd);
@@ -234,13 +241,29 @@ async function linkedStory(client: AdoClient, id: number): Promise<ContextStory>
   };
 }
 
-async function storyContext(client: AdoClient, prId: number): Promise<CommentContext> {
+/** Compare like with like when the PR response provides comparable repository/project metadata. */
+function matchesPrContext(client: AdoClient, pr: PullRequest, ref?: string): boolean {
+  const id = workId(pr.pullRequestId);
+  if (!id || (ref && id !== parsePrRef(ref))) return false;
+  const matches = (value: string, metadata?: { id?: string; name?: string }): boolean => {
+    const byId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+    const known = byId ? metadata?.id : metadata?.name;
+    return typeof known !== "string" || !known || known.toLowerCase() === value.toLowerCase();
+  };
+  return matches(client.remote.repo, pr.repository) && matches(client.remote.project, pr.repository?.project);
+}
+
+async function storyContext(client: AdoClient, pr: PullRequest, ref?: string): Promise<CommentContext> {
   const context: CommentContext = { note: CONTEXT_DATA_NOTE, stories: [], unavailable: [], omitted: 0, moreLinkedItems: false };
+  if (!matchesPrContext(client, pr, ref)) {
+    context.unavailable.push({ reason: "pull request identity could not be verified for linked context" });
+    return context;
+  }
   let refs: WorkItemRef[];
   try {
     // One bounded list page. Do not fetch an unbounded set of linked work items.
-    const { data, headers } = await client.request<{ value?: WorkItemRef[] }>("GET", `${client.repoPath()}/pullrequests/${prId}/workitems`);
-    if (!Array.isArray(data?.value)) throw new DpekError("linked work item list was incomplete");
+    const { data, headers } = await client.request<{ value?: WorkItemRef[] }>("GET", `${client.repoPath()}/pullrequests/${pr.pullRequestId}/workitems`);
+    if (!Array.isArray(data?.value)) throw new StoryContextError("linked work item list was incomplete");
     refs = data.value;
     context.moreLinkedItems = !!headers.get("x-ms-continuationtoken");
   } catch (e) {
@@ -271,8 +294,7 @@ async function storyContext(client: AdoClient, prId: number): Promise<CommentCon
     try {
       return { story: await linkedStory(client, id) };
     } catch (e) {
-      const reason = /linked work item.s (?:identity|project or title) could not be/.test((e as Error).message) ? (e as Error).message : contextFailure(e);
-      return { unavailable: { id, reason } };
+      return { unavailable: { id, reason: contextFailure(e) } };
     }
   }));
   for (const result of results) {
@@ -306,7 +328,7 @@ export async function commentsGet(ctx: Ctx, o: { pr?: string; includeResolved?: 
   const { root, client } = prPlace(ctx, o.pr);
   const pr = await resolvePr(ctx, client, root, o.pr);
   const threads = await getThreads(client, pr.pullRequestId, pr.lastMergeSourceCommit?.commitId, !!o.includeResolved);
-  const context = o.context && threads.length ? await storyContext(client, pr.pullRequestId) : undefined;
+  const context = o.context && threads.length ? await storyContext(client, pr, o.pr) : undefined;
   if (o.json) return JSON.stringify({ pr: pr.pullRequestId, threads, ...(context ? { context } : {}) });
   const text = formatThreads(pr.pullRequestId, threads);
   return context ? [text, "", ...formatStoryContext(context)].join("\n") : text;
