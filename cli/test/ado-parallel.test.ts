@@ -52,6 +52,29 @@ describe("Azure DevOps reads side by side", () => {
     expect(most).toBe(4);
   });
 
+  it.each([false, true])("hands the slot to the oldest waiter even if another call is already scheduled (failed=%s)", async (failed) => {
+    const run = limiter(1);
+    const order: string[] = [];
+    let active = 0;
+    let peak = 0;
+    const read = (name: string) => run(async () => {
+      order.push(name);
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+    });
+
+    const first = run(() => failed ? Promise.reject(new Error("first failed")) : Promise.resolve());
+    const waiting = read("waiting");
+    // This microtask runs between the first release and the waiter's continuation.
+    const later = Promise.resolve().then(() => read("later"));
+    const results = await Promise.allSettled([first, waiting, later]);
+    expect(results.map((r) => r.status)).toEqual([failed ? "rejected" : "fulfilled", "fulfilled", "fulfilled"]);
+    expect({ order, peak }).toEqual({ order: ["waiting", "later"], peak: 1 });
+    await read("last");
+    expect(order.at(-1)).toBe("last");
+  });
+
   it("pool keeps the order of the items; limiter runs the waiting calls in order", async () => {
     expect(await pool([30, 1, 20, 2], 4, async (ms) => (await new Promise((r) => setTimeout(r, ms)), ms))).toEqual([30, 1, 20, 2]);
     const run = limiter(1);
