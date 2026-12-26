@@ -149,7 +149,7 @@ def client_version(root):
     return m[1]
 
 
-def prepare_tools(root, arm, kit=None, *, install_product=True):
+def prepare_tools(root, arm, kit=None, *, install_product=True, cli_output=False):
     """Install only into the disposable fixture. No global installation."""
     root = Path(root)
     bin_dir = root / "bin"
@@ -163,9 +163,10 @@ def prepare_tools(root, arm, kit=None, *, install_product=True):
         with hook.open("x", encoding="utf-8") as file:
             file.write("#!/bin/sh\nexec /usr/bin/python3 -I /opt/bin/sitecustomize.py\n")
         hook.chmod(0o755)
-    scripts = {"ado-api": '#!/bin/sh\nexec /opt/node/bin/node /opt/bin/bridge.mjs "$@"\n'}
+    observe_output = "BENCH_CLI_OUTPUT=1 " if cli_output else ""
+    scripts = {"ado-api": f'#!/bin/sh\n{observe_output}exec /opt/node/bin/node /opt/bin/bridge.mjs "$@"\n'}
     if arm in PRODUCT_ARMS:
-        scripts["dpek"] = '#!/bin/sh\nexec /opt/node/bin/node --import /opt/bin/bridge.mjs /opt/kit/cli/dist/cli.js "$@"\n'
+        scripts["dpek"] = f'#!/bin/sh\n{observe_output}exec /opt/node/bin/node --import /opt/bin/bridge.mjs /opt/kit/cli/dist/cli.js "$@"\n'
     for name, script in scripts.items():
         path = bin_dir / name
         path.write_text(script)

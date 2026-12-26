@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { syncBuiltinESMExports } from 'node:module';
 
 const realConnect = net.Socket.prototype.connect;
-function request(method, path, body) {
+function request(method, path, body, timeout = 15000) {
   return new Promise((resolve, reject) => {
     const socket = new net.Socket();
     const chunks = [];
     let size = 0;
-    socket.setTimeout(15000);
+    socket.setTimeout(timeout);
     socket.on('timeout', () => socket.destroy(new Error('Synthetic API timeout')));
     socket.on('error', reject);
     socket.on('data', chunk => {
@@ -28,6 +28,25 @@ function request(method, path, body) {
     realConnect.call(socket, { path: process.env.BENCH_SOCKET }, () => {
       socket.end(JSON.stringify({ method, path, body }) + '\n');
     });
+  });
+}
+
+// Count bytes accepted by the Node streams before a natural exit. Capture no content.
+function observeOutput(kind) {
+  if (process.env.BENCH_CLI_OUTPUT !== '1' || !process.env.BENCH_SOCKET) return;
+  const bytes = [0, 0];
+  for (const [i, stream] of [process.stdout, process.stderr].entries()) {
+    const write = stream.write;
+    stream.write = function (chunk, encoding) {
+      const result = write.apply(this, arguments);
+      bytes[i] += typeof chunk === 'string'
+        ? Buffer.byteLength(chunk, typeof encoding === 'string' ? encoding : 'utf8') : chunk.byteLength;
+      return result;
+    };
+  }
+  process.once('beforeExit', () => {
+    // At most one short, best-effort local receipt. A killed process has no receipt.
+    void request('OBSERVE', '/cli-output', [kind, ...bytes], 250).catch(() => {});
   });
 }
 
@@ -50,8 +69,10 @@ function combination(args) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [method, path, file] = process.argv.slice(2);
+  const help = method === '--help' || method === '-h';
   if (process.env.BENCH_SOCKET) await request('OBSERVE', '/ado-cli');
-  if (method === '--help' || method === '-h') {
+  observeOutput(help ? 2 : 3);
+  if (help) {
     await request('HELP', '/help');
     process.stdout.write(readFileSync('/opt/bin/api-help.txt', 'utf8'));
   } else if (!['GET', 'POST', 'PATCH'].includes(method) || !(path?.startsWith('/ferron-test/test-project/_apis/')
@@ -71,6 +92,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const args = process.argv.slice(2);
     const help = args[0] === 'help' || args.includes('--help') || args.includes('-h');
     await request('OBSERVE', help ? '/dpek-help' : '/dpek', help ? undefined : combination(args));
+    observeOutput(help ? 0 : 1);
   }
   const deny = () => { throw new Error('Offline synthetic CLI: external connection or executable blocked'); };
   net.Socket.prototype.connect = deny;

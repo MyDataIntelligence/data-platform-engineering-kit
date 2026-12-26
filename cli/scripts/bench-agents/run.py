@@ -170,6 +170,7 @@ def run_trial(job,args):
     recovery=False;review=False;profile_start_empty=None;interaction={};phases=[];technical_failure=""
     example_receipts=None
     score_diagnostics=None
+    cli_output=getattr(args,"cli_output",False)
     # Other adapters use their own native model receipts, not an OpenCode DB.
     opencode_model=model.startswith("openai/")
     audited_model=model_audit.unknown("profile_not_prepared") if opencode_model else None
@@ -188,7 +189,7 @@ def run_trial(job,args):
                 extension = create_story.api_guard
             functional_digest=init["functional_digest"]
             context_counts={k:init.get(k) for k in ("agents_chars","team_context_chars","business_chars")}
-            sandbox.prepare_tools(root,arm,kit)
+            sandbox.prepare_tools(root,arm,kit,cli_output=cli_output)
             # Trusted preparation never supplies prior OpenCode sessions. Even
             # a preparatory CLI/version command must not seed the provider data.
             profile=root/"home/.local/share/opencode"
@@ -204,7 +205,7 @@ def run_trial(job,args):
             profile_seconds=time.monotonic()-before_profile
             session=None
             elapsed=0.0
-            with Simulator(root,init["seed"],extension=extension,example_case=init.get("case",case)) as sim:
+            with Simulator(root,init["seed"],extension=extension,example_case=init.get("case",case),cli_output=cli_output) as sim:
                 def send(text,kind,extra_chars=0):
                     nonlocal session,rc,elapsed,technical_failure
                     if technical_failure:
@@ -322,6 +323,8 @@ def run_trial(job,args):
          "extra_team_chars":sum(t["extra_team_chars"] for t in turns),
          "recovery":recovery,"review":review,"turn_metrics":turns,"interaction":interaction,"phases":phases,**context_counts,
          **totals,**simulator_metrics,"initial_checks":initial_checks,"checks":checks}
+    if cli_output and "cli_output" not in row:
+        row["cli_output"] = None
     if example_receipts is not None:
         row["example_receipts"]=example_receipts
     if score_diagnostics is not None:
@@ -359,6 +362,7 @@ def parser():
     p.add_argument("--baseline","--baseline-kit",dest="baseline_kit",type=Path,help="Earlier built CLI package for arm A")
     p.add_argument("--kit-for",action="append",default=[],metavar="ARM=PATH",help="Override a product arm's built CLI package")
     p.add_argument("--output",type=Path,help="New result directory (required for --run)")
+    p.add_argument("--cli-output", action="store_true", help="Count local CLI stream bytes and completed processes")
     return p
 
 
@@ -408,6 +412,8 @@ def main():
             "example_observation":os.environ.get("BENCH_EXAMPLE_OBSERVE")!="0",
             "planned_user_requests_per_trial":4 if args.cases=="CREATE" else None if args.dialogue else 2,
             "maximum_user_requests_per_trial":12 if args.cases=="CREATE" else None if args.dialogue else 3}
+    if args.cli_output:
+        design["cli_output"] = True
     if not args.run:
         print(json.dumps(design,indent=2))
         return

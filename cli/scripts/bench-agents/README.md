@@ -76,6 +76,24 @@ Four optional usage fields split explicitly reported input into `first_input_unc
 
 The wrapper counts combined commands per turn and per trial. `dpek_combinations` is the number of process starts matching one of the known combinations. `dpek_combination_types` splits them by a fixed label, for example `commit_pr_body`, `guidelines_prevent`, `wait_review_log` or `update_evidence`. A process counts once, with its most specific label. These are attempts, including failed commands. Help requests are excluded and argument values never enter this counter. Check the actual outcome separately.
 
+For a local benchmark run, add `--cli-output` to measure DPEK and the API
+simulator client separately. Each trial reports `completed`, `stdout_bytes`
+and `stderr_bytes` for help requests and regular commands from each client.
+The existing start counters and scores are unchanged. The local bridge
+reports only a fixed bucket identifier and two bounded byte counts.
+The output field is absent with the flag off, or null if setup prevented measurement.
+
+Counts cover writes through the selected Node process streams up to its natural
+exit, including redirects and pipes. They measure bytes written by the CLI
+before the shell or the model client filters the result. Shell and subprocess
+writes that bypass these streams are excluded. Explicit process exits, killed
+processes and undelivered receipts may leave fewer completions than starts.
+Help uses the same argument check as the process start counter, even for an
+unsuccessful request. Running `dpek` without arguments prints usage and counts
+as a regular command because the caller did not explicitly request help.
+Each completed process sends one best-effort local socket receipt outside the
+Azure API counts. This observer is for the cooperative synthetic workload.
+
 The requested model/variant is recorded separately from what the client reports. Before deleting the disposable OpenCode profile, the runner opens its SQLite database read-only, verifies the root session identity, and reads only the model/provider/variant metadata of assistant records. The result holds `model_audit` with verified/mismatch/unknown counts, recognized public model labels, variant status and aggregate token reconciliation; no session/message IDs, prompts, arbitrary metadata or credential strings are retained. The client version is recorded once from an offline disposable preflight. A verified model means the client's recorded identity matches the request; it is not a provider-side attestation of the underlying inference. Missing/unsupported metadata remains unknown. A known model or requested variant mismatch is INFRA (`model_routing`), extra sessions are INFRA (`nested`), and a disagreement of the stream and DB token counters makes the complete token total unknown while preserving observed tokens. The ordinary task scorer and conversation are unchanged. The summary shows model and token-audit coverage; historical results without this evidence remain unknown. Other provider adapters supply their own model receipts.
 
 [CREATE](CREATE.md) uses phase-specific execution receipts and requires the observer. For K01 and MONITOR, `example_receipts` is separate diagnostic evidence only. The existing private Python observer can record a genuine call/return through a script or unittest even without printing a result. It hashes small, ordinary built-in arguments and returns plus the loaded source revision, then sends one bounded digest batch to the synthetic observer at interpreter exit. The host checks only the requested public examples and retains booleans/counts for correct/incorrect returns, phase and current-source match. No raw arguments, values, secrets, source text or digest records are retained in a result. The primary checks, prompts, protocol and outcomes are unchanged. An absent receipt is unobserved, not proof the example was skipped: generators/custom objects, disabled sitecustomize, existing profiling/tracing, abnormal process exit, an overfull buffer or a changed source can prevent observation. Review phase is assigned by the trusted runner/monitor state when the process receipt arrives. Set `BENCH_EXAMPLE_OBSERVE=0` for the whole run to disable this supplementary observer; the design and result record the disabled state.
