@@ -26,6 +26,8 @@ export interface Status {
   reachable?: false;
   story: { id: number; title: string; state: string } | null;
   pr: { id: number; title: string; status: string; draft: boolean; url: string; reviewers: Reviewer[] } | null;
+  /** Multiple active PRs share this branch. No single PR, pipeline or review state was selected. */
+  activePrIds?: number[];
   pipeline: { name: string; state: string }[];
   checks: Checks;
   openThreads: number;
@@ -109,13 +111,16 @@ export function nextStep(s: StepInput): { done: string[]; next: string } {
   return { done, next: "green and no open threads: report to the user; completing the PR is story-finish and their call" };
 }
 
-/** The active pull request of the branch, else its last completed one: one read of the branch's pull requests (was two). */
-async function branchPrs(client: AdoClient, branch: string): Promise<{ active?: PullRequest; completed?: PullRequest }> {
+/** Read all branch PRs once. Report multiple active PRs or select the sole active PR, falling back to the last completed one. */
+async function branchPrs(client: AdoClient, branch: string): Promise<{ active?: PullRequest; completed?: PullRequest; activePrIds?: number[] }> {
   const prs = await client.list<PullRequest>(`${client.repoPath()}/pullrequests`, {
     "searchCriteria.sourceRefName": branchRef(branch),
     "searchCriteria.status": "all",
   });
-  return { active: prs.find((p) => p.status === "active"), completed: prs.find((p) => p.status === "completed") };
+  const active = prs.filter((p) => p.status === "active");
+  const activePrIds = [...new Set(active.map((p) => p.pullRequestId))];
+  if (activePrIds.length > 1) return { activePrIds: activePrIds.sort((a, b) => a - b) };
+  return { active: active[0], completed: prs.find((p) => p.status === "completed") };
 }
 
 /** `reviewTodos`: the open review threads go on the chat's to-do list when the user asked for one, and Sonar findings are named (dpek status; the threads are read anyway). */
@@ -168,7 +173,9 @@ export async function getStatus(ctx: Ctx, o: {
   // the work item and the active pull request side by side; then the builds and the threads side by side
   const [wi, prs] = await Promise.all([storyId ? remote("story", () => getWorkItem(client, storyId)) : undefined, remote("pull request", () => branchPrs(client, branch))]);
   const active = prs?.active;
+  const activePrIds = prs?.activePrIds;
   if (active) o.onActive?.(active);
+  if (activePrIds) warnings.push("pipeline and review threads: multiple active PRs share this branch");
   // A fresh list confirms the PR we just opened from this repository's own source. For the pipeline
   // query only, that already settles the ID and fallback branch. Existing or recovered PRs may be forks.
   const created = ctx.allRepos?.createdPr;
@@ -180,7 +187,7 @@ export async function getStatus(ctx: Ctx, o: {
 
   const [done, sel, threads] = await Promise.all([
     !active ? prs?.completed : undefined,
-    active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) }, knownPr)) : branchStory ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
+    active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) }, knownPr)) : branchStory && !activePrIds ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
     active ? remote("threads", () => getThreads(client, active.pullRequestId, undefined, true)) : undefined,
   ]);
   const pr = active ?? done;
@@ -233,6 +240,8 @@ export async function getStatus(ctx: Ctx, o: {
     operation: git.operation,
     pushWayOut: pushWayOut(step0),
   });
+  if (activePrIds)
+    step.next = `multiple active PRs (${activePrIds.map((id) => `!${id}`).join(", ")}); pick one and run dpek pr checks --pr <id>`;
   if (verified?.uncertain && checks === "none" && !dirty && !unpushed && active && !openThreads && !git.operation)
     step.next = `check the current build with dpek pipeline status --pr ${active.pullRequestId} before requesting review`;
 
@@ -243,6 +252,7 @@ export async function getStatus(ctx: Ctx, o: {
     ...(reachable ? {} : { reachable: false as const }),
     story,
     pr: pr ? { id: pr.pullRequestId, title: pr.title, status: pr.status, draft: !!pr.isDraft, url: client.prUrl(pr.pullRequestId), reviewers: reviewersOf(pr as { reviewers?: { displayName?: string; vote?: number; isRequired?: boolean }[] }) } : null,
+    ...(activePrIds ? { activePrIds } : {}),
     pipeline: latest.map((b) => ({ name: b.definition?.name ?? "pipeline", state: stateOf(b) })),
     checks,
     openThreads,
@@ -274,7 +284,7 @@ export function formatStatus(s: Status): string {
   if (s.set) L.push(`Set: ${s.set.story ? `story-${s.set.story}` : (s.set.group ?? s.set.branch)} with ${s.set.repos.map((n) => (s.set!.branches?.[n] ? `${n} (${s.set!.branches[n]})` : n)).join(", ")}: use --all-repos with commit, pr create, pr update, pipeline follow and status to do every repository at once${s.set.total > s.set.repos.length ? `; ${s.set.total - s.set.repos.length} repository(ies) in the set file have no worktree: dpek worktree repair` : ""}`);
   if (s.set) L.push(setFoldersLine(s.set.paths));
   L.push(s.story ? `Story: ${s.story.id} ${s.story.title} [${s.story.state}]` : "Story: none linked");
-  L.push(s.pr ? `PR: !${s.pr.id} ${s.pr.title} [${s.pr.status}${s.pr.draft ? ", draft" : ""}] ${s.pr.url}` : s.reachable === false ? "PR: unknown (Azure DevOps was not reached)" : "PR: none");
+  L.push(s.pr ? `PR: !${s.pr.id} ${s.pr.title} [${s.pr.status}${s.pr.draft ? ", draft" : ""}] ${s.pr.url}` : s.activePrIds ? `PR: multiple active PRs (${s.activePrIds.map((id) => `!${id}`).join(", ")})` : s.reachable === false ? "PR: unknown (Azure DevOps was not reached)" : "PR: none");
   if (s.pipeline.length) L.push(`Pipeline: ${s.pipeline.map((p) => `${p.name} ${p.state}`).join("; ")}`);
   if (s.pr) L.push(`Open threads: ${s.openThreads}`);
   if (s.review) L.push(s.review);

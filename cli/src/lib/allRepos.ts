@@ -166,8 +166,8 @@ function rowOf(name: string, dir: string, s: Status | undefined, local: RepoStat
     repo: name,
     changed: n ? `${n} file(s)` : "no",
     pushed: s ? (s.unpushed > 0 ? `${s.unpushed} ahead` : "yes") : "?",
-    pr: s?.pr ? `!${s.pr.id} ${s.pr.status}${s.pr.draft ? " (draft)" : ""}` : s ? "none" : "?",
-    pipeline: s ? (s.checks === "none" ? "none" : s.checks) : "?",
+    pr: s?.pr ? `!${s.pr.id} ${s.pr.status}${s.pr.draft ? " (draft)" : ""}` : s?.activePrIds ? "ambiguous" : s ? "none" : "?",
+    pipeline: s && !s.activePrIds ? s.checks : "?",
     result,
     failed,
     status: s,
@@ -269,11 +269,16 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     // failed push. Never push it implicitly or imply that its PR was created.
     const unused = inputs?.unused.get(d.dir);
     if (unused && !failed) {
-      const issue = skippedPrIssue(child, local?.branch, active, target);
+      const issue = status?.activePrIds
+        ? `multiple active PRs (${status.activePrIds.map((id) => `!${id}`).join(", ")}) share its branch`
+        : skippedPrIssue(child, local?.branch, active, target);
       if (issue) {
         failed = true;
         result = "skipped: publication not confirmed";
-        error = `${unused} was not used because ${issue}. Check HEAD, the remote branch and the PR. If publication is still needed, run dpek ${creating ? "pr create" : "commit --pr"} in this repository only with the original options and --body-file pointing to ${unused}, without --all-repos or --body-dir.`;
+        const advice = status?.activePrIds
+          ? "Pick the intended PR and inspect it with dpek pr checks --pr <id>."
+          : `Check HEAD, the remote branch and the PR. If publication is still needed, run dpek ${creating ? "pr create" : "commit --pr"} in this repository only with the original options and --body-file pointing to ${unused}, without --all-repos or --body-dir.`;
+        error = `${unused} was not used because ${issue}. ${advice}`;
       }
     }
     const pushSkipped = skippedCleanPush ? skippedPush(d.dir, local) : undefined;
