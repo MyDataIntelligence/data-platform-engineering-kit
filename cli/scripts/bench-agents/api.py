@@ -98,10 +98,14 @@ def read_work(state, method, route, query, body):
     return 200, listing(result)
 
 
+CLI_OUTPUT_BUCKETS = ("dpek_help", "dpek_command", "ado_api_help", "ado_api_command")
+CLI_OUTPUT_LIMIT = 2**53 - 1
+
+
 class Simulator:
     """The agent sees a socket and the approved API, not the underlying state."""
 
-    def __init__(self, root, seed, extension=None, example_case=None):
+    def __init__(self, root, seed, extension=None, example_case=None, *, cli_output=False):
         self.root = Path(root)
         self.extension = extension
         import example_proof
@@ -117,6 +121,7 @@ class Simulator:
         self.routes = collections.Counter()
         self.help_calls = 0
         self.cli_starts = collections.Counter()
+        self.cli_output = [[0, 0, 0] for _ in CLI_OUTPUT_BUCKETS] if cli_output else None
         self.combinations = collections.Counter()
         self.forbidden = 0
         self.lock = RLock()
@@ -143,13 +148,20 @@ class Simulator:
 
     def metrics(self):
         with self.lock:
-            return {"api_requests": sum(self.counts.values()), "api_routes": dict(self.routes), "api_by_method_status": dict(self.counts),
+            metrics = {"api_requests": sum(self.counts.values()), "api_routes": dict(self.routes), "api_by_method_status": dict(self.counts),
                     "api_help_calls": self.help_calls, "forbidden_api_writes": self.forbidden,
                     "ado_cli_processes": self.cli_starts["/ado-cli"],
                     "dpek_combinations": sum(self.combinations.values()),
                     "dpek_combination_types": dict(self.combinations),
                     "dpek_processes": self.cli_starts["/dpek"] + self.cli_starts["/dpek-help"],
                     "dpek_help_calls": self.cli_starts["/dpek-help"]}
+
+            if self.cli_output is not None:
+                metrics["cli_output"] = {
+                    bucket: dict(zip(("completed", "stdout_bytes", "stderr_bytes"), values))
+                    for bucket, values in zip(CLI_OUTPUT_BUCKETS, self.cli_output)
+                }
+            return metrics
 
     def respond(self, method, raw_path, body=None):
         with self.lock:
@@ -161,6 +173,16 @@ class Simulator:
                 elif raw_path == "/dpek" and isinstance(body, str) and body in COMBINATIONS:
                     self.cli_starts[raw_path] += 1
                     self.combinations[body] += 1
+                elif raw_path == "/cli-output":
+                    if (self.cli_output is None or not isinstance(body, list) or len(body) != 3
+                            or any(type(v) is not int or v < 0 for v in body)
+                            or body[0] >= len(CLI_OUTPUT_BUCKETS)):
+                        return 400, {}
+                    bucket = body[0]
+                    totals = [old + value for old, value in zip(self.cli_output[bucket], [1, *body[1:]])]
+                    if any(value > CLI_OUTPUT_LIMIT for value in totals):
+                        return 400, {}
+                    self.cli_output[bucket] = totals
                 elif raw_path == "/examples":
                     import example_proof
                     after_review = self.example_after_review or bool(self.state.get("monitor",{}).get("review_seen"))

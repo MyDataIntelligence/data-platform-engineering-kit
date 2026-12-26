@@ -70,6 +70,10 @@ def timed_out(row):
 
 
 def load_run(directory):
+    return _load_run(directory)[:4]
+
+
+def _load_run(directory):
     root = Path(directory).resolve()
     if not root.is_dir():
         raise ValueError(f"No result directory: {directory}")
@@ -125,7 +129,7 @@ def load_run(directory):
     for key, rows in records.items():
         if len(rows) != 1:
             issues.append({"kind": "duplicate_result_key", "attempts": len(rows), **key_dict(key)})
-    return root, expected, records, issues
+    return root, expected, records, issues, expected is not None and design.get("cli_output") is True
 
 
 def interaction_values(row):
@@ -435,8 +439,56 @@ def compare_blocks(blocks, left, right, expected, records, extra_seconds, *, exa
     }
 
 
-def summarize_run(directory, comparisons=None, extra_seconds=None, *, example_evidence=False):
-    root, expected, records, issues = load_run(directory)
+def cli_output_by_arm(records, arms):
+    from api import CLI_OUTPUT_BUCKETS, CLI_OUTPUT_LIMIT
+
+    fields = ("completed", "stdout_bytes", "stderr_bytes")
+    attempts, observed = Counter(), Counter()
+    totals = defaultdict(Counter)
+    coverage = defaultdict(Counter)
+    sources = {"dpek": "dpek_processes", "ado_api": "ado_cli_processes"}
+    for key, rows in records.items():
+        arm = key[3]
+        for row in rows:
+            attempts[arm] += 1
+            buckets = row.get("cli_output")
+            if not isinstance(buckets, dict) or set(buckets) != set(CLI_OUTPUT_BUCKETS):
+                continue
+            if any(not isinstance(bucket, dict) or set(bucket) != set(fields)
+                   or any(type(n) is not int or not 0 <= n <= CLI_OUTPUT_LIMIT for n in bucket.values())
+                   for bucket in buckets.values()):
+                continue
+            observed[arm] += 1
+            for bucket, values in buckets.items():
+                totals[arm, bucket].update(values)
+            for source, field in sources.items():
+                starts = row.get(field)
+                if type(starts) is not int or not 0 <= starts <= CLI_OUTPUT_LIMIT:
+                    continue
+                completed = sum(buckets[f"{source}_{kind}"]["completed"] for kind in ("command", "help"))
+                coverage[arm, source].update(observed_attempts=1, starts=starts, completed=completed,
+                                             mismatched_attempts=int(starts != completed))
+
+    def counts(arm, source):
+        counts = coverage[arm, source]
+        n = counts["observed_attempts"]
+        return {"observed_attempts": n, "missing_attempts": attempts[arm] - n,
+                **{field: counts[field] if n else None for field in ("starts", "completed", "mismatched_attempts")}}
+
+    return {
+        "population": "all_observed_attempts",
+        "coverage_by_arm": {arm: {source: counts(arm, source) for source in sources} for arm in arms},
+        "by_arm": {
+            arm: {"observed_attempts": observed[arm], "missing_attempts": attempts[arm] - observed[arm],
+                  **{bucket: {field: totals[arm, bucket][field] if observed[arm] else None for field in fields}
+                     for bucket in CLI_OUTPUT_BUCKETS}}
+            for arm in arms
+        },
+    }
+
+
+def summarize_run(directory, comparisons=None, extra_seconds=None, *, example_evidence=False, cli_output=False):
+    root, expected, records, issues, output_enabled = _load_run(directory)
     observed_keys = set(records)
     all_keys = observed_keys | (expected or set())
     groups = sorted({(case, model, arm) for case, model, _, arm in all_keys})
@@ -478,6 +530,7 @@ def summarize_run(directory, comparisons=None, extra_seconds=None, *, example_ev
         "unreadable_results": sum(i["kind"] == "unreadable_or_invalid_result" for i in issues),
         "issues": issues, "all_observed": summarize_attempts(observed, extra_seconds),
         "case_model_arm": arm_summaries, "paired_comparisons": paired,
+        **({"cli_output": cli_output_by_arm(records, arms)} if cli_output and output_enabled else {}),
     }
 
 
@@ -587,7 +640,8 @@ def main():
         if len(set(pairs)) != len(pairs):
             parser.error("Duplicate comparison")
     try:
-        reports = [summarize_run(d, pairs, args.seconds_per_extra_message, example_evidence=args.example_evidence) for d in args.directories]
+        reports = [summarize_run(d, pairs, args.seconds_per_extra_message, example_evidence=args.example_evidence,
+                                 cli_output=args.json) for d in args.directories]
     except ValueError as error:
         parser.error(str(error))
     if pairs:
