@@ -199,6 +199,48 @@ describe("pipeline ownership on project-wide branch queries", () => {
     expect(t.calls.filter(c => /timeline|\/logs/.test(c.url))).toHaveLength(0);
   });
 
+  it.each([false, true])("distinguishes unverified history from an empty branch (json %s)", async json => {
+    const t = fixture([build(22, undefined, "failed")], { noPr: true });
+    await expect(pipelineRuns(t.ctx, { branch, json })).rejects.toThrow(/repository.*--run/);
+    expect(t.calls.filter(c => /timeline|\/logs/.test(c.url))).toHaveLength(0);
+    expect(t.repoGets()).toHaveLength(0);
+  });
+
+  it("keeps a confirmed run visible but labels partial history in text and JSON", async () => {
+    const history = [build(22, undefined, "failed"), build(21, own)];
+    const t = fixture(history, { noPr: true });
+    const text = await pipelineRuns(t.ctx, { branch });
+    expect(text).toMatch(/incomplete.*repository/i);
+    expect(text).toContain("succeeded");
+    expect(text).not.toContain("22");
+    const json = JSON.parse(await pipelineRuns(t.ctx, { branch, json: true }));
+    expect(json).toEqual([{ id: 21, result: "succeeded", branch, pipeline: "ci", incomplete: true }]);
+    expect(t.calls.filter(c => /timeline|\/logs/.test(c.url))).toHaveLength(0);
+  });
+
+  it("keeps the existing empty and complete history formats for known ownership", async () => {
+    for (const history of [[], [build(22, other)]]) {
+      const { ctx } = fixture(history, { noPr: true });
+      expect(await pipelineRuns(ctx, { branch })).toContain("no pipeline runs found");
+      expect(await pipelineRuns(ctx, { branch, json: true })).toBe("[]");
+    }
+    const { ctx } = fixture([build(22, other), build(21, own)], { noPr: true });
+    expect(JSON.parse(await pipelineRuns(ctx, { branch, json: true }))).toEqual([
+      { id: 21, result: "succeeded", branch, pipeline: "ci" },
+    ]);
+  });
+
+  it("uses only the verified failure and leaves its consecutive failure count unknown for partial history", async () => {
+    const t = fixture([build(22, undefined, "failed"), build(21, own, "failed")], { noPr: true });
+    const info = JSON.parse(await pipelineFailed(t.ctx, { json: true }));
+    expect(info).toMatchObject({ run: 21, red: null, warnings: [expect.stringMatching(/incomplete.*repository/i)] });
+    expect(t.calls.some(c => /builds\/22\//.test(c.url))).toBe(false);
+    expect(t.calls.filter(c => /builds\/21\/timeline/.test(c.url))).toHaveLength(1);
+    const text = await pipelineFailed(t.ctx, {});
+    expect(text).toContain("red runs in a row: unknown");
+    expect(text).toMatch(/warning: .*incomplete.*repository/i);
+  });
+
   it("reuses a verified run despite an unrelated old definition with missing metadata", async () => {
     const selected = build(22, own, "failed");
     const started = build(23, own);
