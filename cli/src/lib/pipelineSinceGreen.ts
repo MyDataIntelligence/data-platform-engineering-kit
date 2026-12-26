@@ -160,7 +160,7 @@ type Picked = { green: RunBuild; repos: RunRepo[]; why: string; differs: string[
  * The green run to compare with: like for like first (same parameters, same branch per repository) on the same branch, then
  * on the target branch; else the newest green run on the same branch, else on the target, with what differs.
  */
-async function pickGreen(c: AdoClient, run: RunBuild, runRepoList: RunRepo[], target: string): Promise<Picked | undefined> {
+async function pickGreen(c: AdoClient, run: RunBuild, runRepoList: Promise<RunRepo[]>, target: string): Promise<Picked | undefined> {
   const branch = shortBranch(run.sourceBranch ?? "");
   const places = [
     ...(run.sourceBranch ? [{ ref: run.sourceBranch, before: run.id, why: `green run on ${branch}` }] : []),
@@ -170,7 +170,7 @@ async function pickGreen(c: AdoClient, run: RunBuild, runRepoList: RunRepo[], ta
   for (const p of places) {
     for (const g of (await greenRuns(c, run.definition!.id, p.ref, p.before)).slice(0, LIKE_FOR_LIKE)) {
       const repos = await runRepos(c, g);
-      const differs = runDifferences(run.templateParameters, g.templateParameters, runRepoList, repos);
+      const differs = runDifferences(run.templateParameters, g.templateParameters, await runRepoList, repos);
       if (!differs.length) return { green: g, repos, why: `last like-for-like ${p.why} (same parameters and repository branches)`, differs };
       fallback ??= { green: g, repos, why: `no like-for-like green run found: the last ${p.why}`, differs };
     }
@@ -212,25 +212,35 @@ export function rankByError(changes: Change[], words: string[]): (Change & { nam
   return marked.sort((a, b) => (b.ch.named?.length ?? 0) - (a.ch.named?.length ?? 0) || a.i - b.i).map((x) => x.ch);
 }
 
+/** Finish the other reads before reporting a failure. Unwrap in the original diagnostic order. */
+function readResult<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === "rejected") throw result.reason;
+  return result.value;
+}
+
 export async function pipelineSinceGreen(ctx: Ctx, o: { run: string; project?: string; org?: string; target?: string }): Promise<SinceGreen> {
   const { client } = await runClientFor(ctx, o);
   const run = await client.get<RunBuild>(`build/builds/${parseRunRef(o.run)}`);
-  const errors = errorLines(await pipelineLogsWithClient(client, { run: run.id }).catch(() => ""), 5);
-  return compareSinceGreen(ctx, client, run, errors, o.target);
+  return compareSinceGreen(ctx, client.limited(), run, undefined, o.target);
 }
 
-/** Compare a run whose identity and log errors are already known to the caller. No repeated build or log reads. */
-export async function compareSinceGreen(ctx: Ctx, client: AdoClient, run: Build, errors: string[], targetOverride?: string): Promise<SinceGreen> {
+/** Once the run is known, the log, its resources and the first green lookup are independent.
+ * The logs command supplies its existing errors, including an empty list. All reads share the caller's limit. */
+export async function compareSinceGreen(ctx: Ctx, client: AdoClient, run: Build, knownErrors: string[] | undefined, targetOverride?: string): Promise<SinceGreen> {
   const pipeline = run.definition?.name ?? "?";
   const branch = shortBranch(run.sourceBranch ?? "");
-  const notes: string[] = [];
-  const data: SinceGreen = { run: { id: run.id, pipeline, branch, commit: run.sourceVersion ?? "" }, errors, repos: [], notes };
-  if (!run.definition?.id) return { ...data, notes: [`run ${run.id} has no pipeline definition: nothing to compare`] };
+  const info = { id: run.id, pipeline, branch, commit: run.sourceVersion ?? "" };
+  const log = knownErrors ?? pipelineLogsWithClient(client, { run: run.id }).catch(() => "").then(text => errorLines(text, 5));
+  if (!run.definition?.id) return { run: info, errors: await log, repos: [], notes: [`run ${run.id} has no pipeline definition: nothing to compare`] };
 
   // like for like first: the same parameters and repository branches (a run in another workspace is apples and pears)
   const target = targetOverride ?? teamTargetFor(loadTeamNear(ctx.cwd), run.repository?.name ?? client.remote.repo, branch) ?? "staging";
-  const after = await runRepos(client, run);
-  const picked = await pickGreen(client, run, after, target);
+  const resources = runRepos(client, run);
+  const [lines, inputs, baseline] = await Promise.allSettled([log, resources, pickGreen(client, run, resources, target)]);
+  const errors = readResult(lines);
+  const after = readResult(inputs);
+  const picked = readResult(baseline);
+  const data: SinceGreen = { run: info, errors, repos: [], notes: [] };
   if (!picked) return { ...data, notes: [`no green run of ${pipeline} on ${branch}${branch !== target ? ` or ${target}` : ""} in the last ${LOOK_BACK}: nothing to compare`] };
   const { green, repos: before } = picked;
   data.green = { id: green.id, branch: shortBranch(green.sourceBranch ?? ""), commit: green.sourceVersion ?? "", finished: green.finishTime, why: picked.why, differs: picked.differs };
@@ -238,42 +248,50 @@ export async function compareSinceGreen(ctx: Ctx, client: AdoClient, run: Build,
   // The comparison and the proof run can share exact Git objects in this report.
   // Build/test state, PR links and failed file reads still have their own reads.
   const observedFiles = new Map<string, string[]>();
-  data.repos = await diffRepos(client, before, after, words, observedFiles);
-
-  // the test set: the green run proves nothing for a failing test it did not have (9 scenarios against 13)
-  const red = await runTests(client, run.id);
-  if (red?.failed.length) {
-    const g = await runTests(client, green.id);
-    const missing = red.failed.filter((t) => !g?.passed.includes(t));
-    data.tests = { red, ...(g ? { green: g } : {}), missing };
-    // then the last green run in which those tests did pass, on any branch or workspace: what differs with that one
-    if (missing.length) {
-      const candidates = (await client.get<{ value?: RunBuild[] }>("build/builds", { definitions: run.definition.id, resultFilter: "succeeded", queryOrder: "queueTimeDescending", $top: LOOK_BACK })).value ?? [];
-      let best: { b: RunBuild; passed: string[] } | undefined;
-      for (const b of candidates.filter((x) => x.id < run.id && x.id !== green.id).slice(0, LIKE_FOR_LIKE)) {
-        const t = await runTests(client, b.id);
-        const passed = missing.filter((m) => t?.passed.includes(m));
-        if (passed.length > (best?.passed.length ?? 0)) best = { b, passed };
-        if (best && best.passed.length === missing.length) break;
-      }
-      if (best) {
-        const repos = await runRepos(client, best.b);
-        data.proof = {
-          id: best.b.id,
-          branch: shortBranch(best.b.sourceBranch ?? ""),
-          commit: best.b.sourceVersion ?? "",
-          finished: best.b.finishTime,
-          why: `the failing tests passed here (${best.passed.length}/${missing.length})`,
-          differs: runDifferences(run.templateParameters, best.b.templateParameters, after, repos),
-          passed: best.passed,
-          repos: await diffRepos(client, repos, after, words, observedFiles),
-        };
-      }
-    }
+  const [changes, tests] = await Promise.allSettled([
+    diffRepos(client, before, after, words, observedFiles),
+    testEvidence(client, run.id, run.definition.id, green.id),
+  ]);
+  data.repos = readResult(changes);
+  const evidence = readResult(tests);
+  if (evidence) data.tests = evidence.tests;
+  if (evidence?.best) {
+    const { b, passed } = evidence.best;
+    const repos = await runRepos(client, b);
+    data.proof = {
+      id: b.id,
+      branch: shortBranch(b.sourceBranch ?? ""),
+      commit: b.sourceVersion ?? "",
+      finished: b.finishTime,
+      why: `the failing tests passed here (${passed.length}/${evidence.tests.missing.length})`,
+      differs: runDifferences(run.templateParameters, b.templateParameters, after, repos),
+      passed,
+      repos: await diffRepos(client, repos, after, words, observedFiles),
+    };
   }
   return data;
 }
 
+/** Search for additional proof only for tests missing from the first green run. Visit candidates
+ * newest first and stop as soon as all failing tests are covered. */
+async function testEvidence(client: AdoClient, run: number, definition: number, green: number) {
+  const red = await runTests(client, run);
+  if (!red?.failed.length) return;
+  const g = await runTests(client, green);
+  const missing = red.failed.filter((t) => !g?.passed.includes(t));
+  const tests = { red, ...(g ? { green: g } : {}), missing };
+  let best: { b: RunBuild; passed: string[] } | undefined;
+  if (missing.length) {
+    const candidates = (await client.get<{ value?: RunBuild[] }>("build/builds", { definitions: definition, resultFilter: "succeeded", queryOrder: "queueTimeDescending", $top: LOOK_BACK })).value ?? [];
+    for (const b of candidates.filter((x) => x.id < run && x.id !== green).slice(0, LIKE_FOR_LIKE)) {
+      const t = await runTests(client, b.id);
+      const passed = missing.filter((m) => t?.passed.includes(m));
+      if (passed.length > (best?.passed.length ?? 0)) best = { b, passed };
+      if (best && best.passed.length === missing.length) break;
+    }
+  }
+  return { tests, best };
+}
 
 /** Per repository of the red run: the commits and pull requests since the green run, the ones named in the error first. */
 async function diffRepos(client: AdoClient, before: RunRepo[], after: RunRepo[], words: string[], observedFiles: Map<string, string[]>): Promise<RepoDiff[]> {

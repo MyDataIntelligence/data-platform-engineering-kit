@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { commands, main } from "../src/router.js";
-import { errorWords, namedIn, runDifferences } from "../src/lib/pipelineSinceGreen.js";
+import { compareSinceGreen, errorWords, namedIn, runDifferences } from "../src/lib/pipelineSinceGreen.js";
+import { repoClient } from "../src/lib/context.js";
 import { ctxFor, fakeFetch, makeRepo, type Route } from "./helpers.js";
 
 const sha = (c: string) => c.padEnd(40, "0");
@@ -56,6 +57,62 @@ async function go(routes: Route[]): Promise<{ code: number; out: string; errs: s
 }
 
 describe("pipeline since-green: what changed since the last green integration test", () => {
+  it("overlaps independent reads under a shared limit without reading extra candidates or changing the report", async () => {
+    const { dir } = makeRepo();
+    async function compare(width: number) {
+      const f = fakeFetch(ado({ greenOnBranch: true }));
+      const pending: string[] = [];
+      const overlaps: string[] = [];
+      let peak = 0;
+      const traced = (async (input, init) => {
+        const url = String(input);
+        pending.push(url);
+        peak = Math.max(peak, pending.length);
+        overlaps.push(pending.join(" "));
+        // Keep a read open to the next event-loop turn, without a wall-time threshold.
+        await new Promise<void>((ready) => setImmediate(ready));
+        pending.splice(pending.indexOf(url), 1);
+        return f.fn(input, init);
+      }) as typeof fetch;
+      const { ctx } = ctxFor(dir, traced);
+      ctx.env.DPEK_ADO_CACHE = "0";
+      const red = build(50, "failed", "feature/7-x", R_SELF);
+      const data = await compareSinceGreen(ctx, repoClient(ctx).client.limited(width), red, undefined);
+      return { data, overlaps, peak, urls: f.calls.map((c) => c.url).sort() };
+    }
+
+    const sequential = await compare(1);
+    const parallel = await compare(3);
+    expect(sequential.peak).toBe(1);
+    expect(parallel.peak).toBe(3);
+    expect(parallel.overlaps.some((x) => x.includes("/timeline") && x.includes("pipelines/9/runs/50") && x.includes("build/builds?"))).toBe(true);
+    expect(parallel.overlaps.some((x) => x.includes("/commits?") && x.includes("test/runs?"))).toBe(true);
+    expect(parallel.urls).toEqual(sequential.urls);
+    expect(parallel.urls.filter((url) => url.includes("build/builds?"))).toHaveLength(1);
+    expect(parallel.data).toEqual(sequential.data);
+  });
+
+  it("finishes the concurrent reads before returning a failed history lookup", async () => {
+    const { dir } = makeRepo();
+    const history: Route = { match: /build\/builds\?/, respond: () => ({ status: 404, body: { message: "history missing" } }) };
+    const f = fakeFetch([history, ...ado({ greenOnBranch: true })]);
+    const events: string[] = [];
+    const traced = (async (input, init) => {
+      if (String(input).includes("/timeline")) await new Promise<void>((ready) => setImmediate(ready));
+      const response = await f.fn(input, init);
+      if (String(input).includes("/logs/2")) events.push("log");
+      return response;
+    }) as typeof fetch;
+    const { ctx } = ctxFor(dir, traced);
+    ctx.env.DPEK_ADO_CACHE = "0";
+    const red = build(50, "failed", "feature/7-x", R_SELF);
+    const result = compareSinceGreen(ctx, repoClient(ctx).client.limited(3), red, undefined);
+    await expect(result).rejects.toThrow(/history missing/);
+    events.push("returned");
+    await new Promise<void>((ready) => setImmediate(ready));
+    expect(events).toEqual(["log", "returned"]);
+  });
+
   it("the last green run on the same branch, every repository the run checked out, the change named in the error first", async () => {
     const r = await go(ado({ greenOnBranch: true }));
     expect(r.errs).toEqual([]);
