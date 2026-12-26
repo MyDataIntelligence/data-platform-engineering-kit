@@ -5,11 +5,12 @@ import { uptime } from "node:os";
 import { join } from "node:path";
 import { branchRef, findActivePr, getPr, type AdoClient, type AdoRemote } from "./ado.js";
 import { uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
+import { sawActivePr } from "./prTarget.js";
 import { configHome } from "./configHome.js";
 import { dpekDir, ensureDir } from "./dpekDir.js";
 import { getThreads, type ThreadView } from "./comments.js";
 import { repoClient, repoClientAt, type Ctx } from "./context.js";
-import { DpekError } from "./errors.js";
+import { DpekError, PrSelectionError } from "./errors.js";
 import { currentBranch } from "./git.js";
 import { actUrl, detectClient, storeEvent, toastOf, type Client, type Verb } from "./open.js";
 import { AUMID, clearScript, psQuote, tagOf, toastScript, type ToastSpec } from "./toast.js";
@@ -326,13 +327,23 @@ export interface SnapshotReads {
   failedLogTarget?: { client: AdoClient; run: number; log: number };
 }
 
+interface SnapshotOptions {
+  automaticBranch?: boolean;
+  explicitBranch?: boolean;
+  /** Once a foreground wait saw a PR, a new PR or another target is a different task. */
+  previousBranchPr?: { id: number; target?: string };
+}
+
 /** Read the comments after the result for a foreground wait so feedback on the successful build is visible. */
-export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<WatchSpec, "pr" | "branch">, reads?: SnapshotReads, automaticBranch = false): Promise<Snapshot> {
+export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<WatchSpec, "pr" | "branch">, reads?: SnapshotReads, o: SnapshotOptions = {}): Promise<Snapshot> {
   let prId = spec.pr;
   const branch = spec.branch ?? (prId ? undefined : currentBranch(root));
   type Pr = PipelinePr & { reviewers?: { displayName?: string; vote?: number }[] };
-  const source = !prId && branch && automaticBranch ? branchRef(branch) : undefined;
+  const source = !prId && branch && (o.automaticBranch || o.explicitBranch) ? branchRef(branch) : undefined;
   const bound = source ? await uniqueActiveBranchPr(client, source) : undefined;
+  const previous = o.previousBranchPr;
+  if (previous && (bound?.pullRequestId !== previous.id || bound.targetRefName !== previous.target))
+    throw new PrSelectionError("the active pull request for this branch changed", "; pass --pr <number|url>");
   if (!prId && branch) prId = source ? bound?.pullRequestId : (await findActivePr(client, branch))?.pullRequestId;
   // Share the complete PR with the concurrent build query and with foreground consumers.
   const id = prId;
@@ -341,8 +352,10 @@ export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<W
     detail,
     selectBuilds(client, root, id ? { pr: String(id) } : { branch }, detail),
     // The automatic branch hook only reports the build. Foreground review waits still read the threads.
-    automaticBranch ? [] : id && !reads ? getThreads(client, id, undefined, true) : undefined,
+    o.automaticBranch ? [] : id && !reads ? getThreads(client, id, undefined, true) : undefined,
   ]);
+  // Keep the existing foreground memo for offline commands, only for the verified selector.
+  if (source && o.explicitBranch) sawActivePr(client, source, pr);
   // A watch for replies or votes may emit build notifications too. Apply the same proof to those events.
   // A closed PR is a terminal observation, not a current pipeline target.
   // Avoid ref and policy calls (its source branch may already be gone).
@@ -523,6 +536,10 @@ export interface RunDeps {
   initial?: Snapshot;
   /** Automatic hooks may not infer just one PR when the branch has several. */
   automaticBranch?: boolean;
+  /** A foreground --branch must identify its PR unambiguously, but still reads its review threads. */
+  explicitBranch?: boolean;
+  /** Use the first verified branch snapshot for the existing take-back-green action. */
+  onFirstSnapshot?: () => Promise<void>;
   reads?: SnapshotReads;
   /** false (`dpek wait`): events are only returned, not logged, stored or notified. */
   record?: boolean;
@@ -598,8 +615,12 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
     if (deps.beat && !deps.beat()) return { reason: "stopped", events: all };
     if (skip > 0) skip--;
     else try {
-      const cur = first ?? await takeSnapshot(client, root, spec, deps.reads, deps.automaticBranch);
+      const previousBranchPr = deps.explicitBranch && prev?.prId ? { id: prev.prId, target: prev.targetRef } : undefined;
+      const cur = first ?? await takeSnapshot(client, root, spec, deps.reads, {
+        automaticBranch: deps.automaticBranch, explicitBranch: deps.explicitBranch, previousBranchPr,
+      });
       first = undefined;
+      if (!prev && deps.onFirstSnapshot) await deps.onFirstSnapshot();
       const changed = prev && (cur.prId !== prev.prId || cur.head !== prev.head || cur.merge !== prev.merge || cur.target !== prev.target || cur.mergeTarget !== prev.mergeTarget);
       const freshPolicy = cur.policy;
       if (changed) {
@@ -613,7 +634,8 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
       if (failures && deps.record !== false) logEvent(root, now(), label, `the watch of ${what} reads Azure DevOps again (after ${Math.round((now() - failingSince) / 60_000)} min)`);
       failures = 0;
       lastError = undefined;
-      const events = diffSnapshots(prev, cur, spec.until);
+      const prior = deps.explicitBranch && cur.prId !== prev?.prId ? undefined : prev;
+      const events = diffSnapshots(prior, cur, spec.until);
       for (const e of events) await emit(e, label);
       prev = cur;
       if (reachedUntil(spec.until, events, cur)) return { reason: events.length ? events[events.length - 1].message : "done", events: all, last: cur };
@@ -643,6 +665,11 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
       }
     } catch (e) {
       const waiting = deps.record === false;
+      // The branch verification helpers report these identity errors. Unlike a transient network failure, they
+      // require the caller to choose a PR and cannot be reported as a successful result from the previous poll.
+      if (waiting && deps.explicitBranch && e instanceof PrSelectionError) {
+        return { reason: "branch-selection", events: all, error: `${errorLine(e.problem)}; pass --pr <number|url>` };
+      }
       if (waiting && cannotHeal(e)) throw e;
       // `dpek wait` ends when it could not read the thing at all (the same call again says the same, or works); a watch in
       // the background only on an answer that stays, else it waits longer before each next look, up to its timeout

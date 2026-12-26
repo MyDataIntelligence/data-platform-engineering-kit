@@ -142,6 +142,8 @@ Copilot (`~/.copilot/hooks/dpek.json`); `--project` writes them into the reposit
   It cannot tell which PR or run you meant after a directory change, an explicit branch selection, a rerun or
   a multi-repository action. Follow the returned IDs directly with `dpek wait --run 42` or
   `dpek wait --pr 42 --review`. The same applies if multiple active PRs share the source branch.
+  When you run `dpek wait --branch topic` yourself, the CLI asks for a PR number if the choice
+  is ambiguous or the selected PR changes target during the wait.
 
 opencode needs no hooks: its dpek plugins do the same (a follow-up while the goal is open, `dpek-watch.js` for the
 context of a new chat and the pipeline after a push). Codex asks once to trust the new hooks (`/hooks`). Off for one shell:

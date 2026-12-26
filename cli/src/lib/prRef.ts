@@ -1,7 +1,7 @@
 import { AdoClient, findActivePr, getPr, parseRemote, shortBranch, type AdoRemote, type PullRequest } from "./ado.js";
 import { makeAuth } from "./auth.js";
 import { repoClient, type Ctx } from "./context.js";
-import { DpekError } from "./errors.js";
+import { DpekError, PrSelectionError } from "./errors.js";
 import { currentBranch, repoRoot } from "./git.js";
 
 /**
@@ -58,7 +58,7 @@ export function prIdIn(client: AdoClient, ref: string): number {
 export async function getRequestedPr(client: AdoClient, id: number, rawDescription = false): Promise<PullRequest> {
   if (!Number.isSafeInteger(id) || id <= 0) throw new DpekError("expected a positive pull request number");
   const pr = await getPr(client, id, rawDescription);
-  if (pr?.pullRequestId !== id) throw new DpekError(`Azure DevOps did not return PR !${id}: nothing changed`);
+  if (pr?.pullRequestId !== id) throw new PrSelectionError(`Azure DevOps did not return PR !${id}`, ": nothing changed");
   return pr;
 }
 
@@ -74,7 +74,7 @@ export function matchesPrRepository(client: AdoClient, pr: PullRequest, requireM
 
 const isForkPr = (pr: PullRequest) => !!(pr as PullRequest & { forkSource?: unknown }).forkSource;
 const unverifiedBranchPr = (source: string) =>
-  new DpekError(`cannot verify the active PR for '${shortBranch(source)}'; pass --pr <number|url>: nothing written`);
+  new PrSelectionError(`cannot verify the active PR for '${shortBranch(source)}'`);
 
 /** A branch alone identifies a PR only when the complete active list has exactly one match. */
 export async function uniqueActiveBranchPr(client: AdoClient, source: string): Promise<PullRequest | undefined> {
@@ -93,7 +93,7 @@ export async function uniqueActiveBranchPr(client: AdoClient, source: string): P
           pr.status !== "active" || pr.sourceRefName !== source || typeof pr.targetRefName !== "string" ||
           !pr.targetRefName.startsWith("refs/heads/") || pr.targetRefName.length <= "refs/heads/".length ||
           isForkPr(pr) || !matchesPrRepository(client, pr)) throw unverifiedBranchPr(source);
-      if (selected) throw new DpekError(`more than one active pull request for '${branch}'; pass --pr <number|url>: nothing written`);
+      if (selected) throw new PrSelectionError(`more than one active pull request for '${branch}'`);
       selected = pr;
     }
     token = headers.get("x-ms-continuationtoken");
@@ -109,7 +109,7 @@ export async function uniqueActiveBranchPr(client: AdoClient, source: string): P
 export async function verifiedBranchPr(client: AdoClient, selected: PullRequest, source: string, rawDescription = false): Promise<PullRequest> {
   const pr = await getRequestedPr(client, selected.pullRequestId, rawDescription);
   if (pr.status !== "active" || pr.sourceRefName !== source || pr.targetRefName !== selected.targetRefName)
-    throw new DpekError(`PR !${pr.pullRequestId} changed state or branches; inspect it and pass --pr <number|url>: nothing written`);
+    throw new PrSelectionError(`PR !${pr.pullRequestId} changed state or branches`, "; inspect it and pass --pr <number|url>: nothing written");
   const changedId = (listed?: string, detailed?: string) =>
     listed && detailed && listed.toLowerCase() !== detailed.toLowerCase();
   if (isForkPr(pr) || changedId(selected.repository?.id, pr.repository?.id) ||
