@@ -1,0 +1,339 @@
+import { chmodSync, existsSync, mkdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { observeSpawns } from "../src/lib/proc.js";
+import { commands, main } from "../src/router.js";
+import { ctxFor, fakeFetch, sh, write, type Route } from "./helpers.js";
+import { makeNamedRepo, newParent, storyRoutes } from "./parity-helpers.js";
+
+const BRANCH = "feature/5-route-labels";
+const NAMES = ["repo-a", "repo-b", "repo-c"] as const;
+const PROOFS = [
+  "Input: route Évora. Actual: Évora appears once on the board.",
+  "Input: route Malmö. Actual: Malmö appears on the map with its label.",
+];
+const ARGS = ["commit", "--pr", "--all-repos", "--subject", "preserve route labels", "--target", "main", "--draft"];
+const bodyText = (index: number) => `## Tests\n\n${PROOFS[index]}\n`;
+
+const LATE_CONTEXT = "The reviewer supplied additional operational context.";
+
+function setup(count = 2, duringFirstPublish?: () => void, statusFixture?: "complete" | "partial receipt" | "partial list") {
+  const parent = newParent();
+  const folder = join(parent, "worktrees", "story-5");
+  const input = join(parent, "evidence files");
+  mkdirSync(input);
+  const routes: Route[] = [];
+  const repos = NAMES.slice(0, count).map((name, index) => {
+    const { dir: source, bare } = makeNamedRepo(parent, name);
+    const dir = join(folder, name);
+    write(source, ".agents/skills/_shared/references/team.yaml",
+      `language: en\nbranches:\n  protected: [main]\nrepositories:\n${NAMES.slice(0, count).map(n => `  - name: ${n}\n`).join("")}`);
+    write(source, ".azuredevops/pull_request_template.md", "## Summary\n\n## Tests\n");
+    sh(source, ["add", "."]);
+    sh(source, ["commit", "-m", "templates"]);
+    sh(source, ["push", "origin", "main"]);
+    sh(source, ["worktree", "add", "-b", BRANCH, dir]);
+
+    const hook = join(source, ".git", "hooks", "pre-commit");
+    writeFileSync(hook, "#!/bin/sh\necho ran > \"$(git rev-parse --git-path body-test-hook)\"\n");
+    chmodSync(hook, 0o755);
+    const marker = sh(dir, ["rev-parse", "--path-format=absolute", "--git-path", "body-test-hook"]);
+    if (index < 2) {
+      write(dir, "route.txt", `new route ${index + 1}\n`);
+      write(input, `${name}.md`, bodyText(index));
+    }
+
+    const id = 41 + index;
+    const repository = { name, id: name + "-id", project: { id: "project-id", name: "test-project" } };
+    const api = (path: string) => new RegExp(`repositories/${name}${path}\\?`, "i");
+    let pr: any;
+    routes.push(
+      { match: api(""), respond: () => ({ body: repository }) },
+      { match: api("/pullrequests"), respond: () => ({ body: { value: pr ? [
+        statusFixture ? { ...pr, title: "Current PR title", ...(statusFixture === "partial list" ? { sourceRefName: undefined } : {}) } : pr,
+      ] : [] } }) },
+      { method: "POST", match: api("/pullrequests"), respond: c => {
+        if (index === 0) duringFirstPublish?.();
+        pr = { ...c.body, repository, status: "active", pullRequestId: id };
+        return { body: statusFixture === "partial receipt" ? { ...pr, sourceRefName: undefined } : pr };
+      } },
+      { match: api(`/pullrequests/${id}`), respond: () => ({
+        body: statusFixture ? { ...pr, description: `${pr.description}\n\n## Additional context\n\n${LATE_CONTEXT}` } : pr,
+      }) },
+      { match: api(`/pullrequests/${id}/threads`), respond: () => ({
+        body: { value: statusFixture ? [{ id: 51, status: "active", comments: [{ id: 1, content: "Check labels." }] }] : [] },
+      }) },
+      { match: api(`/pullrequests/${id}/workitems`), respond: () => ({ body: { value: [{ id: "5" }] } }) },
+      { match: api("/refs"), respond: () => ({ body: { value: [{ name: `refs/heads/${BRANCH}`, objectId: sh(dir, ["rev-parse", "HEAD"]) }] } }) },
+      { method: "PATCH", match: api(`/pullrequests/${id}/properties`), respond: () => ({ body: {} }) },
+      { method: "PATCH", match: api(`/pullrequests/${id}`), respond: c => ({ body: pr = { ...pr, ...c.body } }) },
+    );
+    return { name, dir, source, bare, id, marker, hook, reportPr: (value: object | null) => {
+      pr = value ? { ...pr, ...value } : undefined;
+    } };
+  });
+  write(folder, ".dpek-set.json", JSON.stringify({
+    story: 5, branch: BRANCH, repos: repos.map(({ name, source, dir: path }) => ({ name, source, path })),
+  }));
+  if (statusFixture) routes.push({
+    match: /build\/builds\?/,
+    respond: c => ({ body: { value: new URL(c.url).searchParams.get("branchName") === `refs/heads/${BRANCH}` ?
+      [{ id: 61, definition: { id: 1 }, status: "inProgress" }] : [] } }),
+  });
+  const http = fakeFetch([...routes, ...storyRoutes(5, { title: "Keep route labels", state: "Active" })]);
+  const { ctx, lines, errs } = ctxFor(repos[0].dir, http.fn);
+  if (duringFirstPublish) ctx.env.DPEK_PARALLEL_REPOS = "1";
+  const snapshot = () => repos.map(r => ({
+    refs: sh(r.dir, ["show-ref"]),
+    remote: sh(r.bare, ["show-ref"]),
+    status: sh(r.dir, ["status", "--porcelain"]),
+    staged: sh(r.dir, ["diff", "--cached"]),
+    hook: existsSync(r.marker),
+  }));
+  return {
+    input, repos, lines, errs, snapshot, calls: http.calls,
+    run: (...args: string[]) => main([...ARGS, ...args], ctx, commands),
+    get posts() { return http.calls.filter(c => c.method === "POST" && /\/pullrequests\?/.test(c.url)); },
+    get links() { return http.calls.filter(c => c.method === "PATCH" && /\/pullrequests\/\d+\?/.test(c.url)); },
+  };
+}
+
+async function expectPreflightRefusal(t: ReturnType<typeof setup>, input: string, diagnostic: RegExp) {
+  const before = t.snapshot();
+  const writes: string[] = [];
+  observeSpawns((cmd, [action]) => {
+    if (/(^|[\\/])git(\.exe)?$/i.test(cmd) && ["add", "update-index", "commit", "push"].includes(action)) writes.push(action);
+  });
+  try {
+    expect(await t.run("--body-dir", input)).not.toBe(0);
+  } finally {
+    observeSpawns(undefined);
+  }
+  expect(t.errs.join("\n")).toMatch(diagnostic);
+  expect(t.errs.join("\n")).not.toMatch(/unknown option/i);
+  expect(t.snapshot()).toEqual(before);
+  expect(writes).toEqual([]);
+  expect(t.calls.filter(c => c.method !== "GET")).toEqual([]);
+}
+
+describe("commit --pr --all-repos --body-dir", () => {
+  it("checks input formatting across the set before the first sibling can push", async () => {
+    const t = setup();
+    write(t.input, "repo-b.md", bodyText(1) + "\nOpen inline code `unfinished\n");
+    await expectPreflightRefusal(t, t.input, /--body-dir.*repo-b\.md.*code formatting is cut off/);
+  });
+
+  it("accepts PowerShell files with a UTF-16 BOM in either byte order", async () => {
+    const t = setup();
+    for (const [i, repo] of t.repos.entries()) {
+      const bytes = Buffer.from("\ufeff" + bodyText(i).replace(/\n/g, "\r\n"), "utf16le");
+      writeFileSync(join(t.input, repo.name + ".md"), i ? bytes.swap16() : bytes);
+    }
+    expect(await t.run("--body-dir=" + t.input), t.errs.join("\n")).toBe(0);
+    expect(t.posts).toHaveLength(2);
+    for (const [i, repo] of t.repos.entries()) {
+      const posted = t.posts.find(c => c.url.includes("/" + repo.name + "/"));
+      expect(posted?.body.description).toContain(PROOFS[i]);
+    }
+  });
+
+  it("never reports success for an unpublished commit on a repeat after push refusal", async () => {
+    const t = setup();
+    const victim = t.repos[1];
+    const hook = join(victim.source, ".git", "hooks", "pre-push");
+    writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+    chmodSync(hook, 0o755);
+    expect(await t.run("--body-dir", t.input)).not.toBe(0);
+    const head = sh(victim.dir, ["rev-parse", "HEAD"]);
+    expect(sh(victim.dir, ["status", "--porcelain"])).toBe("");
+    expect(t.posts).toHaveLength(1);
+    unlinkSync(hook);
+    t.lines.length = 0;
+    expect(await t.run("--body-dir", t.input, "--json")).not.toBe(0);
+    const row = JSON.parse(t.lines[0]).repos[1];
+    expect(row.failed).toBe(true);
+    expect(row.error).toContain("dpek commit --pr");
+    expect(row.error).toContain("repo-b.md");
+    expect(t.posts).toHaveLength(1);
+    expect(sh(victim.dir, ["rev-parse", "HEAD"])).toBe(head);
+  });
+
+  it.each(["current", "wrong target", "old tip", "no tip", "wrong source", "missing target ref"])(
+    "checks a skipped publication against the requested PR and HEAD (%s)", async mode => {
+      const t = setup(1);
+      expect(await t.run("--body-dir", t.input)).toBe(0);
+      const repo = t.repos[0];
+      const sha = sh(repo.dir, ["rev-parse", mode === "old tip" ? "HEAD~" : "HEAD"]);
+      if (mode === "missing target ref") {
+        repo.reportPr(null);
+        sh(repo.dir, ["update-ref", "-d", "refs/remotes/origin/main"]);
+      } else {
+        repo.reportPr({
+          lastMergeSourceCommit: mode === "no tip" ? undefined : { commitId: sha },
+          ...(mode === "wrong target" ? { targetRefName: "refs/heads/another" } : {}),
+          ...(mode === "wrong source" ? { sourceRefName: "refs/heads/another" } : {}),
+        });
+      }
+      const before = t.snapshot();
+      const calls = t.calls.length;
+      t.lines.length = 0;
+      const code = await t.run("--body-dir", t.input, "--json");
+      const row = JSON.parse(t.lines[0]).repos[0];
+      expect(code === 0).toBe(mode === "current");
+      expect(row.failed).toBe(mode !== "current");
+      if (mode !== "current") expect(row.error).toContain("repo-a.md");
+      expect(t.snapshot()).toEqual(before);
+      expect(t.calls.slice(calls).filter(c => c.method !== "GET")).toEqual([]);
+    });
+
+  it.each([false, true])("publishes distinct evidence and skips the clean member (extra file: %s)", async extra => {
+    const t = setup(3);
+    const clean = t.snapshot()[2];
+    if (extra) write(t.input, "repo-c.md", "   \n");
+    expect(await t.run("--body-dir", t.input, "--json"), t.errs.join("\n")).toBe(0);
+    expect(t.lines).toHaveLength(1);
+    expect(JSON.parse(t.lines[0]).repos).toMatchObject([
+      { repo: "repo-a", prId: 41, failed: false },
+      { repo: "repo-b", prId: 42, failed: false },
+      { repo: "repo-c", result: "skipped: nothing to commit", failed: false },
+    ]);
+    expect(t.posts).toHaveLength(2);
+    expect(t.links).toHaveLength(2);
+    for (const [index, r] of t.repos.slice(0, 2).entries()) {
+      const post = t.posts.find(c => c.url.includes(`/repositories/${r.name}/`));
+      expect(post?.body).toMatchObject({ isDraft: true, sourceRefName: `refs/heads/${BRANCH}` });
+      const link = t.links.find(c => c.url.includes(`/repositories/${r.name}/pullrequests/${r.id}?`));
+      const other = t.repos[1 - index];
+      expect(link?.body.description).toContain(`${other.name} !${other.id}`);
+      for (const description of [post?.body.description, link?.body.description]) {
+        expect(description).toContain(PROOFS[index]);
+        expect(description).not.toContain(PROOFS[1 - index]);
+      }
+      expect(sh(r.bare, ["rev-parse", BRANCH])).toBe(sh(r.dir, ["rev-parse", "HEAD"]));
+      expect(sh(r.bare, ["show", "--format=", "--name-only", BRANCH])).toBe("route.txt");
+      expect(sh(r.bare, ["show", BRANCH])).not.toContain(PROOFS[index]);
+      expect(existsSync(r.marker)).toBe(true);
+    }
+    expect(t.snapshot()[2]).toEqual(clean);
+  });
+
+  it("uses the preflight selection and evidence when a later checkout or body changes", async () => {
+    const t = setup(3, () => {
+      write(t.repos[2].dir, "late-change.txt", "a change made after preflight\n");
+      write(t.input, "repo-b.md", "## Tests\n\nInput: Skagen. Actual: a later observation.\n");
+    });
+    const clean = t.snapshot()[2];
+    expect(await t.run("--body-dir", t.input), t.errs.join("\n")).toBe(0);
+    expect(t.posts).toHaveLength(2);
+    const post = t.posts.find(c => c.url.includes("/repositories/repo-b/"));
+    expect(post?.body.description).toContain(PROOFS[1]);
+    expect(post?.body.description).not.toContain("a later observation");
+    expect(t.snapshot()[2]).toEqual({ ...clean, status: "?? late-change.txt" });
+  });
+
+  it.each([
+    "missing file", "wrong case", "empty file", "invalid UTF-8", "directory as body", "checkout path", "wrong directory",
+  ])("rejects %s before changing any repository", async problem => {
+    const t = setup();
+    const path = join(t.input, "repo-b.md");
+    let input = t.input;
+    switch (problem) {
+      case "missing file":
+        sh(t.repos[1].dir, ["add", "route.txt"]);
+        unlinkSync(path);
+        break;
+      case "wrong case":
+        unlinkSync(path);
+        write(t.input, "Repo-b.md", bodyText(1));
+        break;
+      case "empty file": writeFileSync(path, "  \n"); break;
+      case "invalid UTF-8": writeFileSync(path, Buffer.from([0xc3, 0x28])); break;
+      case "directory as body": unlinkSync(path); mkdirSync(path); break;
+      case "checkout path":
+        input = join(t.repos[1].source, ".git", "evidence");
+        write(input, "repo-a.md", bodyText(0));
+        write(input, "repo-b.md", bodyText(1));
+        break;
+      case "wrong directory": input = path; break;
+    }
+    await expectPreflightRefusal(t, input, /body-dir|repo-b\.md|evidence/i);
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a symlinked body before publication", async () => {
+    const t = setup();
+    renameSync(join(t.input, "repo-b.md"), join(t.input, "alternate.md"));
+    symlinkSync("alternate.md", join(t.input, "repo-b.md"));
+    await expectPreflightRefusal(t, t.input, /repo-b\.md|symlink/i);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("refuses an unreadable body before publication", async () => {
+    const t = setup();
+    const path = join(t.input, "repo-b.md");
+    chmodSync(path, 0);
+    try {
+      await expectPreflightRefusal(t, t.input, /repo-b\.md|read/i);
+    } finally {
+      chmodSync(path, 0o600);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("refuses an apparent outside directory that points into a checkout", async () => {
+    const t = setup();
+    const inside = join(t.repos[1].source, ".git", "evidence");
+    write(inside, "repo-a.md", bodyText(0));
+    write(inside, "repo-b.md", bodyText(1));
+    const alias = join(t.input, "alias");
+    symlinkSync(inside, alias, "dir");
+    await expectPreflightRefusal(t, alias, /body-dir|checkout|symlink/i);
+  });
+
+  it("keeps the existing refusal of a shared --body-file", async () => {
+    const t = setup();
+    const before = t.snapshot();
+    expect(await t.run("--body-file", join(t.input, "repo-a.md"))).not.toBe(0);
+    expect(t.errs.join("\n")).toContain("--body-file");
+    expect(t.snapshot()).toEqual(before);
+    expect(t.calls).toEqual([]);
+  });
+
+  it.each([false, true])("keeps successful siblings and hooks after a local failure (body-dir: %s)", async withBodies => {
+    const t = setup();
+    const b = t.repos[1];
+    writeFileSync(b.hook, "#!/bin/sh\necho 'fixture pre-commit refused' >&2\nexit 1\n");
+    const bHead = sh(b.dir, ["rev-parse", "HEAD"]);
+    const bRemote = sh(b.bare, ["show-ref"]);
+    expect(await t.run(...(withBodies ? ["--body-dir", t.input] : []))).not.toBe(0);
+    expect(t.posts).toHaveLength(1);
+    expect(t.posts[0].url).toContain("/repositories/repo-a/");
+    if (withBodies) expect(t.posts[0].body.description).toContain(PROOFS[0]);
+    else expect(t.posts[0].body.description).not.toContain(PROOFS[0]);
+    expect(t.links).toEqual([]);
+    const a = t.repos[0];
+    expect(sh(a.bare, ["rev-parse", BRANCH])).toBe(sh(a.dir, ["rev-parse", "HEAD"]));
+    expect(existsSync(a.marker)).toBe(true);
+    expect(sh(b.dir, ["rev-parse", "HEAD"])).toBe(bHead);
+    expect(sh(b.bare, ["show-ref"])).toBe(bRemote);
+    expect([...t.lines, ...t.errs].join("\n")).toContain("fixture pre-commit refused");
+  });
+});
+
+describe("live batch status after opening a PR", () => {
+  it.each(["complete", "partial receipt", "partial list"] as const)("keeps builds, review and cross-link observations with a %s response", async response => {
+    const t = setup(2, undefined, response);
+    expect(await t.run("--body-dir", t.input, "--json"), t.errs.join("\n")).toBe(0);
+    expect(JSON.parse(t.lines[0]).repos).toMatchObject(t.repos.map(r => ({
+      repo: r.name, pipeline: "running",
+      status: { checks: "running", openThreads: 1, pr: { id: r.id, title: "Current PR title", draft: true } },
+    })));
+    expect(t.links).toHaveLength(2);
+    for (const link of t.links) expect(link.body.description).toContain(LATE_CONTEXT);
+    const gets = t.calls.filter(c => c.method === "GET");
+    for (const r of t.repos) {
+      expect(gets.filter(c => c.url.includes(`/repositories/${r.name}/pullrequests/${r.id}?`)))
+        .toHaveLength(response === "complete" ? 1 : 2);
+    }
+    const buildRefs = gets.filter(c => c.url.includes("/build/builds?"))
+      .map(c => new URL(c.url).searchParams.get("branchName")).sort();
+    expect(buildRefs).toEqual([`refs/heads/${BRANCH}`, `refs/heads/${BRANCH}`, "refs/pull/41/merge", "refs/pull/42/merge"].sort());
+  });
+});

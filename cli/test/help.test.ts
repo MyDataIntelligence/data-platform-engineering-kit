@@ -232,6 +232,13 @@ describe("dpek <command> [<sub>] --help", () => {
     expect(pr.err).toContain('usage: dpek commit --pr --subject "<what changed>"');
     expect(pr.err).toContain("--body-file");
     expect(pr.err).not.toContain("--preview");
+    const set = await shortenUsageError("commit", ["--pr", "--all-repos", "--body-dir=private", "--mistake"], "Unknown option '--mistake'");
+    expect(set).toContain('usage: dpek commit --pr --subject');
+    expect(set).toContain("--body-dir <folder>");
+    expect(set).not.toContain("private");
+    const pushSet = await shortenUsageError("commit", ["--push", "--all-repos", "--mistake"], "Unknown option '--mistake'");
+    expect(pushSet).toContain("usage: dpek commit --type");
+    expect(pushSet).not.toContain("--body-dir");
   });
 
   it("keeps PR evidence syntax on a parse error in evidence mode", async () => {

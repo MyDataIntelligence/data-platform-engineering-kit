@@ -818,7 +818,9 @@ function isTargetBranch(root: string, team: ReturnType<typeof loadTeam>, branch:
 export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   if (!o.subject?.trim()) throw new DpekError('what changed is required: dpek commit --pr --subject "<what changed>" [--summary-text "<functional, 1-2 sentences for the PR>"]');
   const root = repoRoot(ctx.cwd);
-  const preparedBody = o.bodyFile !== undefined ? preparePrBody(root, ctx.cwd, o.bodyFile) : undefined;
+  const body = ctx.allRepos?.body;
+  const preparedBody = body && body.file === o.bodyFile ? body.text
+    : o.bodyFile !== undefined ? preparePrBody(root, ctx.cwd, o.bodyFile) : undefined;
   const team = teamOrStop(root, "not committed");
   let branch = currentBranch(root);
   let target = o.target;

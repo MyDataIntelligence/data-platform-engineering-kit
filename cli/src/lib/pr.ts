@@ -420,7 +420,12 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   const { diffSize, diffSizeLine } = await import("./diffSize.js");
   const size = o.json ? "" : `; ${diffSizeLine(diffSize(root, base))}`;
   const answer = line(o, { id: created.pullRequestId, url: client.prUrl(created.pullRequestId), action: "created", target, summary, ...(testsPending ? { testsPending } : {}), afterCreate: after, requiredEmpty, ...(elsewhere ? { note: elsewhere } : {}) }, `PR !${created.pullRequestId} created`, client, summary + (after.length ? `; after create: ${after.join("; ")}` : "") + size);
-  if (restFailed === undefined) return answer;
+  if (restFailed === undefined) {
+    // Only the combined commit path knows it just created an ordinary PR in this repository.
+    if (reuse && ctx.allRepos && !trace.dryRun && created.sourceRefName === request.sourceRefName)
+      ctx.allRepos.createdPr = { url: client.prUrl(created.pullRequestId), sourceRef: request.sourceRefName };
+    return answer;
+  }
   ctx.out(answer);
   throw new DpekError(`PR !${created.pullRequestId} is created, but ${restFailed} After checking the existing comment, run dpek pr create again with the same text if repair is needed.`);
 }

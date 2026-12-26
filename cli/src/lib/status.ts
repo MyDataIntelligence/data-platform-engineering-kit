@@ -119,7 +119,7 @@ async function branchPrs(client: AdoClient, branch: string): Promise<{ active?: 
 }
 
 /** `reviewTodos`: the open review threads go on the chat's to-do list when the user asked for one, and Sonar findings are named (dpek status; the threads are read anyway). */
-export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean; onLocal?: (git: RepoState) => void } = {}): Promise<Status> {
+export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean; onLocal?: (git: RepoState) => void; onActive?: (pr: PullRequest) => void } = {}): Promise<Status> {
   // root, branch, changes and unpushed commits in two git calls (status --porcelain=v2 --branch)
   const git = repoState(ctx.cwd);
   o.onLocal?.(git);
@@ -162,13 +162,19 @@ export async function getStatus(ctx: Ctx, o: { reviewTodos?: boolean; onLocal?: 
   // the work item and the active pull request side by side; then the builds and the threads side by side
   const [wi, prs] = await Promise.all([storyId ? remote("story", () => getWorkItem(client, storyId)) : undefined, remote("pull request", () => branchPrs(client, branch))]);
   const active = prs?.active;
+  if (active) o.onActive?.(active);
+  // A fresh list confirms the PR we just opened from this repository's own source. For the pipeline
+  // query only, that already settles the ID and fallback branch. Existing or recovered PRs may be forks.
+  const created = ctx.allRepos?.createdPr;
+  const knownPr = active && created && created.url === client.prUrl(active.pullRequestId)
+    && created.sourceRef === active.sourceRefName && created.sourceRef === branchRef(branch) ? active : undefined;
   // the work item could not be read (not signed in, no access): the title the set file keeps, else "(unknown)"
   const setTitle = storyId && !wi?.title ? findSet(ctx.cwd)?.storyTitle : undefined;
   const story = storyId ? { id: storyId, title: wi?.title ?? (setTitle || "(unknown)"), state: wi?.state ?? "?" } : null;
 
   const [done, sel, threads] = await Promise.all([
     !active ? prs?.completed : undefined,
-    active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) })) : story ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
+    active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) }, knownPr)) : story ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
     active ? remote("threads", () => getThreads(client, active.pullRequestId, undefined, true)) : undefined,
   ]);
   const pr = active ?? done;
