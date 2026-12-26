@@ -1,6 +1,6 @@
 import { refTemplateSource } from "./prTemplate.js";
 import { spawn, spawnSync } from "./proc.js";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { configHome } from "./configHome.js";
 import { parse } from "yaml";
@@ -10,9 +10,10 @@ import { effective, questions } from "./team-guide.js";
 import { defaultExec, defaultTokenCache, forgetAzFailures, gitCredentialInput, keepAzToken, makeAuth, type Exec, ADO_RESOURCE, NOT_SIGNED_IN_PREFIX } from "./auth.js";
 import { CLIENTS, clientDirs, opencodeAgentSource, opencodeVersion } from "./clients.js";
 import type { Ctx } from "./context.js";
-import { remoteUrl, repoRoot } from "./git.js";
+import { git as localGit, remoteUrl, repoRoot } from "./git.js";
 import { dpekLimits, COMPACT_AT_TOKENS, COMPACTION_SETTING, compactionMode, compactionState, DEFAULT_AGENT, DEFAULT_AGENT_SETTING, defaultAgentState, permissionState } from "./opencodePermission.js";
-import { clientHasAgents, compareVersions, COPILOT_CHEAP_MODEL, editedBehind, installedVersion, subagentModels } from "./install.js";
+import { clientHasAgents, compareVersions, COPILOT_CHEAP_MODEL, editedBehind, installedVersion, readManifest, subagentModels } from "./install.js";
+import { managedPathProblem } from "./installPath.js";
 import { RETIRED_SKILLS, retiredPresent } from "./retiredSkills.js";
 import { cliNodeMajor, cliVersion, packRoot } from "./pack.js";
 import { requiredPaths, validateTeam } from "./schema.js";
@@ -99,7 +100,12 @@ const spawnText: AsyncExec = (cmd, args, input, signal) =>
   new Promise((resolve, reject) => {
     const git = cmd === "git";
     // never prompts: a credential helper that wants a terminal fails instead of hanging
-    const child = spawn(cmd, args, { shell: process.platform === "win32" && cmd === "az", windowsHide: true, env: git ? { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } : process.env });
+    const child = spawn(cmd, args, {
+      shell: process.platform === "win32" && cmd === "az",
+      windowsHide: true,
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      env: git ? { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } : process.env,
+    });
     let out = "";
     let err = "";
     const stop = () => child.kill();
@@ -120,7 +126,15 @@ const spawnText: AsyncExec = (cmd, args, input, signal) =>
       if (code === 0) resolve(out);
       else reject(new Error(err.trim() || `exit ${code}`));
     });
-    child.stdin?.end(input ?? "");
+    // A helper can exit before it reads stdin. The pipe emits its own error,
+    // independently of the child process's error and close events.
+    child.stdin?.on("error", (e) => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+      stop();
+      reject(e);
+    });
+    child.stdin?.end(input);
   });
 
 /**
@@ -199,6 +213,19 @@ export async function runChecksAsync(ctx: Ctx, found: Found = {}): Promise<Check
   return checks;
 }
 
+/** Only check skill entry points recorded as installed, never optional clients, agents or unmanaged files. */
+function missingManagedSkills(dir: string): string[] {
+  return Object.keys(readManifest(dir).files).filter((rel) => {
+    const name = /^([a-z0-9][a-z0-9-]*)\/SKILL\.md$/.exec(rel)?.[1];
+    if (!name || Object.hasOwn(RETIRED_SKILLS, name)) return false;
+    try {
+      return !managedPathProblem(dir, rel) && !lstatSync(join(dir, rel), { throwIfNoEntry: false });
+    } catch {
+      return false; // Permission problems are not proof that a file is missing.
+    }
+  });
+}
+
 /** `auth`: gives the sign-in check's place in the list (runChecksAsync); else it is asked here, one method after the other. */
 export function runChecks(ctx: Ctx, platform: NodeJS.Platform = process.platform, found: Found = {}, auth?: (remote?: AdoRemote) => Check): Check[] {
   const checks: Check[] = [];
@@ -234,7 +261,10 @@ export function runChecks(ctx: Ctx, platform: NodeJS.Platform = process.platform
       repoName = r.repo;
       checks.push(ok("remote", `${r.org}/${r.project}/${r.repo}`));
     } catch (e) {
-      checks.push(fix("remote", (e as Error).message, "set origin to the Azure DevOps clone URL: git remote set-url origin <url>"));
+      const hasOrigin = localGit(root, ["remote"], { allowFail: true }).split("\n").includes("origin");
+      checks.push(fix("remote", (e as Error).message, hasOrigin
+        ? "set origin to the Azure DevOps clone URL: git remote set-url origin <url>"
+        : "add origin with the Azure DevOps clone URL: git remote add origin <url>"));
     }
   }
   checks.push(auth ? auth(remote) : checkAuth(ctx, remote));
@@ -266,7 +296,7 @@ export function runChecks(ctx: Ctx, platform: NodeJS.Platform = process.platform
             : `a newer dpek may know ${newer.join(", ")}: dpek update --check; a typo or an old key: ${edit}`;
         checks.push(problems.length ? fix("team.yaml", problems.join("; "), how) : ok("team.yaml", `${TEAM_FILE} is valid`));
       } catch (e) {
-        checks.push(fix("team.yaml", `cannot be read: ${(e as Error).message.split("\n")[0]}`, `repair ${TEAM_FILE} (valid YAML) or recreate it with 'dpek init'`));
+        checks.push(fix("team.yaml", `cannot be read: ${(e as Error).message.split("\n")[0]}`, `repair ${TEAM_FILE} (valid YAML). To recreate it, move the invalid file to a backup outside the repository first, then run 'dpek init --no-pr'`));
       }
     }
     const team = loadTeam(root);
@@ -326,22 +356,28 @@ export function runChecks(ctx: Ctx, platform: NodeJS.Platform = process.platform
 
   const current = cliVersion();
   for (const c of CLIENTS) {
-    const found = [
+    const copies = [
       { label: "global", dir: clientDirs(c, ctx.env, { global: true }).skills },
       ...(root ? [{ label: "project", dir: clientDirs(c, ctx.env, { global: false, root }).skills }] : []),
-    ]
-      .map((p) => ({ ...p, version: installedVersion(p.dir) }))
-      .filter((p) => p.version !== undefined);
+    ].map((p) => ({ ...p, version: installedVersion(p.dir), missing: missingManagedSkills(p.dir) }));
+    const found = copies.filter((p) => p.version !== undefined);
+    const incomplete = copies.filter((p) => p.missing.length);
     // Claude Code is opt-in: nothing to report until it has been installed
-    if (c === "claude" && !found.length && !clientHasAgents(ctx.env, c)) continue;
+    if (c === "claude" && !found.length && !incomplete.length && !clientHasAgents(ctx.env, c)) continue;
     const stale = found.filter((p) => compareVersions(p.version!, current) < 0);
     const where = found.map((p) => `${p.label} ${p.dir} (dpek ${p.version})`).join(", ");
     checks.push(
-      !found.length
-        ? fix(`skills:${c}`, "dpek skills not installed", `dpek skills install --client ${c}`)
-        : stale.length
-          ? fix(`skills:${c}`, `stale copy, older than the CLI ${current}: ${where}`, "run 'dpek skills update'")
-          : ok(`skills:${c}`, where),
+      incomplete.length
+        ? fix(`skills:${c}`,
+            incomplete.map((p) => `${p.label} copy missing ${p.missing.length} managed skill(s): ${p.missing.slice(0, 3).join(", ")}`).join("; "),
+            incomplete.map((p) => p.label === "global"
+              ? `run 'dpek skills update --client ${c}'`
+              : `run 'dpek skills install --client ${c} --into-repo'`).join("; "))
+        : !found.length
+          ? fix(`skills:${c}`, "dpek skills not installed", `dpek skills install --client ${c}`)
+          : stale.length
+            ? fix(`skills:${c}`, `stale copy, older than the CLI ${current}: ${where}`, "run 'dpek skills update'")
+            : ok(`skills:${c}`, where),
     );
     // a skill you edited stays at the version of your copy; named while the pack changed it since (lib/install.ts editedBehind)
     const edited = found.some((p) => p.label === "global") ? editedBehind(ctx.env, c, current) : [];
