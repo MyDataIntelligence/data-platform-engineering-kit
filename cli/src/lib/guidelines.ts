@@ -1,4 +1,5 @@
 import { spawnSync, withoutShell } from "./proc.js";
+import { createHash } from "node:crypto";
 import { effectiveRules, readPrefs } from "./prefs.js";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -517,12 +518,12 @@ const read = (abs: string): string | undefined => {
 };
 
 /** AGENTS.md files from the folder of `rel` up to the root, nearest first. */
-function agentsChain(root: string, rel: string): string[] {
+function agentsChain(rel: string, sourceExists: (path: string) => boolean): string[] {
   const out: string[] = [];
   let dir = dirname(rel) === "." ? "" : norm(dirname(rel));
   for (;;) {
     const p = dir ? `${dir}/AGENTS.md` : "AGENTS.md";
-    if (existsSync(join(root, p))) out.push(p);
+    if (sourceExists(p)) out.push(p);
     if (!dir) break;
     dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
   }
@@ -547,27 +548,40 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
     if (!s.appliesTo.includes(file)) s.appliesTo.push(file);
     sources.set(path, s);
   };
+  // Multiple target paths often share a source. Check and read it only once for this collection.
+  const exists = new Map<string, boolean>();
+  const sourceExists = (path: string): boolean => {
+    if (!exists.has(path)) exists.set(path, existsSync(join(root, path)));
+    return exists.get(path)!;
+  };
+  const bodies = new Map<string, string>();
+  const sourceText = (path: string): string => {
+    if (!bodies.has(path)) bodies.set(path, read(join(root, path)) ?? "");
+    return bodies.get(path)!;
+  };
+  const links = new Map<string, string[]>();
   // the guideline files a source links to, one level deep: what Copilot reads through an .instructions.md
   const follow = (from: string, file: string, only?: (target: string) => boolean) => {
-    for (const target of linksOf(read(join(root, from)) ?? "", from)) {
-      if (target === from || (only && !only(target)) || !existsSync(join(root, target))) continue;
+    if (!links.has(from)) links.set(from, linksOf(sourceText(from), from));
+    for (const target of links.get(from)!) {
+      if (target === from || (only && !only(target)) || !sourceExists(target)) continue;
       if (!sources.has(target) || sources.get(target)!.kind === "guideline") add(target, "guideline", file, sources.get(target)?.via ?? from);
     }
   };
   // the nearest AGENTS.md of every file first (by depth, deepest first), then the higher ones
-  const chains = paths.map((p) => ({ p, chain: agentsChain(root, p) }));
+  const chains = paths.map((p) => ({ p, chain: agentsChain(p, sourceExists) }));
   const depth = (s: string) => s.split("/").length;
   const agents = [...new Set(chains.flatMap((c) => c.chain))].sort((a, b) => depth(b) - depth(a));
   for (const a of agents) for (const c of chains) if (c.chain.includes(a)) add(a, "AGENTS.md", c.p);
   for (const a of agents) for (const c of chains) if (c.chain.includes(a)) follow(a, c.p, (t) => t.startsWith(".github/guidelines/"));
   for (const [p, kind] of [["CLAUDE.md", "CLAUDE.md"], [".github/copilot-instructions.md", "copilot-instructions"]] as const) {
-    if (existsSync(join(root, p))) for (const f of paths) add(p, kind, f);
+    if (sourceExists(p)) for (const f of paths) add(p, kind, f);
   }
   const instDir = join(root, ".github", "instructions");
   if (existsSync(instDir)) {
     for (const n of readdirSync(instDir).filter((n) => n.endsWith(".instructions.md")).sort()) {
       const p = `.github/instructions/${n}`;
-      const body = read(join(root, p)) ?? "";
+      const body = sourceText(p);
       const globs = applyToOf(body);
       for (const f of paths) if (!globs.length || globs.some((g) => globMatches(g, f))) add(p, "instructions", f);
     }
@@ -575,7 +589,7 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
   }
   for (const g of guidelinesSettings(team).files) {
     const p = norm(g.path);
-    if (existsSync(join(root, p))) for (const f of paths) if (!g.applyTo.length || g.applyTo.some((x) => globMatches(x, f))) add(p, "team.yaml", f);
+    if (sourceExists(p)) for (const f of paths) if (!g.applyTo.length || g.applyTo.some((x) => globMatches(x, f))) add(p, "team.yaml", f);
   }
   // the guidelines that ship with dpek, when the team switched them on; the repository's own guideline of a topic wins
   // the repository's own logger module costs two git calls; the commit check makes do with what team.yaml says
@@ -603,7 +617,7 @@ export function collectGuidelines(root: string, paths: string[], team: TeamConfi
   const bySource = new Map<string, GuidelineRule[]>();
   for (const s of sources.values()) {
     const own: GuidelineRule[] = [];
-    for (const r of rulesOf(s.text ?? read(join(root, s.path)) ?? "", s.path, { onlyRules: s.kind === "guideline" || s.kind === "team.yaml" || s.kind === "builtin", fullText: true })) {
+    for (const r of rulesOf(s.text ?? sourceText(s.path), s.path, { onlyRules: s.kind === "guideline" || s.kind === "team.yaml" || s.kind === "builtin", fullText: true })) {
       // "Read and follow [x](x.md)": its rules are in the list already, the pointer itself says nothing more
       const pointsTo = linksOf(r.text, s.path).filter((t) => sources.get(t)?.kind === "guideline");
       if (!r.check && pointsTo.length && pointsTo.every((target) => s.appliesTo.every((file) => sources.get(target)!.appliesTo.includes(file))) && r.text.replace(/\[[^\]]*\]\([^)]*\)/g, "").replace(/[\s.:,;]+/g, " ").trim().split(" ").length <= 6) continue;
@@ -656,7 +670,7 @@ export function formatGuidelines(r: GuidelinesResult, compact = false): string {
 
 /**
  * The rules for the files of a task, once: the same files with the same rules again within the session give one line
- * (`full` prints them again). A chat that did not see them yet (a new chat's first message) passes `full`.
+ * (`full` prints them again). Without a conversation identifier always show the rules.
  */
 export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; full?: boolean; cwd?: string }): string {
   if (!o.paths.length) throw new DpekError("usage: dpek guidelines show --paths <file>[,<file>...] [--prevent <topic>] [--full] [--json]");
@@ -671,7 +685,7 @@ export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; f
   const text = withPersonal(formatGuidelines(r, !o.full));
   // Keep the compact and full renderings distinct: a full-only read of the older logger
   // wording does not certify that the agent has seen the compact rendering of configured print scopes.
-  if (shownBefore(root, `${ctx.env.OPENCODE_SESSION_ID?.trim() ?? ""}\u0000show\u0000${[...paths].sort().join(",")}\u0000${o.full ? "full" : "compact"}`, text, ctx.now?.() ?? Date.now(), !!o.full))
+  if (shownBefore(ctx, root, "show", paths, text, !!o.full))
     return `Same ${r.rules.length + personal.length} rule(s) as before for ${paths.join(", ")}: write by them (all again: dpek guidelines show --paths ${paths.join(",")} --full).`;
   return text;
 }
@@ -1049,14 +1063,15 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   }
   if (rules.length) {
     // the same rules in full once per session (8 hours): after that one line, so ten checks do not put them in the context ten times
-    const shown = shownBefore(root, `${ctx.env.OPENCODE_SESSION_ID?.trim() ?? ""}\u0000check`, rules.map((r) => `${r.text}\u0000${r.source}`).join("\n"), ctx.now?.() ?? Date.now(), !!o.full);
+    const lines = rules.map((r) => {
+      const scope = collected?.sources.find((s) => r.source.startsWith(`${s.path}:`));
+      return `- ${r.text} (${r.source}${scope && scope.appliesTo.length !== files.length ? `; for ${scope.appliesTo.join(", ")}` : ""})`;
+    });
+    const shown = shownBefore(ctx, root, "check", files, lines.join("\n"), !!o.full);
     if (shown) out.push(`Check the changed lines against the same ${rules.length} rules as before (all of them again: dpek guidelines check --full).`);
     else {
       out.push("Check the changed lines against these rules yourself:");
-      for (const r of rules) {
-        const scope = collected?.sources.find((s) => r.source.startsWith(`${s.path}:`));
-        out.push(`- ${r.text} (${r.source}${scope && scope.appliesTo.length !== files.length ? `; for ${scope.appliesTo.join(", ")}` : ""})`);
-      }
+      out.push(...lines);
     }
   }
   return { text: out.join("\n"), code, mergeBase: mb, switchedOff };
@@ -1124,19 +1139,27 @@ export function movedLines(patch: string): Map<string, Set<number>> {
 
 const RULES_SESSION_MS = 8 * 60 * 60 * 1000;
 
-/** An agent got the rules for its files in this worktree within the session (`dpek guidelines show`). */
+/** Worktree status only. A recent display does not prove that the current chat has seen it. */
 export function rulesShown(root: string, now: number): boolean {
   try {
     const seen = JSON.parse(readFileSync(dpekDir(root, "guidelines-shown.json"), "utf8")) as Record<string, { at: number }>;
-    return Object.entries(seen).some(([k, v]) => k.startsWith(`${root}\u0000`) && k.includes("\u0000show\u0000") && now - v.at < RULES_SESSION_MS);
+    return Object.entries(seen).some(([k, v]) => k.startsWith(`${root}\u0000`) && k.includes("\u0000show\u0000") && v.at <= now && now - v.at < RULES_SESSION_MS);
   } catch {
     return false;
   }
 }
 
-/** True when this worktree printed the same text under `slot` within the session; else it records it as printed now. */
-function shownBefore(root: string, slot: string, text: string, now: number, full: boolean): boolean {
-  const key = `${root}\u0000${slot}`;
+const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** Reuse only the same rendering for these files in a known conversation. */
+function shownBefore(ctx: Ctx, root: string, kind: "show" | "check", files: string[], text: string, full: boolean): boolean {
+  const client = ["OPENCODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "DPEK_SESSION_ID"].find((name) => ctx.env[name]?.trim());
+  if (!client && kind === "check") return false;
+  const session = client ? fingerprint(`${client}\u0000${ctx.env[client]!.trim()}`) : "";
+  const now = ctx.now?.() ?? Date.now();
+  const slot = fingerprint(JSON.stringify([kind === "show" && full, [...files].sort()]));
+  const key = `${root}\u0000${session}\u0000${kind}\u0000${slot}`;
+  const digest = fingerprint(text);
   try {
     const file = dpekDir(root, "guidelines-shown.json");
     let seen: Record<string, { key: string; at: number }> = {};
@@ -1146,9 +1169,9 @@ function shownBefore(root: string, slot: string, text: string, now: number, full
       /* first time here */
     }
     const last = seen[key];
-    if (!full && last?.key === text && now - last.at < RULES_SESSION_MS) return true;
-    for (const [k, v] of Object.entries(seen)) if (!(now - v.at < RULES_SESSION_MS)) delete seen[k];
-    seen[key] = { key: text, at: now };
+    if (!full && last?.key === digest && last.at <= now && now - last.at < RULES_SESSION_MS) return !!client;
+    for (const [k, v] of Object.entries(seen)) if (!(v.at <= now && now - v.at < RULES_SESSION_MS)) delete seen[k];
+    seen[key] = { key: digest, at: now };
     ensureDir(dirname(file));
     writeFileSync(file, JSON.stringify(seen), "utf8");
   } catch {

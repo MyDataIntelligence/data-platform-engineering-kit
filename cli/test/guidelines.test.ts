@@ -28,6 +28,35 @@ function world() {
 }
 
 describe("dpek guidelines show: the rules for the files you are about to change", () => {
+  it("reuses linked source contents within a collection and sees edits and new sources on the next show", async () => {
+    const dir = world();
+    write(dir, "src/etl/AGENTS.md", "- Keep loaders deterministic.\n");
+    write(dir, ".github/instructions/loader.instructions.md", "---\napplyTo: 'src/etl/**/*.py'\n---\n- Read [the guide](../guidelines/loaders.md).\n");
+    write(dir, ".github/guidelines/loaders.md", "## Rules\n- Verify original batch keys.\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    const show = ["guidelines", "show", "--paths", "src/etl/orders.py,src/etl/new.py,src/etl/orders.sql", "--json"];
+    expect(await main(show, ctx, commands)).toBe(0);
+    const first = JSON.parse(lines[0]);
+    expect(first.sources).toContainEqual(expect.objectContaining({
+      path: ".github/guidelines/loaders.md", appliesTo: ["src/etl/orders.py", "src/etl/new.py"],
+    }));
+    expect(first.rules.filter((r: { text: string }) => r.text === "Verify original batch keys.")).toHaveLength(1);
+    write(dir, ".github/guidelines/loaders.md", "## Rules\n- Verify amended batch keys.\n");
+    write(dir, "src/etl/nested/AGENTS.md", "- Guard against partial rows.\n- Keep loaders deterministic.\n");
+    lines.length = 0;
+    expect(await main([...show, "--paths", "src/etl/nested/new.py"], ctx, commands)).toBe(0);
+    const second = JSON.parse(lines[0]);
+    expect(second.rules.map((r: { text: string }) => r.text)).toContain("Verify amended batch keys.");
+    expect(second.rules.map((r: { text: string }) => r.text)).toContain("Guard against partial rows.");
+    expect(second.sources).toContainEqual(expect.objectContaining({
+      path: "src/etl/nested/AGENTS.md", appliesTo: ["src/etl/nested/new.py"],
+    }));
+    expect(second.sources.slice(0, 3).map((source: { path: string }) => source.path))
+      .toEqual(["src/etl/nested/AGENTS.md", "src/etl/AGENTS.md", "AGENTS.md"]);
+    expect(second.rules.filter((rule: { text: string }) => rule.text === "Keep loaders deterministic.")
+      .map((rule: { source: string }) => rule.source)).toEqual(["src/etl/nested/AGENTS.md:2", "src/etl/AGENTS.md:1"]);
+  });
+
   it("can return the same rules and prior solutions together without turning private evidence into rules", async () => {
     const dir = world();
     const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
@@ -316,6 +345,7 @@ describe("dpek guidelines check: the changed lines of the branch, the team's lin
     sh(dir, ["switch", "-q", "-c", "feature/4713-orderexport", "origin/staging"]);
     write(dir, "src/etl/orders.py", "def export():\n    return 4\n");
     const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env.CODEX_THREAD_ID = "thread-1";
     const check = async (...extra: string[]) => {
       lines.length = 0;
       expect(await main(["guidelines", "check", ...extra], ctx, commands)).toBe(0);
@@ -329,6 +359,14 @@ describe("dpek guidelines check: the changed lines of the branch, the team's lin
     expect(second).not.toContain("Use snake_case for column names.");
     expect(second).toMatch(/against the same \d+ rules as before \(all of them again: dpek guidelines check --full\)/);
     expect(await check("--full")).toContain("Use snake_case for column names. (src/etl/AGENTS.md:3)");
+    ctx.env.CODEX_THREAD_ID = "thread-2";
+    expect(await check()).toContain("Use snake_case for column names.");
+    expect(await check()).toContain("rules as before");
+    write(dir, "src/etl/other.py", "def export():\n    return 3\n");
+    sh(dir, ["add", "src/etl/other.py"]);
+    expect(await check()).toContain("Use snake_case for column names.");
+    delete ctx.env.CODEX_THREAD_ID;
+    for (let i = 0; i < 2; i++) expect(await check()).toContain("Use snake_case for column names.");
   });
 
   it("clean changes: exit 0; --json carries the files, findings and rules", async () => {

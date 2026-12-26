@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { dpekDir } from "../src/lib/dpekDir.js";
 import { commands, main } from "../src/router.js";
 import { ctxFor, fakeFetch, sh, tmp, write, type Route } from "./helpers.js";
 import { makeNamedRepo, newParent, storyRoutes } from "./parity-helpers.js";
@@ -22,12 +24,55 @@ function teamRepo() {
 const configHome = tmp("dpek-cfg-");
 const run = async (dir: string, argv: string[], routes: Route[] = [], env: Record<string, string> = {}) => {
   const { ctx, lines, errs } = ctxFor(dir, fakeFetch(routes).fn);
-  ctx.env = { ...ctx.env, DPEK_CONFIG_HOME: configHome, ...env };
+  ctx.env = { ...ctx.env, DPEK_CONFIG_HOME: configHome, OPENCODE_SESSION_ID: "ses_initial", ...env };
   const code = await main(argv, ctx, commands);
   return { code, out: lines.join("\n"), err: errs.join("\n") };
 };
 
 describe("guidelines before writing, commit as the safety net", () => {
+  it("expires a display on rule changes, clock changes and the eight-hour limit", async () => {
+    const dir = teamRepo();
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env.OPENCODE_SESSION_ID = "chat-id-for-guideline-tests";
+    let time = Date.UTC(2026, 0, 1, 12);
+    ctx.now = () => time;
+    const show = async () => {
+      lines.length = 0;
+      expect(await main(["guidelines", "show", "--paths", "src/a.py"], ctx, commands)).toBe(0);
+      return lines.join("\n");
+    };
+    expect(await show()).toContain("Function names start with a verb");
+    expect(await show()).toMatch(/^Same /);
+    time += 8 * 60 * 60 * 1000;
+    expect(await show()).toContain("Function names start with a verb");
+    time--;
+    expect(await show()).toContain("Function names start with a verb");
+    write(dir, ".github/guidelines/python.md", TEAM_RULES + "- Prefer named parameters.\n");
+    expect(await show()).toContain("Prefer named parameters.");
+    expect(await show()).toMatch(/^Same /);
+    const receipts = readFileSync(dpekDir(dir, "guidelines-shown.json"), "utf8");
+    expect(receipts).not.toContain("chat-id-for-guideline-tests");
+    expect(receipts).not.toContain("Prefer named parameters.");
+  });
+
+  it("only shortens a repeat for the same known client and conversation", async () => {
+    const dir = teamRepo();
+    const show = async (env: Record<string, string>) => (await run(dir, ["guidelines", "show", "--paths", "src/a.py"], [], {
+      OPENCODE_SESSION_ID: "", CODEX_THREAD_ID: "", CODEX_SESSION_ID: "", DPEK_SESSION_ID: "", ...env,
+    })).out;
+    for (const env of [
+      { OPENCODE_SESSION_ID: "chat" }, { CODEX_THREAD_ID: "chat" }, { CODEX_SESSION_ID: "chat" },
+      { CODEX_THREAD_ID: "other", CODEX_SESSION_ID: "chat" }, { DPEK_SESSION_ID: "chat" },
+    ]) {
+      expect(await show(env)).toContain("Function names start with a verb");
+      expect(await show(env)).toMatch(/^Same /);
+    }
+    for (const env of [{}, { OPENCODE_SESSION_ID: " " }, { CODEX_THREAD_ID: "" }]) {
+      expect(await show(env)).toContain("Function names start with a verb");
+      expect(await show(env)).toContain("Function names start with a verb");
+    }
+  });
+
   it("story start and todo start carry the rules for the planned files; the same files again give one short line", async () => {
     const dir = teamRepo();
     const started = await run(dir, ["story", "start", "--id", "55", "--paths", "src/orders/export.py"], storyRoutes(55, { title: "Orders exporteren" }, []));

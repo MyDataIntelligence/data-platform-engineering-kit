@@ -46,6 +46,12 @@ Nothing is written without your answer, and a no is never asked again on this PC
 
 - Anywhere: `dpek guidelines status`. "Read" means that an agent ran `dpek guidelines show` here in the last 8 hours.
 
+That status covers the worktree. A new conversation still needs its own copy of the rules.
+`dpek guidelines show` and `check` shorten repeated text for the same files in a known conversation for up to eight hours.
+The CLI checks `OPENCODE_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID` and `DPEK_SESSION_ID` in that order.
+Without an identifier it prints the rules again. An integration can set `DPEK_SESSION_ID` to a distinct value per conversation.
+Use `--full` to see the complete text again.
+
 ## Limits
 
 - One sentence of at most 200 characters per rule: agents get no more of it.
