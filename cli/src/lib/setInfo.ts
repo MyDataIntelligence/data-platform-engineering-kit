@@ -18,6 +18,10 @@ export interface SetInfo {
   kind: SetKind;
 }
 
+/** Never infer a worktree from its repository name when the set points elsewhere. */
+export const customSetPath = (folder: string, repo: { name: string; path: string }): boolean =>
+  resolve(folder, repo.name) !== resolve(repo.path);
+
 const under = (cwd: string, p: string) => {
   const a = resolve(cwd).toLowerCase();
   const b = resolve(p).toLowerCase();

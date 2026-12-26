@@ -7,7 +7,7 @@ import { DpekError } from "./errors.js";
 import { excludeDpekFiles, listWorktrees, mustGit, pruneIfSafe, refSha, samePath, tryGit, unpushedCount } from "./gitx.js";
 import { clientForDir, resolveRepoDirs } from "./repos.js";
 import { fetchOrigins, gitRawAsync, parallelRepos, perRepository } from "./parallel.js";
-import { findSet } from "./setInfo.js";
+import { customSetPath, findSet } from "./setInfo.js";
 import { baseFor } from "./story-flow.js";
 import { loadTeam } from "./team.js";
 import { getWorkItem, storyBranchName } from "./workitems.js";
@@ -209,7 +209,11 @@ export async function listSets(ctx: Ctx, o: { root?: string; json?: boolean }): 
   if (o.json) return JSON.stringify(sets.map((s) => ({ folder: s.folder, ...s.meta, status: s.meta.repos.map((r) => ({ name: r.name, branch: repoBranch(s.meta, r), status: status(r.path) })) })));
   if (!sets.length) return "no worktree sets";
   return sets
-    .map((s) => `story ${s.meta.story} '${s.meta.branch}' ${s.folder}\n` + s.meta.repos.map((r) => `  ${r.name}${repoBranch(s.meta, r) !== s.meta.branch ? ` on '${repoBranch(s.meta, r)}'` : ""}: ${status(r.path)}`).join("\n"))
+    .map((s) => `story ${s.meta.story} '${s.meta.branch}' ${s.folder}\n` + s.meta.repos.map((r) => {
+      const branch = repoBranch(s.meta, r);
+      const at = customSetPath(s.folder, r) ? ` at ${r.path}` : "";
+      return `  ${r.name}${branch !== s.meta.branch ? ` on '${branch}'` : ""}: ${status(r.path)}${at}`;
+    }).join("\n"))
     .join("\n");
 }
 
