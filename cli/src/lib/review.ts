@@ -1,3 +1,4 @@
+import { parallelOf } from "./pool.js";
 import { presentation } from "./personalOutput.js";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
@@ -81,7 +82,7 @@ async function allChangedPaths(c: AdoClient, id: number): Promise<Set<string> | 
 
 async function fileAt(c: AdoClient, path: string, commit: string): Promise<string | undefined> {
   try {
-    return (await c.getText(`${c.repoPath()}/items`, { path, "versionDescriptor.version": commit, "versionDescriptor.versionType": "commit", $format: "text" })).replace(/^﻿/, "");
+    return await c.getText(`${c.repoPath()}/items`, { path, "versionDescriptor.version": commit, "versionDescriptor.versionType": "commit", $format: "text" });
   } catch {
     return undefined;
   }
@@ -108,10 +109,29 @@ export async function reviewShow(ctx: Ctx, o: ShowOpts): Promise<string> {
   const tf = await import("./tfRepo.js");
   const infra = changes.some((c) => /\.tf$/i.test(c.path)) || tf.isTerraformRepo(root);
   const tfRisk: { file: string; flags: string[] }[] = [];
-  if (!o.noDiff && it?.sourceRefCommit && it.commonRefCommit) {
+  const iterationCommit = it?.sourceRefCommit?.commitId;
+  const baseCommit = it?.commonRefCommit?.commitId;
+  const sourceCommit = iterationCommit || pr.lastMergeSourceCommit?.commitId;
+  // The diff and inline context use the same immutable text for this client and
+  // iteration. Only successful source reads can answer the second consumer.
+  const sourceFiles = iterationCommit && /^[a-f0-9]{40}$/i.test(iterationCommit) ? new Map<string, string>() : undefined;
+  let sourceBudget = 1_000_000; // keep at most this many source characters for inline context
+  // An incomplete iteration must never turn a diff into an unversioned read.
+  if (!o.noDiff && iterationCommit && baseCommit) {
+    const blobReads = parallelOf(ctx.env.DPEK_PARALLEL) > 1 ? client.limited(2) : undefined;
     for (const ch of changes.slice(0, maxFiles)) {
-      const before = ch.type === "add" ? "" : await fileAt(client, ch.path, it.commonRefCommit.commitId);
-      const after = ch.type === "delete" ? "" : await fileAt(client, ch.path, it.sourceRefCommit.commitId);
+      const readBase = () => ch.type === "add" ? "" : fileAt(blobReads ?? client, ch.path, baseCommit);
+      const readSource = () => ch.type === "delete" ? undefined : fileAt(blobReads ?? client, ch.path, iterationCommit);
+      // Do not start reads for another file before processing this pair.
+      const [base, source] = blobReads
+        ? await Promise.all([readBase(), readSource()])
+        : [await readBase(), await readSource()];
+      const before = base?.replace(/^\uFEFF/, "");
+      if (sourceFiles && source !== undefined && source.length <= sourceBudget) {
+        sourceFiles.set(ch.path, source);
+        sourceBudget -= source.length;
+      }
+      const after = ch.type === "delete" ? "" : source?.replace(/^\uFEFF/, "");
       if (before === undefined || after === undefined) continue;
       const d = diffLines(before, after, o.maxDiffLines ?? 120);
       ch.added = d.added;
@@ -123,7 +143,7 @@ export async function reviewShow(ctx: Ctx, o: ShowOpts): Promise<string> {
   }
   // without the contents (no diff, or more files than shown): an infra repository's pipeline YAML is named all the same
   if (infra) for (const ch of changes) if (/(^|\/)[^/]*\.ya?ml$/i.test(ch.path) && /pipeline|azure-pipelines|\.azuredevops|cicd|deploy|infra|terraform/i.test(ch.path) && !tfRisk.some((r) => r.file === ch.path)) tfRisk.push({ file: ch.path, flags: [] });
-  const threads = await getThreads(client, id, it?.sourceRefCommit?.commitId ?? pr.lastMergeSourceCommit?.commitId, true);
+  const threads = await getThreads(client, id, sourceCommit, true, sourceFiles && sourceCommit ? { commit: sourceCommit, files: sourceFiles } : undefined);
   const wi = pr.workItemRefs?.[0]?.id ?? workItemFromBranch(shortBranch(pr.sourceRefName));
   if (o.json) return JSON.stringify({ pr: id, title: pr.title, status: pr.status, author: pr.createdBy?.displayName, source: shortBranch(pr.sourceRefName), target: shortBranch(pr.targetRefName), story: wi, description: pr.description ?? "", changes, threads, ...(cicd.length ? { fabricCicd: cicd } : {}), ...(tfRisk.length ? { highRisk: tfRisk } : {}) });
   return formatShow(id, pr, wi, changes, threads, maxFiles, cicd, tfRisk, presentation(ctx, "review"));

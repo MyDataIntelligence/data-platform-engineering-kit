@@ -122,6 +122,59 @@ describe("comments get --context", () => {
     expect(t.calls.some(r=>itemPath(4).test(r.url)||itemPath(8).test(r.url))).toBe(false);
   });
 
+  it.each([false, true])("keeps context server diagnostics out of output (json=%s)", async (json) => {
+    const t = setup([
+      { match: refsPath(), respond: () => ({ body: { value: [{ id: 615 }, { id: 616 }, { id: 617 }] } }) },
+      { match: itemPath(615), respond: () => ({ status: 403, body: { message: "linked work item's identity could not be verified PRIVATE_SERVER_DETAIL" } }) },
+      { match: itemPath(616), respond: () => ({ body: item(616, storyFields("")) }) },
+      { match: itemPath(617), respond: () => ({ body: item(617) }) },
+    ]);
+    expect(await main(["comments", "get", "--pr", "42", "--context", ...(json ? ["--json"] : [])], t.ctx)).toBe(0);
+    const out = t.lines.join("\n");
+    expect(out).not.toContain("PRIVATE_SERVER_DETAIL");
+    expect(out).toContain("access refused (HTTP 403)");
+    expect(out).toContain("linked work item's project or title could not be read");
+    expect(out).toContain("Kortingsbeleid");
+    expect(t.calls).toHaveLength(6);
+    expect(t.calls.every(c => c.method === "GET")).toBe(true);
+    if (json) expect(JSON.parse(t.lines[0]).context.unavailable).toEqual([
+      { id: 615, reason: "access refused (HTTP 403)" },
+      { id: 616, reason: "linked work item's project or title could not be read" },
+    ]);
+  });
+
+  it("does not interpret transport error text as an HTTP status", async () => {
+    const t = setup([
+      { match: refsPath(), respond: () => { throw new Error("transport failure (403) PRIVATE_TRANSPORT_DETAIL"); } },
+    ]);
+    expect(await main(["comments", "get", "--pr", "42", "--context", "--json"], t.ctx)).toBe(0);
+    expect(JSON.parse(t.lines[0]).context.unavailable).toEqual([{ reason: "could not read from Azure DevOps" }]);
+    expect(t.lines[0]).not.toContain("PRIVATE_TRANSPORT_DETAIL");
+  });
+
+  it("reports a malformed linked list with the local validation message", async () => {
+    const t = setup([{ match: refsPath(), respond: () => ({ body: { value: "PRIVATE_LIST_DETAIL" } }) }]);
+    expect(await main(["comments", "get", "--pr", "42", "--context", "--json"], t.ctx)).toBe(0);
+    expect(JSON.parse(t.lines[0]).context.unavailable).toEqual([{ reason: "linked work item list was incomplete" }]);
+    expect(t.lines[0]).not.toContain("PRIVATE_LIST_DETAIL");
+    expect(t.calls).toHaveLength(3);
+  });
+
+  it("keeps comments but skips linked context if the PR response names a different project", async () => {
+    const t = setup([
+      { match: new RegExp(PR + "\\?"), respond: () => ({ body: {
+        ...pr, repository: { name: "test-repo", project: { name: "wrong-project" } },
+      } }) },
+      { match: refsPath(), respond: () => ({ body: { value: [{ id: 615 }] } }) },
+      { match: itemPath(615), respond: () => ({ body: item(615) }) },
+    ]);
+    expect(await main(["comments", "get", "--pr", "42", "--context", "--json"], t.ctx)).toBe(0);
+    const result = JSON.parse(t.lines[0]);
+    expect(result.threads).toHaveLength(1);
+    expect(result.context).toMatchObject({ stories: [], unavailable: [{ reason: "pull request identity could not be verified for linked context" }] });
+    expect(t.calls).toHaveLength(2);
+  });
+
   it("lists the option in help for get only", async () => {
     const options=(await optionTable()).options.comments;
     expect(options.get.has("--context")).toBe(true);
