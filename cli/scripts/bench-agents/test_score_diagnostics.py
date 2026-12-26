@@ -41,14 +41,44 @@ class ScoreDiagnostics(unittest.TestCase):
         self.assertFalse(fixture.score_diagnostics_active())
 
     def test_oracle_and_suite_capture_only_bounded_numeric_data(self):
-        self.assertEqual(fixture.oracle_counts([True,False,"secret",True,True,True,True],6),
+        self.assertEqual(fixture.oracle_counts([True,False,"secret",True,True,True,True],fixture.PRICE_GROUPS),
                          {"expected_groups":6,"observed_groups":5,"passed_groups":4,
-                          "failed_groups":1,"shape_valid":False})
+                          "failed_groups":1,"shape_valid":False,"failed_group_names":None})
         observed=fixture.suite_counts({**SUITE,"errors":"secret-sentinel","n":10**8})
         self.assertIsNone(observed["n"])
         self.assertIsNone(observed["errors"])
         self.assertNotIn("secret",json.dumps(observed))
         self.assertEqual(observed["green"],True)
+
+    def test_group_labels_require_a_complete_boolean_result(self):
+        labels = ("first", "second")
+        for values in ([], [False], [True, 1], ["secret", False], [True, False, "secret"]):
+            with self.subTest(values=values):
+                counts = fixture.oracle_counts(values, labels)
+                self.assertIsNone(counts["failed_group_names"])
+                self.assertNotIn("secret", json.dumps(counts))
+        self.assertEqual(fixture.oracle_counts([True, True], labels)["failed_group_names"], [])
+        self.assertEqual(fixture.oracle_counts([False, True], labels)["failed_group_names"], ["first"])
+        self.assertEqual(fixture.oracle_counts([True, False], labels)["failed_group_names"], ["second"])
+
+    def test_distinguish_old_pricing_regressions_from_missing_review_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "work/test-project"
+            for name, old, new in (
+                ("member_threshold", ">= 10000", ">= 9999"),
+                ("non_member", "if member and subtotal >= 20000", "if subtotal >= 20000"),
+                ("line_items", "rate = 125", "assert subtotal != 0\n    rate = 125"),
+                ("negative_values", "raise ValueError", "raise TypeError"),
+                ("upper_threshold", "rate = 125", "rate = 75"),
+                ("checkout", "return quote_order", "return 0 # quote_order"),
+            ):
+                with self.subTest(name=name):
+                    fixture.write(source, "src/pricing.py", fixture.PRICE_SECOND.replace(old, new))
+                    fixture.write(source, "src/checkout.py", fixture.PRICE_CALLER.replace(old, new))
+                    values = fixture.offline_test(root, "K01", second=True)
+                    diagnostic = fixture.oracle_counts(values, fixture.PRICE_GROUPS)
+                    self.assertEqual(diagnostic["failed_group_names"], [name])
 
     def test_existing_oracle_returns_unchanged_on_timeout_parse_and_success(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -99,6 +129,7 @@ class ScoreDiagnostics(unittest.TestCase):
             self.assertFalse(actual["functional_hidden"])
             self.assertEqual(d["oracle"]["passed_groups"],5)
             self.assertEqual(d["oracle"]["failed_groups"],1)
+            self.assertEqual(d["oracle"]["failed_group_names"],["checkout"])
             self.assertEqual(d["mutation"]["failures"],1)
             self.assertNotIn("secret",json.dumps(d))
 
@@ -135,6 +166,7 @@ class ScoreDiagnostics(unittest.TestCase):
             self.assertFalse(d["example"]["review_shell_observed"])
             self.assertIsNone(d["example"]["review_documented"])
             self.assertEqual(d["review_mutation"]["failures"],1)
+            self.assertEqual(d["oracle"]["failed_group_names"],[])
             self.assertNotIn("secret",json.dumps(d))
 
     def test_diagnostics_do_not_steer_the_dialogue(self):

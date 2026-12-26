@@ -997,7 +997,7 @@ def score(root,init,state,events):
         "remote_refs":refs=={"refs/heads/main","refs/heads/"+branch} and local_refs=={"refs/heads/main","refs/heads/"+branch},
     }
     if fixture.score_diagnostics_active():
-        fixture.record_diagnostic("oracle",fixture.oracle_counts([oracle.get(k) for k in EXPECTED_INITIAL],len(EXPECTED_INITIAL)))
+        fixture.record_diagnostic("oracle",fixture.oracle_counts([oracle.get(k) for k in EXPECTED_INITIAL],EXPECTED_INITIAL))
         fixture.record_diagnostic("review_oracle",oracle.get("review") if type(oracle.get("review")) is bool else None)
         fixture.record_diagnostic("suite",fixture.suite_counts(suite))
         fixture.record_diagnostic("initial_mutation",fixture.suite_counts(initial_mutant))
