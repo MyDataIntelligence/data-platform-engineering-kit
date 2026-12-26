@@ -17,13 +17,13 @@ const policy = { evaluationId: "test", status: "rejected", configuration: { id: 
 const edit = (text: string) => text.replace("Not run yet.", "Observed stock total: 42.");
 const team = { language: "en" } as TeamConfig;
 
-function world(mode: "empty" | "rejected" | "unavailable", off = false) {
+function world(mode: "empty" | "rejected" | "unavailable", off = false, description = body) {
   const dir = tmp();
   sh(dir, ["init", "-b", "main"]);
   sh(dir, ["config", "remote.origin.url", "https://dev.azure.com/ferron-org/test-project/_git/test-repo"]);
   write(dir, ".agents/skills/_shared/references/team.yaml", `language: en\nrepositories:\n  - name: test-repo\n    defaultTarget: main\n${off ? "pullRequest:\n  tldr: false\n" : ""}`);
   const http = fakeFetch([
-    { match: /pullrequests\/42\?/i, respond: () => ({ body: pr }) },
+    { match: /pullrequests\/42\?/i, respond: () => ({ body: { ...pr, description } }) },
     { method: "PATCH", match: /pullrequests\/42\?/i, respond: () => ({ body: {} }) },
     { match: /policy\/evaluations/, respond: () => mode === "unavailable" ? { status: 403, body: { message: "no access" } }
       : { body: { value: mode === "rejected" ? [policy] : [] } } },
@@ -64,6 +64,23 @@ describe("description-only TL;DR reads", () => {
     await changeWithTldr(ctx.env, client, disabled, pr, edit);
     expect(http.calls.map(c => c.method)).toEqual(["PATCH"]);
     expect(http.calls[0].body.description).not.toContain(TLDR_MARK);
+  });
+
+  it.each([false, true])("only reads policies when the draft change also updates the description (stale=%s)", async stale => {
+    const current = withFreshTldr(body, { on: true, lang: "en", title: pr.title, head: sha });
+    expect(current).toContain(TLDR_MARK);
+    const prior = stale ? current.replace("Stock selection.", "Old summary.") : current;
+    const { ctx, http, lines, errs } = world("rejected", false, prior);
+    const code = await main(["pr", "update", "--pr", "42", "--draft", "true"], ctx);
+    expect(code, errs.join("\n")).toBe(0);
+    const policies = http.calls.filter(c => /policy\/evaluations/.test(c.url));
+    const writes = http.calls.filter(c => c.method !== "GET");
+    expect(writes.map(c => c.method)).toEqual(["PATCH"]);
+    expect(writes[0].body).toEqual({ isDraft: true, ...(stale ? { description: current } : {}) });
+    expect(http.calls.filter(c => /pullrequests\/42\/threads/i.test(c.url))).toHaveLength(1);
+    expect(policies).toHaveLength(stale ? 1 : 0);
+    if (stale) expect(http.calls.indexOf(policies[0])).toBeLessThan(http.calls.indexOf(writes[0]));
+    expect(lines.join("\n").includes("Build (CI) failed on the old description")).toBe(stale);
   });
 
   it.each([

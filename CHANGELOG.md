@@ -6,6 +6,7 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 - Publish separate PR descriptions and test evidence for each repository with `dpek commit --pr --all-repos --body-dir <dir>` or `dpek pr create --all-repos --body-dir <dir>`. A partial failure identifies what was done and where to resume.
 - `dpek status --resume --all-repos` stays local across a repository set. Worktree lists include nonstandard checkout paths.
+- Updating PR metadata skips the build policy read when the summary is current and the description stays unchanged.
 - Before reporting green, `dpek status` verifies successful builds against the live source, the available target revision and the PR build policies. A partially successful run is reported as `partial`.
 - If several PRs share a branch, status shows all their numbers. Waiting or editing by branch stops on a conflicting selection. An explicit target can select a unique PR for creation or update.
 - PR creation checks the branch and commit across Git hooks. A changed checkout stops publication of the PR. A partial push to multiple destinations is reported separately.
