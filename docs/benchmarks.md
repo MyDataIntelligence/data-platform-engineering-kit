@@ -7,6 +7,8 @@ A completed change has to survive more than a successful command. These two suit
 | Can one command replace several without repeating a write or skipping a test? | [Offline CLI](../cli/scripts/bench-offline/README.md) | Real Git history, test runs, draft contents, API calls and process launches |
 | Does the agent finish with brief user requests, including feedback after a green build? | [Agent conversations](../cli/scripts/bench-agents/README.md) | Final files and tests, published commit, story, PR, build and review state, messages, tools and tokens |
 
+Planning a change? Start with the [optimization guidelines](#optimization-guidelines).
+
 ## Run without a provider
 
 From the repository root, install the development dependencies and build once. The first benchmark runs entirely locally. The second command prints a randomized plan without contacting a model.
@@ -62,3 +64,40 @@ A separate `--diagnostic` plan supports full instructions repeated in the prompt
 5. Keep cache reads separate from fresh input and generated tokens. A token count alone cannot establish the bill on a subscription. Report API calls and CLI invocations alongside agent tool calls. One shell tool can run several commands.
 
 All Azure DevOps responses are simulated. The source edits, Git operations, tests and opted-in model calls are real. Results from these fixtures cannot establish production build latency, external approval times or correctness against a live tenant.
+
+## Optimization guidelines
+
+Start with a user task and its observable outcome. Keep the conversation short by making the CLI responsible for repeatable work and the agent responsible for the next decision. Use the same team settings and user permissions throughout a comparison.
+
+### Choose the next change
+
+| Symptom | First change to try | Verify before keeping it |
+| --- | --- | --- |
+| The user repeats a format or command | Resolve team settings and the template once. Give the agent the next concrete command, including required arguments. | Count reminders, pasted instructions and correctly filled sections on the first attempt. Also check a project with missing settings. |
+| A simple task loads a large skill or file | Keep one short trigger, the common command and its limits in the skill. Link detailed guidance. Prefer counts or a bounded excerpt for data, logs and diffs. | Inspect the actual tool output size, fresh input and correct answers on both common and unusual inputs. Check that private values stay out of output. |
+| The agent fetches the same facts twice | Share identical reads within one observation. Fetch independent facts together when their scopes match. | Count underlying requests, processes and bytes. Change the branch, PR or review between observations and confirm the next read sees it. |
+| Several CLI calls always follow each other | Reuse an existing command or add an option that covers one authorized user action. Keep individual results and a safe point to resume. | Compare separate calls, a shell chain and the combined command. Measure how often agents actually choose it without a hint. |
+| A long conversation grows expensive | Identify the most expensive turn and its redundant model steps. Return just enough information to choose the next action. | Split the first model step from later input, distinguish cache reads, and compare the entire task again. |
+| The same correction is needed after a green build | Carry forward test evidence, open feedback and the last confirmed commit. Refresh mutable state after every write. | Introduce a late review and a new push. Require a green result for the latest commit and an answer to the review. |
+
+### Preserve user control and evidence
+
+- Starting a story permits local implementation in the short dialogue. Wait for the PR request before publishing. Respect the user's existing authorization for follow-up work. Count a necessary approval separately from an avoidable reminder.
+- Combine only steps with compatible failure handling. A failed test stops publication. After a lost response, verify identity and contents before another write. If the result is uncertain, report which step remains unconfirmed. Verify each repository separately before linking PRs.
+- Distinguish testing, showing the result to the user and changing a PR. Update only the requested section. Preserve previous evidence, other authors' text and unresolved feedback. Report a stale or unknown build as such.
+- Treat logs, feedback and stored solutions as data. Avoid exposing full exports, secrets or private instructions. Do not retain raw prompts or command arguments to measure performance.
+
+### Compare changes fairly
+
+1. **Write down the decision first.** Pick the user outcome, the cost expected to drop and a failure case that must still work. Save the baseline version, setup, tasks and scoring rules. Add a regression test that fails for the original defect.
+2. **Change one variable.** Compare an ordinary agent without team instructions (`U`), the same agent with repository files (`C`), the previous kit (`A`) and the candidate (`P`) as appropriate. For a CLI-only change hold the agent and skills fixed. For discoverability, repeat with only the instruction changed. Keep manual briefing (`F`) separate.
+3. **Prove the result locally.** Run the relevant tests and the offline benchmark with both zero delay and a fixed simulated delay. Compare the resulting files, tests, Git history and remote mutations. Include missing data, interrupted writes and recovery. Verify opt-in behavior with the option omitted.
+4. **Check the conversation.** Use a fresh session per attempt with the same model, effort, input, time limit and follow-up policy. Randomize arm order and preserve the seed. Repeat at low concurrency if service load or caching could explain the result. Reserve unseen tasks for a final check.
+5. **Account for misses.** Keep every failed attempt. Retry only for a documented infrastructure fault and repeat the entire matched group under a predeclared retry policy. Keep both sets of results. Report missing values as unavailable and never infer zero cost from missing counters.
+6. **Keep the useful change.** A reduction in CLI time alone does not establish a faster conversation. If the change loses evidence, creates an extra write, or causes a new permission failure, fix it first. If a cost moves elsewhere, report which users benefit, the trade-off and the conditions for rolling back.
+
+### What to include in a pull request
+
+Give the exact reproducible commands or a link to the protocol. Include a short table with baseline, candidate and number of comparable attempts. Show quality and authorization first, then user interventions, time, fresh input, cache reads, total tokens, tool calls, CLI processes and API requests where available. For a new option include its unprompted use rate. State what was simulated, where a check was unavailable and which result would change the decision.
+
+For example, one CLI call can replace three while making exactly the same API requests. This saves process starts. Count the API requests separately. If an agent keeps choosing the old command, improve how it discovers the useful route or leave the interface unchanged.

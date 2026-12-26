@@ -9,10 +9,12 @@ import math
 from pathlib import Path
 import statistics
 
+import usage
+
 OUTCOMES = ("PASS", "FAIL", "INFRA", "UNKNOWN")
 METRICS = (
     "seconds", "wall_seconds", "profile_preparation_seconds", "total", "uncached",
-    "cache", "cache_write", "input_total", "output", "reasoning", "cost", "steps",
+    "cache", "cache_write", "input_total", *usage.FIELDS, "output", "reasoning", "cost", "steps",
     "tool_calls", "tool_errors", "tool_bytes", "dpek_calls", "api_requests", "api_help_calls",
     "dpek_processes", "dpek_help_calls", "dpek_combinations", "ado_cli_processes", "assistant_messages", "observed_tokens",
     "skill_calls", "reported_errors", "user_messages", "user_chars", "extra_team_chars",
@@ -178,6 +180,12 @@ def interaction_values(row):
 
 def measured(row, extra_seconds):
     values = {key: number(row.get(key)) for key in METRICS}
+    # Old results have no split. Even if a legacy client supplied a first
+    # aggregate, the fresh/read partition cannot be reconstructed from it.
+    audit = row.get("model_audit") or {}
+    if (not usage.valid_breakdown(row) or status(row) == "INFRA"
+            or isinstance(audit, dict) and (audit.get("status") == "mismatch" or audit.get("token_status") == "mismatch")):
+        values.update(dict.fromkeys(usage.FIELDS))
     values.update(interaction_values(row))
     if values["uncached"] is not None and values["cache"] is not None:
         values["input_total"] = values["uncached"] + values["cache"]

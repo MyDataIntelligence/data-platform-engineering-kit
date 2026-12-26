@@ -5,7 +5,8 @@
 - `skills/` is the generic skill pack: see "Skills: rules and limits" below. Run `npm run lint:skills` in `cli/`.
 - Team knowledge never goes into this repository: no organisation, project, repository or person names, no absolute paths. Examples use the synthetic project `ferron-test` / `test-project`.
 - Prose for pull requests, stories and comments is passed to the CLI as files (`--body-file`, `--replies-file`), never inline.
-- Keep each rule in one place; update existing files instead of duplicating.
+- Keep each rule in one place. Update existing files instead of duplicating.
+- For CLI, agent and skill optimizations, follow the [optimization guidelines](docs/benchmarks.md#optimization-guidelines). Record the baseline, the user-visible outcome and any trade-offs in the pull request.
 
 
 ## Skills: rules and limits
