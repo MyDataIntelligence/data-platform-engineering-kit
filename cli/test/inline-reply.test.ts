@@ -13,6 +13,8 @@ describe("parseInlineReply", () => {
     expect(() => parseInlineReply("fixed:x")).toThrow(/<threadId>:<status>:<text>/);
     expect(() => parseInlineReply("7:resolved:x")).toThrow(/status 'resolved' must be one of fixed\|wontFix\|closed\|active/);
     expect(() => parseInlineReply("7::")).toThrow(/needs text and\/or status/);
+    expect(() => parseInlineReply("0:fixed:")).toThrow(/threadId/);
+    expect(() => parseInlineReply("9007199254740993::check")).toThrow(/threadId/);
   });
 });
 

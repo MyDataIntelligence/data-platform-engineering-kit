@@ -16,7 +16,7 @@ interface RawComment {
   content?: string;
   commentType?: string;
   isDeleted?: boolean;
-  author?: { displayName?: string };
+  author?: { id?: string; displayName?: string };
 }
 interface RawThread {
   id: number;
@@ -44,6 +44,10 @@ const OPEN = new Set(["active", "pending", ""]);
 export const REPLY_STATUSES = ["fixed", "wontFix", "closed", "active"] as const;
 const CONTEXT = 2;
 
+function visibleComments(t: RawThread): RawComment[] {
+  return (t.comments ?? []).filter((c) => !c.isDeleted && (c.commentType ?? "text") !== "system");
+}
+
 export async function getThreads(
   client: AdoClient,
   prId: number,
@@ -56,7 +60,7 @@ export async function getThreads(
   const out: ThreadView[] = [];
   for (const t of threads) {
     if (t.isDeleted) continue;
-    const comments = (t.comments ?? []).filter((c) => !c.isDeleted && (c.commentType ?? "text") !== "system");
+    const comments = visibleComments(t);
     if (!comments.length) continue;
     const status = t.status ?? "active";
     if (!includeResolved && !OPEN.has(status)) continue;
@@ -335,20 +339,29 @@ export interface Reply {
   status?: (typeof REPLY_STATUSES)[number];
 }
 
+function replyThreadId(value: unknown, source: string): number {
+  const id = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) throw new DpekError(`${source}: threadId must be a positive integer`);
+  return id;
+}
+
 export function parseReplies(yamlText: string): Reply[] {
   const doc = parse(yamlText) as unknown;
   const list = Array.isArray(doc) ? doc : (doc as { replies?: unknown })?.replies;
   if (!Array.isArray(list)) throw new DpekError("replies file must be a yaml list of {threadId, text, status}");
   return list.map((r0: Record<string, unknown>, i) => {
     let r = r0;
+    if (!r || typeof r !== "object" || Array.isArray(r)) throw new DpekError(`replies[${i}]: expected threadId, text and/or status`);
     // an agent often writes {thread, resolve: true}: take that as {threadId, status: fixed}; anything else unknown is an error
     const known = new Set(["threadId", "thread", "text", "status", "resolve"]);
     const stray = Object.keys(r ?? {}).filter((k) => !known.has(k));
     if (stray.length) throw new DpekError(`replies[${i}]: unknown key '${stray[0]}'; use threadId, text and status (fixed|wontFix|closed|active)`);
     if (r.status === undefined && (r.resolve === true || r.resolve === "true")) r = { ...r, status: "fixed" };
     if (r.threadId === undefined && r.thread !== undefined) r = { ...r, threadId: r.thread };
-    const threadId = Number(r.threadId);
-    if (!Number.isInteger(threadId) || threadId <= 0) throw new DpekError(`replies[${i}]: threadId is missing or not a number`);
+    const threadId = replyThreadId(r.threadId, `replies[${i}]`);
+    if (r.thread !== undefined && replyThreadId(r.thread, `replies[${i}]`) !== threadId) throw new DpekError(`replies[${i}]: threadId and thread disagree`);
+    if (r.text !== null && typeof r.text === "object") throw new DpekError(`replies[${i}]: text must be a scalar`);
+    if (r.status !== undefined && r.status !== null && typeof r.status !== "string") throw new DpekError(`replies[${i}]: status must be a string`);
     const status = r.status === undefined || r.status === null ? undefined : String(r.status);
     if (status && !(REPLY_STATUSES as readonly string[]).includes(status)) {
       throw new DpekError(`replies[${i}]: status '${status}' must be one of ${REPLY_STATUSES.join("|")}`);
@@ -367,11 +380,80 @@ export function parseInlineReply(s: string, i = 0): Reply {
   if (status && !(REPLY_STATUSES as readonly string[]).includes(status)) throw new DpekError(`--reply ${i + 1}: status '${status}' must be one of ${REPLY_STATUSES.join("|")}`);
   const text = m[3].trim();
   if (!text && !status) throw new DpekError(`--reply ${i + 1}: needs text and/or status`);
-  return { threadId: Number(m[1]), text: text || undefined, status: status as Reply["status"] };
+  return { threadId: replyThreadId(m[1], `--reply ${i + 1}`), text: text || undefined, status: status as Reply["status"] };
+}
+
+type PreparedReply = Reply & { content?: string };
+
+function prepareReply(r: Reply): PreparedReply {
+  if (!r.text) return r;
+  const content = stripSignature(r.text);
+  if (!content.trim()) throw new DpekError(`thread ${r.threadId}: reply is empty after removing the signature; nothing posted`);
+  return { ...r, content };
+}
+
+const comparableReply = (text: string) => text.replace(/\r\n/g, "\n").trim();
+
+/** A retry can contain several answers on the same thread, with a failure between any two.
+ * Only skip a prefix that matches this caller's most recent visible messages in that order. */
+async function postedReplies(client: AdoClient, threads: Map<number, RawThread>, replies: PreparedReply[]): Promise<Set<PreparedReply>> {
+  const skip = new Set<PreparedReply>();
+  const series = new Map<number, PreparedReply[]>();
+  for (const r of replies) {
+    if (!r.content) continue;
+    const pending = series.get(r.threadId) ?? [];
+    const previous = pending.at(-1)?.content;
+    // The earlier entry will either succeed or stop the batch before this one.
+    if (previous && comparableReply(previous) === comparableReply(r.content)) skip.add(r);
+    else pending.push(r);
+    series.set(r.threadId, pending);
+  }
+
+  let actor = "";
+  for (const [id, pending] of series) {
+    const visible = visibleComments(threads.get(id)!);
+    for (let count = Math.min(visible.length, pending.length); count > 0; count--) {
+      const tail = visible.slice(-count);
+      if (!tail.every((c, i) => {
+        const existing = comparableReply(c.content ?? "");
+        return existing === comparableReply(pending[i].content!) || existing === comparableReply(pending[i].text!);
+      })) continue;
+      // Only a possible retry needs an identity read, once per batch and before the first write.
+      const authors = tail.map((c) => c.author?.id);
+      if (!actor && authors.every((a) => typeof a === "string" && a.trim())) {
+        const { myId } = await import("./work.js");
+        actor = await myId(client).catch(() => "");
+      }
+      if (typeof actor !== "string" || !actor.trim() || authors.some((a) => typeof a !== "string" || !a.trim())) {
+        throw new DpekError(`thread ${id}: cannot verify the author of an identical reply; nothing posted or changed. Check the thread before retrying`);
+      }
+      if (!authors.every((a) => a!.toLowerCase() === actor.toLowerCase())) continue;
+      for (const r of pending.slice(0, count)) skip.add(r);
+      break;
+    }
+  }
+  return skip;
+}
+
+/** An earlier status in a confirmed exchange must not be replayed. A failed
+ * retry could otherwise leave a thread closed even after it was reopened.
+ * Keep the original write order from the first new answer on each thread. */
+function supersededStatuses(replies: PreparedReply[], posted: Set<PreparedReply>): Set<PreparedReply> {
+  const prior = new Map<number, PreparedReply>();
+  const started = new Set<number>();
+  const superseded = new Set<PreparedReply>();
+  for (const r of replies) {
+    if (r.content && !posted.has(r)) started.add(r.threadId);
+    if (!r.status || started.has(r.threadId)) continue;
+    const before = prior.get(r.threadId);
+    if (before?.content) superseded.add(before);
+    prior.set(r.threadId, r);
+  }
+  return superseded;
 }
 
 export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: string; replies?: string[]; json?: boolean; returnThreads?: boolean }): Promise<string> {
-  const replies = [...(o.repliesFile ? parseReplies(readUtf8(o.repliesFile)) : []), ...(o.replies ?? []).map(parseInlineReply)];
+  const replies = [...(o.repliesFile ? parseReplies(readUtf8(o.repliesFile)) : []), ...(o.replies ?? []).map(parseInlineReply)].map(prepareReply);
   if (!replies.length) throw new DpekError("dpek comments reply needs --replies-file <file.yaml> or one or more --reply \"<threadId>:<status>:<text>\"");
   const { root, client } = prPlace(ctx, o.pr);
   const pr = await resolvePrForWrite(ctx, client, root, o.pr);
@@ -384,46 +466,56 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
   } catch (e) {
     throw new DpekError(`the threads of PR !${pr.pullRequestId} could not be read (${(e as Error).message.split("\n")[0]}): nothing was posted; run the command again`);
   }
-  const unknown = [...new Set(replies.map((r) => r.threadId).filter((id) => !threads.some((t) => t.id === id)))];
+  const byId = new Map(threads.map((t) => [t.id, t]));
+  const unknown = [...new Set(replies.map((r) => r.threadId).filter((id) => !byId.has(id)))];
   if (unknown.length) {
     const own = threads.filter((t) => (t.comments ?? []).some((c) => !c.isDeleted && (c.commentType ?? "text") !== "system")).map((t) => t.id);
     throw new DpekError(`thread${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")} ${unknown.length > 1 ? "are" : "is"} not in PR !${pr.pullRequestId}: nothing was posted (its threads: ${own.slice(0, 30).join(", ") || "none"}; dpek comments get --pr ${pr.pullRequestId})`);
   }
+  const alreadyPosted = await postedReplies(client, byId, replies);
+  const superseded = supersededStatuses(replies, alreadyPosted);
+  const seen = new Map<number, number>();
   const done: string[] = [];
   // the reply was in its thread already, only the status was set now
   const statusSet: string[] = [];
   const there: string[] = [];
-  const finished: Reply[] = [];
-  for (const [k, r] of replies.entries()) {
-    const t = threads.find((x) => x.id === r.threadId)!;
-    // the same text as the thread's last comment is the reply a run before posted; an earlier round's answer is not
-    const last = (t.comments ?? []).filter((c) => !c.isDeleted && (c.commentType ?? "text") !== "system").at(-1);
-    const posted = !!r.text && (last?.content ?? "").trim() === r.text.trim();
-    const sendText = !!r.text && !posted;
+  const finished: (Reply & { seenLimit: number })[] = [];
+  for (const [k, original] of replies.entries()) {
+    const r = superseded.has(original) ? { ...original, status: undefined } : original;
+    const t = byId.get(r.threadId)!;
+    const content = r.content;
+    const posted = alreadyPosted.has(original);
+    const sendText = !!content && !posted;
     const setStatus = !!r.status && r.status !== t.status;
     let textSent = false;
     try {
       if (sendText) {
-        await client.post(`${base}/${r.threadId}/comments`, { content: stripSignature(r.text ?? ""), parentCommentId: 1, commentType: "text" });
+        await client.post(`${base}/${r.threadId}/comments`, { content, parentCommentId: 1, commentType: "text" });
         textSent = true;
-        t.comments = [...(t.comments ?? []), { id: 0, content: r.text, commentType: "text" }];
       }
-      if (setStatus) await client.patch(`${base}/${r.threadId}`, { status: r.status });
+      if (setStatus) {
+        await client.patch(`${base}/${r.threadId}`, { status: r.status });
+        t.status = r.status;
+      }
     } catch (e) {
       (await import("./reviewTodos.js")).markReplied(ctx, pr.pullRequestId, finished);
       // the reply of this thread may be posted while its status failed: said as it is
       const wrote = [...done, ...statusSet.map((s) => `${s} (status only)`), ...(textSent ? [`${r.threadId} (reply only)`] : [])];
-      const notDone = [...(textSent ? [`${r.threadId}=${r.status} (status)`] : []), ...replies.slice(textSent ? k + 1 : k).map((x) => String(x.threadId))];
-      throw new DpekError(`!${pr.pullRequestId}: ${wrote.length ? `posted ${wrote.join(", ")}` : "nothing was posted"}; NOT posted: ${notDone.join(", ")} (${(e as Error).message.split("\n")[0]}); run the same command again: a reply that is in its thread already is not posted twice`);
+      const statusFailed = textSent || !sendText;
+      const notDone = [...(statusFailed ? [`${r.threadId}=${r.status} (status)`] : []), ...replies.slice(statusFailed ? k + 1 : k).map((x) => String(x.threadId))];
+      const confirmed = wrote.length ? `confirmed ${wrote.join(", ")}` : "no write confirmed";
+      throw new DpekError(`!${pr.pullRequestId} ${confirmed}. Still unconfirmed ${notDone.join(", ")} (${(e as Error).message.split("\n")[0]}). Check for new replies before retrying. Only the latest matching replies from your account are skipped.`);
     }
-    finished.push(r);
+    const seenLimit = (seen.get(r.threadId) ?? visibleComments(t).length) + Number(sendText);
+    seen.set(r.threadId, seenLimit);
+    finished.push({ ...r, seenLimit });
     const what = `${r.threadId}${r.status ? `=${r.status}` : ""}`;
     if (!sendText && !setStatus) there.push(what);
     else if (posted) statusSet.push(what);
     else done.push(what);
   }
   // the to-do points of these threads: resolved = done, answered and left open = waits for the reviewer
-  (await import("./reviewTodos.js")).markReplied(ctx, pr.pullRequestId, replies);
+  (await import("./reviewTodos.js")).markReplied(ctx, pr.pullRequestId, finished);
   // the editor shows the threads it changed as they are now: read back in the same process (no second dpek start)
   const ids = new Set(replies.map((r) => r.threadId));
   const repo = decodeURIComponent(client.repoPath().split("/").pop() ?? "");
