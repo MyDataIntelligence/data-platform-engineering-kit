@@ -4,7 +4,7 @@ import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
 import { loadTeam } from "../lib/team.js";
-import { LOGS_BYTES, parseRunRef, runLinkPlace, pipelineFailed, pipelineFollow, pipelineLogs, pipelineRerun, pipelineRetry, pipelineRun, pipelineRunMany, pipelineRuns, pipelineStatus } from "../lib/pipeline.js";
+import { LOGS_BYTES, parseRunAddress, singleRunFlags, pipelineFailed, pipelineFollow, pipelineLogs, pipelineRerun, pipelineRetry, pipelineRun, pipelineRunMany, pipelineRuns, pipelineStatus } from "../lib/pipeline.js";
 import { ensureProtocol } from "../lib/open.js";
 import { startWatch } from "../lib/watch.js";
 import { pipelineList, pipelineLog, pipelinePoll, pipelineRunAgain, pipelineShow } from "../lib/pipelineView.js";
@@ -44,12 +44,27 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     set: { type: "string", multiple: true },
     "allow-apply": { type: "boolean" },
   }).values;
-  const sel = { pr: v.pr, branch: v.branch, run: v.run && !/^\d+$/.test(v.run) ? parseRunRef(v.run) : num(v.run, "--run"), definition: v.definition, top: num(v.top, "--top") };
+  if (v.run !== undefined) singleRunFlags(rest);
+  // after a pushed fix: the new run of the failed pipeline (started by the push, or queued now), followed in the background
+  if (sub === "rerun") {
+    if (v.project !== undefined || v.org !== undefined || v["repo-dir"] !== undefined ||
+        v.pr !== undefined || v.branch !== undefined || v.definition !== undefined)
+      throw new DpekError("pipeline rerun uses its current checkout. Run it in the repository and branch for the pushed fix.");
+    const r = await pipelineRerun(ctx, { run: v.run, allowApply: v["allow-apply"] });
+    const watch = startWatch(ctx, { run: String(r.id), notify: true }, undefined, undefined, () => ensureProtocol());
+    return void ctx.out(v.json ? JSON.stringify({ ...r, watch }) : `run ${r.id} of ${r.pipeline} on ${r.branch} ${r.queued ? "queued" : "started by the push"}; ${watch}`);
+  }
   const repoDir = v["repo-dir"]?.[0];
+  if (v.run !== undefined && (sub === "run" || sub === "list"))
+    throw new DpekError(`pipeline ${sub} does not take --run. Use dpek pipeline show to inspect a run.`);
+  if (v.run !== undefined && (v.pr !== undefined || v.branch !== undefined || v.definition !== undefined))
+    throw new DpekError("choose --run or a PR, branch or definition selector");
   // --project (and --org): a run outside every repository of this PC
   // a run link names its organisation and project: it works outside a repository and for a run of another project
-  const link = v.run ? runLinkPlace(v.run) : {};
-  const place = { repoDir, project: v.project ?? link.project, org: v.org ?? link.org };
+  const flags = { repoDir, project: v.project, org: v.org };
+  const addressed = v.run === undefined ? undefined : parseRunAddress(v.run, flags);
+  const place = addressed?.place ?? flags;
+  const sel = { pr: v.pr, branch: v.branch, run: addressed?.run, runPlace: addressed?.place, definition: v.definition, top: num(v.top, "--top") };
   const needRun = () => {
     if (!sel.run) throw new DpekError(`dpek pipeline ${sub} needs --run <id> (see 'dpek pipeline list')`);
     return sel.run;
@@ -63,7 +78,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "since-green") {
     if (!v.run) throw new DpekError("dpek pipeline since-green needs --run <id|link> (the failed run)");
     const { pipelineSinceGreen, formatSinceGreen } = await import("../lib/pipelineSinceGreen.js");
-    const d = await pipelineSinceGreen(ctx, { run: v.run, project: place.project, org: place.org, target: v.target });
+    const d = await pipelineSinceGreen(ctx, { run: String(needRun()), ...place, target: v.target });
     // the parameters that differ from the green run: `pipeline run-again` warns when it copies one of them unchanged
     const { flaggedIn, noteFlagged } = await import("../lib/pipelineFlagged.js");
     noteFlagged(ctx.env, d.run.id, d.run.pipeline, flaggedIn([...(d.green?.differs ?? []), ...(d.proof?.differs ?? [])]), (ctx.now ?? Date.now)());
@@ -73,24 +88,18 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "status") return void ctx.out(await pipelineStatus(ctx, { ...sel, json: v.json }));
   if (sub === "runs") return void ctx.out(await pipelineRuns(ctx, { ...sel, json: v.json }));
   // logs on the terminal stay under LOGS_BYTES; --out <file> writes everything, an explicit --tail N is printed as asked
-  if (sub === "logs" && v.failed) return void ctx.out(await pipelineFailed(ctx, { run: v.run, tail: num(v.tail, "--tail"), json: v.json, out: v.out, budget: LOGS_BYTES, project: place.project, org: place.org }, protectedOfTeam(ctx.cwd)));
+  if (sub === "logs" && v.failed) return void ctx.out(await pipelineFailed(ctx, { run: sel.run ? String(sel.run) : undefined, tail: num(v.tail, "--tail"), json: v.json, out: v.out, budget: LOGS_BYTES, ...place }, protectedOfTeam(ctx.cwd)));
   if (sub === "logs") {
     if (!sel.run) throw new DpekError("dpek pipeline logs needs --run <id> (see 'dpek pipeline runs')");
     if (v.context !== undefined && !/^\d+$/.test(v.context)) throw new DpekError("--context must be a number of lines (0 or more)");
     const context = Number(v.context ?? 0);
-    return void ctx.out(await pipelineLogs(ctx, { run: sel.run, step: v.step, search: v.search, context, tail: num(v.tail, "--tail"), json: v.json, out: v.out, budget: LOGS_BYTES, project: place.project, org: place.org }));
+    return void ctx.out(await pipelineLogs(ctx, { run: sel.run, step: v.step, search: v.search, context, tail: num(v.tail, "--tail"), json: v.json, out: v.out, budget: LOGS_BYTES, ...place }));
   }
   if (sub === "run" && (v.name?.length ?? 0) > 1) return void ctx.out(await pipelineRunMany(ctx, { names: v.name!, branch: v.branch, paramsFile: v["params-file"], json: v.json, allowApply: v["allow-apply"] }));
   if (sub === "run") return void ctx.out(await pipelineRun(ctx, { name: v.name?.[0], branch: v.branch, paramsFile: v["params-file"], json: v.json, allowApply: v["allow-apply"] }));
-  // after a pushed fix: the new run of the failed pipeline (started by the push, or queued now), followed in the background
-  if (sub === "rerun") {
-    const r = await pipelineRerun(ctx, { run: v.run, allowApply: v["allow-apply"] });
-    const watch = startWatch(ctx, { run: String(r.id), notify: true }, undefined, undefined, () => ensureProtocol());
-    return void ctx.out(v.json ? JSON.stringify({ ...r, watch }) : `run ${r.id} of ${r.pipeline} on ${r.branch} ${r.queued ? "queued" : "started by the push"}; ${watch}`);
-  }
   if (sub === "retry") {
     if (!sel.run) throw new DpekError("dpek pipeline retry needs --run <id> (see 'dpek pipeline runs')");
-    return void ctx.out(await pipelineRetry(ctx, { run: sel.run, stage: v.stage, json: v.json, project: place.project, org: place.org, allowApply: v["allow-apply"] }));
+    return void ctx.out(await pipelineRetry(ctx, { run: sel.run, stage: v.stage, json: v.json, ...place, allowApply: v["allow-apply"] }));
   }
   throw new DpekError("usage: dpek pipeline follow|status|runs|logs|since-green|run|rerun|retry|list|show|log|poll|run-again [flags]");
 }

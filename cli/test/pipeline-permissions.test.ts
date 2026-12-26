@@ -109,6 +109,48 @@ describe("dpek pipeline permissions (read)", () => {
   });
 });
 
+describe("pipeline permission addresses", () => {
+  const localLink = "https://dev.azure.com/ferron-org/test-project/_build/results?buildId=77";
+  const foreignLink = localLink.replace("ferron-org", "other-org");
+
+  it("does not display this organisation's permissions for a foreign run URL", async () => {
+    const { dir } = makeRepo();
+    const http = fakeFetch(world(base()));
+    const { ctx, errs } = ctxFor(dir, http.fn);
+    const code = await main(["pipeline", "permissions", "--pipeline", foreignLink, "--json"], ctx);
+    expect(http.calls.slice(0, 1).map(c => [c.method, new URL(c.url).pathname])).toEqual([]);
+    expect(code).toBe(1);
+    expect(errs.join("\n")).toMatch(/organisation|--org/);
+  });
+
+  it("refuses a project option that conflicts with the run link", async () => {
+    const { dir } = makeRepo();
+    const http = fakeFetch(world(base()));
+    const { ctx } = ctxFor(dir, http.fn);
+    expect(await main(["pipeline", "permissions", "--pipeline", localLink, "--project", "test-other", "--json"], ctx)).toBe(1);
+    expect(http.calls).toEqual([]);
+  });
+
+  it.each([foreignLink, localLink])("requires a pipeline identity before changing permissions (%s)", async link => {
+    const { dir } = makeRepo();
+    const aces = base();
+    const http = fakeFetch([
+      { method: "POST", match: /_apis\/accesscontrolentries\//, respond: c => {
+        aces["P1/5"][ME].allow = c.body.accessControlEntries[0].allow;
+        aces["P1/5"][ME].extendedInfo.effectiveAllow = aces["P1/5"][ME].allow;
+        return { body: { value: [] } };
+      } },
+      ...world(aces),
+    ]);
+    const { ctx, errs } = ctxFor(dir, http.fn);
+    const code = await main(["pipeline", "permissions", "set", "--pipeline", link, "--scope", "build", "--allow", "stop-builds", "--yes"], ctx);
+    expect(http.calls.filter(c => c.method === "POST").map(c => [c.method, new URL(c.url).pathname])).toEqual([]);
+    expect(http.calls).toEqual([]);
+    expect(code).toBe(1);
+    expect(errs.join("\n")).toMatch(/pipeline name or definition ID/);
+  });
+});
+
 describe("dpek pipeline permissions set (with the user's go)", () => {
   it("without --yes shows before/after and writes nothing; with --yes writes one ACE and reads it back", async () => {
     const { dir } = makeRepo();

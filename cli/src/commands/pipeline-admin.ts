@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { readUtf8, TEAM_FILE, type TeamConfig } from "../lib/team.js";
 import { authorize, compare, coverage, scheduleList, tests, timeline, triggerShow, vars } from "../lib/pipelineInsight.js";
 import { DpekError } from "../lib/errors.js";
-import { parseRunRef } from "../lib/pipeline.js";
+import { parseRunAddress, singleRunFlags } from "../lib/pipeline.js";
 import { permissionsSet, permissionsShow } from "../lib/pipelinePermissions.js";
 import { confirmDelete, devopsClient, flags, requireFlag } from "../lib/devops.js";
 import { posInt } from "../lib/cliargs.js";
@@ -13,7 +13,7 @@ import { approvalsDecide, approvalsList, artifacts, cancel, connections, defCrea
 export const PIPELINE_ADMIN_SUBS = ["def", "validate", "expand", "cancel", "artifacts", "env", "approvals", "securefiles", "connections", "timeline", "tests", "coverage", "vars", "compare", "schedule", "trigger", "authorize", "permissions"];
 
 export const USAGE =
-  "dpek pipeline def list|show|create|update|delete [--pipeline P] [--name N] [--yaml <file>] [--folder F] | validate|expand [--pipeline P | --name N] [--file f.yml] [--branch b] [--show-yaml] [--full] | timeline --run N [--tasks|--failed] | tests --run N [--history 5] | coverage --run N | vars --run N | compare --run A --with B | schedule list | trigger show --pipeline P | authorize --pipeline P --resource environment:dev|variablegroup:vg|endpoint:n|securefile:f|queue:pool|repository:r [--revoke] | permissions --pipeline P|<run link> [--branch b] [--resource kind:name] [--need a,b,kind:name [--why t] [--copy]] (read: what the build identity may do; a missing need: who to ask and a message) | permissions set --pipeline P --scope git|build|resource --target repo[/branch]|kind:name --allow|--deny|--reset <action> [--dry-run] --yes | cancel --run N | artifacts list|download --run N [--artifact a --out dir] | env list|show|create|delete|deployments|checks [--env E] [--name N] | approvals list|approve|reject [--approval id] | securefiles list | connections list|show [--name N]";
+  "dpek pipeline def list|show|create|update|delete [--pipeline P] [--name N] [--yaml <file>] [--folder F] | validate|expand [--pipeline P | --name N] [--file f.yml] [--branch b] [--show-yaml] [--full] | timeline --run N [--tasks|--failed] | tests --run N [--history 5] | coverage --run N | vars --run N | compare --run A --with B | schedule list | trigger show --pipeline P | authorize --pipeline P --resource environment:dev|variablegroup:vg|endpoint:n|securefile:f|queue:pool|repository:r [--revoke] | permissions --pipeline P|<run link> [--branch b] [--resource kind:name] [--need a,b,kind:name [--why t] [--copy]] (read: what the build identity may do; a missing need: who to ask and a message) | permissions set --pipeline P --scope git|build|resource --target repo[/branch]|kind:name --allow|--deny|--reset <action> [--dry-run] --yes | cancel --run <id|link> | artifacts list|download --run N [--artifact a --out dir] | env list|show|create|delete|deployments|checks [--env E] [--name N] | approvals list|approve|reject [--approval id] | securefiles list | connections list|show [--name N]";
 
 /** Pipeline administration: definitions, YAML validation, cancel, artifacts, environments, approvals, secure files, service connections. */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -59,8 +59,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     why: { type: "string" },
     copy: { type: "boolean" },
   });
-  // a run link is as good as its number here too (`pipeline logs --run <link>` took one already)
-  for (const k of ["run", "with"] as const) if (typeof v[k] === "string" && v[k] && !/^\d+$/.test(v[k] as string)) v[k] = String(parseRunRef(v[k] as string));
+  if (["cancel", "timeline", "tests", "coverage", "vars", "compare", "artifacts"].includes(sub)) {
+    singleRunFlags(rest);
+    const { run, place } = parseRunAddress(requireFlag(v, "run"), {
+      org: typeof v.org === "string" ? v.org : undefined,
+      project: typeof v.project === "string" ? v.project : undefined,
+    });
+    Object.assign(v, place, { run: String(run) });
+  }
   const { client, root } = devopsClient(ctx, v);
   const pipelineRef = () => requireFlag(v, "pipeline", "a pipeline name or id");
   const envRef = () => requireFlag(v, "env", "an environment name or id");
@@ -97,8 +103,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       return coverage(client, ctx, v, posInt(v.run, "--run"));
     case "vars":
       return vars(client, ctx, v, posInt(v.run, "--run"));
-    case "compare":
-      return compare(client, ctx, v, posInt(v.run, "--run"), posInt(v.with, "--with"));
+    case "compare": {
+      const { run } = parseRunAddress(requireFlag(v, "with"), { org: client.remote.org, project: client.remote.project });
+      return compare(client, ctx, v, posInt(v.run, "--run"), run);
+    }
+    case "cancel":
+      return cancel(client, ctx, v, posInt(v.run, "--run"));
     case "authorize":
       return authorize(client, ctx, v);
     case "permissions":
@@ -111,8 +121,6 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     case "trigger":
       if (action === "show") return triggerShow(client, ctx, v, requireFlag(v, "pipeline", "a pipeline name or id"));
       break;
-    case "cancel":
-      return cancel(client, ctx, v, posInt(v.run, "--run"));
     case "artifacts":
       return artifacts(client, ctx, v, action ?? (typeof v.download === "string" ? "download" : "list"), posInt(v.run, "--run"));
     case "env":

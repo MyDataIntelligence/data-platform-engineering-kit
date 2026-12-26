@@ -15,6 +15,7 @@ import { prClient, monitoringPrLink, prIdIn } from "./prRef.js";
 import { readUtf8, refuseNeverTouchPipelineAt } from "./team.js";
 import { trace } from "./trace.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
+import type { RunPlace } from "./pipelineView.js";
 
 export interface Build {
   id: number;
@@ -50,6 +51,7 @@ export interface SelectOpts {
   pr?: string;
   branch?: string;
   run?: number;
+  runPlace?: RunPlace;
   definition?: string;
   top?: number;
 }
@@ -602,7 +604,11 @@ async function failureReport(client: AdoClient, b: Build, tail = 30): Promise<st
 
 /** The number in a PR link is meaningful only in the linked repository. A remote read
  * neither needs a local clone nor gives permission to refresh its PR description. */
-function pipelinePlace(ctx: Ctx, o: SelectOpts) {
+async function pipelinePlace(ctx: Ctx, o: SelectOpts) {
+  if (o.run && (o.runPlace?.project || o.runPlace?.repoDir)) {
+    const { runClient } = await import("./pipelineView.js");
+    return { client: await runClient(ctx, o.runPlace), root: ctx.cwd, linked: true };
+  }
   if (!o.pr || /^!?\d+$/.test(o.pr.trim())) return { ...repoClient(ctx), linked: false };
   if (o.run) throw new DpekError("choose a pull request or a pipeline run");
   if (!monitoringPrLink(o.pr)) throw new DpekError("pass a PR number or a full pull request link with its repository");
@@ -611,7 +617,7 @@ function pipelinePlace(ctx: Ctx, o: SelectOpts) {
 }
 
 export async function pipelineStatus(ctx: Ctx, o: SelectOpts & { json?: boolean }): Promise<string> {
-  const { root, client } = pipelinePlace(ctx, o);
+  const { root, client } = await pipelinePlace(ctx, o);
   // A one-shot status must describe the state now, not a recently cached result before the push.
   (await import("./adoCache.js")).readLiveState();
   const sel = await selectBuilds(client, root, o);
@@ -674,7 +680,7 @@ const FOLLOW_DEFAULT = "85m";
 const FOLLOW_DEFAULT_MS = 85 * 60_000;
 
 export async function pipelineFollow(ctx: Ctx, o: SelectOpts & { timeout?: string; interval?: number }): Promise<void> {
-  const { root, client, linked } = pipelinePlace(ctx, o);
+  const { root, client, linked } = await pipelinePlace(ctx, o);
   (await import("./adoCache.js")).readLiveState();
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = ctx.now ?? Date.now;
@@ -763,7 +769,7 @@ export async function pipelineFollow(ctx: Ctx, o: SelectOpts & { timeout?: strin
 }
 
 export async function pipelineRuns(ctx: Ctx, o: SelectOpts & { json?: boolean }): Promise<string> {
-  const { root, client } = pipelinePlace(ctx, o);
+  const { root, client } = await pipelinePlace(ctx, o);
   const sel = await selectBuilds(client, root, { ...o, top: o.top ?? 10 });
   const { label } = sel;
   const builds = o.run ? sel.builds : (await repositoryBuilds(client, sel)).builds;
@@ -1002,15 +1008,15 @@ export async function pipelineLogsWithClient(client: AdoClient, o: LogsOptions):
 /** A run id from a number or a build link (`...?buildId=123`, `.../results?buildId=123&view=logs`). */
 /** Organisation and project of a run link (dev.azure.com/<org>/<project>/_build/... or <org>.visualstudio.com/<project>/_build/...); empty for an id. */
 export function runLinkPlace(s: string): { org?: string; project?: string } {
-  const m = /^https?:\/\/(?:dev\.azure\.com\/([^/]+)|([^./]+)\.visualstudio\.com)\/([^/]+)\/_build/i.exec(s.trim());
-  return m ? { org: decodeURIComponent(m[1] ?? m[2]), project: decodeURIComponent(m[3]) } : {};
+  return parseRunAddress(s).place;
 }
 
 /**
  * The client for one run: its own project (a run link from another project, or --project) without a repository; else the
  * repository of this folder. Outside a repository without either: what to pass instead of "not a git repository".
  */
-export async function runClientFor(ctx: Ctx, o: { project?: string; org?: string }): Promise<{ client: AdoClient; root?: string }> {
+export async function runClientFor(ctx: Ctx, o: RunPlace): Promise<{ client: AdoClient; root?: string }> {
+  if (o.repoDir) return repoClient({ ...ctx, cwd: o.repoDir });
   if (o.project) return { client: await (await import("./pipelineView.js")).runClient(ctx, { project: o.project, org: o.org }) };
   try {
     return repoClient(ctx);
@@ -1021,10 +1027,63 @@ export async function runClientFor(ctx: Ctx, o: { project?: string; org?: string
 }
 
 export function parseRunRef(s: string): number {
-  const m = /^\d+$/.test(s.trim()) ? s.trim() : /[?&]buildId=(\d+)/.exec(s)?.[1];
-  const n = Number(m);
-  if (!Number.isInteger(n) || n <= 0) throw new DpekError(`'${s}' is not a run id or a build link`);
-  return n;
+  return parseRunAddress(s).run;
+}
+
+/** The option parser otherwise keeps only the last occurrence, including on writes. */
+export function singleRunFlags(argv: string[]): void {
+  const seen = new Set<string>();
+  for (const arg of argv) {
+    const key = /^--(run|with|org|project|repo-dir)(?:=|$)/.exec(arg)?.[1];
+    if (!key) continue;
+    if (seen.has(key)) throw new DpekError(`pass --${key} only once for a single pipeline run`);
+    seen.add(key);
+  }
+}
+
+/** Parse a single run without losing the organisation and project attached to an Azure DevOps URL. */
+export function parseRunAddress(s: string, place: RunPlace = {}): { run: number; place: RunPlace } {
+  const ref = s.trim();
+  if ([place.repoDir, place.org, place.project].some(value => value !== undefined && !value.trim()))
+    throw new DpekError("pass a non-empty --repo-dir, --org or --project");
+  const number = (value: string): number => {
+    const id = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(id) || id <= 0)
+      throw new DpekError("pass one positive run number or an Azure DevOps build link with one numeric buildId");
+    return id;
+  };
+  if (/^\d+$/.test(ref)) {
+    if (place.repoDir && (place.org || place.project)) throw new DpekError("choose --repo-dir or --project [--org] for a run number");
+    if (place.org && !place.project) throw new DpekError("--org needs --project for a run number");
+    return { run: number(ref), place };
+  }
+
+  let link: URL;
+  let org: string;
+  let project: string;
+  try {
+    link = new URL(ref);
+    if (!["https:", "http:"].includes(link.protocol) || link.username || link.password || link.port ||
+        /[\\\x00-\x1f\x7f]/.test(ref) || ref.split(/[?#]/, 1)[0].split("/").some(part => /^(?:\.|%2e){1,2}$/i.test(part)))
+      throw new Error();
+    const modern = link.hostname === "dev.azure.com" && /^\/([^/]+)\/([^/]+)\/_build(?:\/results)?\/?$/i.exec(link.pathname);
+    const legacy = /^([a-z0-9][a-z0-9-]*)\.visualstudio\.com$/i.exec(link.hostname);
+    const legacyPath = legacy && /^\/([^/]+)\/_build(?:\/results)?\/?$/i.exec(link.pathname);
+    if (!modern && !legacyPath) throw new Error();
+    org = modern ? decodeURIComponent(modern[1]) : legacy![1];
+    project = decodeURIComponent(modern ? modern[2] : legacyPath![1]);
+    if (!/^[a-z0-9][a-z0-9-]*$/i.test(org) || project.trim() !== project || !project || /^\.{1,2}$/.test(project) ||
+        /[\/\\\x00-\x1f\x7f]/.test(project)) throw new Error();
+  } catch {
+    throw new DpekError("not a run id or a full Azure DevOps build link");
+  }
+  const ids = [...link.searchParams].filter(([key]) => key.toLowerCase() === "buildid").map(([, value]) => value);
+  const run = number(ids.length === 1 ? ids[0] : "");
+  if (place.repoDir !== undefined) throw new DpekError("a build link names its project; omit --repo-dir");
+  if ((place.org !== undefined && place.org.toLowerCase() !== org.toLowerCase()) ||
+      (place.project !== undefined && place.project.toLowerCase() !== project.toLowerCase()))
+    throw new DpekError("the build link conflicts with --org or --project");
+  return { run, place: { org, project } };
 }
 
 const PROTECTED_DEFAULT = ["main", "master", "develop", "staging", "release/*"];
@@ -1151,14 +1210,10 @@ async function sinceGreenPart(ctx: Ctx, client: AdoClient, build: Build, steps: 
 
 /** A rerun writes in this checkout's project. Do not reinterpret a different project's build id here. */
 function rerunId(client: AdoClient, input: string): number {
-  const value = input.trim();
-  if (/^\d+$/.test(value)) return parseRunRef(value);
-  const place = runLinkPlace(value);
-  if (!place.org || !place.project || identity(place.org) !== identity(client.remote.org) || identity(place.project) !== identity(client.remote.project))
+  const { run, place } = parseRunAddress(input);
+  if (place.project && (identity(place.org) !== identity(client.remote.org) || identity(place.project) !== identity(client.remote.project)))
     throw new DpekError("use a run number or a build link from the current project");
-  const ids = new URL(value).searchParams.getAll("buildId");
-  if (ids.length !== 1 || !/^\d+$/.test(ids[0])) throw new DpekError("use a link with one numeric buildId");
-  return parseRunRef(ids[0]);
+  return run;
 }
 
 /**
@@ -1293,11 +1348,11 @@ export async function pipelineRunMany(ctx: Ctx, o: { names: string[]; branch?: s
 }
 
 /** Re-runs the failed stage(s) of a finished run (or the named one); a run without stages is queued again as a new run. */
-export async function pipelineRetry(ctx: Ctx, o: { run: number; stage?: string; json?: boolean; project?: string; org?: string; allowApply?: boolean }): Promise<string> {
+export async function pipelineRetry(ctx: Ctx, o: { run: number; stage?: string; json?: boolean; allowApply?: boolean } & RunPlace): Promise<string> {
   const { client, root } = await runClientFor(ctx, o);
   if (trace.agent) {
     const run = await client.get<Build>(`build/builds/${o.run}`);
-    refuseNeverTouchPipelineAt(ctx.cwd, "retries", run.definition?.name, run.definition?.id);
+    refuseNeverTouchPipelineAt(root ?? ctx.cwd, "retries", run.definition?.name, run.definition?.id);
     // a retried stage of a Terraform pipeline can be its apply: only after the user's yes (--allow-apply)
     await (await import("./tfGuard.js")).guardTfPipeline(ctx, client, root, { id: run.definition?.id, name: run.definition?.name }, { what: "opnieuw geprobeerd", allowApply: o.allowApply });
   }
