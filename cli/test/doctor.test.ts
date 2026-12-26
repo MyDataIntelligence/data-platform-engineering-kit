@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -97,6 +97,69 @@ describe("dpek doctor", () => {
       return "password=abc\n";
     }) as never);
     expect(inputs[0]).toBe("protocol=https\nhost=dev.azure.com\npath=ferron-org/test-project/_git/test-repo\n\n");
+  });
+
+  it("gives a working origin repair for an absent remote and keeps set-url for an existing remote", async () => {
+    const { dir } = makeRepo();
+    const h = tmp("dpek-doctor-origin-");
+    const env = { HOME: h, USERPROFILE: h, DPEK_ADO_PAT: "synthetic" };
+    sh(dir, ["remote", "set-url", "origin", "https://example.test/repo"]);
+    expect(by((await doctor(dir, env)).report, "remote").fix).toContain("git remote set-url origin");
+    sh(dir, ["remote", "remove", "origin"]);
+    expect(by((await doctor(dir, env)).report, "remote")).toMatchObject({
+      status: "FIX",
+      fix: expect.stringContaining("git remote add origin"),
+    });
+  });
+
+  it("says to save corrupt team settings before recreating them locally", async () => {
+    const { dir } = makeRepo();
+    const h = tmp("dpek-doctor-team-");
+    const team = ".agents/skills/_shared/references/team.yaml";
+    write(dir, team, "language: [\n");
+    const { report } = await doctor(dir, { HOME: h, USERPROFILE: h, DPEK_ADO_PAT: "synthetic" });
+    expect(by(report, "team.yaml")).toMatchObject({ status: "FIX", fix: expect.stringMatching(/backup outside the repository first.*dpek init --no-pr/) });
+    expect(readFileSync(join(dir, team), "utf8")).toBe("language: [\n");
+  });
+
+  it.each([false, true])("diagnoses missing managed skills, honoring each install scope (project: %s)", async project => {
+    const { dir } = makeRepo();
+    const h = tmp("dpek-doctor-partial-");
+    const custom = join(h, "custom settings");
+    const env = { HOME: h, USERPROFILE: h, OPENCODE_CONFIG_DIR: custom, DPEK_ADO_PAT: "synthetic", DPEK_OPENCODE_VERSION: "2.6.1" };
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = env;
+    const mode = project ? ["--into-repo"] : [];
+    expect(await main(["skills", "install", "--no-agents", "--client", "opencode", ...mode], ctx)).toBe(0);
+    expect(by((await doctor(dir, env)).report, "skills:opencode").status).toBe("OK");
+    const skills = project ? join(dir, ".opencode", "skills") : join(custom, "skills");
+    unlinkSync(join(skills, "pr", "SKILL.md"));
+    // The sentinel itself may be lost as well; the manifest still records the installation.
+    unlinkSync(join(skills, "start-here", "SKILL.md"));
+    expect(by((await doctor(dir, env)).report, "skills:opencode")).toMatchObject({
+      status: "FIX",
+      detail: expect.stringContaining("pr/SKILL.md"),
+      fix: expect.stringContaining(project ? "skills install --client opencode --into-repo" : "skills update --client opencode"),
+    });
+    const restore = project ? ["install", "--into-repo", "--no-agents"] : ["update"];
+    expect(await main(["skills", ...restore, "--client", "opencode"], ctx)).toBe(0);
+    expect(by((await doctor(dir, env)).report, "skills:opencode").status).toBe("OK");
+  });
+
+  it("does not demand skills that a manually chosen profile never installed", async () => {
+    const { dir } = makeRepo();
+    const h = tmp("dpek-doctor-selection-");
+    const custom = join(h, "custom settings");
+    const env = { HOME: h, USERPROFILE: h, OPENCODE_CONFIG_DIR: custom, DPEK_ADO_PAT: "synthetic" };
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env = env;
+    expect(await main(["skills", "install", "--no-agents", "--client", "opencode"], ctx)).toBe(0);
+    const skills = join(custom, "skills");
+    unlinkSync(join(skills, ".dpek-manifest.json"));
+    unlinkSync(join(skills, "pr", "SKILL.md"));
+    const { report } = await doctor(dir, env);
+    expect(by(report, "skills:opencode").status).toBe("OK");
+    expect(report.checks.some(c => c.name === "skills:claude")).toBe(false);
   });
 
   it("is OK with a valid team file, PR template and installed skills; flags an invalid team file", async () => {
