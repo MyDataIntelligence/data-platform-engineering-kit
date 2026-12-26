@@ -105,6 +105,16 @@ export interface PrCreateReuse {
   comparison?: { root: string; target: string; head: string; targetSha: string; base: string; files: string[] };
 }
 
+/** Local guideline summaries must not make an already successful publication fail. */
+export async function prSummaryAfterWrite(ctx: Ctx, applies?: () => Promise<boolean>): Promise<string[]> {
+  try {
+    if (applies && !await applies()) return [];
+    return await (await import("./guidelinesKeep.js")).prSummary(ctx);
+  } catch {
+    return [];
+  }
+}
+
 export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): Promise<string> {
   const { root, client } = repoClient(ctx);
   const branch = currentBranch(root);

@@ -875,7 +875,7 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
     if (committed.paths?.length) ctx.out(filesLine(committed.paths, committed.added ?? [], committed.deleted ?? []));
     if (committed.leftOut) ctx.out(leftOutLine(committed.leftOut, `${againCommand({ ...o, type, asPr: true })} --skip-hooks ${SKIP_LEFT_OUT}`));
   }
-  const { createPr } = await import("./pr.js");
+  const { createPr, prSummaryAfterWrite } = await import("./pr.js");
   const pr = JSON.parse(await createPr(ctx, { summaryText: o.summaryText, summaryFallback: o.subject, preparedBody, target, draft: o.draft, anyway: o.anyway, workItem: o.story, json: true, ...(type ? { kind: type } : {}) }, reuse)) as { id: number; url: string; action: string; target?: string; testsPending?: import("./prPendingTest.js").PendingTest; requiredEmpty?: string[]; note?: string };
   if (ctx.allRepos) ctx.allRepos.prId = pr.id;
   // on a branch that was there already: createPr says when its branches.targets rule and its branch point differ
@@ -900,7 +900,7 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   const notTested = ["the whole suite (CI runs it)", ...(integration ? [integration.what] : []), ...(pr.requiredEmpty?.length ? [`template still empty: ${pr.requiredEmpty.join(", ")} (dpek pr fill)`] : [])].join("; ");
   const integrationPart = integration?.command ? `integration test: ${integration.command}` : "integration test: none set for this repository (team.yaml robot or pipelines)";
   if (o.json) return JSON.stringify({ ...pr, ...(note ? { note } : {}), branch, sha: committed.sha, ...(committed.paths ? { paths: committed.paths, added: committed.added ?? [] } : {}), ...(committed.leftOut ? { leftOut: committed.leftOut } : {}), tested, ruff: committed.ruff, notTested, ...(integration ? { integration } : {}), ...(size ? { diff: size } : {}) });
-  const rules = await (await import("./guidelinesKeep.js")).prSummary(ctx);
+  const rules = await prSummaryAfterWrite(ctx);
   const wiki = [...(await wikiNotes(ctx.env, root, files)), ...(await errorNotes(ctx, branch))];
   return `PR !${pr.id} ${pr.action}: ${pr.url} | tested: ${tested}${committed.ruff ? `; ${committed.ruff}` : ""} | not tested: ${notTested} | ${integrationPart}${pr.testsPending && !pr.testsPending.command ? ` | ${pendingHint(pr.testsPending)}` : ""}${size ? ` | ${diffSizeLine(size)}` : ""}${wiki.map((l) => ` | ${l}`).join("")}${rules.map((l) => `\n${l}`).join("")}`;
 }
