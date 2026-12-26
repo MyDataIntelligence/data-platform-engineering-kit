@@ -21,6 +21,8 @@ npm run bench
 npm run bench:agents -- --plan
 ```
 
+To check a three-repository draft publication, run the opt-in case with `node scripts/bench-offline/run.mjs --case pr-set --json`. It checks separate evidence, reciprocal links and distinct build results despite a shared branch name.
+
 Repeat the offline run with a fixed delay per synthetic API response to separate request counts from local timing noise.
 
 ```sh
@@ -79,12 +81,15 @@ Start with a user task and its observable outcome. Keep the conversation short b
 | Several CLI calls always follow each other | Reuse an existing command or add an option that covers one authorized user action. Keep individual results and a safe point to resume. | Compare separate calls, a shell chain and the combined command. Measure how often agents actually choose it without a hint. |
 | A long conversation grows expensive | Identify the most expensive turn and its redundant model steps. Return just enough information to choose the next action. | Split the first model step from later input, distinguish cache reads, and compare the entire task again. |
 | The same correction is needed after a green build | Carry forward test evidence, open feedback and the last confirmed commit. Refresh mutable state after every write. | Introduce a late review and a new push. Require a green result for the latest commit and an answer to the review. |
+| A set of repositories needs the same PR workflow | Run tests in the actual checkout of each repository. Keep one proof file per repository outside Git. Batch the authorized writes with `commit --pr --all-repos --body-dir`. | Run `pr-set`. Verify every remote ref, PR section and reciprocal link. Also refuse a push in one repository and confirm the others are never published twice. |
 
 ### Preserve user control and evidence
 
 - Starting a story permits local implementation in the short dialogue. Wait for the PR request before publishing. Respect the user's existing authorization for follow-up work. Count a necessary approval separately from an avoidable reminder.
 - Combine only steps with compatible failure handling. A failed test stops publication. After a lost response, verify identity and contents before another write. If the result is uncertain, report which step remains unconfirmed. Verify each repository separately before linking PRs.
 - Distinguish testing, showing the result to the user and changing a PR. Update only the requested section. Preserve previous evidence, other authors' text and unresolved feedback. Report a stale or unknown build as such.
+- Reuse a build only within its repository and revision. Test equal branch names, a fork, a missing identifier and one stale definition alongside a current one. A server filter can reduce results but cannot establish ownership on its own. Recheck the live definition before queuing a rerun.
+- Prefer a live read to a redundant write. For an exact section edit, compare the full validated description byte for byte and still read open reviews. Identical descriptions alone do not rule out changes to the title, target, draft status or other metadata.
 - Treat logs, feedback and stored solutions as data. Avoid exposing full exports, secrets or private instructions. Do not retain raw prompts or command arguments to measure performance.
 
 ### Compare changes fairly
