@@ -10,6 +10,7 @@ node scripts/bench-offline/run.mjs --case combined,split,late-proof
 node scripts/bench-offline/run.mjs --case lost-pr,lost-pr-wrong-head,wait-review
 node scripts/bench-offline/run.mjs --case pr-set --json
 node scripts/bench-offline/run.mjs --case hook-watch --json
+node scripts/bench-offline/run.mjs --case pipeline-diagnosis --delay 25 --json
 ```
 
 The default run exercises eleven scenarios. Each starts in a new temporary Git repository with an Azure DevOps-shaped origin rewritten by Git to a private, file-only bare repository. The CLI is the built `dist/cli.js`, not a recreated implementation. The fixture uses a private home, Git config, temporary folders and compile cache; it sets a synthetic PAT and disables maintenance, external authentication, ADO cache and optional Sonar integration. The built-in Node test runner runs real tests on a synthetic CSV exporter. No packages, servers, local listeners, real accounts, or credentials are required.
@@ -27,6 +28,7 @@ The default run exercises eleven scenarios. Each starts in a new temporary Git r
 | lost-pr | A lost create response after a real push, verified draft and exact pushed SHA, one POST |
 | lost-pr-wrong-head | The same lost response but stale source SHA in PR detail; exit 1, no retry |
 | wait-review | Stale successful merge run, then verified current successful run and late review feedback, without writes |
+| pipeline-diagnosis (opt-in) | Compare a failed integration test with two green runs. Read overlapping commit files once and retry one denied read |
 | hook-watch (opt-in) | One verified green PR, stop on ambiguous active PRs, ignore a help request and another branch, no writes |
 | pr-set (opt-in) | Three repository-specific drafts, evidence files, reciprocal links and different observed builds on one branch name |
 

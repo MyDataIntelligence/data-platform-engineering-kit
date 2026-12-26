@@ -13,7 +13,8 @@ import { dispatch } from "./fixture.mjs";
 
 const stateFile = process.env.DPEK_BENCH_STATE;
 const traceFile = process.env.DPEK_BENCH_TRACE;
-const fixtureDispatch = process.env.DPEK_BENCH_SET === "1" ? (await import("./set-fixture.mjs")).dispatchSet : dispatch;
+const fixtureDispatch = process.env.DPEK_BENCH_SET === "1" ? (await import("./set-fixture.mjs")).dispatchSet
+  : process.env.DPEK_BENCH_DIAGNOSIS === "1" ? (await import("./diagnosis.mjs")).dispatchDiagnosis : dispatch;
 if (!stateFile || !traceFile) throw new Error("Missing isolated benchmark state");
 const record = event => appendFileSync(traceFile, JSON.stringify(event) + "\n", "utf8");
 const blocked = reason => {
@@ -27,7 +28,7 @@ globalThis.fetch = async (input, init = {}) => {
   const start = performance.now();
   let route = "unhandled";
   let status = 0;
-  let injected, phase;
+  let injected, phase, readOnly;
   try {
     await delay(Number(process.env.DPEK_BENCH_DELAY || 0));
     const state = JSON.parse(readFileSync(stateFile, "utf8"));
@@ -38,13 +39,13 @@ globalThis.fetch = async (input, init = {}) => {
       return sha;
     };
     const result = fixtureDispatch(state, method, url, body, readHead);
-    ({ injected, phase } = result);
+    ({ injected, phase, readOnly } = result);
     route = result.route;
     status = result.status;
-    if (result.save || (method !== "GET" && status < 400)) writeFileSync(stateFile, JSON.stringify(state));
-    return new Response(JSON.stringify(result.body), { status, headers: { "content-type": "application/json" } });
+    if (result.save || (method !== "GET" && !readOnly && status < 400)) writeFileSync(stateFile, JSON.stringify(state));
+    return new Response(result.text ? result.body : JSON.stringify(result.body), { status, headers: { "content-type": result.text ? "text/plain" : "application/json" } });
   } finally {
-    record({ kind: "request", method, route, status, ...(injected ? { injected } : {}), ...(phase ? { phase } : {}), start, end: performance.now(), pid: process.pid });
+    record({ kind: "request", method, route, status, ...(injected ? { injected } : {}), ...(phase ? { phase } : {}), ...(readOnly ? { readOnly } : {}), start, end: performance.now(), pid: process.pid });
   }
 };
 
