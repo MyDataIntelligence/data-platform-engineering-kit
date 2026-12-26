@@ -136,6 +136,29 @@ function subWords(cmd: string, args: string[]): { sub?: string; sub2?: string } 
 }
 
 /**
+ * A known option may identify the selected form of a command with several
+ * usage lines (commit --pr and pr update --evidence-file, for example).
+ * Choose only when all distinguishing options point to the same form.
+ */
+function optionUsage(rows: Row[], args: string[], sub?: string, sub2?: string): string | undefined {
+  const forms = (sub ? rowsFor(rows, sub, sub2) : rows.filter((r) => r.subs[0] === "")).filter((r) => !r.common);
+  if (forms.length < 2) return undefined;
+  const separator = args.indexOf("--");
+  const flags = args.slice(0, separator < 0 ? args.length : separator)
+    .map((arg) => /^--([a-z][a-z0-9-]*)(?:=|$)/.exec(arg)?.[1])
+    .filter((flag): flag is string => !!flag && flag !== "json");
+  const byForm = forms.map((form) => new Set(usageOnly(form.line).match(/--[a-z][a-z0-9-]*/g) ?? []));
+  let selected: Row | undefined;
+  for (const flag of flags) {
+    const owners = forms.filter((_, index) => byForm[index].has(`--${flag}`));
+    if (owners.length !== 1) continue;
+    if (selected && selected !== owners[0]) return undefined;
+    selected = owners[0];
+  }
+  return selected?.line;
+}
+
+/**
  * A usage error made short: a parse error gets the one usage line of its subcommand (not node's advice about '--'),
  * a whole usage text becomes "did you mean" for an unknown subcommand, or the lines of the one it was for.
  */
@@ -144,7 +167,7 @@ export async function shortenUsageError(cmd: string, args: string[], message: st
   if (!rows) return message;
   const { sub, sub2 } = subWords(cmd, args);
   if (PARSE_ERROR.test(message)) {
-    const line = usageLine(rows, sub, sub2);
+    const line = optionUsage(rows, args, sub, sub2) ?? usageLine(rows, sub, sub2);
     const ex = sub ? SUB_EXAMPLES[`${cmd} ${sub}`] : undefined;
     return `${message.replace(/\. To specify a positional argument[\s\S]*$/, "")}${line ? `\nusage: ${line}` : ""}${ex ? `\nexample: ${ex}` : ""}`;
   }
