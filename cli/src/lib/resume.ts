@@ -107,7 +107,7 @@ export function resume(ctx: Ctx, style?: ReturnType<typeof presentation>): Resum
   else next = last?.next ?? (nl ? "dpek status" : "dpek status");
 
   const lastText = last ? `${last.command} -> ${last.status === "ok" ? "" : nl ? "MISLUKT: " : "FAILED: "}${last.result} (${ago(last.at, nowMs, nl)})` : L.none;
-  const set = findSet(root);
+  const set = ctx.allRepos ? undefined : findSet(root);
   // where this branch goes: its open pull request's target as last seen here, else team.yaml, the branch point, staging when
   // origin has it. Said with the branch, so a new chat never works to "main" by habit (local, no call)
   const pr = knownPrTarget(root, branch);

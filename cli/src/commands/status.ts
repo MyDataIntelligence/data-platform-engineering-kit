@@ -3,19 +3,50 @@ import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { resume } from "../lib/resume.js";
 import { formatStatus, getStatus, setFoldersLine } from "../lib/status.js";
-import { findSet } from "../lib/setInfo.js";
+import { customSetPath, findSet, type SetInfo } from "../lib/setInfo.js";
 import { isInside } from "../lib/gitx.js";
 import { DpekError } from "../lib/errors.js";
 import { otherChatsLine, otherChatsOnBranch } from "../lib/otherChats.js";
 import { weeklyOn, weeklyTick } from "../lib/insightsWeekly.js";
 import { idleChatsLine } from "../lib/idleChats.js";
 
+export function statusArgs(argv: string[]) {
+  return parse(argv, { json: { type: "boolean" }, resume: { type: "boolean" } }).values;
+}
+
+function localStatus(ctx: Ctx, json?: boolean) {
+  const { text, target, ...data } = resume(ctx, json || ctx.poll ? undefined : presentation(ctx, "status"));
+  return { text, target, data };
+}
+
+/** Reuse the local journal for each checkout, without an online follow-up or a write. */
+export function resumeSet(ctx: Ctx, json: boolean, dirs: { name: string; dir: string }[], set?: SetInfo, story?: number): void {
+  const repos = dirs.map(({ name: repo, dir }, i) => {
+    const path = set && customSetPath(set.folder, set.repos[i]) ? dir : undefined;
+    try {
+      const { text, target, data } = localStatus({ ...ctx, cwd: dir, allRepos: {} }, json);
+      if (!json) ctx.out(`${repo}${path ? ` (${path})` : ""}\n${text}`);
+      return { repo, path, failed: false, resume: { ...data, target } };
+    } catch (e) {
+      const error = (e as Error).message;
+      if (!json) ctx.out(`${repo}: ${error}`);
+      return { repo, path, failed: true, error };
+    }
+  });
+  const notes = set && set.total !== dirs.length ? [`Missing ${set.total - dirs.length} checkout(s). Check dpek worktree list.`] : [];
+  if (json) ctx.out(JSON.stringify({ command: "status", mode: "resume", story, repos, notes }));
+  else for (const note of notes) ctx.out(note);
+  const failed = repos.filter(r => r.failed).map(r => r.repo);
+  if (failed.length || notes.length)
+    throw new DpekError(`local resume incomplete${failed.length ? ` for ${failed.join(", ")}` : ""}. Check the per-repository results.`);
+}
+
 /** dpek status [--json]: where this branch stands and the next step. --resume: the same from the local journal, without network (after a compaction or in a new chat). */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
-  const v = parse(argv, { json: { type: "boolean" }, resume: { type: "boolean" } }).values;
+  const v = statusArgs(argv);
   if (v.resume) {
-    const r = resume(ctx, v.json || ctx.poll ? undefined : presentation(ctx, "status"));
-    ctx.out(v.json ? JSON.stringify({ branch: r.branch, story: r.story, last: r.last, done: r.done, rest: r.rest, next: r.next, dirty: r.dirty, unpushed: r.unpushed, note: r.note }) : r.text);
+    const { text, data } = localStatus(ctx, v.json);
+    ctx.out(v.json ? JSON.stringify(data) : text);
     return;
   }
   // the folder of a set (not a repository itself): name its repositories and their folders, the agent works in those
