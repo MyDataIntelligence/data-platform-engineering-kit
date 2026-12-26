@@ -127,7 +127,7 @@ export function compareData(before: unknown, after: unknown, o: DataOptions): Da
         if (!candidate) invalid("inconsistent baseline columns");
         metrics.incompleteRows++;
       }
-      if (keys.some((k) => row[k] == null || (typeof row[k] === "string" && !row[k].trim()))) {
+      if (keys.some((k) => !Object.hasOwn(row, k) || row[k] == null || (typeof row[k] === "string" && !row[k].trim()))) {
         if (!candidate) invalid("baseline contains missing keys");
         metrics.nullKeys++;
         continue;
@@ -147,8 +147,16 @@ export function compareData(before: unknown, after: unknown, o: DataOptions): Da
   }
   const signature = (rs: Row[]) => JSON.stringify(rs.map((r) =>
     JSON.stringify(Object.keys(r).filter((k) => !ignored.has(k)).sort().map((k) => [k, r[k]]))).sort());
-  // a null watermark has no place on the scale: it is counted (candidate rows), never compared
-  const maxWatermark = (rs: Row[]) => rs.reduce((last, row) => (row[o.watermark!] === null ? last : Math.max(last, watermarkTime(row[o.watermark!]))), -Infinity);
+  // A null watermark has no place on the scale. An omitted watermark makes the candidate maximum unknown.
+  const maxWatermark = (rs: Row[], col: string) => {
+    let max = -Infinity;
+    let missing = false;
+    for (const row of rs) {
+      if (!Object.hasOwn(row, col)) missing = true;
+      else if (row[col] !== null) max = Math.max(max, watermarkTime(row[col]));
+    }
+    return missing ? undefined : max;
+  };
   const nullShare = (rs: Row[], col: string) => rs.filter((r) => r[col] === null).length / rs.length;
   // per key, not per snapshot: more rows with the same share of nulls is growth, a key that lost its value is a regression
   const regressed = new Set<string>();
@@ -166,7 +174,11 @@ export function compareData(before: unknown, after: unknown, o: DataOptions): Da
     }
     if (o.watermark) {
       metrics.nullWatermarks += versions.filter((r) => r[o.watermark!] === null).length;
-      if (prev && maxWatermark(versions) < maxWatermark(prev)) metrics.watermarkRegressions++;
+      if (prev) {
+        const after = maxWatermark(versions, o.watermark);
+        const before = maxWatermark(prev, o.watermark);
+        if (after !== undefined && before !== undefined && after < before) metrics.watermarkRegressions++;
+      }
     }
     if (!history && versions.length > 1) metrics.duplicateKeys++;
     if (o.current) {
@@ -180,19 +192,20 @@ export function compareData(before: unknown, after: unknown, o: DataOptions): Da
       if (!o.from && prev && versions.length < prev.length) metrics.missingVersions += prev.length - versions.length;
     }
     if (o.from && o.to) {
-      const dated = versions.filter((r) => r[o.from!] !== null);
-      metrics.nullStarts += versions.length - dated.length;
-      const periods = dated.map((r) => ({
-        start: versionTime(r[o.from!]), end: r[o.to!] === null ? Infinity : versionTime(r[o.to!]),
-        current: o.current && !!r[o.current],
-      })).sort((x, y) => x.start - y.start);
-      const starts = new Set(periods.map((p) => p.start));
-      if (starts.size !== periods.length) metrics.duplicateKeys++;
+      metrics.nullStarts += versions.filter((r) => r[o.from!] === null).length;
+      const dated = versions.filter((r) => Object.hasOwn(r, o.from!) && r[o.from!] !== null)
+        .map((row) => ({ row, start: versionTime(row[o.from!]) })).sort((x, y) => x.start - y.start);
+      const starts = new Set(dated.map((p) => p.start));
+      if (starts.size !== dated.length) metrics.duplicateKeys++;
       let end = -Infinity;
-      for (const p of periods) {
-        if (p.end <= p.start || (p.current && p !== periods.at(-1))) metrics.invalidIntervals++;
-        if (p.start < end) metrics.overlappingIntervals++;
-        end = Math.max(end, p.end);
+      for (const period of dated) {
+        const { row, start } = period;
+        // An omitted end already fails incompleteRows. Its known start still counts for history.
+        if (!Object.hasOwn(row, o.to)) continue;
+        const until = row[o.to] === null ? Infinity : versionTime(row[o.to]);
+        if (until <= start || (o.current && row[o.current] && period !== dated.at(-1))) metrics.invalidIntervals++;
+        if (start < end) metrics.overlappingIntervals++;
+        end = Math.max(end, until);
       }
       for (const r of prev ?? []) if (r[o.from] !== null && !starts.has(versionTime(r[o.from]))) metrics.missingVersions++;
     }
