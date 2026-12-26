@@ -1,5 +1,5 @@
 import { trace } from "./trace.js";
-import { findActivePr, singleBranchPr, type AdoClient } from "./ado.js";
+import { findActivePr, type AdoClient, type PullRequest } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { currentBranch } from "./git.js";
@@ -13,11 +13,11 @@ const VOTES: Record<string, number> = { approve: 10, "approve-with-suggestions":
 const VOTE_NAME = (n: number) => Object.entries(VOTES).find(([, x]) => x === n)?.[0] ?? String(n);
 
 /** The pull request: --pr, or the active one of the checked-out branch. */
-export async function prIdOf(c: AdoClient, root: string, v: Flags, status: "active" | "abandoned" = "active"): Promise<number> {
-  if (typeof v.pr === "string" && v.pr) return parsePrRef(v.pr);
+export async function prIdOf(c: AdoClient, root: string, v: Flags): Promise<number> {
+  if (typeof v.pr === "string") return parsePrRef(v.pr);
   const branch = currentBranch(root);
-  const pr = status === "active" ? await findActivePr(c, branch) : await singleBranchPr(c, branch, status);
-  if (!pr) throw new DpekError(`no ${status} pull request for branch ${branch}; give --pr <number|url>`);
+  const pr = await findActivePr(c, branch);
+  if (!pr) throw new DpekError(`no active pull request for branch ${branch}; give --pr <number|url>`);
   return pr.pullRequestId;
 }
 
@@ -33,8 +33,8 @@ async function each<T>(items: T[], what: string, fn: (x: T) => Promise<unknown>)
   throw new DpekError(`${what}: done ${done.join(", ") || "none"}; failed ${bad.join(", ")} (${err.find(Boolean)!.message})`);
 }
 
-export async function prSetStatus(c: AdoClient, ctx: Ctx, v: Flags, id: number, status: "abandoned" | "active"): Promise<void> {
-  const cur = await c.get<{ status: string }>(base(c, id));
+export async function prSetStatus(c: AdoClient, ctx: Ctx, v: Flags, id: number, status: "abandoned" | "active", selected?: PullRequest): Promise<void> {
+  const cur = selected ?? await c.get<{ status: string }>(base(c, id));
   if (cur.status === status) return emit(ctx, v, { pr: id, status, changed: false }, `PR !${id} is already ${status}`);
   if (cur.status === "completed") throw new DpekError(`PR !${id} is completed; a completed PR cannot be ${status === "abandoned" ? "abandoned" : "reactivated"}`);
   await c.patch(base(c, id), { status });

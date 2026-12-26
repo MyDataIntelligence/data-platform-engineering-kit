@@ -1,8 +1,8 @@
-import type { AdoClient } from "../lib/ado.js";
+import type { AdoClient, PullRequest } from "../lib/ado.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { flags, type Flags } from "../lib/devops.js";
-import { inPlace, prClient } from "../lib/prRef.js";
+import { inPlace, prClient, verifiedImplicitBranchPr } from "../lib/prRef.js";
 import { iterationsList, labelsChange, labelsList, prCancelAuto, prIdOf, prSetDraft, prSetStatus, prVote, reviewersAdd, reviewersList, reviewersRemove, statusesList, statusesPost, workitemsChange, workitemsList } from "../lib/prAdmin.js";
 
 export const PR_ADMIN_SUBS = ["abandon", "reactivate", "publish", "draft", "reviewers", "vote", "labels", "status", "workitems", "iterations", "autocomplete"];
@@ -38,16 +38,19 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   // a full link: the PR of the repository it names (any project of the organisation, from any folder); a number: of this repository
   const place = prClient(ctx, typeof v.pr === "string" ? v.pr : undefined);
   const { client } = place;
-  const id = await prIdOf(client, place.root ?? ctx.cwd, v, sub === "reactivate" ? "abandoned" : "active");
-  return inPlace(place, id, () => act(sub, action, client, ctx, v, id));
+  const root = place.root ?? ctx.cwd;
+  const readOnly = action === "list" || sub === "iterations";
+  const selected = typeof v.pr === "string" || readOnly ? undefined : await verifiedImplicitBranchPr(client, root, sub === "reactivate" ? "abandoned" : "active");
+  const id = selected?.pullRequestId ?? await prIdOf(client, root, v);
+  return inPlace(place, id, () => act(sub, action, client, ctx, v, id, selected));
 }
 
-async function act(sub: string, action: string | undefined, client: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {
+async function act(sub: string, action: string | undefined, client: AdoClient, ctx: Ctx, v: Flags, id: number, selected?: PullRequest): Promise<void> {
   switch (sub) {
     case "abandon":
-      return prSetStatus(client, ctx, v, id, "abandoned");
+      return prSetStatus(client, ctx, v, id, "abandoned", selected);
     case "reactivate":
-      return prSetStatus(client, ctx, v, id, "active");
+      return prSetStatus(client, ctx, v, id, "active", selected);
     case "publish":
       return prSetDraft(client, ctx, v, id, false);
     case "draft":
