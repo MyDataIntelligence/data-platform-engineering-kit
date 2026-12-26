@@ -14,6 +14,8 @@ function setup() {
   const branch = sh(dir, ["branch", "--show-current"]);
   const a = ctxFor(dir, fakeFetch([]).fn);
   const b = ctxFor(dir, fakeFetch([]).fn);
+  // OpenCode starts the watcher with stdin closed. A Windows test worker can leave its pipe open.
+  for (const { ctx } of [a, b]) ctx.stdin = () => "";
   b.ctx.env = a.ctx.env;
   const sessions = join(a.ctx.env.DPEK_CONFIG_HOME!, "sessions");
   mkdirSync(sessions, { recursive: true });

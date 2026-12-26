@@ -26,6 +26,7 @@ function world(pages: ReturnType<typeof build>[][], heads = [head]) {
     { match: /build\/builds\?/, respond: () => ({ body: { value: pages[Math.min(polls++, pages.length - 1)] } }) },
   ]);
   const c = ctxFor(dir, f.fn);
+  c.ctx.stdin = () => ""; // OpenCode passes the command in argv and closes stdin.
   c.ctx.now = () => time;
   c.ctx.sleep = async (ms) => { time += ms; };
   c.ctx.env.DPEK_ADO_CACHE = "0";
