@@ -620,7 +620,12 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
       else if (snap.builds.some((b) => b.freshness === "unknown")) state = "could not verify which run belongs to the latest commit";
       else if (old) state = old.waiting;
       else if (watch.staleMerge(snap)) state = "no run for the current PR merge yet";
-      else if (pr && o.until === "done") state = (await policy.whyNoBuild(client, pr))?.split("; next:")[0] ?? state;
+      else if (pr && o.until === "done") {
+        // This is the final poll's policy explanation. A separate lookup would
+        // read the PR and policies again after that snapshot's review threads.
+        const why = snap.policy?.summary ?? await policy.whyNoBuild(client, pr);
+        state = why?.split("; next:")[0] ?? state;
+      }
     } catch {
       /* the state is a convenience: the line still says that it runs */
     }
