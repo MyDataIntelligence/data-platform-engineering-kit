@@ -5,6 +5,10 @@ function intent(words, nested) {
   while (i < words.length && (/^[A-Za-z_]\w*=/.test(words[i]) ||
     /^(?:if|then|elif|else|do|!|command|exec|env|time|sudo|npx|--no-install|--yes)$/.test(words[i]))) i++;
   const name = (words[i++] || "").split(/[\\/]/).pop().toLowerCase();
+  // The event describes the session directory, not the directory or branch selected inside a shell.
+  // Stop following the command list after a context switch. Never run shell text to resolve a target.
+  if (/^(?:cd|chdir|pushd|popd|set-location|push-location|pop-location)$/.test(name) ||
+      (/^git(?:\.exe)?$/.test(name) && /^(?:checkout|switch|worktree)$/.test(words[i]))) return null;
   if (!nested && /^(?:sh|bash|dash|zsh|pwsh|powershell|cmd)(?:\.exe)?$/.test(name)) {
     const option = words.findIndex((v, j) => j >= i && /^(?:-[a-z]*c|-command|\/c)$/i.test(v));
     return option < 0 ? undefined : scan(words[option + 1] || "", true);
@@ -12,9 +16,13 @@ function intent(words, nested) {
   if (!/^dpek(?:\.exe|\.cmd|\.ps1)?$/.test(name)) return;
   const args = words.slice(i);
   if (args.some(arg => ["-h", "--help", "--version", "--dry-run", "--preview"].includes(arg))) return;
+  // These actions can affect other worktrees, branches, projects or specific runs. Follow those
+  // explicitly by PR or run ID. A successful build of this chat's branch would not prove success.
+  if (words.some(arg => /^(?:GIT_DIR|GIT_WORK_TREE)=/.test(arg)) ||
+      args.some(arg => /^--(?:branch|repo-dir|all-repos|project|org|run)(?:=|$)/.test(arg))) return;
   while (["--verbose", "--json", "--fresh"].includes(words[i])) i++;
   if (words[i] === "pr" && words[i + 1] === "create") return "dpek pr create";
-  if (words[i] === "pipeline" && (words[i + 1] === "run" || (words[i + 1] === "run-again" && !args.includes("--plan"))))
+  if (words[i] === "pipeline" && words[i + 1] === "run" && args.filter(arg => /^--name(?:=|$)/.test(arg)).length <= 1)
     return "dpek pipeline run";
   if (words[i] === "commit") {
     for (let j = i + 1; j < words.length && words[j] !== "--"; j++) {
@@ -52,7 +60,7 @@ function scan(text, nested) {
     } else if (/[;&|()\n]/.test(c)) {
       endWord();
       const kind = intent(words, nested);
-      if (kind) return kind;
+      if (kind !== undefined) return kind;
       words = [];
       if (c === "\n" && here) {
         while (i < text.length) {
@@ -71,5 +79,5 @@ function scan(text, nested) {
 }
 
 export function watched(command) {
-  if (typeof command === "string" && /dpek/i.test(command)) return scan(command, false);
+  if (typeof command === "string" && /dpek/i.test(command)) return scan(command, false) ?? undefined;
 }

@@ -136,8 +136,12 @@ Copilot (`~/.copilot/hooks/dpek.json`); `--project` writes them into the reposit
 - **Personal preferences** on a user installation. Repeated feedback in separate chats can trigger a suggestion.
   Inspect it with `dpek prefs profile` or stop learning with `dpek prefs mode off`. A project hook installation skips
   prompt observation. See [what is saved and how to change it](preferences.md).
-- **Watch** (Claude Code): after `dpek pr create`, `dpek commit --push` or `dpek pipeline run`, a background wait for the
-  branch's pipeline (at most 90 minutes) wakes the chat with the outcome.
+- **Watch** (Claude Code and OpenCode 2) follows the current branch after a simple `dpek pr create`,
+  `dpek commit --push` or `dpek pipeline run`. This automatic check reads build status for up to 90 minutes and
+  leaves PR text alone. Only a verified result on the current revision can report success. A timeout is silent.
+  It cannot tell which PR or run you meant after a directory change, an explicit branch selection, a rerun or
+  a multi-repository action. Follow the returned IDs directly with `dpek wait --run 42` or
+  `dpek wait --pr 42 --review`. The same applies if multiple active PRs share the source branch.
 
 opencode needs no hooks: its dpek plugins do the same (a follow-up while the goal is open, `dpek-watch.js` for the
 context of a new chat and the pipeline after a push). Codex asks once to trust the new hooks (`/hooks`). Off for one shell:

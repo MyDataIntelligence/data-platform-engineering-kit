@@ -11,7 +11,7 @@
 //          dpek-watch.js reads the same exit code). One watcher per checkout and branch at a time.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import type { CommandFn } from "../router.js";
@@ -211,10 +211,14 @@ function claimWatch(lock: string, branch: string, now: number): (() => void) | u
 async function watch(ctx: Ctx, data: Record<string, any>, command: string | undefined, delaySeconds: number): Promise<void> {
   const cmd = command ?? String(data.tool_input?.command ?? data.toolArgs?.command ?? "");
   if (!watched(cmd)) return;
+  for (const dir of [data.cwd, data.tool_input?.cwd, data.tool_input?.workdir, data.toolArgs?.cwd, data.toolArgs?.workdir]) {
+    if (dir !== undefined && (typeof dir !== "string" || realpathSync.native(resolve(ctx.cwd, dir)) !== realpathSync.native(ctx.cwd))) return;
+  }
   const { repoRoot, freshBranchRef } = await import("../lib/git.js");
   const { shortBranch } = await import("../lib/ado.js");
   const root = realpathSync.native(repoRoot(ctx.cwd));
-  const branch = shortBranch(freshBranchRef(root) ?? "");
+  const source = freshBranchRef(root);
+  const branch = shortBranch(source ?? "");
   if (!branch || branch === "HEAD") return;
   // Subdirectories and aliases share the checkout. Distinct paths and full branch names do not.
   const key = createHash("sha256").update(JSON.stringify([root, branch])).digest("hex");
@@ -224,13 +228,14 @@ async function watch(ctx: Ctx, data: Record<string, any>, command: string | unde
   if (!release) return;
   try {
     if (delaySeconds > 0) await (ctx.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))))(delaySeconds * 1000);
+    if (freshBranchRef(root) !== source) return;
     const wait = await import("./wait.js");
     const observed: { outcome?: BranchPipelineOutcome } = {};
     const r = await capture(["wait", "--branch", branch, "--background", "--max", "90m"], ctx,
       (args, child) => wait.run(args, child, (outcome) => { observed.outcome = outcome; }));
     // No result after a timeout, a closed PR, no current run or a failed read.
     const outcome = observed.outcome;
-    if (r.code !== 0 || !outcome) return;
+    if (r.code !== 0 || !outcome || freshBranchRef(root) !== source) return;
     const nl = await dutch(ctx);
     const commit = outcome.commit ? ` (commit ${outcome.commit})` : "";
     const status = {
