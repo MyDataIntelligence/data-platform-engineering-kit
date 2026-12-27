@@ -32,6 +32,30 @@ The default run exercises eleven scenarios. Each starts in a new temporary Git r
 | hook-watch (opt-in) | One verified green PR, stop on ambiguous active PRs, ignore a help request and another branch, no writes |
 | pr-set (opt-in) | Three repository-specific drafts, evidence files, reciprocal links and different observed builds on one branch name |
 
+To run all fourteen cases at 0, 25 and 75 ms per simulated request:
+
+```sh
+npm run bench -- --matrix
+npm run --silent bench -- --matrix --baseline ../other-build/cli --json
+npm run bench -- --matrix --case combined,split,late-proof
+```
+
+The optional baseline must be another trusted, locally built CLI package
+directory. Both bundles run against the same current simulator and checks.
+The report gives the SHA-256 of each bundle's `dist/cli.js` and `dist/run.js`,
+without looking up Git metadata or emitting the build directories. With a
+baseline, every case and repetition must pass and have the same functional
+digest at each selected delay. Failed checks, unavailable measurements and
+different results never count as a successful comparison. The same
+`--baseline` option also works with a single delay when `--matrix` is omitted.
+
+Matrix or baseline JSON uses schema 2 with per-delay runs, per-case paired
+outcomes and per-delay and overall totals. Counts and bytes are in `costs`
+and timing is in `timing`, with `null` totals for unavailable counters.
+Run errors in this report are summarized without raw CLI output. Run
+the affected case on its own for diagnostic text. The ordinary commands
+continue to use schema 1 and the same eleven default cases.
+
 The three creation routes start from the same commit, source changes and test configuration. The benchmark independently executes example inputs against the exporter before writing its proof file outside the checkout. It checks actual Node test outcomes and Git's tree recorded by the CLI, the exact new commit count, remote and local refs, main unchanged, clean worktree, the exact draft description and title, the exact template evidence, and matching final state digests across routes. A successful CLI exit alone cannot pass. The red-test scenario checks a real functional assertion failure without fabricating a passing result. Scoped updates and property updates verify the API-persisted PR, property and review state.
 
 The lost-response scenarios return HTTP 504 only after persisting the requested draft. Their exact source ref is read from the private bare Git repository. The successful recovery must prove the requested title, body, draft, repository, pushed commit and one matching PR, and emit the recovered action. The negative scenario retains the actual earlier commit in the saved PR detail; the CLI must reject that evidence and report no retry. In both cases the one create POST is the only write. The synthetic expected 504 is counted in both `badRequests` and `injectedFaults`; all other failed requests remain failures.
