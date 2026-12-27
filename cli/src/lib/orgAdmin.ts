@@ -50,8 +50,9 @@ export async function teams(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
 }
 
 export async function dashboards(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
-  const r = await c.request<{ dashboardEntries?: any[]; value?: any[] }>("GET", `dashboard/dashboards`, { query: { "api-version": "7.1-preview.3" } }).catch(() => undefined);
-  const list = r?.data.dashboardEntries ?? r?.data.value ?? [];
+  const r = await c.get<{ dashboardEntries?: any[]; value?: any[] }>("dashboard/dashboards", { "api-version": "7.1-preview.3" });
+  const list = r?.dashboardEntries ?? r?.value;
+  if (!Array.isArray(list)) throw new DpekError("the dashboard list could not be read");
   if (v.show && typeof v.show === "string") {
     const d = list.find((x) => x.name?.toLowerCase() === String(v.show).toLowerCase() || x.id === v.show);
     if (!d) throw new DpekError(`dashboard '${v.show}' not found; dashboards: ${list.map((x) => x.name).join(", ")}`);
@@ -63,8 +64,15 @@ export async function dashboards(c: AdoClient, ctx: Ctx, v: Flags): Promise<void
 }
 
 export async function subscriptions(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
-  const me = (await c.getOrg<{ authenticatedUser?: { id?: string } }>("connectionData")).authenticatedUser?.id;
-  const all = await orgList<{ id: string; description?: string; status?: string; subscriber?: { displayName?: string }; channel?: { type?: string } }>(c, "notification/subscriptions", { ...(me && !v.all ? { targetId: me } : {}), $top: top(v, 100) });
+  let targetId: string | undefined;
+  if (!v.all) {
+    const identity = await c.getOrg<{ authenticatedUser?: { id?: unknown } }>("connectionData");
+    const id = identity?.authenticatedUser?.id;
+    if (typeof id !== "string" || !id.trim())
+      throw new DpekError("could not identify the signed-in user for notification subscriptions. Use --all only to list all subscriptions you can read.");
+    targetId = id;
+  }
+  const all = await orgList<{ id: string; description?: string; status?: string; subscriber?: { displayName?: string }; channel?: { type?: string } }>(c, "notification/subscriptions", { ...(targetId ? { targetId } : {}), $top: top(v, 100) });
   const rows = all.map((s) => ({ id: s.id, description: s.description, status: s.status, channel: s.channel?.type, subscriber: s.subscriber?.displayName }));
   emit(ctx, v, rows, rows.length ? table([["description", "status", "channel", "subscriber"], ...rows.map((s) => [cut(s.description, 60), s.status ?? "", s.channel ?? "", s.subscriber ?? ""])]) : "no notification subscriptions");
 }

@@ -89,7 +89,9 @@ export async function editCmd(argv: string[], ctx: Ctx): Promise<void> {
   const t = editTarget(ctx, { template: p.values.template ? parseKind(p.values.template) : undefined, repo: p.values.repo });
   if (!p.values["content-file"]) {
     if (p.values.json) return void ctx.out(JSON.stringify(t));
-    return void ctx.out(`${t.what}: ${t.kind === "teamRepo" ? `team repository ${t.project ?? ""}/${t.repo ?? t.localPath}` : `repository ${t.repo ?? t.localPath}`} ${t.branch ?? ""} ${t.path}\nsave with: dpek team edit${p.values.template ? ` --template ${p.values.template}` : ""} --content-file <file> --branch ${t.suggestedBranch} --title "${t.prTitle}"`);
+    const repo = p.values.repo?.trim();
+    const repoArg = repo ? ` --repo ${/^[\w.-]+$/.test(repo) ? repo : "<same repository name>"}` : "";
+    return void ctx.out(`${t.what}: ${t.kind === "teamRepo" ? `team repository ${t.project ?? ""}/${t.repo ?? t.localPath}` : `repository ${t.repo ?? t.localPath}`} ${t.branch ?? ""} ${t.path}\nsave with: dpek team edit${p.values.template ? ` --template ${p.values.template}` : ""}${repoArg} --content-file <file> --branch ${t.suggestedBranch} --title "${t.prTitle}"`);
   }
   if (!p.values.branch) throw new DpekError(`--branch is needed: a new feature branch, for example ${t.suggestedBranch}`);
   const story = p.values.story ? Number(String(p.values.story).replace(/^AB#/i, "")) : undefined;

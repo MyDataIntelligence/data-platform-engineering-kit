@@ -157,13 +157,53 @@ export async function libraryDelete(c: AdoClient, ctx: Ctx, v: Flags, ref: strin
   emit(ctx, v, { id: g.id, name: g.name, deleted: !trace.dryRun }, trace.dryRun ? `dry-run: would delete variable group '${g.name}'` : `deleted variable group '${g.name}'`);
 }
 
+interface PermissionPipeline {
+  id: number;
+  name: string;
+}
+
+async function permissionPipeline(c: AdoClient, ref: string): Promise<PermissionPipeline> {
+  const valid = (d: PermissionPipeline | undefined): d is PermissionPipeline =>
+    !!d && Number.isSafeInteger(d.id) && d.id > 0 && typeof d.name === "string" && !!d.name.trim();
+  if (/^\d+$/.test(ref)) {
+    const id = Number(ref);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new DpekError("--pipeline needs a positive pipeline ID");
+    const { resolveDefinition } = await import("./pipelineAdmin.js");
+    const d = await resolveDefinition<PermissionPipeline>(c, String(id));
+    if (!valid(d) || d.id !== id) throw new DpekError(`could not verify pipeline ID ${id}`);
+    return d;
+  }
+  const name = ref.toLowerCase();
+  let selected: PermissionPipeline | undefined;
+  let token: string | null = null;
+  const seen = new Set<string>();
+  for (let i = 0; i < 100; i++) {
+    const { data, headers }: { data: { value?: PermissionPipeline[] }; headers: Headers } = await c.request("GET", "build/definitions", {
+      query: { name: ref, queryOrder: "definitionNameAscending", ...(token ? { continuationToken: token } : {}) },
+    });
+    if (!Array.isArray(data?.value) || data.value.some(d => !valid(d))) break;
+    for (const d of data.value) {
+      if (d.name.toLowerCase() !== name) continue;
+      if (selected && selected.id !== d.id)
+        throw new DpekError(`pipeline name '${ref}' is not unique (IDs ${selected.id}, ${d.id}); pass a pipeline ID with --pipeline`);
+      selected = d;
+    }
+    token = headers.get("x-ms-continuationtoken");
+    if (!token) {
+      if (!selected) throw new DpekError(`pipeline '${ref}' not found; see: dpek pipeline def list`);
+      return selected;
+    }
+    if (seen.has(token)) break;
+    seen.add(token);
+  }
+  throw new DpekError(`could not verify that pipeline name '${ref}' is unique; pass a pipeline ID with --pipeline`);
+}
+
 /** Authorize a pipeline to use a group (the portal's "Pipeline permissions"). */
 export async function libraryAuthorize(c: AdoClient, ctx: Ctx, v: Flags, ref: string, pipeline: string): Promise<void> {
   const g = await findGroup(c, ref);
   guardStage(g.name, v, "variable group");
-  const defs = await c.list<{ id: number; name: string }>("build/definitions", { name: pipeline });
-  const d = defs.find((x) => x.name.toLowerCase() === pipeline.toLowerCase() || String(x.id) === pipeline);
-  if (!d) throw new DpekError(`pipeline '${pipeline}' not found; see: dpek pipeline def list`);
+  const d = await permissionPipeline(c, pipeline);
   await c.patch(`pipelines/pipelinePermissions/variablegroup/${g.id}`, { pipelines: [{ id: d.id, authorized: !v.revoke }] }, { "api-version": "7.1-preview.1" });
   emit(ctx, v, { group: g.name, pipeline: d.name, authorized: !v.revoke }, `${trace.dryRun ? "dry-run: would " : ""}${v.revoke ? "revoke" : "authorize"} pipeline '${d.name}' for '${g.name}'`);
 }
