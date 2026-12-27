@@ -9,17 +9,43 @@ A completed change has to survive more than a successful command. These two suit
 
 Planning a change? Start with the [optimization guidelines](#optimization-guidelines).
 
-## Run without a provider
+## Repeat a comparison
 
-From the repository root, install the development dependencies and build once. The first benchmark runs entirely locally. The second command prints a randomized plan without contacting a model.
+From a clean source checkout, install the locked dependencies and build once. Use Node 22+ and Git. Run all subsequent commands from `cli/`.
 
 ```sh
 cd cli
-npm ci
+npm ci --ignore-scripts
 npm run build
-npm run bench
-npm run bench:agents -- --plan
 ```
+
+| Run without a model | Command |
+| --- | --- |
+| Quick checks in fresh repositories | `npm run bench` |
+| All 14 CLI scenarios with 0, 25 and 75 ms of simulated API delay | `npm run bench -- --matrix` |
+| Compare the same matrix against another built checkout | `npm run --silent bench -- --matrix --baseline ../../previous/cli --json` |
+| Deterministic release checks including scoring tests on Linux | `node scripts/release-check.mjs` |
+| Print the registered agent plan as JSON | `npm run --silent bench:repeat` |
+| Check the installed runtime and local candidate | `npm run bench:repeat -- --check` |
+| Score a saved registered run and its retries | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --json` |
+
+The [CLI matrix](../cli/scripts/bench-offline/README.md) checks that both builds pass each independent test and produce the same functional result. Missing costs remain unknown. Compare repeated passes on the same machine before making a speed claim.
+
+### Registered agent comparison
+
+The [registered run](../cli/scripts/bench-agents/README.md#repeat-the-registered-main-comparison) uses Linux, Python 3.10+, Bubblewrap with user namespaces and OpenCode 2.6.1 with the OpenAI connection configured. The local check cannot confirm provider access or remaining quota. The full command below starts **128 real conversations**. It verifies the public 1.4.0 npm baseline, records the compared builds and scores the saved measurements.
+
+```sh
+npm run bench:repeat -- --run --output ./bench-results/main-1
+```
+
+Each case runs on four models at low effort, with four repetitions and four arms per block. U, the ordinary agent without instructions or team files, is the main reference. C has the team files, A runs 1.4.0 and P runs the candidate. Keep the candidate unchanged throughout a run. Reproduce a later registered round by supplying its `--round` number and a fresh output directory. Model decisions, wall time and token counts can vary even with an identical plan.
+
+Require at least 31 full passes out of 32 for P. Compare elapsed agent time, total tokens including cache and tool calls on the **same** technically successful U/P pairs. Compute `1 − sum(P) / sum(U)` for each cost. Require at least 20 such pairs, reductions of at least 40%, 40% and 60% respectively, and verification of all planned blocks and publication timing. Report failures, API requests, extra user messages and per-model and per-case outcomes alongside the totals.
+
+Exit code 0 means the scoring targets passed, 1 means a target was missed and 2 means insufficient evidence or a setup error. Investigate any hold on publishing separately, even with a passing score. Permission to monitor does not cover repairs. Permission to fix CI does not cover acting on a new review. A recorded infrastructure failure permits at most one explicit retry of its entire four-arm block. Keep the original attempts. See [retry instructions](../cli/scripts/bench-agents/README.md#repeat-the-registered-main-comparison).
+
+## Run selected CLI scenarios
 
 To check a three-repository draft publication, run the opt-in case with `node scripts/bench-offline/run.mjs --case pr-set --json`. It checks separate evidence, reciprocal links and distinct build results despite a shared branch name.
 
