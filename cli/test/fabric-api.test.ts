@@ -682,6 +682,12 @@ describe("logs", () => {
     expect(a.out).toContain("error 2200: Source table missing");
     expect(a.out).toContain('output: {"rowsRead":0}');
     expect(a.calls.at(-1)!.body.orderBy).toBeDefined();
+    const b = await go(routes, ["status", "--wait", "--workspace", "DEV-test-project", "--item", "pl_main", "--job", "pj", "--json"]);
+    expect(b.code).toBe(1);
+    expect(b.calls.filter(c => c.url.endsWith("/queryactivityruns"))).toHaveLength(1);
+    const { chain, facts } = JSON.parse(b.out).result;
+    expect(chain[1]).toMatchObject({ name: "CopyOrders", error: "2200: Source table missing" });
+    expect(facts.copies).toEqual([{ activity: "CopyOrders", rowsRead: 0, status: "Failed" }]);
   });
 
   it("a semantic model: refresh history; a spark job definition: its Livy sessions; warehouse/eventstream say why there is none", async () => {
