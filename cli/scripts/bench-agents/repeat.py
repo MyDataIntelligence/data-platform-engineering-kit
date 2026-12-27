@@ -219,12 +219,18 @@ def eligible(block, primary):
     return False
 
 
-def assess_saved(directory, requested_round=None, json_output=False):
+def assess_saved(directory, requested_round=None, json_output=False, view=None):
     number, registration, primary = original(directory, requested_round)
     retries = read_retries(directory, number, primary)
     quota = saw_quota(primary) or any(entry[2] and saw_quota(entry[2]) for entry in retries.values())
     if quota:
         print("Collection hit quota. No additional attempt was started.", file=sys.stderr)
+    if view:
+        import present
+        if any(batch is None for _, _, batch in retries.values()):
+            raise RepeatError("A reserved retry has no saved design. Use --assess for the collection details.")
+        additions = [(json.loads(plan), batch) for _, plan, batch in retries.values()]
+        return present.render(json.loads(registration), primary, additions, view)
     with tempfile.TemporaryDirectory(prefix="dpek-repeat-plans-") as work:
         path = Path(work) / "primary.json"
         path.write_bytes(registration)
@@ -384,7 +390,12 @@ def parse_args(argv=None):
     mode.add_argument("--run", action="store_true", help="Explicitly opt in to provider usage")
     mode.add_argument("--assess", type=Path, metavar="MAIN_DIR", help="Score local saved results, including reserved retries")
     mode.add_argument("--status", type=Path, metavar="MAIN_DIR", help="List registered primary slots and saved collection state as JSON")
-    parser.add_argument("--json", action="store_true", help="Print the saved assessment as JSON")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="Print the saved assessment as JSON")
+    output.add_argument("--markdown", dest="view", action="store_const", const="markdown",
+                        help="Print comparison tables for a completed assessment")
+    output.add_argument("--svg", dest="view", action="store_const", const="svg",
+                        help="Print a bar chart for a completed assessment")
     parser.add_argument("--round", type=int, help="Registered round; defaults to 1 in plan/run mode")
     parser.add_argument("--output", type=Path, help="Fresh main result directory")
     parser.add_argument("--retry", nargs=4, metavar=("MAIN_DIR", "CASE", "MODEL", "REP"),
@@ -396,6 +407,8 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if args.json and not args.assess:
         parser.error("--json requires --assess")
+    if args.view and not args.assess:
+        parser.error("--markdown and --svg require --assess")
     if args.round is not None and args.round < 1:
         parser.error("--round must be positive")
     if args.run:
@@ -415,7 +428,7 @@ def main():
     args = parse_args()
     try:
         if args.assess:
-            return assess_saved(args.assess.resolve(strict=True), args.round, args.json)
+            return assess_saved(args.assess.resolve(strict=True), args.round, args.json, args.view)
         if args.status:
             if args.status.is_symlink():
                 raise RepeatError("The saved benchmark directory must not be a symbolic link.")
