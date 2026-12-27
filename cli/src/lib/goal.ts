@@ -7,7 +7,7 @@ import { readState, setFolderOf, stateFile, writeState, type RunState } from "./
 import { currentBranch, repoRoot, workItemFromBranch } from "./git.js";
 import { gitCommonDir } from "./storyWorktrees.js";
 import { boardFor } from "./jobs.js";
-import { readSetFile } from "./setFile.js";
+import { readSetFile, repoBranch } from "./setFile.js";
 import { folderKey } from "./folderKey.js";
 
 /**
@@ -200,6 +200,7 @@ export function writeGoal(ctx: Ctx, id: GoalId, change: (g: Goal | undefined) =>
   const empty = { schema: 1, id, running: false, step: 0, total: 0, label: "", steps: [], updatedAt: "" } as unknown as RunState;
   const cur = readState<RunState & { goal?: Goal; autopilot?: boolean }>(file, empty as RunState & { goal?: Goal; autopilot?: boolean });
   const next = change(cur.goal);
+  if (next === cur.goal) return next; // a stale check left the current goal alone
   if (next) cur.goal = next;
   else delete cur.goal;
   cur.autopilot = next?.state === "active";
@@ -283,16 +284,27 @@ export async function storyCheck(ctx: Ctx, id: number): Promise<{ by?: string; m
     const { noRepoStories } = await import("./storyNoRepo.js");
     const s = await noRepoStories(ctx, {}, id);
     const { criteriaStatus } = await import("./e2e/workitem.js");
-    const st = await criteriaStatus(ctx, s, id);
+    // Both the criteria and the links must be from the same revision.
+    const { getWorkItemFull, prLinksOf } = await import("./ado.js");
+    const item = await getWorkItemFull(s.c, id);
+    const st = await criteriaStatus(ctx, s, id, item);
     if (!st.total) facts.push(`story ${id} has no acceptance criteria and the goal has none of its own: when the work is done, run dpek goal done --id ${id}`);
     for (const c of st.criteria.filter((x) => x.result !== "pass")) missing.push(`acceptance criterion ${c.n} of story ${id} ${c.result === "fail" ? "failed" : "not proven"}: ${c.text.replace(/\s+/g, " ").slice(0, 160)} -> dpek criteria record --id ${id} --criterion ${c.n} --result pass --evidence "<test name, run link or query with its outcome>"`);
     reading = `the pull requests of story ${id}`;
     unchecked = "the pull request was not checked";
-    const { getWorkItemFull, prIdsOf } = await import("./ado.js");
     // the linked pull requests side by side (one round trip, not one per PR); the first open or completed one in link order
     const { ADO_PARALLEL, pool } = await import("./pool.js");
-    const ids = prIdsOf((await getWorkItemFull(s.c, id)).relations);
-    const prs = await pool(ids, ADO_PARALLEL, (pr) => s.c.get<{ status?: string }>(`git/pullrequests/${pr}`).catch(() => undefined));
+    const links = [...new Map(prLinksOf(item.relations).map(link => [JSON.stringify(link), link])).values()];
+    const ids = links.map(link => link.id);
+    const prs = await pool(links, ADO_PARALLEL, async (link) => {
+      const client = link.projectId ? s.c.forProject(link.projectId) : s.c;
+      const pr = await client.get<import("./ado.js").PullRequest>(`git/pullrequests/${link.id}`).catch(() => undefined);
+      if (pr?.pullRequestId !== link.id || !pr.status) return undefined;
+      if (link.repoId && pr.repository?.id && link.repoId.toLowerCase() !== pr.repository.id.toLowerCase()) return undefined;
+      const projectId = pr.repository?.project?.id;
+      if (link.projectId && projectId && link.projectId.toLowerCase() !== projectId.toLowerCase()) return undefined;
+      return pr;
+    });
     const i = prs.findIndex((p) => p?.status === "active" || p?.status === "completed");
     // a linked pull request that could not be read is not "no pull request": it may be the open one
     const unread = ids.filter((_, k) => !prs[k]);
@@ -343,45 +355,57 @@ export async function taskCheck(ctx: Ctx, g: Goal): Promise<{ reached: boolean; 
   const crit = g.criteria ?? [];
   const open = crit.map((c, i) => ({ c, n: i + 1 })).filter((x) => x.c.result !== "pass");
   for (const x of open) missing.push(`criterion ${x.n} ${x.c.result === "fail" ? "failed" : "not proven"}: ${x.c.text}`);
-  const repos = reposHere(ctx);
+  const set = setFolderOf(ctx.cwd);
+  const meta = set && readSetFile(set, { requireAllRepos: true })?.top;
+  if (set && !meta) return { reached: false, missing: [...missing, `could not read the repository set at ${set}`], facts, pushed: false };
+  const repos = meta ? meta.repos.map((r) => r.path) : gitCommonDir(ctx.cwd) ? [ctx.cwd] : [];
   let pushed = repos.length > 0;
-  const { tryGit } = await import("./gitx.js");
-  for (const r of repos) {
+  const { isInside, tryGit } = await import("./gitx.js");
+  const prRepos = repos.length > 1 ? repos.filter((r) => isInside(ctx.cwd, r)) : repos;
+  let branch: string | undefined;
+  for (const [i, r] of repos.entries()) {
+    if (meta && !existsSync(join(r, ".git"))) {
+      pushed = false;
+      missing.push(`${r}: repository missing from this set`);
+      continue;
+    }
     // one git status per repository gives the branch, how far it is ahead of its upstream and the uncommitted changes (it was
     // three or four processes per repository, on every goal check)
     const st = tryGit(r, ["status", "--porcelain=v2", "--branch"]);
     const lines = st.out.split("\n");
     const head = lines.find((l) => l.startsWith("# branch.head "))?.slice(14).trim() ?? "";
+    const expected = meta && repoBranch(meta, meta.repos[i]).replace(/^refs\/heads\//, "");
+    if (expected && head !== expected) {
+      pushed = false;
+      missing.push(`${r}: expected branch ${expected}, found ${head || "unknown"}`);
+      continue;
+    }
+    if (st.ok && head && head !== "(detached)" && prRepos.length === 1 && prRepos[0] === r) branch = head;
     const ab = lines.find((l) => l.startsWith("# branch.ab "));
     // the upstream, else origin/<the branch> (a branch pushed without -u)
     let ahead = ab ? { ok: true, out: String(Number(/\+(\d+)/.exec(ab)?.[1] ?? 0)) } : { ok: false, out: "" };
     if (!ahead.ok && head && head !== "(detached)") ahead = tryGit(r, ["rev-list", "--count", `origin/${head}..HEAD`]);
-    if (!ahead.ok) {
+    if (!st.ok || !ahead.ok) {
       pushed = false;
-      facts.push(`${r}: not pushed yet (no branch on origin)`);
+      missing.push(`${r}: ${st.ok ? "could not verify the branch on origin" : "could not read git status"}`);
     }
     else if (Number(ahead.out) > 0) missing.push(`${r}: ${ahead.out} commit(s) not pushed`);
     if (lines.some((l) => l && !l.startsWith("#"))) missing.push(`${r}: uncommitted changes`);
   }
   if (/\b(pr|pull request|pull-request)\b/i.test(g.text)) {
     try {
-      const { repoClient } = await import("./context.js");
-      const { findActivePr } = await import("./ado.js");
-      const { currentBranch } = await import("./git.js");
-      const { client, root } = repoClient(ctx);
-      const pr = await findActivePr(client, currentBranch(root));
+      if (!branch) throw new DpekError("run the check in the repository of the PR on its source branch");
+      const { repoClient, repoClientAt } = await import("./context.js");
+      const { branchRef, findActivePr } = await import("./ado.js");
+      const { client } = meta ? repoClientAt(ctx, prRepos[0]) : repoClient(ctx);
+      const source = branchRef(branch);
+      const pr = await findActivePr(client, branch, { verify: (p) => p.status === "active" && p.sourceRefName === source });
       if (!pr) missing.push("no open pull request for this branch");
     } catch (e) {
-      facts.push(`could not check the pull request (${String((e as Error).message).split("\n")[0].slice(0, 80)}); going on`);
+      missing.push("the required pull request could not be verified");
+      facts.push(`could not check the pull request (${String((e as Error).message).split("\n")[0].slice(0, 80)})`);
     }
   }
   if (!crit.length) facts.push("the goal has no criteria of its own: when it is done, run dpek goal done");
   return { reached: crit.length > 0 && !missing.length, missing, facts, pushed: pushed && !missing.some((m) => /not pushed/.test(m)) };
-}
-
-/** The repositories this runs in: the set's, else the clone here. */
-function reposHere(ctx: Ctx): string[] {
-  const set = setFolderOf(ctx.cwd);
-  if (set) return (readSetFile(set)?.top.repos ?? []).map((r) => r.path).filter((p) => existsSync(p));
-  return gitCommonDir(ctx.cwd) ? [ctx.cwd] : [];
 }

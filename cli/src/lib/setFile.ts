@@ -95,12 +95,15 @@ export function normalizeMeta(m: SetMeta): SetMeta {
   return m;
 }
 
-export function readSetFile(folder: string): { kind: SetKind; top: SetMeta } | undefined {
+/** A completion check needs every repository, even when other readers can still display a partial set. */
+export function readSetFile(folder: string, opts: { requireAllRepos?: boolean } = {}): { kind: SetKind; top: SetMeta } | undefined {
   try {
     if (existsSync(join(folder, DPEK_SET))) {
       const top = JSON.parse(readJsonText(join(folder, DPEK_SET))) as SetMeta;
       if (!Array.isArray(top?.repos)) return undefined;
-      top.repos = completeRepos(folder, top.repos as Partial<SetRepo>[]);
+      const repos = completeRepos(folder, top.repos as Partial<SetRepo>[]);
+      if (opts.requireAllRepos && repos.length !== top.repos.length) return undefined;
+      top.repos = repos;
       normalizeMeta(top);
       for (const o of top.others ?? []) if (o && Array.isArray(o.repos)) normalizeMeta(o);
       return { kind: "dpek", top };
@@ -109,6 +112,7 @@ export function readSetFile(folder: string): { kind: SetKind; top: SetMeta } | u
       const j = JSON.parse(readJsonText(join(folder, MAKER_SET))) as { branch?: unknown; slug?: unknown; repos?: unknown };
       if (typeof j.branch !== "string" || !Array.isArray(j.repos)) return undefined;
       const repos = completeRepos(folder, j.repos as Partial<SetRepo>[]);
+      if (opts.requireAllRepos && repos.length !== j.repos.length) return undefined;
       const slug = typeof j.slug === "string" && j.slug ? j.slug : j.branch.replace(/[\\/:*?"<>|\s]+/g, "-");
       return { kind: "maker", top: { story: storyIdFromBranch(j.branch) ?? 0, branch: j.branch, workspace: join(folder, `${slug}.code-workspace`), repos } };
     }

@@ -164,6 +164,17 @@ Azure DevOps remote. The PR and pipeline columns show `?` for unknown. If even t
 from all cached `origin` branches. None of these checks fetches from the remote. Check `message` and use the optional
 `retry` in that repository only if you intend to publish those commits.
 
+## `dpek goal check --id <story|task-slug> --json`
+
+For a saved goal, use `reached` and `state` to distinguish completion, active work and a pause. A successful command can report
+`reached: false`. Check `missing` and `facts` before taking action. Missing or unreadable evidence for a required PR keeps the
+goal open. A story check reads its criteria and PR links together. For a goal with its own `criteria`, the check verifies
+the available Git tracking information locally. It does not fetch or authorize a push. If a set has several repositories,
+run the check from the checkout of the intended PR. A verified local-only result can be closed explicitly with `dpek goal done`.
+
+Each recorded criterion replaces the earlier result, including its optional `evidence` and `reason`. To change a closed goal,
+use `dpek goal resume` first. A goal with no saved record has no work to check. Treat a null `goal` as absence of a goal.
+
 ## `dpek resume [--id <story>] --json` and `dpek handoff --new-chat --json`
 
 `resume`: `{handoffFile, handoff, now}`: the handoff of the previous chat (markdown, or `null` when there is none from the last 7 days) and
