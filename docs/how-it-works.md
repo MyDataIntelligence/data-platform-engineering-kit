@@ -43,6 +43,18 @@ definitions, policies and templates 10 min, iterations 1 hour, repositories, pro
 push drops what it changes; a command that writes reads the pull request, the work item and the runs live. `--fresh` (any
 command) or `DPEK_ADO_CACHE=0` skips the cache. No token or secret is ever kept.
 `dpek doctor` checks sign-in, remote, team file, templates, guidelines and installed skills.
+## When the response to a new PR is lost
+
+The CLI checks whether Azure DevOps saved the requested PR. It uses reads and never automatically repeats an uncertain create. If the CLI cannot verify the result, check the original repository and branch again before taking action. For example, from the original checkout run
+
+```sh
+dpek pr list --status active --repo "test-repo" --branch "refs/heads/feature/export" --fresh --json
+```
+
+Use your own repository name and full source ref. Naming the current repository together with the branch limits the server query to that repository. A general project page can omit the PR. Compare the target branch, pushed commit and story link. A new PR may take time to appear, and an empty list cannot establish that the request failed.
+
+If a PR was verified but follow-up steps are pending, inspect `dpek pr show --pr 42 --json --fresh` and check the linked story separately with `dpek workitem get --id 123 --fresh --json`. Only finish steps that are missing and authorized.
+
 ## When review feedback changes
 
 `dpek wait --pr 42 --review` only reads. When the complete feedback fits, it shows a reply reference for each open discussion. For a longer discussion, read `dpek comments get --pr 42 --context` or use the `replyRef` field in `dpek comments get --pr 42 --json`.

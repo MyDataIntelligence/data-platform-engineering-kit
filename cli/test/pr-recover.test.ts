@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AdoClient, AdoWriteUncertain, parseRemote } from "../src/lib/ado.js";
 import { DpekError } from "../src/lib/errors.js";
+import { recoverCreatedPr } from "../src/lib/prRecover.js";
 import { main, commands } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write, type Route } from "./helpers.js";
 
@@ -209,6 +210,9 @@ describe("pr create: recovery after an uncertain new PR response", () => {
     const none = world("504", { mutate: p => { p.status = "abandoned"; } });
     expect(await none.run()).toBe(1);
     expect(none.errs.join("\n")).toContain("no matching active pull request");
+    expect(none.errs.join("\n")).toContain('dpek pr list --status active --repo "test-repo" --branch "refs/heads/feature/export" --fresh --json');
+    expect(none.errs.join("\n")).toContain("refs/heads/main");
+    expect(none.errs.join("\n")).toContain("An empty list does not prove");
     let reads = 0;
     const multi = world("504", { extra: [{ match: /pullrequests\?/, respond: () => {
       reads++;
@@ -223,11 +227,25 @@ describe("pr create: recovery after an uncertain new PR response", () => {
     for (const w of [none,multi,incomplete]) expect(w.writeCalls().map(c => c.method)).toEqual(["POST"]);
   });
 
+  it.each(["feature/$(substitution)", "feature/`substitution`", 'feature/quote"here', "feature/line\nbreak", "feature/%var%"])("keeps an unusual source out of copyable recovery commands", async branch => {
+    const f = fakeFetch([{ method: "GET", match: /pullrequests\?/, respond: () => ({ body: { value: [] } }) }]);
+    const client = new AdoClient(REMOTE, async () => "Basic synthetic", f.fn);
+    const expected = { sourceRefName: "refs/heads/" + branch, targetRefName: "refs/heads/main", title: "Test", description: "", isDraft: false };
+    const problem = await recoverCreatedPr(client, new AdoWriteUncertain("uncertain", "POST", PATH), expected, undefined).catch(e => e);
+    expect(problem).toBeInstanceOf(DpekError);
+    expect(problem.message).toContain("Azure DevOps");
+    expect(problem.message).not.toContain("dpek pr list");
+    expect(problem.message).not.toContain(branch);
+    expect(f.calls.map(c => c.method)).toEqual(["GET"]);
+  });
+
   it("reports known post-create work separately from verified creation", async () => {
     const action = world("504", { story: true, team: TEAM + "  afterCreate:\n    storyState: Active\n    autoComplete: true\n" });
     expect(await action.run()).toBe(1);
     expect(action.errs.join("\n")).toContain("Still open");
     expect(action.errs.join("\n")).toContain("configured story state for AB#1234");
+    expect(action.errs.join("\n")).toContain("dpek workitem get --id 1234 --fresh --json");
+    expect(action.errs.join("\n")).toContain("dpek pr show --pr 42 --json --fresh");
     expect(action.errs.join("\n")).toContain("auto-completion");
     const overflow = world("504", { body: "## Tests\n\n" + "A functional invoice check.\n".repeat(200) });
     expect(await overflow.run()).toBe(1);

@@ -112,11 +112,15 @@ export async function prList(ctx: Ctx, o: PrListOpts): Promise<string> {
     if (o.reviewer) q["searchCriteria.reviewerId"] = me.id;
   }
   if (o.branch) q["searchCriteria.sourceRefName"] = o.branch.startsWith("refs/") ? o.branch : `refs/heads/${o.branch}`;
-  let list = await client.list<RawPr>("git/pullrequests", q);
+  // A project page can be full of unrelated repositories with the same
+  // branch. Narrow the lookup before paging when this checkout was named.
+  const here = !!o.branch && !!o.repo && o.repo.toLowerCase() === client.remote.repo.toLowerCase();
+  let list = await client.list<RawPr>(here ? `${client.repoPath()}/pullrequests` : "git/pullrequests", q);
   // the team's repositories (team.yaml) unless one repository is asked for
-  const teamRepos = ((loadTeam(root).repositories ?? []) as { name?: string }[]).map((r) => r.name).filter((n): n is string => !!n);
-  const only = o.repo ? [o.repo] : teamRepos;
-  if (only.length) list = list.filter((p) => only.some((n) => n.toLowerCase() === (p.repository?.name ?? "").toLowerCase()));
+  const only = o.repo ? [o.repo] : ((loadTeam(root).repositories ?? []) as { name?: string }[]).map((r) => r.name).filter((n): n is string => !!n);
+  if (here) list = list.filter(p => p.sourceRefName === q["searchCriteria.sourceRefName"]);
+  if (only.length) list = list.filter(p => only.some(n => n.toLowerCase() === p.repository?.name?.toLowerCase() ||
+    (here && n.toLowerCase() === p.repository?.id?.toLowerCase())));
   const items = list.map((p) => itemOf(client, p)).sort((a, b) => b.created.localeCompare(a.created));
   if (o.builds) {
     // The list is scoped to one project. Share just the fallback lookup, never policy results.

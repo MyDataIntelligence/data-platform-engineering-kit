@@ -107,6 +107,27 @@ describe("dpek pr list", () => {
     expect(JSON.parse(b.out).map((p: any) => p.repo)).toEqual(["other-repo"]);
   });
 
+  it("scopes a current-repository branch lookup before a project page can hide the intended PR", async () => {
+    const calls: string[] = [];
+    const w = world([{ match: /\/git\/repositories\/test-repo\/pullrequests\?/, respond: c => {
+      calls.push(c.url);
+      return { body: { value: [
+        prs[0],
+        { ...prs[1], sourceRefName: prs[0].sourceRefName },
+        { ...prs[0], pullRequestId: 99, sourceRefName: "refs/heads/another" },
+      ] } };
+    } }]);
+    const dir = repoWithTeam("repositories:\n  - name: other-repo\n");
+    const r = await run(dir, w.routes, ["pr", "list", "--status", "active", "--repo", "test-repo", "--branch", prs[0].sourceRefName, "--fresh", "--json"]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out).map((p: any) => p.id)).toEqual([7]);
+    expect(w.urls).toEqual([]);
+    expect(calls).toHaveLength(1);
+    const query = new URL(calls[0]).searchParams;
+    expect(query.get("searchCriteria.sourceRefName")).toBe(prs[0].sourceRefName);
+    expect(query.get("searchCriteria.status")).toBe("active");
+  });
+
   it("an unknown status is refused; no result prints a line", async () => {
     const dir = repoWithTeam();
     expect((await run(dir, world().routes, ["pr", "list", "--status", "weird"])).code).toBe(1);
