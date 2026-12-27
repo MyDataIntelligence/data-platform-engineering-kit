@@ -328,10 +328,32 @@ export interface SnapshotReads {
 }
 
 interface SnapshotOptions {
+  deferFailedDetails?: boolean;
   automaticBranch?: boolean;
   explicitBranch?: boolean;
   /** Once a foreground wait saw a PR, a new PR or another target is a different task. */
   previousBranchPr?: { id: number; target?: string };
+}
+
+/** Failure details describe a visible event or log. They do not determine
+ * build freshness, the outcome of a poll or whether waiting should stop. */
+async function readFailedDetails(client: AdoClient, builds: Snapshot["builds"], wantLog = false): Promise<SnapshotReads["failedLogTarget"]> {
+  const logs = await pool(builds, ADO_PARALLEL, async (build) => {
+    if (!build.bad || !Number.isSafeInteger(build.id) || build.id <= 0) return undefined;
+    try {
+      const steps = await failedSteps(client, build.id);
+      const first = steps[0];
+      if (first) build.failed = first.stage ? `${first.stage} / ${first.step}` : first.step;
+      if (wantLog && build.state === "failed") {
+        const log = steps.find(step => Number.isSafeInteger(step.logId) && step.logId! > 0)?.logId;
+        if (log !== undefined) return { client, run: build.id, log };
+      }
+    } catch {
+      /* the message just has no stage */
+    }
+    return undefined;
+  });
+  return logs.find(log => log !== undefined);
 }
 
 /** Read the comments after the result for a foreground wait so feedback on the successful build is visible. */
@@ -366,34 +388,19 @@ export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<W
   const verifyPolicy = pr?.status === "active" && (!relevant.length ||
     current.length > 0 && current.every((r) => r.build.status === "completed" && !isBad(r.build)));
   const policy = verifyPolicy ? await currentBuildPolicy(client, sel, relevant) : undefined;
-  const failedLogs: (number | undefined)[] = [];
-  const builds: Snapshot["builds"] = await pool(relevant, ADO_PARALLEL, async ({ build: b, freshness, commit }, index) => {
-    const bad = isBad(b) && freshness === "current";
-    let failed: string | undefined;
-    if (bad && Number.isSafeInteger(b.id) && b.id > 0) {
-      try {
-        const steps = await failedSteps(client, b.id);
-        const s = steps[0];
-        if (s) failed = s.stage ? `${s.stage} / ${s.step}` : s.step;
-        if (reads?.wantFailedLog && b.result === "failed")
-          failedLogs[index] = steps.find((step) => Number.isSafeInteger(step.logId) && step.logId! > 0)?.logId;
-      } catch {
-        /* the message just has no stage */
-      }
-    }
-    return {
-      id: b.id,
-      name: b.definition?.name ?? "pipeline",
-      number: b.buildNumber ?? String(b.id),
-      state: stateOf(b),
-      done: b.status === "completed",
-      bad,
-      failed,
-      commit,
-      freshness,
-      ...(freshness === "earlier" ? { earlier: true } : {}),
-    };
-  });
+  const builds = relevant.map(({ build: b, freshness, commit }) => ({
+    id: b.id,
+    name: b.definition?.name ?? "pipeline",
+    number: b.buildNumber ?? String(b.id),
+    state: stateOf(b),
+    done: b.status === "completed",
+    bad: isBad(b) && freshness === "current",
+    failed: undefined,
+    commit,
+    freshness,
+    ...(freshness === "earlier" ? { earlier: true } : {}),
+  }));
+  const failedLogTarget = o.deferFailedDetails ? undefined : await readFailedDetails(client, builds, reads?.wantFailedLog);
   const threads = concurrentThreads ?? (id ? await getThreads(client, id, undefined, true) : []);
   const commentIds = threads.flatMap((t) => t.comments.map((c) => `${t.threadId}:${c.id}`));
   const openThreads = threads.filter((t) => ["active", "pending", ""].includes(t.status)).map((t) => t.threadId);
@@ -404,10 +411,7 @@ export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<W
     ...(sel.source ? { source: sel.source } : {}), ...(policy ? { policy } : {}), comments: commentIds.length, commentIds, openThreads, votes };
   if (reads) {
     Object.assign(reads, { pr, threads, snapshot });
-    if (reads.wantFailedLog) {
-      const index = failedLogs.findIndex((id) => id !== undefined);
-      reads.failedLogTarget = index < 0 ? undefined : { client, run: builds[index].id, log: failedLogs[index]! };
-    }
+    if (reads.wantFailedLog) reads.failedLogTarget = failedLogTarget;
   }
   return snapshot;
 }
@@ -623,8 +627,9 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
     if (skip > 0) skip--;
     else try {
       const previousBranchPr = deps.explicitBranch && prev?.prId ? { id: prev.prId, target: prev.targetRef } : undefined;
+      const deferFailedDetails = !first && spec.until !== "done";
       const cur = first ?? await takeSnapshot(client, root, spec, deps.reads, {
-        automaticBranch: deps.automaticBranch, explicitBranch: deps.explicitBranch, previousBranchPr,
+        automaticBranch: deps.automaticBranch, explicitBranch: deps.explicitBranch, previousBranchPr, deferFailedDetails,
       });
       first = undefined;
       if (!prev && deps.onFirstSnapshot) await deps.onFirstSnapshot();
@@ -642,10 +647,21 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
       failures = 0;
       lastError = undefined;
       const prior = deps.explicitBranch && cur.prId !== prev?.prId ? undefined : prev;
-      const events = diffSnapshots(prior, cur, spec.until);
+      let events = diffSnapshots(prior, cur, spec.until);
+      const reached = reachedUntil(spec.until, events, cur);
+      if (deferFailedDetails) {
+        const failedEvents = new Set(events.filter(e => e.kind === "build" && e.bad).map(e => e.run));
+        const wantLog = reached && deps.reads?.wantFailedLog === true;
+        const needed = cur.builds.filter(b => b.bad && (failedEvents.has(b.id) || (wantLog && b.state === "failed")));
+        if (needed.length) {
+          const log = await readFailedDetails(client, needed, wantLog);
+          if (wantLog && deps.reads) deps.reads.failedLogTarget = log;
+          if (failedEvents.size) events = diffSnapshots(prior, cur, spec.until);
+        }
+      }
       for (const e of events) await emit(e, label);
       prev = cur;
-      if (reachedUntil(spec.until, events, cur)) return { reason: events.length ? events[events.length - 1].message : "done", events: all, last: cur };
+      if (reached) return { reason: events.length ? events[events.length - 1].message : "done", events: all, last: cur };
       const runs = currentRuns(cur);
       const stale = cur.builds.some((b) => b.earlier || b.freshness === "earlier");
       const active = runs.some((b) => !b.done);
