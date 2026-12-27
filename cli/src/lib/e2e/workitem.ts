@@ -77,13 +77,22 @@ async function itemCriteria(s: Stories, id: number, w: WorkItem): Promise<ItemCr
 /** Writes the criteria (with their how-tested and proof lines) into the criteria field, with the revision test. */
 export async function writeCriteria(s: Stories, id: number, rev: number, list: Pick<Criterion, "text" | "how" | "proof">[]): Promise<Saved | Conflict> {
   const cur = await readCriteria(s, id);
-  return storyEdit(s, { id, rev, sections: `## ${cur.heading}\n\n${renderCriteria(list, langOf(s))}\n` });
+  return saveCriteria(s, id, rev, cur.heading, list);
 }
+
+const saveCriteria = (s: Stories, id: number, rev: number, heading: string, list: Pick<Criterion, "text" | "how" | "proof">[]) =>
+  storyEdit(s, { id, rev, sections: `## ${heading}\n\n${renderCriteria(list, langOf(s))}\n` });
 
 // ---- the proposal of /story-criteria ---------------------------------------------------------------------------------
 
 const safe = (x: string) => x.replace(/[^A-Za-z0-9._-]+/g, "-");
 export const criteriaProposalFile = (s: Stories, id: number) => join(configHome(s.b.env), "stories", "proposals", `${safe(s.b.org)}-${safe(s.project)}-${id}-criteria.md`);
+
+function readProposal(s: Stories, id: number): { file: string; proposed: Criterion[] } {
+  const file = criteriaProposalFile(s, id);
+  if (!existsSync(file)) throw new BrowseError("notFound", `no criteria proposal yet for ${id}: run /story-criteria ${id} in opencode first`);
+  return { file, proposed: parseCriteria(readFileSync(file, "utf8")) };
+}
 
 export interface ProposalRow {
   n: number;
@@ -105,10 +114,8 @@ export function proposalFileFor(s: Stories, id: number): string {
 
 /** The proposal next to the current criteria: a proposed criterion replaces the current one with the same number. */
 export async function criteriaProposal(s: Stories, id: number): Promise<{ id: number; rev: number; proposalFile: string; rows: ProposalRow[] }> {
-  const file = criteriaProposalFile(s, id);
-  if (!existsSync(file)) throw new BrowseError("notFound", `no criteria proposal yet for ${id}: run /story-criteria ${id} in opencode first`);
+  const { file, proposed } = readProposal(s, id);
   const cur = await readCriteria(s, id);
-  const proposed = parseCriteria(readFileSync(file, "utf8"));
   const lang = langOf(s);
   const rows: ProposalRow[] = proposed.map((p, i) => {
     const old = cur.criteria[i];
@@ -129,16 +136,17 @@ export async function criteriaProposal(s: Stories, id: number): Promise<{ id: nu
 /** Writes the ticked rows of the proposal; the current criteria that were not ticked stay as they are. */
 export async function criteriaApply(s: Stories, o: { id: number; rev: number; take: number[] }): Promise<(Saved & { criteria: number }) | Conflict> {
   if (!o.take.length) throw new BrowseError("badInput", "--take names the proposed criteria to apply (1,2,3)");
-  const p = await criteriaProposal(s, o.id);
+  const { proposed } = readProposal(s, o.id);
+  const invalid = o.take.find((i) => !Number.isSafeInteger(i) || i < 1 || i > proposed.length);
+  if (invalid !== undefined) throw new BrowseError("badInput", `criterion ${invalid} is not in the proposal (${proposed.length} rows); check dpek criteria proposal --id ${o.id} and pass only its row numbers to --take`);
   const cur = await readCriteria(s, o.id);
-  const proposed = parseCriteria(readFileSync(p.proposalFile, "utf8"));
   const out: Pick<Criterion, "text" | "how" | "proof">[] = [];
   const n = Math.max(proposed.length, cur.criteria.length);
   for (let i = 0; i < n; i++) {
     if (o.take.includes(i + 1) && proposed[i]) out.push(proposed[i]);
     else if (cur.criteria[i]) out.push(cur.criteria[i]);
   }
-  const r = await writeCriteria(s, o.id, o.rev, out);
+  const r = await saveCriteria(s, o.id, o.rev, cur.heading, out);
   return r.status === "saved" ? { ...r, criteria: out.length } : r;
 }
 

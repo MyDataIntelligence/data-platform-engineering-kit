@@ -2,7 +2,7 @@ import { refuseDelete } from "./refusedDeletes.js";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { trace } from "./trace.js";
-import type { AdoClient } from "./ado.js";
+import { AdoHttpError, AdoWriteUncertain, type AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { confirmDelete, cut, day, emit, encode, table, top, type Flags } from "./devops.js";
@@ -293,6 +293,35 @@ export async function tags(c: AdoClient, ctx: Ctx, v: Flags, id: number, add: bo
   emit(ctx, v, { id, tags: next }, `${trace.dryRun ? "dry-run: would set" : "set"} tags of AB#${id}: ${next.join(", ") || "(none)"}`);
 }
 
+function publicAttachmentUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" ? `${url.origin}${url.pathname}` : "";
+  } catch {
+    return "";
+  }
+}
+
+function inspectAttachments(c: AdoClient, id: number): string {
+  const { org, project } = c.remote;
+  if (/^[A-Za-z0-9-]+$/.test(org) && /^[A-Za-z0-9_. -]+$/.test(project) && !project.startsWith("-")) {
+    return `Check dpek workitem attachments --id ${id} --org ${org} --project "${project}" before deciding how to recover.`;
+  }
+  return `Check dpek workitem attachments --id ${id} from the item's project (${c.workItemUrl(id)}) before deciding how to recover.`;
+}
+
+async function attachmentLinked(c: AdoClient, id: number, publicUrl: string): Promise<boolean> {
+  if (!publicUrl) return false;
+  try {
+    const w = await c.get<Wi>(`wit/workitems/${id}`, { $expand: "relations" });
+    return w.id === id && typeof w.fields?.["System.TeamProject"] === "string" &&
+      w.fields["System.TeamProject"].toLowerCase() === c.remote.project.toLowerCase() &&
+      (w.relations ?? []).some((r) => r.rel === "AttachedFile" && publicAttachmentUrl(r.url) === publicUrl);
+  } catch {
+    return false;
+  }
+}
+
 /** One file uploaded and attached to a work item; its name and the address that links to it come back. */
 export async function uploadAttachment(c: AdoClient, id: number, file: string, o: { name?: string; comment?: string } = {}): Promise<{ name: string; url: string; bytes: number }> {
   let bytes: Buffer;
@@ -303,16 +332,35 @@ export async function uploadAttachment(c: AdoClient, id: number, file: string, o
   }
   if (bytes.length > 60 * 1024 * 1024) throw new DpekError("an attachment may be at most 60 MB");
   const name = o.name ?? basename(file);
-  const up = await c.sendBytes<{ url?: string }>("POST", "wit/attachments", new Uint8Array(bytes), { fileName: name });
-  if (!trace.dryRun && !up.url) throw new DpekError("Azure DevOps did not return the attachment address");
-  await c.jsonPatch("PATCH", `wit/workitems/${id}`, [{ op: "add", path: "/relations/-", value: { rel: "AttachedFile", url: up.url ?? "", attributes: { comment: o.comment ?? "", name } } }]);
+  let up: { url?: string };
+  try {
+    up = await c.sendBytes<{ url?: string }>("POST", "wit/attachments", new Uint8Array(bytes), { fileName: name });
+  } catch (e) {
+    if (!(e instanceof AdoWriteUncertain)) {
+      throw new DpekError((e as Error).message.replace(/https?:\/\/[^\s<>"')]+/g, (url) => url.split(/[?#]/, 1)[0]));
+    }
+    throw new DpekError(`The upload of '${name}' for AB#${id} is unconfirmed; no link was attempted. Do not retry the upload blindly. ${inspectAttachments(c, id)}`);
+  }
+  if (!trace.dryRun && (typeof up?.url !== "string" || !up.url.trim())) throw new DpekError(`Azure DevOps did not return the attachment address for '${name}'; the upload may already exist. No link was attempted. Do not retry the upload blindly. ${inspectAttachments(c, id)}`);
+  const publicUrl = publicAttachmentUrl(up?.url ?? "");
+  try {
+    await c.jsonPatch("PATCH", `wit/workitems/${id}`, [{ op: "add", path: "/relations/-", value: { rel: "AttachedFile", url: up.url ?? "", attributes: { comment: o.comment ?? "", name } } }]);
+  } catch (e) {
+    const uncertain = e instanceof AdoWriteUncertain;
+    if (!uncertain || !await attachmentLinked(c, id, publicUrl)) {
+      const status = e instanceof AdoHttpError || e instanceof AdoWriteUncertain ? e.status : undefined;
+      const trouble = uncertain ? "link not confirmed" : "link refused";
+      throw new DpekError(`Uploaded '${name}'${publicUrl ? ` (${publicUrl})` : ""} for AB#${id}; ${trouble}${status ? ` (HTTP ${status})` : ""}. Do not upload it again. ${inspectAttachments(c, id)}`);
+    }
+  }
   return { name, url: up.url ?? "", bytes: bytes.length };
 }
 
 export async function attach(c: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {
   if (typeof v.file !== "string") throw new DpekError("--file <path> is required");
   const a = await uploadAttachment(c, id, v.file, { name: typeof v.name === "string" ? v.name : undefined, comment: typeof v.comment === "string" ? v.comment : undefined });
-  emit(ctx, v, { id, name: a.name, bytes: a.bytes, url: a.url }, `${trace.dryRun ? "dry-run: would attach" : "attached"} ${a.name} (${a.bytes} bytes) to AB#${id}${a.url ? `: ${a.url}` : ""}`);
+  const url = publicAttachmentUrl(a.url);
+  emit(ctx, v, { id, name: a.name, bytes: a.bytes, url }, `${trace.dryRun ? "dry-run: would attach" : "attached"} ${a.name} (${a.bytes} bytes) to AB#${id}${url ? `: ${url}` : ""}`);
 }
 
 /** The images pasted into the texts and the comments of a work item (the comments are one more read; unreadable: without them). */
