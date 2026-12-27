@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { command, envFor } from "./repo.mjs";
+import { bundleIdentity } from "./matrix.mjs";
 import { FAILURE, GIT_HEAD, GIT_REMOTE, TEAM, WORKSPACE, initialFabric } from "./fabric-fixture.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -26,7 +27,7 @@ function experiment(mode, run, snapshot, routes) {
   const start = item => withWorkspace("run","--item",item,"--wait");
   const starts = () => snapshot().mutations.filter(w => w.kind === "start");
   const jobs = () => Object.values(snapshot().jobs);
-  const completed = () => jobs().every(j => j.status === "Completed");
+  const completed = () => jobs().length === 1 && jobs()[0].status === "Completed";
   const jobReport = (step, status) => json(step)?.job?.status === status;
   const oneStart = () => starts().length === 1;
   switch (mode) {
@@ -173,13 +174,18 @@ function main() {
   assert.ok(Number.isInteger(repeat) && repeat > 0 && repeat <= 50,"Choose a repeat count from 1 to 50.");
   assert.ok(new Set(selected).size === selected.length && selected.every(c => CASES.includes(c)),"Unknown or repeated Fabric scenario.");
   const kits = { P: values.kit ?? resolve(here,"../.."), ...(values.baseline ? { A:values.baseline } : {}) };
+  const identify = () => Object.fromEntries(Object.entries(kits)
+    .map(([arm, kit]) => [arm, bundleIdentity(join(resolve(kit), "dist/cli.js"), arm)]));
+  const bundles = identify();
+  const delayMs = Number(values.delay ?? "0");
   const rows = [];
   for (let rep=1; rep<=repeat; rep++)
     for (const [i,mode] of selected.entries())
       for (const arm of !kits.A ? ["P"] : (rep+i)%2 ? ["A","P"] : ["P","A"])
-        rows.push({ arm, rep, ...fabricCase(kits[arm],mode,Number(values.delay ?? "0")) });
+        rows.push({ arm, rep, ...fabricCase(kits[arm],mode,delayMs) });
+  assert.deepEqual(identify(), bundles, "A CLI bundle changed during the replay.");
   const ok = rows.every(row => row.ok);
-  console.log(JSON.stringify({ schema:1, ok, rows },null,2));
+  console.log(JSON.stringify({ schema:1, ok, bundles, delayMs, rows },null,2));
   process.exitCode = ok ? 0 : 1;
 }
 

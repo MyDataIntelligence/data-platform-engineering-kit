@@ -73,3 +73,21 @@ Every CLI step reports wall time, stdout/stderr bytes, actual GETs and writes, c
 Resource ceilings protect against clear regressions in API/Git counts and output size. Exact counts protect the narrow section/parallel/properties workflows. Timing remains informational because machine load, OS and antivirus vary; every individual process has a 60-second timeout. The command exits nonzero if any case or selected route comparison fails. JSON mode emits a single schema-1 result with checks, metrics, steps and functional digests; no private paths, credentials, or raw HTTP bodies are returned. The temporary fixtures are removed when a case completes. `--repeat` rotates the order across blocks. A selected subset compares equivalent routes only if both are present.
 
 The unit tests in `test/bench-offline.test.ts` exercise the transport and scoring against falsified evidence, missing test runs, stale tested trees, extra mutations, false exits, incorrect draft state, missing recovery reads, duplicate writes, false-green monitoring, stale review feedback and resource regression. They do not need a built CLI. The full benchmark command is the separate executable integration check.
+
+## Fabric
+
+Build once in `cli/` and run the complete replay or select cases. For a comparison, use a second trusted CLI directory containing the unpacked package.
+
+```sh
+node scripts/bench-offline/fabric-run.mjs
+node scripts/bench-offline/fabric-run.mjs --case many,failure,lost-start --delay 25
+node scripts/bench-offline/fabric-run.mjs --baseline ../previous-cli --repeat 7 --delay 25
+```
+
+The eleven cases cover inventory and Lakehouse tables, a notebook, a pipeline with row counts, a failed pipeline with a separate log check, three items with different outcomes, interrupted status reads, a lost response after a job starts, two environment safeguards, a preview and verified rename, and workspace Git state. The CLI runs against a temporary workspace with synthetic credentials and the offline transport guard. The tests use no tenant, compute capacity or cloud connections.
+
+Each JSON row separates CLI starts, API traffic, write requests and applied mutations. A call to retrieve pipeline activities counts as a read even though it uses POST. In `lost-start` the local service accepts exactly one job and sends a 502. The CLI must report uncertainty. The probe then finds that job through history and follows its id. In the two protected-environment cases even a read request fails the test.
+
+The report includes bundle hashes, optional delay per response (0–1,000 ms), elapsed CLI time and output sizes. With two builds the order alternates. A failed check in either build gives exit code 1 and stays visible in the report. Compare times for matching successful cases and list all failures separately. Synthetic delay cannot predict live Spark duration or production costs.
+
+After a build, `npm test` runs each case once and checks ceilings on requests as well as exact mutation counts in `test/bench-offline-fabric.test.ts`. Both release and pull request workflows build first. A local test run without a bundle skips those eleven cases.
