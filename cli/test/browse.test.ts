@@ -6,10 +6,11 @@ import { parseGitGrep, parseRgJson, rangesIn } from "../src/lib/browse/localSear
 import { main } from "../src/router.js";
 import { browseOf, errorJson, kindOf, normPath, parseRef, BrowseError } from "../src/lib/browse/core.js";
 import { hunks, merge3, edits, splitLines } from "../src/lib/browse/lineDiff.js";
-import { browseBranches, browseDiff, browseFile, browseHistory, browseItems, browseProject, browseProjects, browseRepo, mapBranches, parsePorcelain, readmeSummary } from "../src/lib/browse/read.js";
-import { browseFind, browseSearch, linesOf, nameScore, parseScope, rankFind, relatedByName, relatedFiles, rememberRepo, scopeQueries, stemOf } from "../src/lib/browse/search.js";
+import { type browseBranches, type browseDiff, browseFile, type browseHistory, browseItems, type browseProject, browseProjects, browseRepo, mapBranches, parsePorcelain, readmeSummary } from "../src/lib/browse/read.js";
+import { browseFind, browseSearch, linesOf, nameScore, parseScope, rankFind, relatedByName, rememberRepo, scopeQueries, stemOf } from "../src/lib/browse/search.js";
 import { browsePr, browsePush, isProtected, suggestBranch } from "../src/lib/browse/push.js";
 import { ctxFor, fakeFetch, sh, tmp, write, type Route } from "./helpers.js";
+import { routeJson } from "./route-output.js";
 
 const ORG = "https://dev.azure.com/ferron-test";
 const NOW = Date.parse("2026-11-26T14:21:00Z");
@@ -173,7 +174,7 @@ describe("browse items and file", () => {
 
   it("lists one folder level, folders first, names the commit; the same commit is then read from the cache", async () => {
     const s = setup(routes);
-    const r = await browseItems(s.b(), { project: "test-project", repo: "repo-a", path: "dbt", lastCommit: true });
+    const r = await routeJson<Awaited<ReturnType<typeof browseItems>>>(s, ["browse", "items", "--project", "test-project", "--repo", "repo-a", "--path", "dbt", "--last-commit"]);
     expect(r.ref).toEqual({ name: "main", kind: "branch", commit: C1 });
     expect(r.items.map((x) => [x.name, x.kind])).toEqual([
       ["models", "folder"],
@@ -192,7 +193,7 @@ describe("browse items and file", () => {
 
   it("reads a text file with its last commit; binary and too large come without content", async () => {
     const s = setup(routes);
-    const f = await browseFile(s.b(), { project: "test-project", repo: "repo-a", path: "/src/app.py" });
+    const f = await routeJson<Awaited<ReturnType<typeof browseFile>>>(s, ["browse", "file", "--project", "test-project", "--repo", "repo-a", "--path", "/src/app.py"]);
     expect(f).toMatchObject({ content: "print('hi')\n", binary: false, tooLarge: false, sizeBytes: 12, ref: { commit: C1 }, lastCommit: { id: C2, by: { isMe: true } } });
     expect(f.webUrl).toBe(`${ORG}/test-project/_git/repo-a?path=%2Fsrc%2Fapp.py&version=GBmain`);
     const big = await browseFile(s.b(), { project: "test-project", repo: "repo-a", path: "/src/big.txt", maxBytes: 1000 });
@@ -270,7 +271,7 @@ describe("browse branches, history, diff", () => {
       { match: /repo-a\/refs\?filter=tags/, respond: () => ({ body: { value: [] } }) },
       { match: /repo-a\/stats\/branches/, respond: () => ({ body: { value: [{ name: "staging", aheadCount: 2, behindCount: 1, commit: { committer: { date: "2026-11-26T11:21:00Z" } } }] } }) },
     ]);
-    const r = await browseBranches(s.b(), { project: "test-project", repo: "repo-a" });
+    const r = await routeJson<Awaited<ReturnType<typeof browseBranches>>>(s, ["browse", "branches", "--project", "test-project", "--repo", "repo-a"]);
     expect(r).toMatchObject({ default: "main", count: 2, more: false });
     expect(r.branches.map((x) => [x.name, x.at, x.ahead, x.behind])).toEqual([
       ["main", null, 0, 0],
@@ -289,7 +290,7 @@ describe("browse branches, history, diff", () => {
         },
       },
     ]);
-    const h = await browseHistory(s.b(), { project: "test-project", repo: "repo-a", path: "/src/app.py", top: 2 });
+    const h = await routeJson<Awaited<ReturnType<typeof browseHistory>>>(s, ["browse", "history", "--project", "test-project", "--repo", "repo-a", "--path", "/src/app.py", "--top", "2"]);
     expect(h.commits.map((c) => c.message)).toEqual(["change 0", "change 1"]);
     expect(h.more).toBe(true);
     expect(h.commits[0].webUrl).toBe(`${ORG}/test-project/_git/repo-a/commit/${C1}`);
@@ -302,7 +303,7 @@ describe("browse branches, history, diff", () => {
       { match: new RegExp(`items\\?path=%2Fa\\.py.*version=${C1}`), respond: () => ({ body: { ...item("/a.py", "blob", C1), content: "one\ntwo\nthree\n" } }) },
       { match: new RegExp(`items\\?path=%2Fa\\.py.*version=${C2}`), respond: () => ({ body: { ...item("/a.py", "blob", C2), content: "one\nTWO\nthree\n" } }) },
     ]);
-    const d = await browseDiff(s.b(), { project: "test-project", repo: "repo-a", commit: C2, path: "a.py" });
+    const d = await routeJson<Awaited<ReturnType<typeof browseDiff>>>(s, ["browse", "diff", "--project", "test-project", "--repo", "repo-a", "--commit", C2, "--path", "a.py"]);
     expect(d).toMatchObject({ changeType: "edit", parent: C1, commit: { message: "Fix typo", by: { name: "Tom Bakker" } } });
     expect(d.hunks).toHaveLength(1);
     expect(d.hunks[0].lines.map((l) => `${l.kind}:${l.text}`)).toEqual(["ctx:one", "del:two", "add:TWO", "ctx:three"]);
@@ -330,7 +331,7 @@ describe("browse project and repository pages", () => {
 
   it("project page: languages, README summary, last activity, recent files and active authors of 30 days", async () => {
     const s = setup(routes);
-    const p = await browseProject(s.b(), "test-project");
+    const p = await routeJson<Awaited<ReturnType<typeof browseProject>>>(s, ["browse", "project", "--project", "test-project"]);
     const a = p.repos.find((r) => r.repo === "repo-a")!;
     expect(a).toMatchObject({ language: "Python", description: "Orders export for fixture_a.", lastActivity: { commit: C3, message: "Newest" } });
     expect(p.cannotOpen).toEqual([{ repo: "repo-old", reason: "disabled" }]);
@@ -344,7 +345,7 @@ describe("browse project and repository pages", () => {
 
   it("repository page: README, root, counts, PRs and commits; a failing part fails on its own and is not cached", async () => {
     const s = setup(routes);
-    const r = await browseRepo(s.b(), { project: "test-project", repo: "repo-a" });
+    const r = await routeJson<Awaited<ReturnType<typeof browseRepo>>>(s, ["browse", "repo", "--project", "test-project", "--repo", "repo-a"]);
     expect(r.readme?.markdown).toContain("Orders **export**");
     expect(r.root.map((x) => x.name)).toEqual(["src", "README.md"]);
     expect(r.ref).toEqual({ name: "main", kind: "branch", commit: C1 });
@@ -384,6 +385,27 @@ describe("line diffs", () => {
     expect(merge3(base, "a\nB\nc\nd\ne\n", "a\nb\nC\nd\ne\n").overlap).toBe(true);
     expect(merge3(base, "a\nX\nc\nd\ne\n", "a\nY\nc\nd\ne\n").overlap).toBe(true);
   });
+  it("reads blame from the named local clone, including the line-to-commit mapping and commit facts", async () => {
+    const s = setup();
+    const clones = tmp();
+    const clone = join(clones, "repo-a");
+    mkdirSync(clone);
+    sh(clone, ["init", "-b", "main"]);
+    sh(clone, ["remote", "add", "origin", `${ORG}/test-project/_git/repo-a`]);
+    write(clone, "example.py", "orders = []\n");
+    sh(clone, ["add", "example.py"]);
+    sh(clone, ["commit", "-m", "Add empty orders"]);
+    const sha = sh(clone, ["rev-parse", "HEAD"]);
+    sh(clone, ["update-ref", "refs/remotes/origin/main", sha]);
+    writeLookIn(s.ctx.env, [clones]);
+    const args = ["browse", "blame", "--project", "test-project", "--repo", "repo-a", "--path", "/example.py"];
+    const result = await routeJson<{ lines: unknown[]; commits: Record<string, unknown> }>(s, args);
+    expect(result).toMatchObject({ available: true, clone, source: "local", ref: { name: "main", kind: "branch" } });
+    expect(result.lines).toEqual([{ n: 1, commit: sha }]);
+    expect(result.commits[sha]).toMatchObject({ message: "Add empty orders" });
+    expect(await routeJson(s, [...args, "--ref", "missing"])).toMatchObject({ available: false, clone, reason: expect.stringContaining("fetch first") });
+  });
+
   it("parses git blame --porcelain", () => {
     const text = [`${C1} 1 1 2`, "author Noor Visser", "author-mail <noor.visser@example.test>", "author-time 1764000000", "summary First", "filename a.py", "\tline one", `${C1} 2 2`, "\tline two", `${C2} 3 3 1`, "author Test User", "author-mail <test.user@example.test>", "author-time 1764100000", "summary Second", "filename a.py", "\tline three"].join("\n");
     const r = parsePorcelain(text, { id: "", name: "", email: "test.user@example.test" });
@@ -426,7 +448,7 @@ describe("Ctrl+P and code search", () => {
         },
       },
     ]);
-    const r = await browseFind(s.b(), { query: "orders_exp" });
+    const r = await routeJson<Awaited<ReturnType<typeof browseFind>>>(s, ["browse", "find", "--query", "orders_exp"]);
     expect(r.route).toBe("codeSearch");
     expect(r.results).toEqual([{ name: "orders_export.py", path: "/src/export/orders_export.py", project: "test-project", repo: "repo-a", clone: null }]);
   });
@@ -483,7 +505,7 @@ describe("Ctrl+P and code search", () => {
       },
       { match: new RegExp(`items\\?path=%2Fsrc%2Fx\\.py.*version=${C1}`), respond: () => ({ body: { ...item("/src/x.py", "blob"), content: "MAX_RETRIES = 3\n" } }) },
     ]);
-    const r = await browseSearch(s.b(), { text: "MAX_RETRIES", project: "test-project", repo: "repo-a", path: "src", ext: ["py", ".sql"] });
+    const r = await routeJson<Awaited<ReturnType<typeof browseSearch>>>(s, ["browse", "search", "--project", "test-project", "--repo", "repo-a", "--text", "MAX_RETRIES", "--path", "src", "--ext", "py,.sql"]);
     expect(r.count).toBe(3);
     expect(r.results[0]).toMatchObject({ repo: "repo-a", branch: "main", commit: C1, matches: [{ line: 1, text: "MAX_RETRIES = 3", ranges: [[0, 11]] }] });
     expect(r.notSearched[0].what).toBe("2 more file(s)");
@@ -579,7 +601,7 @@ describe("Ctrl+P and code search", () => {
       { match: /repo-a\/refs\?filter=heads%2Fmain/, respond: () => ({ body: { value: [{ name: "refs/heads/main", objectId: C1 }] } }) },
       { match: /repo-a\/items\?scopePath=%2F&recursionLevel=Full/, respond: () => ({ body: { value: [item("/notebooks/load_orders.py", "blob"), item("/tests/test_load_orders.py", "blob")] } }) },
     ]);
-    expect(await relatedFiles(s.b(), { project: "test-project", repo: "repo-a", path: "/notebooks/load_orders.py" })).toEqual({
+    expect(await routeJson(s, ["browse", "related", "--project", "test-project", "--repo", "repo-a", "--path", "/notebooks/load_orders.py"])).toEqual({
       route: "codeSearch",
       files: [
         { path: "/tests/test_load_orders.py", why: "a test of it" },
@@ -642,7 +664,13 @@ describe("push without a clone", () => {
 
   it("pushes one commit on a new branch from the base commit and opens a pull request with the template and the story", async () => {
     const s = pushSetup();
-    const r = await browsePush(s.b(), input({ pr: true, story: 4711 }));
+    const dir = tmp();
+    const content = join(dir, "content.txt");
+    const message = join(dir, "message.txt");
+    writeFileSync(content, BASE.replace("line 1", "LINE 1"));
+    writeFileSync(message, "Fix the first line");
+    const r = await routeJson<Awaited<ReturnType<typeof browsePush>>>(s, ["browse", "push", "--project", "test-project", "--repo", "repo-a", "--path", "/src/a.py", "--base-commit", C1, "--base-branch", "main",
+      "--branch", "feature/4711-fix", "--content-file", content, "--message-file", message, "--pr", "--story", "4711"]);
     expect(r).toMatchObject({ status: "pushed", branch: "feature/4711-fix", startedFrom: C1, rebased: false, pr: { id: 77, title: "4711 Orderexport" }, prError: null });
     expect(s.pushes[0]).toEqual({
       refUpdates: [{ name: "refs/heads/feature/4711-fix", oldObjectId: "0".repeat(40) }],
@@ -732,7 +760,7 @@ describe("push without a clone", () => {
 
   it("Create Pull Request after a push: from the head of the branch, the story from its name; an active PR is returned, not a second one", async () => {
     const s = pushSetup({ exists: true });
-    const r = await browsePr(s.b(), { project: "test-project", repo: "repo-a", branch: "feature/4711-fix" });
+    const r = await routeJson<Awaited<ReturnType<typeof browsePr>>>(s, ["browse", "pr", "--project", "test-project", "--repo", "repo-a", "--branch", "feature/4711-fix"]);
     expect(r).toMatchObject({ existing: false, pr: { id: 77, title: "4711 Orderexport" } });
     expect(s.prs[0]).toMatchObject({ sourceRefName: "refs/heads/feature/4711-fix", targetRefName: "refs/heads/main", workItemRefs: [{ id: "4711" }] });
     const again = setup([

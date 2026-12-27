@@ -31,6 +31,25 @@ describe("the opencode plugin: the run state says when opencode waits for the us
     expect(run(dir, 7).waiting).toBeUndefined();
   });
 
+  it("binds permissions to the recorded session and leaves a new wait intact after an old reply", async () => {
+    const dir = tmp("dpek-set-");
+    writeFileSync(join(dir, ".dpek-run-7.json"), JSON.stringify({ id: 7, running: true, session: "ses_top" }));
+    const hooks = await load(dir);
+    const signal = (type: string, properties: object) => hooks.event({ event: { type, properties } } as never);
+    await signal("permission.asked", { sessionID: "ses_child", id: "per_child" });
+    expect(run(dir, 7).waiting).toBeUndefined();
+    await signal("permission.asked", { sessionID: "ses_top", id: "per_a" });
+    expect(run(dir, 7)).toMatchObject({ waitingFor: "approval", waitingRequestId: "per_a" });
+    await signal("permission.asked", { sessionID: "ses_top", id: "per_b" });
+    await signal("permission.replied", { sessionID: "ses_top", requestID: "per_a" });
+    await signal("permission.replied", { sessionID: "ses_child", requestID: "per_b" });
+    await signal("permission.replied", { sessionID: "ses_top" });
+    expect(run(dir, 7)).toMatchObject({ waitingFor: "approval", waitingRequestId: "per_b" });
+    await signal("permission.replied", { sessionID: "ses_top", requestID: "per_b" });
+    expect(run(dir, 7).waiting).toBeUndefined();
+    expect(run(dir, 7).waitingRequestId).toBeUndefined();
+  });
+
   it("reads a run file with a BOM (saved by an editor)", async () => {
     const dir = tmp("dpek-set-");
     writeFileSync(join(dir, ".dpek-run-6.json"), "\uFEFF" + JSON.stringify({ id: 6, running: true }));
@@ -136,6 +155,27 @@ describe("the opencode 2.0 plugin: the same run state from 2.0's events, only fo
     expect(run(dir, 6)).toMatchObject({ waiting: true, waitingFor: "input" });
     m.onEvent(dir, seen, { type: "form.replied", data: { id: "frm_1", sessionID: "ses_q", answer: { q0: "main" } } });
     expect(run(dir, 6).waiting).toBeUndefined();
+  });
+
+  it("binds 2.0 form IDs without recording event IDs or assigning child requests to a parent run", async () => {
+    const m = (await import(pathToFileURL(plugin2).href)) as { onEvent: OnEvent };
+    const dir = tmp("dpek-set-");
+    writeFileSync(join(dir, ".dpek-run-6.json"), JSON.stringify({ id: 6, running: true, session: "ses_top" }));
+    const seen = new Set<string>();
+    const emit = (type: string, data: object) => m.onEvent(dir, seen, { type, data, ...loc(dir), id: "evt_not_request" });
+    emit("form.created", { form: { sessionID: "ses_top" } });
+    expect(run(dir, 6)).toMatchObject({ waitingFor: "input" });
+    expect(run(dir, 6).waitingRequestId).toBeUndefined();
+    emit("form.created", { form: { id: "frm_a", sessionID: "ses_top" } });
+    emit("form.created", { formID: "frm_b", sessionID: "ses_top" });
+    emit("permission.asked", { requestID: "per_child", sessionID: "ses_child" });
+    emit("form.replied", { formID: "frm_a", sessionID: "ses_top" });
+    emit("permission.replied", { requestID: "frm_b", sessionID: "ses_top" });
+    emit("session.execution.started", { sessionID: "ses_child" });
+    expect(run(dir, 6)).toMatchObject({ waitingFor: "input", waitingRequestId: "frm_b" });
+    emit("form.cancelled", { formID: "frm_b", sessionID: "ses_top" });
+    expect(run(dir, 6).waiting).toBeUndefined();
+    expect(run(dir, 6).waitingRequestId).toBeUndefined();
   });
 
   it("an event of another folder or of an unknown session (one 2.0 server serves every folder) changes nothing", async () => {

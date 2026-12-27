@@ -25,6 +25,7 @@ function update(directory, change) {
       if (!run || !run.running) continue;
       if (change(run) === false) continue;
       run.updatedAt = new Date().toISOString();
+      run.rev = (Number(run.rev) || 0) + 1;
       const tmp = `${file}.${process.pid}.tmp`;
       writeFileSync(tmp, JSON.stringify(run, null, 2) + "\n", "utf8");
       renameSync(tmp, file);
@@ -34,23 +35,35 @@ function update(directory, change) {
   }
 }
 
+// Request identity is meaningful only for the run's own session; an event envelope's id is not a request id.
+const requestId = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value) ? value : undefined;
+const otherSession = (run, sessionID) => run.session && sessionID && run.session !== sessionID;
+
 /** Waiting for the user (approval, input), unless the agent's own plan stop is there. */
-const wait = (waitingFor, by) => (run) => {
-  if (run.planFile) return false;
-  if (run.waiting && run.waitingFor === waitingFor) return false;
+const wait = (waitingFor, by, sessionID, id) => (run) => {
+  if (run.planFile || otherSession(run, sessionID)) return false;
+  const bound = run.session && run.session === sessionID ? id : undefined;
+  if (run.waiting && run.waitingFor === waitingFor && run.waitingBy === by && (!bound || run.waitingRequestId === bound)) return false;
+  if (run.waitingRequestId && !sessionID && by === "opencode") return false;
   run.waiting = true;
   run.waitingFor = waitingFor;
   run.waitingBy = by;
+  if (bound) run.waitingRequestId = bound;
+  else delete run.waitingRequestId;
   return true;
 };
 
-/** What this plugin set is cleared when the work goes on: its own waiting (never a plan stop) and an error. */
-const resume = (run) => {
+/** A reply to an older request leaves a newer wait in place; a busy event can resume its own session. */
+const resume = (sessionID, waitingFor, id) => (run) => {
+  if (otherSession(run, sessionID)) return false;
+  if (run.waitingRequestId && (!sessionID || run.session !== sessionID || (waitingFor && id !== run.waitingRequestId))) return false;
+  if (waitingFor && run.waiting && run.waitingFor !== waitingFor) return false;
   let changed = false;
   if (run.waiting && run.waitingBy && !run.planFile) {
     delete run.waiting;
     delete run.waitingFor;
     delete run.waitingBy;
+    delete run.waitingRequestId;
     changed = true;
   }
   if (run.error) {
@@ -71,9 +84,13 @@ export const DpekRunState = async ({ directory }) => ({
   event: async ({ event }) => {
     const type = event && event.type;
     const props = (event && event.properties) || {};
-    if (type === "permission.asked") update(directory, wait("approval", "opencode"));
-    else if (type === "question.asked") update(directory, wait("input", "opencode"));
-    else if (type === "permission.replied" || type === "question.replied" || type === "question.rejected") update(directory, resume);
+    const session = props.sessionID;
+    const permissionId = requestId(props.requestID ?? props.permissionID ?? props.id);
+    const questionId = requestId(props.requestID ?? props.questionID ?? props.id);
+    if (type === "permission.asked") update(directory, wait("approval", "opencode", session, permissionId));
+    else if (type === "question.asked") update(directory, wait("input", "opencode", session, questionId));
+    else if (type === "permission.replied") update(directory, resume(session, "approval", permissionId));
+    else if (type === "question.replied" || type === "question.rejected") update(directory, resume(session, "input", questionId));
     else if (type === "session.error")
       update(directory, (run) => {
         run.error = reasonOf(props.error);
@@ -81,7 +98,7 @@ export const DpekRunState = async ({ directory }) => ({
       });
     else if (type === "session.idle" || (type === "session.status" && props.status && props.status.type === "idle"))
       // the turn ended while the run still says busy: the agent waits for the user (an error keeps its reason)
-      update(directory, (run) => (run.error || run.waiting ? false : wait("input", "idle")(run)));
-    else if (type === "session.status" && props.status && props.status.type === "busy") update(directory, resume);
+      update(directory, (run) => (run.error || run.waiting ? false : wait("input", "idle", session)(run)));
+    else if (type === "session.status" && props.status && props.status.type === "busy") update(directory, resume(session));
   },
 });

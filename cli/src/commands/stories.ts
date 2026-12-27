@@ -52,6 +52,15 @@ const num = (x: unknown, flag: string): number | undefined => {
   }
 };
 
+const points = (raw: unknown): number | undefined => {
+  if (typeof raw !== "string") return undefined;
+  const text = raw.trim();
+  const value = Number(text);
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text) || !Number.isFinite(value))
+    throw new BrowseError("badInput", "--points must be a finite decimal number");
+  return value;
+};
+
 function parseFlags(rest: string[]): V {
   return parse(rest, {
     org: { type: "string" },
@@ -167,7 +176,7 @@ async function answer(sub: string, v: V, ctx: Ctx): Promise<unknown> {
         assign: str(v, "assign"),
         priority: num(str(v, "priority"), "--priority"),
         severity: str(v, "severity"),
-        points: str(v, "points") !== undefined ? Number(str(v, "points")) : undefined,
+        points: points(v.points),
         tags: typeof v.tags === "string" ? list(v.tags, ";") ?? [] : undefined,
         iterationPath: str(v, "iteration"),
         areaPath: str(v, "area"),
@@ -176,7 +185,7 @@ async function answer(sub: string, v: V, ctx: Ctx): Promise<unknown> {
       });
     case "task":
       if (!v.done === !v.undone) throw new BrowseError("badInput", "pass --done or --undone");
-      return w.storyTask(s, { id: id(v), done: !!v.done, rev: num(str(v, "rev"), "--rev") });
+      return w.storyTask(s, { id: id(v), done: !!v.done, rev: num(v.rev, "--rev") });
     case "add-task":
       return w.storyAddTask(s, { parent: id(v, "parent"), title: need(v, "title") });
     case "comment":

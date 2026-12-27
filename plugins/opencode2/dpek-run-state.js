@@ -62,23 +62,35 @@ function update(directory, change, all = false) {
   }
 }
 
+// Request identity is meaningful only for the run's own session; an event envelope's id is not a request id.
+const requestId = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value) ? value : undefined;
+const otherSession = (run, sessionID) => run.session && sessionID && run.session !== sessionID;
+
 /** Waiting for the user (approval, input), unless the agent's own plan stop is there. */
-const wait = (waitingFor, by) => (run) => {
-  if (run.planFile) return false;
-  if (run.waiting && run.waitingFor === waitingFor) return false;
+const wait = (waitingFor, by, sessionID, id) => (run) => {
+  if (run.planFile || otherSession(run, sessionID)) return false;
+  const bound = run.session && run.session === sessionID ? id : undefined;
+  if (run.waiting && run.waitingFor === waitingFor && run.waitingBy === by && (!bound || run.waitingRequestId === bound)) return false;
+  if (run.waitingRequestId && !sessionID && by === "opencode") return false;
   run.waiting = true;
   run.waitingFor = waitingFor;
   run.waitingBy = by;
+  if (bound) run.waitingRequestId = bound;
+  else delete run.waitingRequestId;
   return true;
 };
 
-/** What this plugin set is cleared when the work goes on: its own waiting (never a plan stop) and an error. */
-const resume = (run) => {
+/** A reply to an older request leaves a newer wait in place; a busy event can resume its own session. */
+const resume = (sessionID, waitingFor, id) => (run) => {
+  if (otherSession(run, sessionID)) return false;
+  if (run.waitingRequestId && (!sessionID || run.session !== sessionID || (waitingFor && id !== run.waitingRequestId))) return false;
+  if (waitingFor && run.waiting && run.waitingFor !== waitingFor) return false;
   let changed = false;
   if (run.waiting && run.waitingBy && !run.planFile) {
     delete run.waiting;
     delete run.waitingFor;
     delete run.waitingBy;
+    delete run.waitingRequestId;
     changed = true;
   }
   if (run.error) {
@@ -480,14 +492,18 @@ export function onEvent(directory, sessions, event, act) {
   }
   if (act && act.todo) todoEvent(act.todo, type, data);
   if (type === "session.tool.called") learnJob(data);
+  const session = data.sessionID;
+  const permissionId = requestId(data.requestID ?? data.permissionID ?? data.id);
+  const questionId = requestId(data.formID ?? data.form?.id ?? data.requestID ?? data.questionID ?? data.id);
   if (type === "permission.asked") {
-    update(directory, wait("approval", "opencode"));
+    update(directory, wait("approval", "opencode", session, permissionId));
     // a subagent's permission prompt is not seen by its orchestrator: the job that works in that folder shows it on the board
     jobWaits(directory, data);
   } else if (type === "permission.replied") jobGoesOn(directory, data);
 
-  else if (type === "form.created" || type === "question.asked") update(directory, wait("input", "opencode"));
-  if (type === "permission.replied" || type === "form.replied" || type === "form.cancelled" || type === "question.replied" || type === "question.rejected") update(directory, resume);
+  else if (type === "form.created" || type === "question.asked") update(directory, wait("input", "opencode", session, questionId));
+  if (type === "permission.replied") update(directory, resume(session, "approval", permissionId));
+  else if (type === "form.replied" || type === "form.cancelled" || type === "question.replied" || type === "question.rejected") update(directory, resume(session, "input", questionId));
   else if (type === "session.execution.failed") {
     update(directory, (run) => {
       run.error = reasonOf(data.error);
@@ -517,9 +533,9 @@ export function onEvent(directory, sessions, event, act) {
     const more = todo ? todoFollowUp(act.todo, data.sessionID, todo, handedOff(data.sessionID, act.env)) : undefined;
     // one follow-up per turn end, also when the plugins of several folders see it (a chat that moved)
     if (more) return void (onceForEvent(event, "todo", act.env) && act.send(data.sessionID, more));
-    update(directory, (run) => (run.error || run.waiting ? false : wait("input", "idle")(run)));
+    update(directory, (run) => (run.error || run.waiting ? false : wait("input", "idle", session)(run)));
   }
-  else if (type === "session.execution.started") update(directory, resume);
+  else if (type === "session.execution.started") update(directory, resume(session));
 }
 
 export default {

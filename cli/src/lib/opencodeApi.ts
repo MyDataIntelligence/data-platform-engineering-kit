@@ -67,6 +67,8 @@ interface Pending {
   sessionID: string;
   /** the id of the first field of a form (the answer goes under it) */
   field?: string;
+  text?: string;
+  choices?: string[];
 }
 
 const listOf = (v: unknown): Record<string, unknown>[] => {
@@ -81,31 +83,76 @@ const listOf = (v: unknown): Record<string, unknown>[] => {
  * (`/api/session/<id>/form`, `/api/session/<id>/permission`) and no `/api/form/request` any more (404); the 2.0 previews
  * only have the location-wide `/api/form/request` and `/api/permission/request`: asked when the session route is not there.
  */
-function pendingList(sessionID: string, kind: "form" | "permission", run?: ApiRunner): Record<string, unknown>[] {
+function pendingList(sessionID: string, kind: "form" | "permission", run?: ApiRunner, scoped = false): Record<string, unknown>[] {
+  const request = (path: string) => {
+    const response = opencodeApi("GET", path, undefined, run);
+    const data = (response as { data?: unknown })?.data ?? response;
+    const rows = listOf(response);
+    const list = Array.isArray(data) || (data && typeof data === "object" && Object.values(data).some(Array.isArray));
+    if (scoped && (!list || rows.some((row) => !row || typeof row !== "object"))) {
+      throw new DpekError("OpenCode did not return a readable list of pending requests; check the story chat");
+    }
+    return rows;
+  };
   try {
-    return listOf(opencodeApi("GET", `/api/session/${encodeURIComponent(sessionID)}/${kind}`, undefined, run));
+    return request(`/api/session/${encodeURIComponent(sessionID)}/${kind}`);
   } catch (e) {
     if (!/HTTP 404|Not Found/i.test((e as Error).message)) throw e;
   }
-  return listOf(opencodeApi("GET", `/api/${kind}/request`, undefined, run));
+  const all = request(`/api/${kind}/request`);
+  if (scoped && all.some((x) => typeof (x.sessionID ?? x.session) !== "string")) {
+    throw new DpekError("OpenCode did not identify which session owns a pending request; check the story chat");
+  }
+  return scoped ? all.filter((x) => (x.sessionID ?? x.session) === sessionID) : all;
+}
+
+function pendingRequest(x: Record<string, unknown>, kind: Pending["kind"], sessionID: string): Pending {
+  if (kind === "permission") return { kind, id: String(x.id ?? x.requestID ?? x.permissionID), sessionID };
+  const fields = (x.fields ?? x.questions ?? (x.schema as { fields?: unknown })?.fields) as { id?: string; key?: string; description?: string; title?: string; question?: string; text?: string; options?: { label?: string; value?: string }[] }[] | undefined;
+  const first = Array.isArray(fields) ? fields[0] : undefined;
+  const text = first?.description || first?.question || first?.text || first?.title || (typeof x.title === "string" ? x.title : undefined);
+  const choices = Array.isArray(first?.options) ? first.options.map((option) => option.label ?? option.value ?? "") : undefined;
+  return { kind, id: String(x.id ?? x.formID ?? x.requestID ?? x.questionID), sessionID, field: first?.id ?? first?.key ?? "q0", text, choices };
 }
 
 /** The open form (question) or permission request of a session, newest first; undefined when it has none. */
 export function pendingOf(sessionID: string, run?: ApiRunner): Pending | undefined {
-  const of = (x: Record<string, unknown>) => String(x.sessionID ?? (x as { session?: string }).session ?? sessionID);
-  const forms = pendingList(sessionID, "form", run).filter((f) => of(f) === sessionID);
-  if (forms.length) {
-    const f = forms[forms.length - 1];
-    const fields = (f.fields ?? f.questions ?? (f.schema as { fields?: unknown })?.fields) as { id?: string; key?: string }[] | undefined;
-    const first = Array.isArray(fields) && fields.length ? (fields[0].id ?? fields[0].key) : undefined;
-    return { kind: "form", id: String(f.id ?? f.formID), sessionID, field: first ?? "q0" };
-  }
-  const perms = pendingList(sessionID, "permission", run).filter((p) => of(p) === sessionID);
-  if (perms.length) {
-    const p = perms[perms.length - 1];
-    return { kind: "permission", id: String(p.id ?? p.requestID), sessionID };
+  for (const kind of ["form", "permission"] as const) {
+    const latest = pendingList(sessionID, kind, run).filter((x) => (x.sessionID ?? x.session ?? sessionID) === sessionID).at(-1);
+    if (latest) return pendingRequest(latest, kind, sessionID);
   }
   return undefined;
+}
+
+interface StoryAnswerTarget {
+  kind: Pending["kind"] | "chat";
+  requestId?: string;
+  question?: string;
+  choices?: string[];
+  beforeSend: () => void;
+}
+
+/** A story can answer a particular kind of wait; never fall back to another request or a chat message. */
+function storyPending(sessionID: string, target: StoryAnswerTarget, run?: ApiRunner): Pending | undefined {
+  const kinds = target.kind === "chat" ? ["form", "permission"] as const : [target.kind];
+  for (const kind of kinds) {
+    const requests = pendingList(sessionID, kind, run, true).filter((x) => (x.sessionID ?? x.session ?? sessionID) === sessionID);
+    if (target.kind === "chat") {
+      if (requests.length) throw new DpekError("the session has an open OpenCode request; review and answer it in the story chat");
+      continue;
+    }
+    if (requests.length !== 1) break;
+    const pending = pendingRequest(requests[0], kind, sessionID);
+    const line = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 300);
+    if (!pending.id || pending.id === "undefined" || pending.id === "null") break;
+    if (target.requestId && target.requestId !== pending.id) break;
+    if (target.question && (!pending.text || line(target.question) !== line(pending.text))) break;
+    if (target.choices?.length && (pending.choices?.length !== target.choices.length ||
+      target.choices.some((choice, i) => line(choice) !== line(pending.choices![i])))) break;
+    return pending;
+  }
+  if (target.kind === "chat") return undefined;
+  throw new DpekError("the story's open request is missing, ambiguous or changed; review it in the story chat");
 }
 
 export interface AnswerResult {
@@ -119,15 +166,19 @@ export interface AnswerResult {
  * Answers what the session waits for: an open form gets `value` under its first field, a permission request gets once
  * (choice 1) or reject (choice 2), and without either the value goes to the session as a new message.
  */
-export function answerSession(sessionID: string, value: string, o: { choice?: number } = {}, run?: ApiRunner): AnswerResult {
+export function answerSession(sessionID: string, value: string, o: { choice?: number; story?: StoryAnswerTarget } = {}, run?: ApiRunner): AnswerResult {
   if (!/^ses_[A-Za-z0-9]+$/.test(sessionID)) throw new DpekError(`not an opencode session id: ${sessionID}`);
-  const p = pendingOf(sessionID, run);
+  const p = o.story ? storyPending(sessionID, o.story, run) : pendingOf(sessionID, run);
+  o.story?.beforeSend();
   const enc = encodeURIComponent;
   if (p?.kind === "form") {
     opencodeApi("POST", `/api/session/${enc(sessionID)}/form/${enc(p.id)}/reply`, { answer: { [p.field ?? "q0"]: value } }, run);
     return { ok: true, kind: "question", sessionID, answer: value };
   }
   if (p?.kind === "permission") {
+    if (o.story && o.choice !== 1 && o.choice !== 2 && !/^(once|allow|yes|ja|reject|no|nee|deny)$/i.test(value)) {
+      throw new DpekError("answer the permission with --choice 1 (once) or --choice 2 (reject), or answer in the story chat");
+    }
     const reply = o.choice === 2 || /^(reject|no|nee|deny)$/i.test(value) ? "reject" : "once";
     // opencode 2.4+ reads `decision` (and refuses the request without it), the 2.0 previews read `reply`: both are sent
     opencodeApi("POST", `/api/session/${enc(sessionID)}/permission/${enc(p.id)}/reply`, { decision: reply, reply }, run);

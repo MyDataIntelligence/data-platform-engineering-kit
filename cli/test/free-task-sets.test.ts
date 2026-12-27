@@ -52,6 +52,16 @@ describe("a set without a story (a free task), rename and link to a story", () =
     expect(existsSync(join(o.repos[0].path, ".dpek-task.md"))).toBe(false);
     const set = JSON.parse(readFileSync(join(o.folder, ".dpek-set.json"), "utf8"));
     expect(JSON.stringify(set)).toContain('"task":{"id":"task-fix-login","title":"Fix login"}');
+    const fromRepo = await run(o.repos[0].path, ["task", "show", "--json"]);
+    expect(fromRepo.code).toBe(0);
+    expect(JSON.parse(fromRepo.out)).toEqual({
+      id: "task-fix-login", title: "Fix login", board: "task-fix-login", folder: o.folder,
+      instructions: "# Fix login\n\nRepair the login redirect.\nKeep the tests green.",
+      repos: [{ name: "repo-a", path: o.repos[0].path }],
+    });
+    const outside = await run(tmp(), ["task", "show", "--json"]);
+    expect(outside.code).toBe(1);
+    expect(outside.err).toContain("this is not the folder of a free task");
   });
 
   it("rename gives the set its own name (set file and shared story-worktrees label); an empty name gives the automatic one back; link-story", async () => {

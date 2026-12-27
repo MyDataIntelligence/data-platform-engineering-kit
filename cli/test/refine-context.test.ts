@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { main } from "../src/router.js";
 import { run as refine } from "../src/commands/refine.js";
 import type { ApiRunner } from "../src/lib/opencodeApi.js";
 import type { RefineContext } from "../src/lib/refineContext.js";
@@ -22,7 +23,7 @@ function chat() {
 describe("dpek refine context: the feature, its stories and their pull requests around one story", () => {
   it("gives the feature with its criteria, the sister stories, the pull requests, how it was done before, the repositories, wiki and pipelines, within the budget", async () => {
     const w = featureWorld();
-    await refine(["context", "--id", "13"], w.ctx);
+    expect(await main(["refine", "context", "--id", "13"], w.ctx)).toBe(0);
     const text = w.lines.join("\n");
     expect(text.length).toBeLessThanOrEqual(7000);
     // the feature and what it demands
