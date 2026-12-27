@@ -106,6 +106,11 @@ describe("dpek <command> [<sub>] --help", () => {
     );
     // the nu-straks build-up: one usage line per action
     expect((await run("story", "check", "--help")).out).toMatch(/^dpek story check --id <n> \[--json\]/);
+    const start = await run("story", "start", "--help");
+    expect(start.out).toContain("[--context | --work]");
+    expect(start.out).toContain("can push and link a branch");
+    expect(start.out).toContain("Preview with --dry-run");
+    expect(start.out).toContain("Neither edits code nor opens a PR");
     expect((await run("story", "related", "--help")).out).toMatch(/^dpek story related --id <n> \[--json\]/);
     expect((await run("story", "refine-facts", "--help")).out).toMatch(/^dpek story refine-facts --id <n> \[--json\]/);
     expect((await run("story", "order", "--help")).out).toMatch(/^dpek story order --id <n> --after <m>\|--before <m> \[--json\]/);

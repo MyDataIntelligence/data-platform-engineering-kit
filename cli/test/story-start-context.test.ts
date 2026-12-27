@@ -236,7 +236,7 @@ describe("dpek story start --context", () => {
     expect(combined.prReads()).toHaveLength(3);
     expect(combined.writes()).toHaveLength(2);
     expect(await main(["story", "start", "--help"], combined.ctx, commands)).toBe(0);
-    expect(combined.lines.join("\n")).toContain("[--context]");
+    expect(combined.lines.join("\n")).toContain("[--context | --work]");
   });
 
   it("does not move the story with --no-state or check it out with --no-checkout", async () => {
