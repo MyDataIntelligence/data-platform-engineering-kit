@@ -253,6 +253,7 @@ describe("definitions (long-running operations)", () => {
     expect(a.out).toContain("nb_load: 2 definition part(s)\n  notebook-content.py (16 bytes)");
     expect(a.out).toContain("pl_main: 1 definition part(s)\n  pipeline-content.json (17 bytes)");
     expect(a.out).toMatch(/nope: .+/);
+    expect(a.calls.filter(c => c.method === "GET" && c.url.endsWith("/items"))).toHaveLength(1);
     const b = await go([itemsRoute, post(/\/items\/nb-1\/getDefinition$/, { definition: { parts: defParts } }), post(/\/items\/pl-1\/getDefinition$/, { definition: { parts: pl } })], ["item", "definition", "--workspace", "DEV-test-project", "--item", "nb_load,pl_main", "--part", "content.json"]);
     expect(b.out).toContain('pipeline-content.json of pl_main:\n{"activities":[]}');
     expect(b.out).toContain("nb_load: no part 'content.json'; its parts: notebook-content.py, .platform");
@@ -681,6 +682,12 @@ describe("logs", () => {
     expect(a.out).toContain("error 2200: Source table missing");
     expect(a.out).toContain('output: {"rowsRead":0}');
     expect(a.calls.at(-1)!.body.orderBy).toBeDefined();
+    const b = await go(routes, ["status", "--wait", "--workspace", "DEV-test-project", "--item", "pl_main", "--job", "pj", "--json"]);
+    expect(b.code).toBe(1);
+    expect(b.calls.filter(c => c.url.endsWith("/queryactivityruns"))).toHaveLength(1);
+    const { chain, facts } = JSON.parse(b.out).result;
+    expect(chain[1]).toMatchObject({ name: "CopyOrders", error: "2200: Source table missing" });
+    expect(facts.copies).toEqual([{ activity: "CopyOrders", rowsRead: 0, status: "Failed" }]);
   });
 
   it("a semantic model: refresh history; a spark job definition: its Livy sessions; warehouse/eventstream say why there is none", async () => {

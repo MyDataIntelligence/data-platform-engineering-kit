@@ -89,10 +89,52 @@ describe("dpek fabric run with several items", () => {
     const r = await run(team("  maxParallelSpark: 2"), ["--item", "nb_a", "--item", "nb_b", "--item", "nb_c", "--item", "pl_x", "--wait"], f);
     expect(r.code).toBe(0);
     expect(f.st.maxSpark).toBe(2);
+    expect(r.calls.filter(c => c.method === "GET" && c.url.endsWith("/items"))).toHaveLength(1);
     expect(f.st.starts.slice(0, 3).sort()).toEqual(["nb-a", "nb-b", "pl-x"]);
     expect(f.st.starts).toContain("nb-c");
     expect(r.out).toContain("4 item(s) in DEV-test-project (dev)");
     for (const n of ["nb_a", "nb_b", "nb_c", "pl_x"]) expect(r.out).toMatch(new RegExp(`${n} \\| \\w+ \\| Completed \\| 1m30s`));
+  });
+
+  it("identifies each item once across aliases and still validates the entire list before starting", async () => {
+    const f = fabric();
+    const invalid = await run(team(), ["--items", "nb_a,nb-a,unknown", "--wait"], f);
+    expect(invalid.code).toBe(1);
+    expect(f.st.starts).toEqual([]);
+    const result = await run(team(), ["--items", "nb_a,nb-a,pl_x", "--wait"], f);
+    expect(result.code).toBe(0);
+    expect(f.st.starts.sort()).toEqual(["nb-a", "pl-x"]);
+    expect(result.out).toContain("2 item(s)");
+  });
+
+  it("only advises starting queued items after a partial launch", async () => {
+    const f = fabric();
+    const r = await run(team("  maxParallelSpark: 1"), ["--items", "nb_a,nb_b"], f);
+    expect(f.st.starts).toEqual(["nb-a"]);
+    expect(r.out).toContain("run only the waiting items with --wait");
+    expect(r.out).not.toContain("same call");
+  });
+
+  it.each([true, false])("does not requeue an uncertain start even when the gateway mentions capacity (JSON %s)", async json => {
+    const f = fabric();
+    let attempts = 0;
+    f.routes.unshift({ method: "POST", match: /items\/nb-a\/jobs/, respond: () => {
+      attempts++;
+      return attempts === 1 ? { status: 502, body: { message: "HTTP Response code 430: capacity compute limit" } } : { status: 400 };
+    } });
+    const r = await run(team(), ["--items", "nb_a,pl_x", "--wait", ...(json ? ["--json"] : [])], f);
+    expect(r.code).toBe(1);
+    expect(attempts).toBe(1);
+    expect(f.st.starts).toEqual(["pl-x"]);
+    const inspect = `dpek fabric jobs --workspace ${WS} --item nb-a --top 3`;
+    if (json) {
+      const { items } = JSON.parse(r.out.split("\n").filter(l => l.startsWith("{")).pop()!).result;
+      expect(items[0]).toMatchObject({ status: "Error", job: null, inspect, cause: expect.stringContaining("may be running") });
+      expect(items[1]).toMatchObject({ status: "Completed", job: "job-pl-x" });
+    } else {
+      expect(r.out).toContain(inspect);
+      expect(r.out).toContain("may be running");
+    }
   });
 
   it("one failure: the others still finish, its short cause is in its line, the exit code is the worst", async () => {

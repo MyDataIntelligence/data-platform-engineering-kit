@@ -88,7 +88,8 @@ export async function refreshSqlEndpoint(client: FabricClient, ref: LakehouseRef
   const r = await client.lro("POST", `/workspaces/${ref.workspaceId}/sqlEndpoints/${ep}/refreshMetadata`, {});
   const rows = ((r.data?.value ?? []) as { tableName?: string; status?: string; error?: { message?: string } }[]);
   const failed = rows.filter((x) => /fail/i.test(String(x.status ?? ""))).map((x) => `${x.tableName}: ${x.error?.message ?? x.status}`);
-  rememberRefresh(env, ref, now);
+  // A partial failure must not make a newer copy look synchronized on the next query.
+  if (!failed.length) rememberRefresh(env, ref, now);
   const stage = inferEnv(workspace);
   const where = stage !== "dev" ? ` in ${workspace} (${stage.toUpperCase()}: metadata only, no Spark)` : "";
   return { lakehouse, workspace, tables: rows.length, failed, line: `refreshed SQL endpoint of ${lakehouse}${where} (${rows.length} table${rows.length === 1 ? "" : "s"}${failed.length ? `; ${failed.length} failed: ${failed.slice(0, 3).join("; ")}` : ""})` };

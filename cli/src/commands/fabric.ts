@@ -14,6 +14,7 @@ import {
   executionDataFromParams,
   fabricWorkspaces,
   FabricClient,
+  FabricJobStartUncertain,
   FabricHttpError,
   formatJob,
   formatPlan,
@@ -35,7 +36,7 @@ import {
 import { collectJobLogs, collectRefreshLogs, workspaceRuns } from "../lib/fabric-logs.js";
 import { classifyError } from "../lib/fabric-diag.js";
 import { clampLines, digestJob, formatDigest, WINDOW_BYTES, writeFullLog } from "../lib/fabric-digest.js";
-import { branchWorkspaceCmd, CAPACITY_HINT, connectionWriteCmd, dbtCmd, factsLine, failuresCmd, formatChain, runFacts, resolveBranchWorkspace, NO_WORKSPACE_HINT, livyCmd, notebookTestCmd, rootCause, firstOfChain, sparkCmd, sqlCmd, udfCmd, type Link } from "./fabric-deep.js";
+import { activityRuns, branchWorkspaceCmd, CAPACITY_HINT, connectionWriteCmd, dbtCmd, factsLine, failuresCmd, formatChain, runFacts, resolveBranchWorkspace, NO_WORKSPACE_HINT, livyCmd, notebookTestCmd, rootCause, firstOfChain, sparkCmd, sqlCmd, udfCmd, type Link } from "./fabric-deep.js";
 import { apiCmd, onelakeCmd, queryCmd } from "./fabric-api.js";
 import { itemNames, runItems } from "./fabric-run-many.js";
 import { authCmd, capacitiesCmd, connectionsCmd, deploymentCmd, environmentCmd, lakehouseColumns, lakehouseHistory, lakehouseLoad, lakehouseMaintenance, schedulesCmd, shortcutsCmd, udfShow, variablesCmd, workspaceCmd } from "./fabric-extra.js";
@@ -638,6 +639,7 @@ export async function startJob(s: Setup, client: FabricClient, ws: FabricWorkspa
     if (freed.length && !v.json) ctx.out(`closed ${freed.length} warm Livy session(s) of this PC in ${ws.name} to free the capacity for the notebook`);
   }
   const jobId = await client.startJob(wsId, item, exec).catch((e) => {
+    if (e instanceof FabricJobStartUncertain) throw e;
     if (classifyError(String((e as Error).message)).kind === "capacity") throw new DpekError(`${(e as Error).message}; ${CAPACITY_HINT(ws.name)}`);
     throw e;
   });
@@ -655,10 +657,13 @@ export async function finishJob(s: Setup, client: FabricClient, wsName: string, 
   const follow = `dpek fabric status --workspace ${cliArg(wsName, wsId)} --item ${cliArg(item.displayName, item.id)} --job ${jobId} --wait`;
   const j = await waitForJob(client, wsId, item.id, jobId, { pollMs: Number(s.ctx.env.DPEK_POLL_MS ?? 5000), onPoll: (x) => heartbeat(s.ctx, `fabric: ${item.displayName} ${x.status}`), follow });
   const lines = [formatJob(j, item.displayName)];
+  // The root cause and copy counts describe the same completed run. Child runs still load their own activities.
+  const activities = item.type === "DataPipeline" && j.status === "Failed"
+    ? activityRuns(client, wsId, j.id, { start: j.startTimeUtc, end: j.endTimeUtc }) : undefined;
   let chain: Link[] = [];
   if (j.status === "Failed") {
     if (classifyError(String(j.failureReason?.message ?? "")).kind === "capacity") lines.push(CAPACITY_HINT(wsName));
-    chain = await rootCause(client, wsId, item, j).catch((e) => {
+    chain = await rootCause(client, wsId, item, j, activities).catch((e) => {
       if (e instanceof FabricHttpError && e.status === 401) throw e;
       return [];
     });
@@ -672,7 +677,7 @@ export async function finishJob(s: Setup, client: FabricClient, wsName: string, 
   const refreshed = j.status === "Completed" ? await refreshAfterCopyRun(client, wsId, wsName, item, s.team, s.ctx.env) : [];
   lines.push(...refreshed);
   // the facts a test result can quote (dpek pr tests add --actual): duration, rows read and copied per Copy activity
-  const facts = await runFacts(client, wsId, item, j).catch(() => undefined);
+  const facts = await runFacts(client, wsId, item, j, activities).catch(() => undefined);
   if (facts && factsLine(facts)) lines.push(`facts: ${factsLine(facts)}`);
   emit(s, { job: j, ...(facts ? { facts } : {}), ...(chain.length ? { chain } : {}), ...(refreshed.length ? { sqlEndpointRefresh: refreshed } : {}) }, lines.join("\n"));
   if (j.status !== "Completed") throw new DpekError(`${item.displayName} ended as ${j.status}`);
@@ -812,9 +817,10 @@ async function itemDefinitions(s: Setup, names: string[]): Promise<void> {
   const out = s.v.out as string | undefined;
   const max = num(s.v, "max-bytes", 20_000);
   type One = { item: string; error?: string; path?: string; truncated?: boolean; text?: string; out?: string; files?: string[]; parts?: { path: string; bytes: number }[] };
+  const snapshot = client.items(t.id);
   const results = await mapLimit(names, DEFINITIONS_AT_ONCE, async (name): Promise<One> => {
     try {
-      const it = await client.resolveItem(t.id, name, typeArg(s));
+      const it = await client.resolveItem(t.id, name, typeArg(s), await snapshot);
       const r = await client.lro("POST", `/workspaces/${t.id}/items/${it.id}/getDefinition${fmt ? `?format=${encodeURIComponent(fmt)}` : ""}`);
       const parts = (r.data?.definition?.parts ?? []) as { path: string; payload: string; payloadType?: string }[];
       if (!parts.length) return { item: it.displayName, error: `${it.type} '${it.displayName}' has no definition` };

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { copyDestinations, hasCopyActivity } from "../src/lib/fabric-sql-refresh.js";
+import { describe, expect, it, vi } from "vitest";
+import { copyDestinations, hasCopyActivity, lastRefresh } from "../src/lib/fabric-sql-refresh.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write, type Route } from "./helpers.js";
 
@@ -20,7 +20,7 @@ const PIPE_COPY = { properties: { activities: [{ name: "c", type: "Copy", typePr
 const PIPE_WAIT = { properties: { activities: [{ name: "w", type: "Wait", typeProperties: { waitTimeInSeconds: 1 } }] } };
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64");
 
-function world(defs: Record<string, unknown>, opts: { copyEnded?: string } = {}) {
+function world(defs: Record<string, unknown>, opts: { copyEnded?: string; failFirstRefresh?: boolean } = {}) {
   const st = { refreshes: 0 };
   const items = [
     { id: "cj-1", displayName: "cj_orders", type: "CopyJob" },
@@ -40,7 +40,13 @@ function world(defs: Record<string, unknown>, opts: { copyEnded?: string } = {})
       return { body: { definition: { parts: [{ path, payload: b64(defs[id]), payloadType: "InlineBase64" }, { path: ".platform", payload: b64({}), payloadType: "InlineBase64" }] } } };
     } } as any,
     { match: new RegExp(`/lakehouses/${LH}$`), respond: () => ({ body: { id: LH, displayName: "lh_dest", properties: { sqlEndpointProperties: { id: EP, connectionString: "abc.datawarehouse.fabric.microsoft.com" } } } }) } as any,
-    { method: "POST", match: new RegExp(`/sqlEndpoints/${EP}/refreshMetadata$`), respond: () => (st.refreshes++, { body: { value: [{ tableName: "orders", status: "Success" }, { tableName: "customers", status: "NotRun" }] } }) } as any,
+    { method: "POST", match: new RegExp(`/sqlEndpoints/${EP}/refreshMetadata$`), respond: () => {
+      const fail = ++st.refreshes === 1 && opts.failFirstRefresh;
+      return { body: { value: [
+        { tableName: "orders", status: fail ? "Failed" : "Success" },
+        { tableName: "customers", status: "NotRun" },
+      ] } };
+    } } as any,
   ];
   return { st, routes };
 }
@@ -115,4 +121,41 @@ describe("the SQL endpoint after a copy", () => {
     expect(second.out).not.toContain("refreshed SQL endpoint");
     expect(w.st.refreshes).toBe(1);
   });
+
+  it("keeps the previous successful watermark after a partial failure, then refreshes only once for the pending copy", async () => {
+    const w = world({ "cj-1": COPYJOB }, { copyEnded: "2026-11-28T09:00:00Z", failFirstRefresh: true });
+    const home = tmp();
+    const env = { DPEK_FABRIC_SQL_ROUTE: "endpoint", DPEK_CONFIG_HOME: home, HOME: home, USERPROFILE: home };
+    const previous = "2026-11-28T08:00:00.000Z";
+    const ref = { workspaceId: WS, lakehouseId: LH };
+    write(home, "fabric-sql-refresh.json", JSON.stringify({ [`${WS}/${LH}`]: previous }));
+
+    const failed = await run(team(), ["sql-endpoint", "refresh", "--workspace", "DEV-test-project", "--lakehouse", "lh_dest"], w, env);
+    expect(failed.code).toBe(1);
+    expect(failed.out).toContain("orders: Failed");
+    expect(lastRefresh(env, ref)).toBe(Date.parse(previous));
+    expect(w.st.refreshes).toBe(1);
+
+    const query = ["sql", "--workspace", "DEV-test-project", "--item", "lh_dest", "--query", "select count(*) as n from orders"];
+    const sql = async () => ({ columns: ["n"], rows: [[3]] });
+    const successAt = Date.parse("2026-11-28T11:00:00.000Z");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(successAt);
+    try {
+      const retried = await run(team(), query, w, env, sql);
+      expect(retried.code, retried.errs.join("\n")).toBe(0);
+      expect(retried.out).toContain("first: cj_orders copied into it after the last refresh");
+      expect(lastRefresh(env, ref)).toBe(successAt);
+      expect(w.st.refreshes).toBe(2);
+
+      clock.mockReturnValue(successAt + 1000);
+      const after = await run(team(), query, w, env, sql);
+      expect(after.code, after.errs.join("\n")).toBe(0);
+      expect(after.calls.some(c => /getDefinition|refreshMetadata/.test(c.url))).toBe(false);
+      expect(lastRefresh(env, ref)).toBe(successAt);
+      expect(w.st.refreshes).toBe(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
 });

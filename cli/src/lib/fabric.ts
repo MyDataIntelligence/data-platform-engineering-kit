@@ -393,6 +393,13 @@ export class FabricHttpError extends DpekError {
 /** Fabric gave no answer at all (no network, VPN, proxy, or the time limit): nothing is known about the request. */
 export class FabricUnreachableError extends DpekError {}
 
+/** A POST can start work even if its answer is lost. Never infer a job id from the latest run. */
+export class FabricJobStartUncertain extends DpekError {
+  constructor(readonly inspect: string, readonly reason: string) {
+    super(`The job may already be running. Before starting it again, check with ${inspect}\n${reason}`);
+  }
+}
+
 /** No workspace of that name for this sign-in. */
 export class WorkspaceNotFoundError extends DpekError {}
 
@@ -775,8 +782,8 @@ export class FabricClient {
     return out;
   }
 
-  async resolveItem(wsId: string, item: string, type?: string): Promise<FabricItem> {
-    const items = await this.items(wsId);
+  async resolveItem(wsId: string, item: string, type?: string, snapshot?: readonly FabricItem[]): Promise<FabricItem> {
+    const items = snapshot ?? await this.items(wsId);
     const pool = type ? items.filter((i) => i.type.toLowerCase() === type.toLowerCase()) : items;
     const hits = pool.filter((i) => i.id.toLowerCase() === item.toLowerCase() || i.displayName.toLowerCase() === item.toLowerCase());
     if (!hits.length) {
@@ -795,9 +802,19 @@ export class FabricClient {
   async startJob(wsId: string, item: FabricItem, executionData?: unknown): Promise<string> {
     const jobType = jobTypeFor(item.type);
     if (!jobType) throw new DpekError(`${item.type} '${item.displayName}' cannot run on demand (only Notebook, DataPipeline and CopyJob)`);
-    const r = await this.request("POST", `/workspaces/${wsId}/items/${item.id}/jobs/instances?jobType=${jobType}`, executionData ? { executionData } : undefined);
-    const jobId = /instances\/([^/?]+)/.exec(r.headers.get("location") ?? "")?.[1];
-    if (!jobId) throw new DpekError("Fabric accepted the job but returned no job id");
+    const inspect = [wsId, item.id].every(id => /^[\w][\w-]*$/.test(id))
+      ? `dpek fabric jobs --workspace ${wsId} --item ${item.id} --top 3`
+      : "dpek fabric jobs for this workspace and item";
+    let r: Res;
+    try {
+      r = await this.request("POST", `/workspaces/${wsId}/items/${item.id}/jobs/instances?jobType=${jobType}`, executionData ? { executionData } : undefined);
+    } catch (e) {
+      if (e instanceof FabricUnreachableError || (e instanceof FabricHttpError && (e.status === 408 || e.status >= 500)))
+        throw new FabricJobStartUncertain(inspect, e.message);
+      throw e;
+    }
+    const jobId = /(?:^|\/)instances\/([\w-]+)\/?(?:[?#].*)?$/.exec(r.headers.get("location") ?? "")?.[1];
+    if (!jobId) throw new FabricJobStartUncertain(inspect, "Fabric accepted the job but returned no job id");
     return jobId;
   }
 

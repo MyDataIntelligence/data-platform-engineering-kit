@@ -519,26 +519,24 @@ export async function activityRuns(client: FabricClient, wsId: string, runId: st
 }
 
 /** The deepest failure of a run: pipeline activities (nested pipelines too), then the notebook's Spark session log. */
-export async function rootCause(client: FabricClient, wsId: string, item: FabricItem, job: JobInstance, links: Link[] = [], level = 0): Promise<Link[]> {
+export async function rootCause(client: FabricClient, wsId: string, item: FabricItem, job: JobInstance, activities?: Promise<any[]>): Promise<Link[]> {
   const head = `${item.type} ${item.displayName} run ${job.id}`;
-  links.push({ level, kind: item.type, name: item.displayName, status: job.status, error: oneLine(job.failureReason?.message, 300), detail: head });
-  if (level > 5) return links;
-  const own = links.length - 1;
-  if (item.type === "DataPipeline") await pipelineLinks(client, wsId, job.id, job, links, level + 1);
+  const links: Link[] = [{ level: 0, kind: item.type, name: item.displayName, status: job.status, error: oneLine(job.failureReason?.message, 300), detail: head }];
+  if (item.type === "DataPipeline") await pipelineLinks(client, wsId, job.id, job, links, 1, activities);
   else if (item.type === "Notebook" || item.type === "SparkJobDefinition") {
-    await sparkLinks(client, wsId, item, job.id, links, level + 1);
+    await sparkLinks(client, wsId, item, job.id, links, 1);
     // Fabric's "statement execution failures" names no statement: the failed cell's exception goes behind it
-    const cell = links.slice(own + 1).find((l) => l.cellFailure)?.cellFailure;
-    if (links[own].error) links[own].error = expandFailure(links[own].error!, cell);
+    const cell = links.slice(1).find((l) => l.cellFailure)?.cellFailure;
+    if (links[0].error) links[0].error = expandFailure(links[0].error, cell);
   }
   return links;
 }
 
-async function pipelineLinks(client: FabricClient, wsId: string, runId: string, job: { start?: string; end?: string; startTimeUtc?: string; endTimeUtc?: string }, links: Link[], level: number): Promise<void> {
+async function pipelineLinks(client: FabricClient, wsId: string, runId: string, job: { start?: string; end?: string; startTimeUtc?: string; endTimeUtc?: string }, links: Link[], level: number, activities?: Promise<any[]>): Promise<void> {
   if (level > 6) return;
   let runs: any[];
   try {
-    runs = await activityRuns(client, wsId, runId, { start: job.startTimeUtc ?? job.start, end: job.endTimeUtc ?? job.end });
+    runs = await (activities ?? activityRuns(client, wsId, runId, { start: job.startTimeUtc ?? job.start, end: job.endTimeUtc ?? job.end }));
   } catch (e) {
     links.push({ level, kind: "activity runs", name: "-", error: `not available (${e instanceof FabricHttpError ? `HTTP ${e.status}` : (e as Error).message})` });
     return;
@@ -1218,11 +1216,11 @@ export interface RunFacts {
   copies: { activity: string; rowsRead?: number; rowsCopied?: number; status?: string }[];
 }
 
-export async function runFacts(client: FabricClient, wsId: string, item: FabricItem, job: JobInstance): Promise<RunFacts> {
+export async function runFacts(client: FabricClient, wsId: string, item: FabricItem, job: JobInstance, activities?: Promise<any[]>): Promise<RunFacts> {
   const ms = job.startTimeUtc && job.endTimeUtc ? parseUtc(job.endTimeUtc) - parseUtc(job.startTimeUtc) : undefined;
   const facts: RunFacts = { ...(ms && ms > 0 ? { durationMs: ms } : {}), copies: [] };
   if (item.type !== "DataPipeline") return facts;
-  const runs = await activityRuns(client, wsId, job.id, { start: job.startTimeUtc, end: job.endTimeUtc }).catch(() => []);
+  const runs = await (activities ?? activityRuns(client, wsId, job.id, { start: job.startTimeUtc, end: job.endTimeUtc })).catch(() => []);
   for (const a of runs.filter((x: any) => /copy/i.test(String(x.activityType)))) {
     const out = a.output ?? {};
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
