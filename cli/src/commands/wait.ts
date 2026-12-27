@@ -49,7 +49,7 @@ export interface BranchPipelineOutcome {
 }
 
 const USAGE =
-  "usage: dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n|link> | --branch <b> | --id <story> | --board <name> | --tests (each may repeat) [--first | --all] [--until done|comment|vote] [--review [--failed-log]] [--max 90m] [--background]";
+  "usage: dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n|link> | --branch <b> | --id <story> | --board <name> | --tests (each may repeat) [--first | --all] [--until done|comment|vote] [--review [--failed-log] | --after-push] [--max 90m] [--background]";
 
 /**
  * dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr N | --branch B | --id <story> (each may repeat)
@@ -79,6 +79,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
     until: { type: "string" },
     review: { type: "boolean" },
     "failed-log": { type: "boolean" },
+    "after-push": { type: "boolean" },
     max: { type: "string" },
     interval: { type: "string" },
     background: { type: "boolean" },
@@ -87,8 +88,12 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
   const list = (x: unknown) => (Array.isArray(x) ? (x as string[]) : typeof x === "string" ? [x] : []);
   const runs = list(v.run), robots = list(v.robot), fabric = list(v["fabric-job"]), prs = list(v.pr), branches = list(v.branch);
   if (!runs.length && !robots.length && !fabric.length && !prs.length && !branches.length && !v.id && !v.board && !v.tests) throw new DpekError(USAGE);
-  if (v["failed-log"] && !v.review) throw new DpekError("--failed-log requires --review and only PR targets");
-  if (v.review && (!prs.length || runs.length || robots.length || fabric.length || branches.length || v.id || v.board || v.tests)) throw new DpekError("--review requires --pr and only PR targets");
+  const afterPush = v["after-push"];
+  const review = v.review || afterPush;
+  const failedLog = v["failed-log"] || afterPush;
+  if (afterPush && v.until !== undefined && v.until !== "done") throw new DpekError("--after-push waits for completion. Use --review for comment or vote events.");
+  if (failedLog && !review) throw new DpekError("--failed-log requires --review and only PR targets");
+  if (review && (!prs.length || runs.length || robots.length || fabric.length || branches.length || v.id || v.board || v.tests)) throw new DpekError(`${afterPush ? "--after-push" : "--review"} requires --pr and only PR targets`);
   if (v.first && v.all) throw new DpekError("--first or --all, not both");
   if (v.until && !prs.length && !branches.length && !v.id) throw new DpekError("--until is for --pr and --branch; a run waits until it ends");
   const until = (v.until ?? "done") as "done" | "comment" | "vote";
@@ -170,7 +175,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
 
   // the calls of one wait add up: when it started, and the line that says it still runs (exit 0: time passing is no error)
   const now = ctx.now ?? Date.now;
-  const waitKey = [ctx.cwd, until, ...(v.review ? ["review"] : []), ...(v["failed-log"] ? ["failed-log"] : []), ...todo.map((t) => keyOf(t, localRemote)).sort()].join("|");
+  const waitKey = [ctx.cwd, until, ...(review ? ["review"] : []), ...(failedLog ? ["failed-log"] : []), ...todo.map((t) => keyOf(t, localRemote)).sort()].join("|");
   const since = wm.waitStart(ctx.env, waitKey, now());
   const again = wm.againCommand("wait", argv);
   const stillRunning = (open: Result[]) => {
@@ -210,8 +215,8 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
     throw new DpekError(list.map((r) => r.message).join("; ") + next);
   };
   const options: WaitOpts = {
-    maxMs, endsAt, intervalMs, until, review: v.review, failedLog: v["failed-log"], json: v.json, background: v.background,
-    quickReview: !!v.review && until === "done" && !v.background && v.interval === undefined && v.max === undefined,
+    maxMs, endsAt, intervalMs, until, review, failedLog, json: v.json, background: v.background,
+    quickReview: !!review && until === "done" && v.interval === undefined && (afterPush || (!v.background && v.max === undefined)),
   };
   if (todo.length === 1) {
     const r = await waitOne(ctx, todo[0], { ...options, automaticBranch: !!observeBranch });

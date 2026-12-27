@@ -87,6 +87,16 @@ describe("wait --review --failed-log", () => {
     expect(state).not.toContain("fixture-secret-value");
   });
 
+  it("--after-push includes the same redacted passage, review and requests as --review --failed-log", async () => {
+    const reference = world();
+    const actual = world();
+    expect(await reference.run()).toBe(0);
+    expect(await actual.run(["--after-push", "--json"])).toBe(0);
+    expect(row(actual)).toEqual(row(reference));
+    expect(row(actual).review.failedLog.text).toContain("<redacted>");
+    expect(actual.f.calls.map(c => [c.method, c.url])).toEqual(reference.f.calls.map(c => [c.method, c.url]));
+  });
+
   it("marks the passage untrusted in human output and strips terminal controls", async () => {
     const w = world({ log: () => ({ text: "ERROR \x1b[31m\u200bValueError: expected 42\rnext" }) });
     expect(await w.run(["--review", "--failed-log"])).toBe(0);
@@ -170,6 +180,8 @@ describe("wait --review --failed-log", () => {
   });
 
   it.each([
+    ["--run", "8", "--after-push"], ["--pr", "5", "--after-push", "--until", "comment"],
+    ["--pr", "5", "--after-push", "--branch", "topic"], ["--pr", "5", "--after-push", "--until", "vote"],
     ["--pr", "5", "--failed-log"], ["--run", "8", "--review", "--failed-log"],
     ["--branch", "topic", "--review", "--failed-log"], ["--pr", "5", "--run", "8", "--review", "--failed-log"],
   ])("rejects invalid option combinations before API reads (%j)", async args => {
