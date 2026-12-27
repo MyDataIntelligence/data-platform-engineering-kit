@@ -37,7 +37,9 @@ export function ago(at: string, nowMs: number, nl: boolean): string {
 
 /** The journal lines of one branch; a story command that names the story counts too. */
 export function journalOfBranch(all: JournalEntry[], branch: string, story: number | undefined): JournalEntry[] {
-  return all.filter((e) => e.branch === branch || (story !== undefined && new RegExp(`(--id|--story|AB#|story-?)\\s*${story}\\b`).test(e.command)));
+  const mentions = story === undefined ? undefined : new RegExp(`(--id|--story|AB#|story-?)\\s*${story}\\b`);
+  // Older versions logged every client callback, including the previous resume output.
+  return all.filter((e) => !/^dpek hook(?:\s|$)/.test(e.command) && (e.branch === branch || mentions?.test(e.command)));
 }
 
 /**

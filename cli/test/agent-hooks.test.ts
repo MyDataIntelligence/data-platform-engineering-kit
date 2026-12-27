@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { appendJournal, isJournaled, readJournal } from "../src/lib/journal.js";
+import { lastStep } from "../src/lib/resume.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp } from "./helpers.js";
 
@@ -57,6 +59,40 @@ describe("dpek hook stop: the turn goes on while the goal is not reached", () =>
 });
 
 describe("dpek hook start: a new chat starts with where the work stands", () => {
+  it("keeps the previous work step through repeated starts and compaction, including journals from older versions", async () => {
+    const { dir, env } = await withGoal();
+    const at = Date.now();
+    appendJournal(dir, "story", ["start", "--id", "12"], true, ["started story 12"], "", at);
+    appendJournal(dir, "hook", ["start", "--client", "opencode"], true, ["earlier agent context"], "", at + 1);
+    const before = readJournal(dir);
+    expect(before.at(-1)?.command).toBe("dpek hook start --client opencode");
+    const previous = (await hook(dir, env, ["start", "--client", "opencode"])).out;
+    expect(previous).toContain("dpek story start --id 12");
+    expect(previous).not.toContain("earlier agent context");
+    expect((await hook(dir, env, ["start", "--client", "opencode"])).out).toContain("dpek story start --id 12");
+    expect(lastStep(dir, "feature/12-load", 12)?.command).toBe("dpek story start --id 12");
+    expect(readJournal(dir)).toEqual(before);
+  });
+
+  it("treats client callbacks separately from installing hooks or running a workflow", () => {
+    for (const action of ["start", "prompt", "watch", "stop"]) expect(isJournaled("hook", [action])).toBe(false);
+    expect(isJournaled("hooks", ["install"])).toBe(true);
+    expect(isJournaled("story", ["start", "--id", "12"])).toBe(true);
+  });
+
+  it("skips an old watch that mentions another story and keeps the failed step to recover", () => {
+    const { dir } = makeRepo();
+    sh(dir, ["switch", "-c", "feature/12-load"]);
+    const at = Date.now();
+    appendJournal(dir, "hooks", ["install"], true, ["installed hooks"], "", at);
+    appendJournal(dir, "hook", ["watch", "--command", "dpek commit --story 34 --push"], true, [], "", at + 1);
+    expect(lastStep(dir, "feature/34-other", 34)).toBeUndefined();
+    expect(lastStep(dir, "feature/12-load", 12)?.command).toBe("dpek hooks install");
+    appendJournal(dir, "commit", ["--push"], false, [], "push failed", at + 2);
+    appendJournal(dir, "hook", ["stop", "--client", "claude"], false, [], "stop blocked", at + 3);
+    expect(lastStep(dir, "feature/12-load", 12)).toMatchObject({ command: "dpek commit --push", status: "failed" });
+  });
+
   it("the goal and its open criteria, in the shape each client reads", async () => {
     const { dir, env } = await withGoal();
     const claude = JSON.parse((await hook(dir, env, ["start", "--client", "claude"])).out);
