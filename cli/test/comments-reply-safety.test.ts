@@ -22,6 +22,7 @@ function world(options: {
   save?: boolean;
   continuation?: "repeat" | "bad-page" | "duplicate" | "complete";
   newestReviewer?: boolean;
+  statusResponse?: "different" | "other-thread" | "deleted";
 } = {}) {
   const thread = { id: 7, status: "active", comments: options.comments ? [...options.comments] : [root] };
   const sibling = { id: 9, status: "active", comments: [root] };
@@ -59,6 +60,9 @@ function world(options: {
       return { body: { ...reply, _links: { self: { href: "https://example.invalid/synthetic-metadata" } } } };
     } },
     { method: "PATCH", match: new RegExp(ORG + "/threads/7\\?"), respond: c => {
+      if (options.statusResponse === "different") return { body: thread };
+      if (options.statusResponse === "other-thread") return { body: { ...sibling, status: c.body.status } };
+      if (options.statusResponse === "deleted") return { body: { ...thread, status: c.body.status, isDeleted: true } };
       thread.status = c.body.status;
       return { body: thread };
     } },
@@ -76,6 +80,14 @@ describe("verified replies on the existing comments command", () => {
     expect(await w.run()).toBe(0);
     expect(w.thread.comments).toHaveLength(2);
     expect(w.methods()).toEqual(["GET", "GET", "POST", "PATCH"]);
+  });
+
+  it.each(["different", "other-thread", "deleted"] as const)("does not announce success on a contradictory status receipt (%s)", async statusResponse => {
+    const w = world({ statusResponse });
+    expect(await w.run()).not.toBe(0);
+    expect(w.thread.status).toBe("active");
+    expect(w.methods()).toEqual(["GET", "GET", "POST", "PATCH"]);
+    expect(w.errs.join("\n")).toContain("unexpected status response");
   });
 
   it.each([false, true])("distinguishes chronological repetition from an older reply presented as latest (shuffled=%s)", async shuffled => {

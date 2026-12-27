@@ -582,7 +582,12 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
         textSent = true;
       }
       if (setStatus) {
-        await client.patch(`${base}/${r.threadId}`, { status: r.status });
+        const receipt = await client.patch<RawThread>(`${base}/${r.threadId}`, { status: r.status });
+        // A successful status update can have an empty response. If the
+        // service returns a thread, it must agree with the requested update.
+        if (!trace.dryRun && (receipt?.isDeleted || (receipt?.id !== undefined && receipt.id !== r.threadId) ||
+            (receipt?.status !== undefined && receipt.status !== r.status)))
+          throw new DpekError(`thread ${r.threadId}: unexpected status response. Check the thread before retrying`);
         t.status = r.status;
       }
     } catch (e) {
