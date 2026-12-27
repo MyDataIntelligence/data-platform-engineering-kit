@@ -13,6 +13,7 @@ const idOf = n => "00000000-0000-0000-0000-" + String(n).padStart(12, "0");
 const value = rows => ({ count: rows.length, value: rows });
 const ok = (route, body) => ({ route, status: 200, body });
 const repository = i => ({ id: idOf(10 + i), name: SET_REPOS[i], project: PROJECT, defaultBranch: TARGET });
+const greenRepo = SET_REPOS[SET_CHECKS.indexOf("green")];
 
 export function dispatchSet(state, method, input, body, readHead) {
   const url = new URL(input);
@@ -20,6 +21,23 @@ export function dispatchSet(state, method, input, body, readHead) {
   if (url.origin !== "https://dev.azure.com" || url.username || url.password || url.hash || !path.startsWith(API))
     throw new Error("offline set fixture: foreign host or project");
   const route = path.slice(API.length);
+  // A green summary needs the actual branch tip and policies, even if the
+  // build and the last PR snapshot still agree with each other.
+  if (route === "policy/evaluations" && method === "GET") {
+    const ids = url.searchParams.getAll("artifactId");
+    const pr = state.prs.find(p => p.repository.name === greenRepo);
+    if (!pr || ids.length !== 1 || ids[0] !== `vstfs:///CodeReview/CodeReviewId/${PROJECT.id}/${pr.pullRequestId}`)
+      throw new Error("offline set fixture: unknown PR policy artifact");
+    return ok("policies", value([]));
+  }
+  const refs = /^git\/repositories\/([^/]+)\/refs$/.exec(route);
+  if (refs && method === "GET") {
+    const filters = url.searchParams.getAll("filter");
+    if (refs[1] !== greenRepo || !state.setBares[greenRepo] || filters.length !== 1 || filters[0] !== "heads/" + BRANCH)
+      throw new Error("offline set fixture: unknown repository or ref");
+    const objectId = readHead("heads/" + BRANCH, state.setBares[greenRepo]);
+    return ok("source-ref", value([{ name: SOURCE, objectId }]));
+  }
   if (route === "build/builds" && method === "GET") {
     const branch = url.searchParams.get("branchName");
     if (state.prs.some(pr => branch === `refs/pull/${pr.pullRequestId}/merge`)) return ok("merge-builds", value([]));

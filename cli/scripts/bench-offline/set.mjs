@@ -60,6 +60,7 @@ export function inspectSet(world, reported, measured, events) {
   const checks = {
     publication: prs.length === 3 && reported.repos?.length === 3 && measured.cliCalls === 1,
     localOnly: measured.blocked === 0 && measured.badRequests === 0,
+    greenVerified: measured.routes["GET source-ref"] === 1 && measured.routes["GET policies"] === 1,
     threeCreatesAndLinks: measured.writes === 9 && measured.routes["POST pr-create"] === 3 &&
       measured.routes["PATCH properties"] === 3 && measured.routes["PATCH pr-patch"] === 3,
     independentTests: measured.testCalls === 3 && tests.length === 3 && snapshots.every(s => s.testLoads === 1) &&
