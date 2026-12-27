@@ -137,9 +137,13 @@ export function options(argv) {
 }
 
 export async function main(argv = process.argv.slice(2)) {
+  if (argv.includes("--routes")) {
+    const { runRoutes } = await import("./routes.mjs");
+    return runRoutes(resolve(here, "../.."), argv);
+  }
   const o = options(argv);
   if (o.help) {
-    console.log("Usage: node scripts/bench-offline/run.mjs [--json] [--case " + CASES.join(",") + "] [--repeat 1..20] [--delay 0..1000 | --matrix] [--baseline <built-cli-directory>]\nRequires the built local CLI, Node 22 and Git. No network or real credentials.");
+    console.log("Usage: node scripts/bench-offline/run.mjs [--json] [--case " + CASES.join(",") + "] [--repeat 1..20] [--delay 0..1000 | --matrix] [--baseline <built-cli-directory>]\n       node scripts/bench-offline/run.mjs --routes [--json]  (run Vitest with command counters)\nRequires the built local CLI, Node 22 and Git. No network or real credentials.");
     return 0;
   }
   if (o.matrix || o.baseline !== undefined) {
