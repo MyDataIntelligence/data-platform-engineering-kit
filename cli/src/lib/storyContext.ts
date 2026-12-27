@@ -329,7 +329,7 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
     const { onStoryBranch, runner, testHeading } = result.work;
     if (!onStoryBranch) L.push("Verify the story branch before editing in each repository.");
     else {
-      const tests = runner ? `dpek test changed --run (configured runner: ${runner})` : "focused tests";
+      const tests = runner ? `dpek test changed --run --brief (configured runner: ${runner})` : "focused tests";
       L.push("Implement locally. Read code and dpek guidelines show --paths <files> --prevent <topic> together.",
         `Keep existing tests unchanged. Add compact boundary tests separately. Run ${tests} and print exact examples in a separate successful shell before publishing. Verify tests actually ran.`,
         'Only on request for a PR with local changes: dpek commit --pr --subject "<what>" --summary-text "<why>" --body-file <tmp>',

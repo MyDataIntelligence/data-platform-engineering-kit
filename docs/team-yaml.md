@@ -195,6 +195,10 @@ uncommitted and untracked files) and with `--run` runs only those. Without `test
 files that import the module; for JS/TS `<name>.test.ts`, `<name>.spec.ts` and specs that import the file; a changed test file runs itself. Code without a test is
 listed, docs and config are ignored, and it never falls back to the whole suite: the pipeline runs that.
 
+For shorter agent conversations, `dpek test changed --run --brief` replaces repeated pass lines from unittest, pytest, Vitest and Go with a count.
+The selection, command, summary, skips and warnings stay visible. A failed command keeps its full output. The CLI uses the original
+output to record results. JSON and background logs are unchanged. Omit `--brief` for per-test progress.
+
 Which Python a run uses (also a `tests.command` that starts with `python`, `pytest` or `ruff`, the background run and Ruff): the virtual
 environment `.venv` or `venv` of the folder itself, else of the main checkout of that worktree, else of the source clone the worktree set
 names for the repository (first on `PATH`, `VIRTUAL_ENV` set; a borrowed one gets the worktree's own code first on `PYTHONPATH`); without

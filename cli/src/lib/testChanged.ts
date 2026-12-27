@@ -887,14 +887,38 @@ export function quietRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv): 
   return defaultRunner(cmd, cwd, env, false);
 }
 
+/** Only complete, ordinary progress lines. Keep skips, warnings, custom output and the runner's totals. */
+export function briefProgress(text: string): string {
+  let count = 0;
+  const kept = text.replace(/^[^\r\n]{1,512}\r?\n/gm, (line) => {
+    const row = line.trim();
+    if (!/^test\w* \([\w.]+\) \.\.\. ok$/.test(row) &&
+        !/^[\w./\\-]+\.py::[\w.:/-]+ PASSED(?: +\[ *\d+%\])?$/.test(row) &&
+        !/^--- PASS: [\w./-]+ \(\d+(?:\.\d+)?s\)$/.test(row) &&
+        !/^✓ [\w./\\-]+\.(?:test|spec)\.[cm]?[jt]sx? \(\d+ tests?\) \d+ms$/.test(row)) return line;
+    count++;
+    return "";
+  });
+  if (count < 2) return text;
+  const compact = `[${count} passing lines omitted]\n${kept}`;
+  return compact.length < text.length ? compact : text;
+}
+
+/** Adjust only what is shown, so counts, retries and the record for a later commit use the original output. */
+export function briefRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv): { code: number; output: string } {
+  return defaultRunner(cmd, cwd, env, "brief");
+}
+
 /** Runs a command with its output shown as it comes and kept for the counts (pytest, vitest, dbt). */
-function defaultRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv, echo = true): { code: number; output: string } {
+function defaultRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv, echo: boolean | "brief" = true): { code: number; output: string } {
   const opts = { cwd, ...(env ? { env } : {}), encoding: "utf8" as const, maxBuffer: 64 * 1024 * 1024, stdio: ["inherit", "pipe", "pipe"] as ["inherit", "pipe", "pipe"] };
   // `python -m pytest a.py` needs no shell: one process start less. The program is looked up on the PATH the run gets (the
   // project's .venv first), as the shell would
   const direct = withoutShell(cmd, cwd, env ?? process.env);
   const r = direct ? spawnSync(direct.cmd, direct.args, opts) : spawnSync(cmd, { ...opts, shell: true });
-  if (echo && r.stdout) process.stdout.write(r.stdout);
-  if (echo && r.stderr) process.stderr.write(r.stderr);
-  return { code: r.status ?? 1, output: `${r.stdout ?? ""}\n${r.stderr ?? ""}` };
+  const output = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+  const brief = echo === "brief" && r.status === 0 && !countsOf(output).failed;
+  if (echo && r.stdout) process.stdout.write(brief ? briefProgress(r.stdout) : r.stdout);
+  if (echo && r.stderr) process.stderr.write(brief ? briefProgress(r.stderr) : r.stderr);
+  return { code: r.status ?? 1, output };
 }
