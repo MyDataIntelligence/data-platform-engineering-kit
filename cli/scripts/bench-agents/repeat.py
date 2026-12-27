@@ -152,6 +152,8 @@ def baseline(custom, tarball):
 def fresh_output(path):
     if path.exists() or path.is_symlink():
         raise RepeatError("Choose a fresh output directory.")
+    if archive_root(path).exists():
+        raise RepeatError("Choose a fresh output name without a previous retry archive.")
     return path.resolve()
 
 
@@ -159,6 +161,8 @@ def original(directory, requested_round=None):
     if (directory / "design.json").is_symlink():
         raise RepeatError("The saved benchmark design must be a regular file.")
     design = targets.read_object(directory / "design.json")
+    if not isinstance(design.get("kits"), dict) or design["kits"].get("A") != BASE_KIT:
+        raise RepeatError("The saved comparison does not match the pinned 1.4.0 CLI and agent pack.")
     seed = design.get("seed")
     if type(seed) is not int or seed < 150127:
         raise RepeatError("The result directory does not contain a registered main benchmark.")
@@ -246,14 +250,32 @@ def launch_round(number, candidate, older, output, block=None):
 
 
 def check_client(expected):
+    if sys.platform != "linux":
+        raise RepeatError("Running the benchmark requires Linux.")
+    for executable in ("bwrap", "node", "opencode", "git", "python3"):
+        sandbox.executable(executable)
     with sandbox.private_root() as root:
         if sandbox.client_version(Path(root)) != expected:
             raise RepeatError("The installed OpenCode version does not match the registered benchmark.")
 
 
+def check_local(args):
+    """Local only. Probing a client cannot establish provider access or remaining quota."""
+    candidate = sandbox.check_kit(args.kit)
+    check_client(targets.CLIENT_VERSION)
+    if args.baseline or args.tarball:
+        with baseline(args.baseline, args.tarball):
+            print("Local 1.4.0 baseline verified.")
+    else:
+        sandbox.executable("npm")
+        baseline_modules()
+        print("Lock graph verified. The pinned 1.4.0 archive will be fetched only with --run.")
+    print(f"Candidate {run.kit_info(candidate)['version']}, OpenCode {targets.CLIENT_VERSION}, local runtime ready.")
+    print("Provider authentication, model availability and quota were not checked.")
+    return 0
+
+
 def launch(args):
-    if sys.platform != "linux":
-        raise RepeatError("Running the benchmark requires Linux.")
     if not args.retry:
         output = fresh_output(args.output)
         candidate = sandbox.check_kit(args.kit)
@@ -292,8 +314,9 @@ def launch(args):
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Check the installed runtime and local packages offline")
     mode.add_argument("--run", action="store_true", help="Explicitly opt in to provider usage")
     mode.add_argument("--assess", type=Path, metavar="MAIN_DIR", help="Score local saved results, including reserved retries")
     parser.add_argument("--json", action="store_true", help="Print the saved assessment as JSON")
@@ -313,8 +336,12 @@ def parse_args(argv=None):
     if args.run:
         if bool(args.output) == bool(args.retry):
             parser.error("--run requires either --output or --retry")
-    elif any(value is not None for value in (args.output, args.retry, args.kit, args.baseline, args.tarball)):
-        parser.error("Output, retry and kit options require --run")
+    elif args.output or args.retry:
+        parser.error("Output and retry options require --run")
+    elif not args.check and any(value is not None for value in (args.kit, args.baseline, args.tarball)):
+        parser.error("Kit options require --check or --run")
+    if args.check and args.round:
+        parser.error("--check tests the local environment independently of the round")
     args.kit = args.kit or CLI
     return args
 
@@ -324,6 +351,8 @@ def main():
     try:
         if args.assess:
             return assess_saved(args.assess.resolve(strict=True), args.round, args.json)
+        if args.check:
+            return check_local(args)
         if args.run:
             return launch(args)
         sys.stdout.buffer.write(plan(args.round or 1))

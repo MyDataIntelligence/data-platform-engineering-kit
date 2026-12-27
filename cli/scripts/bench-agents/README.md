@@ -22,7 +22,15 @@ npm run --silent bench:repeat -- --round 2
 
 The plan fixes K01 and MONITOR, all four arms, four models on low effort, 375 seconds per turn, four workers and CLI output measurement. Round one uses repetitions 151–154. Use a new round only for a changed candidate. Round two uses repetitions 155–158 and the next seed.
 
-Build the candidate first and keep its files fixed through collection and assessment. The Linux runner requires OpenCode 2.6.1 and the usual local prerequisites below. Running all 128 conversations requires explicit provider opt-in and a fresh output directory.
+From a clean checkout, prepare the CLI once. The Linux runner requires Python 3.10+, Node 22+, Git, Bubblewrap with user namespaces and OpenCode 2.6.1. The local check verifies the installed client and files without a model call or a package download. It cannot confirm provider access or remaining quota.
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm run bench:repeat -- --check
+```
+
+Keep the candidate files fixed through collection and assessment. Each full run starts **128 real conversations** on the connected OpenAI provider and consumes its quota. Run only one of these examples, using a fresh directory.
 
 ```sh
 npm run bench:repeat -- --run --output ./results/main-1

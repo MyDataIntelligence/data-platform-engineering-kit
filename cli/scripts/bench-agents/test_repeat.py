@@ -1,5 +1,6 @@
 """Offline checks for the benchmark entry point; no model client is invoked."""
-from contextlib import nullcontext, redirect_stderr
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+import hashlib
 from io import BytesIO, StringIO
 import json
 import os
@@ -42,7 +43,10 @@ class Repeat(unittest.TestCase):
 
     def test_default_and_next_registered_plans(self):
         with patch.dict(os.environ, {"BENCH_EXAMPLE_OBSERVE": "0"}):
-            plan = json.loads(repeat.plan(1))
+            raw = repeat.plan(1)
+            plan = json.loads(raw)
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "37fd84d0172c365be647b7b52c3ea79eb369c8b6baf21b481d6ac6f9f7954570")
         self.assertEqual(len(plan["jobs"]), 128)
         self.assertEqual(plan["reps"], [151, 152, 153, 154])
         self.assertEqual(plan["seed"], 150127)
@@ -59,6 +63,8 @@ class Repeat(unittest.TestCase):
             ["--run"], ["--run", "--output", "x", "--retry", "a", *map(str, BLOCK)],
             ["--assess", "x", "--kit", "q"], ["--round", "0"],
             ["--run", "--output", "x", "--baseline", "a", "--tarball", "b"],
+            ["--check", "--run"], ["--check", "--output", "x"], ["--check", "--round", "1"],
+            ["--ru", "--output", "x"],
         ]
         for argv in invalid:
             with self.subTest(argv=argv), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as caught:
@@ -72,6 +78,36 @@ class Repeat(unittest.TestCase):
             with self.assertRaisesRegex(repeat.RepeatError, "fresh output"):
                 repeat.fresh_output(path)
         self.assertFalse((self.root / "elsewhere").exists())
+        repeat.archive_root(self.root / "new").mkdir()
+        with self.assertRaisesRegex(repeat.RepeatError, "retry archive"):
+            repeat.fresh_output(self.root / "new")
+
+    def test_local_checks_do_not_fetch_the_baseline_or_invoke_models(self):
+        args = repeat.parse_args(["--check"])
+        message = StringIO()
+        with (
+            patch.object(repeat.sandbox, "check_kit", lambda path: path),
+            patch.object(repeat.sandbox, "executable", return_value="npm"),
+            patch.object(repeat, "check_client") as probe,
+            patch.object(repeat, "baseline_modules") as modules,
+            patch.object(repeat.run, "kit_info", return_value=NEW_KIT),
+            patch.object(repeat.sp, "run", side_effect=AssertionError("unexpected command")),
+            redirect_stdout(message),
+        ):
+            self.assertEqual(repeat.check_local(args), 0)
+        modules.assert_called_once()
+        probe.assert_called_once_with(targets.CLIENT_VERSION)
+        self.assertIn("1.5.0", message.getvalue())
+
+    def test_assess_rejects_an_unpinned_baseline_even_with_the_right_version(self):
+        main = self.root / "altered"
+        sample(main)
+        file = main / "design.json"
+        design = json.loads(file.read_text())
+        design["kits"]["A"]["pack_sha256"] = "b" * 64
+        file.write_text(json.dumps(design))
+        with self.assertRaisesRegex(repeat.RepeatError, "pinned"):
+            repeat.assess_saved(main)
 
     def test_digest_precedes_extraction(self):
         invalid = self.root / "invalid.tgz"
@@ -114,7 +150,11 @@ class Repeat(unittest.TestCase):
         for i, (failure, message) in enumerate((("quota", "hit quota"), (None, "observed infrastructure failure"))):
             run = self.root / f"original-{i}"
             sample(run, failure=failure)
-            with patch.object(repeat, "check_client", side_effect=AssertionError("unexpected client")),                     patch.object(repeat, "launch_round", side_effect=AssertionError("unexpected provider")),                     self.assertRaisesRegex(repeat.RepeatError, message):
+            with (
+                patch.object(repeat, "check_client", side_effect=AssertionError("unexpected client")),
+                patch.object(repeat, "launch_round", side_effect=AssertionError("unexpected provider")),
+                self.assertRaisesRegex(repeat.RepeatError, message),
+            ):
                 repeat.launch(self.retry_args(run))
             self.assertFalse(repeat.archive_root(run).exists())
 
@@ -135,8 +175,14 @@ class Repeat(unittest.TestCase):
             self.assertEqual({job["arm"] for job in saved["jobs"]}, set(targets.ARMS))
             return 0
 
-        with patch.object(repeat.sandbox, "check_kit", lambda path: path),                 patch.object(repeat, "baseline", return_value=nullcontext(older)),                 patch.object(repeat.run, "kit_info", side_effect=lambda path:
-                             repeat.BASE_KIT if path == older else NEW_KIT),                 patch.object(repeat, "check_client", return_value=None),                 patch.object(repeat, "launch_round", side_effect=fake_run) as called,                 patch.object(repeat, "assess_saved", return_value=2):
+        with (
+            patch.object(repeat.sandbox, "check_kit", lambda path: path),
+            patch.object(repeat, "baseline", return_value=nullcontext(older)),
+            patch.object(repeat.run, "kit_info", side_effect=lambda path: repeat.BASE_KIT if path == older else NEW_KIT),
+            patch.object(repeat, "check_client", return_value=None),
+            patch.object(repeat, "launch_round", side_effect=fake_run) as called,
+            patch.object(repeat, "assess_saved", return_value=2),
+        ):
             self.assertEqual(repeat.launch(args), 2)
             called.assert_called_once()
             with self.assertRaisesRegex(repeat.RepeatError, "reserved retry"):
@@ -160,7 +206,13 @@ class Repeat(unittest.TestCase):
     def test_changed_candidate_refuses_before_reserving_retry(self):
         main = self.root / "original"
         sample(main)
-        with patch.object(repeat.sandbox, "check_kit", lambda path: path),                 patch.object(repeat, "baseline", return_value=nullcontext(self.root / "older")),                 patch.object(repeat, "check_client", return_value=None),                 patch.object(repeat.run, "kit_info", return_value=repeat.BASE_KIT),                 patch.object(repeat, "launch_round", side_effect=AssertionError("unexpected provider")):
+        with (
+            patch.object(repeat.sandbox, "check_kit", lambda path: path),
+            patch.object(repeat, "baseline", return_value=nullcontext(self.root / "older")),
+            patch.object(repeat, "check_client", return_value=None),
+            patch.object(repeat.run, "kit_info", return_value=repeat.BASE_KIT),
+            patch.object(repeat, "launch_round", side_effect=AssertionError("unexpected provider")),
+        ):
             with self.assertRaisesRegex(repeat.RepeatError, "exact two kits"):
                 repeat.launch(self.retry_args(main))
         self.assertFalse(repeat.archive_root(main).exists())
