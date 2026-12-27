@@ -15,11 +15,13 @@ const pr = {
   sourceRefName: ref, targetRefName: "refs/heads/main", lastMergeSourceCommit: { commitId: head },
   lastMergeCommit: { commitId: merge }, lastMergeTargetCommit: { commitId: target },
 };
-type Scenario = "ok" | "source" | "target" | "missing" | "policy" | "denied" | "partial" | "red" | "threads" | "retargeted" | "closed" | "switched" | "wrong-source";
+type Scenario = "ok" | "source" | "target" | "missing" | "policy" | "denied" | "partial" | "red" | "threads" | "retargeted" | "closed" | "switched" | "wrong-source" | "missing-owner" | "other-owner" | "owner-denied";
 function fixture(mode: Scenario) {
   const { dir } = makeRepo();
   sh(dir, ["checkout", "-b", branch]);
   let multiple = false;
+  const needsLookup = ["missing-owner", "other-owner", "owner-denied"].includes(mode);
+  const detail = needsLookup ? { ...pr, repository: { name: repo.name, project: repo.project } } : pr;
   const result = mode === "partial" ? "partiallySucceeded" : mode === "red" ? "failed" : "succeeded";
   const run = { id: 72, sourceVersion: merge, sourceBranch: "refs/pull/42/merge", repository: repo,
     definition: { id: 8, name: "CI" }, status: "completed", result };
@@ -30,7 +32,9 @@ function fixture(mode: Scenario) {
     { match: /pullrequests\/42\?/, respond: () => ({ body:
       mode === "closed" ? { ...pr, status: "completed" } :
       mode === "retargeted" ? { ...pr, targetRefName: "refs/heads/release" } :
-      mode === "switched" ? { ...pr, sourceRefName: "refs/heads/another" } : pr }) },
+      mode === "switched" ? { ...pr, sourceRefName: "refs/heads/another" } : detail }) },
+    { match: /git\/repositories\/test-repo\?/, respond: () => mode === "owner-denied" ? { status: 403, body: {} }
+      : { body: mode === "other-owner" ? { ...repo, id: "another-repository" } : repo } },
     { match: /pullrequests\/42\/threads/, respond: () => mode === "threads" ? { status: 403, body: {} } : { body: { value: [] } } },
     { match: /pullrequests\/42\/iterations/, respond: () => ({ body: { value: [] } }) },
     { match: /build\/builds\?/, respond: () => ({ body: { value: [run] } }) },
@@ -120,6 +124,25 @@ describe("current build in a PR summary", () => {
     expect(calls.filter(c => /\/refs\?/.test(c.url))).toHaveLength(2);
     expect(calls.filter(c => /policy\/evaluations/.test(c.url))).toHaveLength(1);
     expect((await read("pr explain --pr 42")).pipelines).toEqual([{ name: "CI", state: "succeeded" }]);
+  });
+
+  it.each(["status", "pr explain --pr 42"])("looks up an omitted PR repository id once while verifying %s", async command => {
+    const { read, calls } = fixture("missing-owner");
+    const result = await read(command);
+    if (command === "status") expect(result.checks).toBe("green");
+    else expect(result.pipelines).toEqual([{ name: "CI", state: "succeeded" }]);
+    expect(calls.filter(c => /git\/repositories\/test-repo\?/.test(c.url))).toHaveLength(1);
+    expect(calls.filter(c => /\/refs\?/.test(c.url))).toHaveLength(2);
+    expect(calls.filter(c => /policy\/evaluations/.test(c.url))).toHaveLength(1);
+  });
+
+  it.each(["other-owner", "owner-denied"] as const)("never accepts green after a failed ownership check (%s)", async mode => {
+    const { read, calls } = fixture(mode);
+    const result = await read("status");
+    expect(result.checks).not.toBe("green");
+    expect(result.pipeline).toEqual([]);
+    expect(calls.filter(c => /git\/repositories\/test-repo\?/.test(c.url))).toHaveLength(1);
+    expect(calls.some(c => /\/refs\?|policy\/evaluations/.test(c.url))).toBe(false);
   });
 
   it("detects the newly opened second PR in a fresh process sharing the same cache", async () => {

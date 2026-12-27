@@ -368,8 +368,7 @@ function repositoryMatcher(client: AdoClient, sel: Pick<Selection, "pr" | "queri
 
 /** Build lists are project-wide. Check ownership before selecting a run, reading logs or choosing a definition.
  * Summary views can reject a known old PR snapshot without doing a live poll. The watcher still checks both refs. */
-export async function repositoryBuilds(client: AdoClient, sel: Selection, snapshot = false) {
-  const belongs = repositoryMatcher(client, sel);
+export async function repositoryBuilds(client: AdoClient, sel: Selection, snapshot = false, belongs = repositoryMatcher(client, sel)) {
   const builds: Build[] = [];
   const decided = new Set<number | string>();
   const stale = new Set<number | string>();
@@ -423,14 +422,17 @@ export const INCOMPLETE_BUILDS = "one or more builds could not be verified for t
 export async function summaryBuilds(client: AdoClient, sel: Selection): Promise<{
   builds: Build[]; uncertain: boolean; policy?: BuildPolicyState;
 }> {
-  const scoped = await repositoryBuilds(client, sel, true);
+  // Both phases classify rows from the same observation. Share just the
+  // fallback identity lookup, while refs and policy are still checked live.
+  const belongs = repositoryMatcher(client, sel);
+  const scoped = await repositoryBuilds(client, sel, true, belongs);
   if (sel.pr?.status && sel.pr.status !== "active") return scoped;
   const success = (b: Build) => b.status === "completed" && b.result === "succeeded";
   const candidates = scoped.builds.filter(success);
   if (!candidates.length) return scoped;
 
   return withLiveReads(async () => {
-    const snapshot = await currentBuildSelection(client, { ...sel, builds: candidates }, { summary: true });
+    const snapshot = await currentBuildSelection(client, { ...sel, builds: candidates }, { summary: true }, belongs);
     const current = new Set(snapshot.runs.filter(r => r.freshness === "current").map(r => r.build));
     const builds = scoped.builds.filter(b => !success(b) || current.has(b));
     const uncertain = scoped.uncertain || builds.length !== scoped.builds.length;
@@ -455,7 +457,10 @@ export async function prBuilds(client: AdoClient, pr: PipelinePr) {
 /** Resolve a current selection without allowing a newer historical run (or another repository's matching branch name)
  * to masquerade as the latest run of the pushed commit. Exact PR merge SHA is preferred: an unchanged source SHA does
  * not make an older merge against a different target current. A newest unknown run must remain unknown until verified. */
-export async function currentBuildSelection(client: AdoClient, sel: Selection, o: { explicitRun?: boolean; checkPolicy?: boolean; summary?: boolean } = {}): Promise<CurrentSelection> {
+export async function currentBuildSelection(
+  client: AdoClient, sel: Selection, o: { explicitRun?: boolean; checkPolicy?: boolean; summary?: boolean } = {},
+  belongs = repositoryMatcher(client, sel),
+): Promise<CurrentSelection> {
   if (o.explicitRun) return { runs: sel.builds.map((build) => ({ build, freshness: "current", commit: commitOf(build) })) };
   const expectedTarget = sel.pr?.lastMergeTargetCommit?.commitId;
   const fork = hasFork(sel.pr);
@@ -471,7 +476,6 @@ export async function currentBuildSelection(client: AdoClient, sel: Selection, o
     return { head, runs: sel.builds.map(build => ({ build, freshness: "unknown" })) };
   const target = head && verifyTarget && sel.pr?.targetRefName ? await refCommit(client, sel.pr.targetRefName) : undefined;
   if (!sel.builds.length) return { head, runs: [], ...(o.checkPolicy ? { policy: await currentBuildPolicy(client, sel, []) } : {}) };
-  const belongs = repositoryMatcher(client, sel);
   const classify = async (row: Build): Promise<CurrentRun> => {
     // The branch filter itself identifies the response when an abbreviated build omits sourceBranch.
     const build = row.sourceBranch === undefined && sel.queriedBranch ? { ...row, sourceBranch: sel.queriedBranch } : row;
