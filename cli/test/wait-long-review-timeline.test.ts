@@ -58,11 +58,11 @@ function world(o: { restart?: boolean; newRun?: boolean; lateFailure?: boolean; 
     const count = (path: RegExp) => f.calls.filter(call => path.test(call.url)).length;
     const writes = f.calls.filter(call => call.method !== "GET").length;
     const required = [count(/pullrequests\/5\?/), count(/\/threads\?/), count(/build\/builds\?/), count(/\/refs\?/), count(/policy\/evaluations/)];
-    if (process.env[o.mixed ? "DPEK_T21_COUNTS" : "DPEK_T14_COUNTS"] === "1") console.log((o.mixed ? "T21 " : "T14 ") + JSON.stringify({
+    if (process.env.DPEK_WAIT_COUNTS === "1") console.log("wait " + JSON.stringify({
       scenario: o, polls, pr: required[0], threads: required[1], builds: required[2], refs: required[3], policy: required[4],
       timelines: observed.filter(s => s.startsWith("timeline:")).length, logs: observed.filter(s => s.startsWith("log:")).length, writes, exit,
       resultHash: createHash("sha256").update(c.lines.at(-1) ?? "").digest("hex"),
-      ...(o.mixed ? { allOutputHash: createHash("sha256").update(JSON.stringify([c.lines, c.errs])).digest("hex") } : {}),
+      allOutputHash: createHash("sha256").update(JSON.stringify([c.lines, c.errs])).digest("hex"),
     }));
     return { info: o.text ? undefined : JSON.parse(c.lines.at(-1)!), lines: c.lines, polls, observed, writes, required };
   };
