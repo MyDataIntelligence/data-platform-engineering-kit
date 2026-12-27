@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
@@ -34,7 +35,7 @@ async function world(description: string, text = observation, { status = "active
   const { ctx, errs, lines } = ctxFor(dir, http.fn);
   const file = join(input, "observation.md");
   const run = (extra: string[] = [], explicit = false) => main(["pr", "update", "--pr", "42", "--json", ...(explicit ? ["--section", "Verification", "--keep-rest", "--append-file", file] : ["--evidence-file", file]), ...extra], ctx);
-  return { run, pr, calls: http.calls, errs, lines, writes: () => http.calls.filter((c) => c.method !== "GET") };
+  return { run, pr, file, calls: http.calls, errs, lines, writes: () => http.calls.filter((c) => c.method !== "GET") };
 }
 
 describe("PR local functional evidence file", () => {
@@ -49,6 +50,34 @@ describe("PR local functional evidence file", () => {
     expect(w.pr.description).toBe(expected);
     expect(w.calls.map((c) => c.method)).toEqual(["GET", "PATCH", "GET"]);
     expect(JSON.parse(w.lines.at(-1)!)).toMatchObject({ changed: [], notes: ["evidence already present"] });
+  });
+
+  it.each([
+    ["UTF-8 BOM", Buffer.from("\ufeff" + observation)],
+    ["UTF-16LE", Buffer.from("\ufeff" + observation, "utf16le")],
+    ["UTF-16BE", Buffer.from("\ufeff" + observation, "utf16le").swap16()],
+  ] as const)("preserves observations in %s without the leading marker", async (_, bytes) => {
+    const w = await world(document);
+    writeFileSync(w.file, bytes);
+    expect(await w.run(), w.errs.join("\n")).toBe(0);
+    expect(w.pr.description).toBe(document.replace("Not run yet.\r\n", "").replace(pending + "\r\n", pending + "\r\n\r\n" + observation + "\r\n"));
+  });
+
+  it.each([
+    ["invalid UTF-8", Buffer.from([0xff, 0xfd]), 1],
+    ["truncated UTF-16", Buffer.from([0xff, 0xfe, 0x41]), 1],
+    ["invalid UTF-16", Buffer.from([0xfe, 0xff, 0xd8, 0x01]), 1],
+    ["control character", Buffer.from("Actual \0result"), 1],
+    ["open inline code", Buffer.from("Actual `result"), 1],
+    ["test counts", Buffer.from("10 unit tests passed"), 4],
+  ] as const)("refuses %s locally without suggesting incompatible flags", async (_, bytes, exit) => {
+    const w = await world(document);
+    writeFileSync(w.file, bytes);
+    expect(await w.run()).toBe(exit);
+    expect(w.calls).toHaveLength(0);
+    expect(w.errs.join("\n")).toContain("--evidence-file");
+    expect(w.errs.join("\n")).not.toMatch(/--as-is|--body-file|--append-file|--replace-file/);
+    expect(w.pr.description).toBe(document);
   });
 
   it("needs fewer API calls than the equivalent explicit keep-rest append", async () => {
