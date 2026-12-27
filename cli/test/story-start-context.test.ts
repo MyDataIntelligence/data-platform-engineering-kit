@@ -1,3 +1,5 @@
+import { renameSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { commands, main } from "../src/router.js";
 import * as storyContext from "../src/lib/storyContext.js";
@@ -56,6 +58,26 @@ function setup(options: { state?: string; project?: string; routes?: Route[]; te
 }
 
 describe("dpek story start --context", () => {
+  it("rejects two output modes before starting the story", async () => {
+    const t = setup();
+    expect(await t.run(["--work", "--context"])).not.toBe(0);
+    expect(t.errs.join("\n")).toContain("--work already includes the story context");
+    expect(t.storyReads()).toHaveLength(0);
+    expect(t.writes()).toHaveLength(0);
+    expect(sh(t.dir, ["branch", "--show-current"])).toBe("main");
+  });
+
+  it("skips tracked files under a directory replaced locally by a link, including nested files", async () => {
+    const t = setup();
+    const source = join(t.dir, "src");
+    const external = join(t.parent, "external");
+    renameSync(source, external);
+    symlinkSync(external, source, process.platform === "win32" ? "junction" : "dir");
+    expect(await t.run(["--work", "--no-checkout", "--json"])).toBe(0);
+    const paths = JSON.parse(t.lines[0]).context.files.map((file: { path: string }) => file.path);
+    expect(paths.join("\n")).not.toContain("src/");
+  });
+
   it("--work supplies local testing and template facts without repeating lookups, starting tests or creating a PR", async () => {
     const t = setup();
     write(t.dir, ".agents/skills/_shared/references/team.yaml", "language: nl\nworkItems:\n  states:\n    active: Active\ntests:\n  command: 'python3 -m unittest -q {tests}'\n");

@@ -59,6 +59,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const unused = Object.keys(v).filter((k) => v[k] !== undefined && !used[sub!].includes(k));
   if (unused.length) throw new DpekError(`dpek story ${sub} does not use ${unused.sort((a, b) => a.localeCompare(b)).map((k) => `--${k}`).join(", ")}`);
   if (v.checkout && v["no-checkout"]) throw new DpekError("--checkout and --no-checkout cannot go together: pass one of them");
+  if (v.context && v.work) throw new DpekError("--context and --work cannot go together: --work already includes the story context");
   if (v["no-state"] && v["active-state"]) throw new DpekError("--no-state and --active-state cannot go together: pass one of them");
   const id = posInt(v.id, "--id");
   const json = !!v.json;

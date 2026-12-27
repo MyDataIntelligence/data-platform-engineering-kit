@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { getPr, shortBranch, type AdoClient } from "./ado.js";
 import { findStoryBranchNames } from "./branches.js";
 import { repoClient, type Ctx } from "./context.js";
@@ -130,19 +130,39 @@ async function prFiles(client: AdoClient, id: number): Promise<{ title: string; 
   }
 }
 
-function listFiles(dir: string): string[] {
+/** The index can still list files under a directory replaced locally by a link.
+ * Check each parent once per scan, including junctions, before ranking or reading a file. */
+function* listFiles(dir: string): Iterable<{ path: string; size: number }> {
   const out = tryGit(dir, ["ls-files", "-z"]).out.split("\0").filter(Boolean);
-  return out.filter(p => !SKIP_DIR.test(p) && !SKIP_FILE.test(p) &&
-    !/(?:^|\/)team\.ya?ml$/i.test(p) && !looksLikeSecretFile(p) && !/[\r\n]/.test(p)).slice(0, MAX_FILES_SCANNED);
+  const checked = new Set(["."]);
+  let scanned = 0;
+  for (const path of out) {
+    if (SKIP_DIR.test(path) || SKIP_FILE.test(path) || /(?:^|\/)team\.ya?ml$/i.test(path) ||
+        looksLikeSecretFile(path) || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(path)) continue;
+    if (++scanned > MAX_FILES_SCANNED) break;
+    try {
+      const parent = posix.dirname(path);
+      if (!checked.has(parent)) {
+        let current = ".";
+        for (const part of parent.split("/")) {
+          current = posix.join(current, part);
+          if (checked.has(current)) continue;
+          if (!lstatSync(join(dir, current)).isDirectory()) break;
+          checked.add(current);
+        }
+        if (!checked.has(parent)) continue;
+      }
+      const stat = lstatSync(join(dir, path));
+      if (stat.isFile()) yield { path, size: stat.size };
+    } catch { /* missing or unreadable local path */ }
+  }
 }
 
-function readText(dir: string, rel: string, budget: { left: number }): string | undefined {
+function readText(dir: string, rel: string, size: number, budget: { left: number }): string | undefined {
   try {
-    const p = join(dir, rel);
-    const stat = lstatSync(p);
-    if (!stat.isFile() || stat.size > Math.min(MAX_BYTES, budget.left)) return undefined;
-    budget.left -= stat.size;
-    const buf = readFileSync(p);
+    if (size > Math.min(MAX_BYTES, budget.left)) return undefined;
+    budget.left -= size;
+    const buf = readFileSync(join(dir, rel));
     if (buf.includes(0)) return undefined;
     return buf.toString("utf8").toLowerCase();
   } catch {
@@ -246,9 +266,9 @@ export async function collectStoryContext(ctx: Ctx, raw: WorkItemRead, o: Collec
         if (!(touched.get(f) ?? []).includes(label)) touched.set(f, [...(touched.get(f) ?? []), label]);
       }
     }
-    for (const path of listFiles(r.dir)) {
+    for (const { path, size } of listFiles(r.dir)) {
       const t = touched.get(path) ?? [];
-      const text = keywords.length && budget.left > 0 ? readText(r.dir, path, budget) : undefined;
+      const text = keywords.length && budget.left > 0 ? readText(r.dir, path, size, budget) : undefined;
       const { score, reason } = scoreFile({ path, text, touchedBy: t }, keywords);
       if (score > 0) ranked.push({ repo: r.name, path, score, reason });
     }
