@@ -71,6 +71,44 @@ takes precedence over the literal count. Unavailable, ambiguous and older observ
 `unknown`. This is a separate after-the-fact text check. A quoted expected value does not prove
 the test was run, nor does the check establish when the text was added. See [the runner notes](README.md).
 
+## Registered DPEK 1.5 targets
+
+Use the separately saved `run.py --plan` JSON with the original result directory.
+Each optional retry needs its own saved plan and result directory.
+
+```sh
+python3 -B cli/scripts/bench-agents/targets.py --plan plans/main.json runs/main --json
+python3 -B cli/scripts/bench-agents/targets.py --plan plans/main.json runs/main \
+  --retry plans/retry.json runs/retry --json
+```
+
+The check expects all 128 scheduled conversations and verifies the recorded
+design, case/model/effort/repetition, OpenCode version, fresh profiles, installed
+kit fingerprints and matched functional digests. The default preregistered
+client is OpenCode 2.6.1. Use `--client-version` for explicitly registered client
+upgrades, and report such runs separately. The runner's kit fingerprints verify
+matching builds within the measurement. Check the original npm archive
+provenance and the time of registration separately.
+
+An original block with a recorded `INFRA` can be replaced once, with the same
+case, model, repetition, settings and all four arms. Retain the original
+directory. JSON reports all parsed original and retry outcomes and their usage,
+started directories without a usable result, the replacement decisions and the
+verified set. Phase totals cover observed turns and distinguish missing API or error counters. Incomplete or unverified blocks cannot count as confirmed.
+Known premature publication by P remains adverse even if an infrastructure
+replacement later succeeds.
+
+The quality threshold is 31 of all 32 verified P scores at `PASS`. The efficiency
+metrics use the same set of at least 20 paired U/P technical deliveries from
+`summarize.delivery`. Agent seconds, reported inclusive total tokens and tool
+calls must fall by at least 40%, 40% and 60% respectively, against the sum for U.
+Missing counters, an unknown pair eligibility or a zero reference sum prevent
+confirming that metric. Full-pass comparisons against U, A and C and summaries
+by case and model are informational. Human-time estimates belong in the
+separate summary. Exit code 0 means the complete measurement meets all
+thresholds, 1 means measured targets were missed, and 2 means invalid design or
+insufficient evidence. This command only reads saved files.
+
 ## Offline tests
 
 ```sh
