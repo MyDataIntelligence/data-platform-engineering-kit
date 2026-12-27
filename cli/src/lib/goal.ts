@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { configHome } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { readState, setFolderOf, stateFile, writeState, type RunState } from "./e2e/state.js";
+import { setFolderOf, stateFile, writeState, type RunState } from "./e2e/state.js";
 import { currentBranch, repoRoot, workItemFromBranch } from "./git.js";
 import { gitCommonDir } from "./storyWorktrees.js";
 import { boardFor } from "./jobs.js";
@@ -183,13 +183,27 @@ export function taskIdOf(title: string): string {
   return `task-${slug || "untitled"}`;
 }
 
-function readGoalFile(file: string): Goal | undefined {
-  try {
-    return (JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as RunState & { goal?: Goal }).goal;
-  } catch {
-    return undefined;
-  }
+type GoalRun = Partial<Omit<RunState, "id">> & { id?: GoalId; goal?: Goal; autopilot?: boolean };
+
+function validGoal(g: Goal): boolean {
+  if (!g || typeof g.text !== "string" || !["active", "paused", "done"].includes(g.state)) return false;
+  if (g.criteria === undefined) return true;
+  return Array.isArray(g.criteria) && g.criteria.every(c => c && typeof c.text === "string" &&
+    (c.result === undefined || c.result === "fail" || (c.result === "pass" && typeof c.evidence === "string" && c.evidence.trim())));
 }
+
+/** Missing state may be initialized. A damaged run must remain available for recovery. */
+function goalRun(file: string): GoalRun | undefined {
+  try {
+    const data = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as GoalRun;
+    if (data && typeof data === "object" && !Array.isArray(data) && (data.goal === undefined || validGoal(data.goal))) return data;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+  }
+  throw new DpekError(`could not read the goal in ${file}. Check the saved run file before retrying. Nothing was changed.`);
+}
+
+const readGoalFile = (file: string): Goal | undefined => goalRun(file)?.goal;
 
 export function readGoal(ctx: Ctx, id: GoalId): Goal | undefined {
   return readGoalFile(goalFile(ctx, id));
@@ -197,8 +211,7 @@ export function readGoal(ctx: Ctx, id: GoalId): Goal | undefined {
 
 export function writeGoal(ctx: Ctx, id: GoalId, change: (g: Goal | undefined) => Goal | undefined): Goal | undefined {
   const file = goalFile(ctx, id);
-  const empty = { schema: 1, id, running: false, step: 0, total: 0, label: "", steps: [], updatedAt: "" } as unknown as RunState;
-  const cur = readState<RunState & { goal?: Goal; autopilot?: boolean }>(file, empty as RunState & { goal?: Goal; autopilot?: boolean });
+  const cur: GoalRun = { schema: 1, id, running: false, step: 0, total: 0, label: "", steps: [], updatedAt: "", ...goalRun(file) };
   const next = change(cur.goal);
   if (next === cur.goal) return next; // a stale check left the current goal alone
   if (next) cur.goal = next;
@@ -215,7 +228,10 @@ export function writeGoal(ctx: Ctx, id: GoalId, change: (g: Goal | undefined) =>
 export function autopilotOn(ctx: Ctx): boolean {
   const v = ctx.env.DPEK_AUTOPILOT;
   if (v !== undefined && v !== "") return v !== "0";
-  if (goalFilesHere(ctx).some((x) => readGoalFile(x.file)?.state === "active")) return true;
+  if (goalFilesHere(ctx).some((x) => {
+    try { return readGoalFile(x.file)?.state === "active"; }
+    catch { return false; } // an unreadable file cannot enable autopilot
+  })) return true;
   const oc = opencodeGoal(ctx);
   if (oc && (oc.status ?? "active") === "active") return true;
   return activeElsewhere(ctx);

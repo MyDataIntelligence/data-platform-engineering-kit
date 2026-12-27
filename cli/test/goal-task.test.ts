@@ -199,6 +199,25 @@ describe("rechecking a goal after new information arrives", () => {
     expect((await w.check()).reached).toBe(true);
   });
 
+  it.each(["{", "[]", '{"goal":{"state":"active"}}', JSON.stringify({
+    goal: { state: "active", text: "Verify totals", criteria: [{ text: "Verify receipt rows", result: "pass" }] },
+  })])("does not mistake damaged state for an absent goal or replace it (%s)", async raw => {
+    const { dir } = makeRepo();
+    const w = await prepared(dir);
+    const file = join(dir, ".git", "dpek", "run-task-receipts.json");
+    const before = readFileSync(file, "utf8");
+    writeFileSync(file, raw);
+    for (const cmd of [["check", ...id], ["set", ...id, "--text", "Replacement"], ["clear", ...id]]) {
+      w.lines.length = w.errs.length = 0;
+      expect(await main(["goal", ...cmd, "--json"], w.ctx)).toBe(1);
+      expect(w.lines).toEqual([]);
+      expect(w.errs.join("\n")).toContain("run-task-receipts.json");
+      expect(readFileSync(file, "utf8")).toBe(raw);
+    }
+    writeFileSync(file, before);
+    expect(await w.check()).toMatchObject({ reached: true, state: "done" });
+  });
+
   it("requires a deliberate resume before changing a result on a closed goal", async () => {
     const w = await prepared(makeRepo().dir);
     expect((await w.check()).state).toBe("done");
