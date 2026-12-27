@@ -11,7 +11,7 @@ const args = [
   "--branch", branch, "--empty", "--json",
 ];
 
-function world(o: { reply: Route["respond"]; incompletePush?: boolean; rejectRollback?: boolean }) {
+function world(o: { reply: Route["respond"]; pushReply?: unknown; rejectRollback?: boolean }) {
   const state = { branch: false };
   const f = fakeFetch([
     { match: /git\/repositories\/repo-a\?/, respond: () => ({ body: { id: "r1", name: "repo-a", defaultBranch: "refs/heads/main" } }) },
@@ -22,7 +22,7 @@ function world(o: { reply: Route["respond"]; incompletePush?: boolean; rejectRol
     { match: /distributedtask\/queues\?/, respond: () => ({ body: { value: [{ id: 9 }] } }) },
     { method: "POST", match: /git\/repositories\/repo-a\/pushes\?/, respond: () => {
       state.branch = true;
-      return { body: o.incompletePush ? {} : { commits: [{ commitId: sha }] } };
+      return { body: o.pushReply ?? { commits: [{ commitId: sha }] } };
     } },
     { method: "POST", match: /build\/definitions\?/, respond: o.reply },
     { method: "POST", match: /git\/repositories\/repo-a\/refs\?/, respond: () => {
@@ -50,8 +50,11 @@ describe("draft creation after an uncertain definition write", () => {
     expect(t.calls.filter((c) => c.method !== "GET").map((c) => new URL(c.url).pathname.split("/").at(-1))).toEqual(["pushes", "definitions"]);
   });
 
-  it("stops after an incomplete push response and shows how to verify the branch", async () => {
-    const t = world({ incompletePush: true, reply: () => ({ body: { id: 21, name: "draft-orders" } }) });
+  it.each([
+    { body: {} },
+    { body: { commits: [{ commitId: sha }], refUpdates: [{ name: ref, newObjectId: base }] } },
+  ])("stops after an unusable push response and shows how to verify the branch (%j)", async ({ body }) => {
+    const t = world({ pushReply: body, reply: () => ({ body: { id: 21, name: "draft-orders" } }) });
     expect(await routeJson(t, args, 1)).toMatchObject({ error: {
       message: expect.stringMatching(/branch.*could not be confirmed.*dpek browse branches/is),
     } });

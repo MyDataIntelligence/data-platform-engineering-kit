@@ -69,7 +69,11 @@ const folderOf = (p: string | undefined) => {
   const s = (p ?? "\\").replace(/\//g, "\\");
   return s.length > 1 ? s.replace(/\\+$/, "") : "\\";
 };
-export const isDraftDef = (d: { name: string; path?: string }) => d.name.toLowerCase().startsWith(DRAFT_PREFIX) && folderOf(d.path).toLowerCase().startsWith(DRAFT_FOLDER.toLowerCase());
+export function isDraftDef(d: { name: string; path?: string }): boolean {
+  if (typeof d.name !== "string" || !d.name.toLowerCase().startsWith(DRAFT_PREFIX) || typeof d.path !== "string") return false;
+  const [root, folder, ...children] = folderOf(d.path).toLowerCase().split("\\");
+  return root === "" && `\\${folder}` === DRAFT_FOLDER.toLowerCase() && children.every((part) => part !== "" && part !== "." && part !== "..");
+}
 
 const defUrl = (b: Browse, project: string, id: number) => `${b.client.remote.orgUrl}/${encodeURIComponent(project)}/_build?definitionId=${id}`;
 const buildUrl = (b: Browse, project: string, id: number) => `${b.client.remote.orgUrl}/${encodeURIComponent(project)}/_build/results?buildId=${id}`;
@@ -529,19 +533,25 @@ export async function browseDraftCreate(b: Browse, o: { project: string; repo: s
     if (!queue?.id) queue = ((await c.get<{ value?: { id: number }[] }>("distributedtask/queues", { queueNames: "Azure Pipelines" })).value ?? [])[0];
     const yamlPath = `pipelines/${full}.yml`;
     const ref = `refs/heads/${branch}`;
-    const inspectBranch = "Check the remote branch with dpek browse branches before trying another write.";
-    const push = await rc.post<{ commits?: { commitId: string }[] }>(`${rc.repoPath()}/pushes`, {
+    const inspectBranch = "Check dpek browse branches --project <project> --repo <repo> --filter <branch> --refresh before trying another write.";
+    const push = await rc.post<{
+      commits?: { commitId: string }[];
+      refUpdates?: { name?: string; newObjectId?: string }[];
+    }>(`${rc.repoPath()}/pushes`, {
       refUpdates: [{ name: ref, oldObjectId: ZERO }],
       commits: [{ comment: `ci: draft pipeline ${full}`, parents: [baseRef.objectId], changes: [{ changeType: "add", item: { path: `/${yamlPath}` }, newContent: { content, contentType: "rawtext" } }] }],
     }).catch((e: Error) => {
       if (!(e instanceof AdoWriteUncertain)) throw e;
       throw new Error(`the push of branch ${branch} could not be confirmed: ${e.message}. No pipeline or rollback was attempted. ${inspectBranch}`);
     });
-    const commit = push?.commits?.length === 1 ? push.commits[0]?.commitId ?? "" : "";
-    if (!trace.dryRun && !fullCommit(commit))
+    const commit = Array.isArray(push?.commits) && push.commits.length === 1 ? push.commits[0]?.commitId ?? "" : "";
+    const updates = push?.refUpdates;
+    const updated = Array.isArray(updates) && updates.length === 1 ? updates[0] : undefined;
+    const matchesRef = updates === undefined || (updated?.name === ref && fullCommit(updated.newObjectId) && updated.newObjectId.toLowerCase() === commit.toLowerCase());
+    if (!trace.dryRun && (!fullCommit(commit) || !matchesRef))
       throw new Error(`the commit on branch ${branch} could not be confirmed. No pipeline or rollback was attempted. ${inspectBranch}`);
     const unknownCreation = (reason: string) => new Error(
-      `pipeline creation could not be confirmed for ${full}: ${reason}. Branch ${branch} at ${commit} was kept. Check dpek browse drafts --refresh and inspect the branch before trying another write.`,
+      `pipeline creation could not be confirmed for ${full}: ${reason}. Branch ${branch} at ${commit} was kept. Check dpek browse drafts --project <project> --refresh and inspect the branch before trying another write.`,
     );
     let made: { id: number; name: string };
     try {
@@ -626,13 +636,16 @@ export interface DraftDeleted {
 }
 
 /** Removes an owned draft pipeline, its unretained runs, and its own unprotected branch. */
-export async function browseDraftDelete(b: Browse, project: string, id: number, o: { keepBranch?: boolean } = {}): Promise<DraftDeleted> {
+export async function browseDraftDelete(b: Browse, project: string, id: number, o: { keepBranch?: boolean; commit?: string } = {}): Promise<DraftDeleted> {
+  const expected = o.commit;
+  if (expected !== undefined && (!fullCommit(expected) || o.keepBranch))
+    throw new BrowseError("badInput", "--commit needs a full 40-character branch commit and cannot be combined with --keep-branch");
   const me = await meOf(b);
   const c = b.client.forProject(project);
   return guarded(b, project, async () => {
     const d = await c.get<DefRaw>(`build/definitions/${id}`);
     if (d.id !== id) throw new BrowseError("failed", `the definition returned does not match pipeline ${id}; nothing was removed`);
-    if (!isDraftDef(d)) throw new BrowseError("badInput", `${d.name} is not a draft (only pipelines named draft-... in ${DRAFT_FOLDER} are removed here)`);
+    if (!isDraftDef(d)) throw new BrowseError("badInput", `${d.name} is not a draft (only pipelines named draft-... in ${DRAFT_FOLDER} or its subfolders are removed here)`);
     if (!me.id || d.authoredBy?.id?.toLowerCase() !== me.id.toLowerCase()) throw new BrowseError("noAccess", `${d.name} was made by ${d.authoredBy?.displayName ?? "someone else"}; only the one who made a draft removes it here`);
     const branch = short(d.repository?.defaultBranch);
     const refName = branch ? `refs/heads/${branch}` : undefined;
@@ -688,7 +701,7 @@ export async function browseDraftDelete(b: Browse, project: string, id: number, 
           if (!matching.length) kept = `branch ${branch} was already absent`;
           else {
             const [ref] = matching;
-            if (matching.length !== 1 || !/^[0-9a-f]{40}$/i.test(ref.objectId) || ref.objectId === ZERO)
+            if (matching.length !== 1 || !fullCommit(ref.objectId))
               throw new Error("the branch commit could not be verified");
             candidate = { client: rc, name: ref.name, sha: ref.objectId };
           }
@@ -696,6 +709,11 @@ export async function browseDraftDelete(b: Browse, project: string, id: number, 
       } catch (e) {
         kept = unconfirmed(e);
       }
+    }
+
+    if (expected !== undefined && candidate?.sha.toLowerCase() !== expected.toLowerCase()) {
+      const current = candidate ? `the current tip of ${branch} is ${candidate.sha}` : kept ?? "the draft branch could not be verified";
+      throw new BrowseError("failed", `could not verify the expected branch commit ${expected}: ${current}; nothing was removed`);
     }
 
     // Start no further destructive action once an outcome is uncertain.

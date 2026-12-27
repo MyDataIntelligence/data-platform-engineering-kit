@@ -18,12 +18,14 @@ function world(o: {
   failPipelineDelete?: boolean;
   uncertainRunDelete?: boolean;
   advanceBranch?: boolean;
+  folder?: string;
+  tip?: string;
 } = {}) {
-  const state = { runs: new Set([1, 2]), refs: new Set([ref]), definition: true, tip: sha };
+  const state = { runs: new Set([1, 2]), refs: new Set([ref]), definition: true, tip: o.tip ?? sha };
   const f = fakeFetch([
     { match: /\/_apis\/connectionData\?/, respond: () => ({ body: { authenticatedUser: { id: "self", providerDisplayName: "Test User" } } }) },
     { match: /build\/definitions\/21\?/, respond: () => ({ body: {
-      id: o.wrongDefinition ? 99 : 21, name: "draft-orders", path: "\\Drafts", authoredBy: { id: "self" },
+      id: o.wrongDefinition ? 99 : 21, name: "draft-orders", path: o.folder ?? "\\Drafts", authoredBy: { id: "self" },
       process: { type: 2, yamlFilename: "pipelines/draft-orders.yml" },
       repository: { id: "r1", name: "test-repo", type: "TfsGit", defaultBranch: ref },
     } }) },
@@ -61,6 +63,48 @@ function world(o: {
 }
 
 describe("browse draft deletion and partial results", () => {
+  it.each(["\\DraftsArchive", "/Drafts-old", "\\Drafts\\..\\Archived"])("refuses a name match outside the Drafts folder (%j)", async (folder) => {
+    const t = world({ folder });
+    expect(await routeJson(t, args, 1)).toMatchObject({ error: { kind: "badInput" } });
+    expect(t.calls.every((c) => c.method === "GET")).toBe(true);
+    expect(t.state.definition).toBe(true);
+  });
+
+  it("accepts a real Drafts subfolder and an exact expected branch commit without extra calls", async () => {
+    const opts = { folder: "/drafts/Team/Checks" };
+    const unpinned = world(opts);
+    expect(await routeJson(unpinned, args)).toMatchObject({ deleted: { pipeline: { id: 21 }, branch } });
+    const pinned = world(opts);
+    expect(await routeJson(pinned, [...args, "--commit", sha.toUpperCase()])).toMatchObject({ deleted: { pipeline: { id: 21 }, branch } });
+    expect(pinned.calls.map((c) => [c.method, c.url])).toEqual(unpinned.calls.map((c) => [c.method, c.url]));
+  });
+
+  it.each([{ tip: "b".repeat(40) }, { failRepoRead: true }])("refuses --commit when the previously known tip cannot be verified (%j)", async (opts) => {
+    const t = world(opts);
+    expect(await routeJson(t, [...args, "--commit", sha], 1)).toMatchObject({ error: {
+      message: expect.stringMatching(/expected branch commit.*nothing was removed/is),
+    } });
+    expect(t.calls.every((c) => c.method === "GET")).toBe(true);
+    expect(t.state.definition).toBe(true);
+    expect([...t.state.runs]).toEqual([1, 2]);
+  });
+
+  it("validates the pin in dry-run without sending any writes", async () => {
+    const t = world();
+    expect(await routeJson(t, [...args, "--commit", sha, "--dry-run"])).toMatchObject({
+      deleted: { pipeline: { id: 21 }, branch }, dryRun: true,
+    });
+    expect(t.state.definition).toBe(true);
+    expect(t.state.refs.has(ref)).toBe(true);
+    expect(t.calls.every((c) => c.method === "GET")).toBe(true);
+  });
+
+  it.each([["--commit", ""], ["--commit", "abc"], ["--commit", "0".repeat(40)], ["--commit", sha, "--keep-branch"]])("rejects unsafe commit options before any requests (%j)", async (...flags) => {
+    const t = world();
+    expect(await routeJson(t, [...args, ...flags], 1)).toMatchObject({ error: { kind: "badInput" } });
+    expect(t.calls).toEqual([]);
+  });
+
   it("stops every deletion when any run's leases are unreadable and can retry the same draft", async () => {
     const options = { badLeaseRead: true };
     const t = world(options);
