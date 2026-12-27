@@ -47,17 +47,21 @@ function visibleJson(result, stage) {
 }
 
 /** Retry only when a read says the exact accepted version or tarball is not yet available. */
-export async function awaitPublished(probe, { budget = 180_000, interval = 5_000, now = () => performance.now(), pause = sleep } = {}) {
+export async function awaitPublished(probe, { budget = 360_000, interval, now = () => performance.now(), pause = sleep } = {}) {
   const end = now() + budget;
   const timeLeft = () => Math.max(0, Math.floor(end - now()));
+  // A tarball can lag its metadata by several minutes. Back off the reads,
+  // not the publication. An explicit interval remains fixed.
+  let delay = interval ?? 5_000;
   let missing;
   while (timeLeft()) {
     const result = probe(timeLeft);
     if (!result.missing) return result;
     missing = result.missing;
     const left = timeLeft();
-    if (left <= interval) break;
-    await pause(interval);
+    if (left <= delay) break;
+    await pause(delay);
+    if (interval === undefined) delay = Math.min(delay * 2, 30_000);
   }
   throw new Error(`npm did not serve the accepted release within the retry window${missing ? ` (${missing} missing)` : ""}`);
 }

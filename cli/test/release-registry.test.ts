@@ -54,6 +54,19 @@ function fixture(fake: (cmd: string, attempt: number, args: string[]) => object 
 }
 
 describe("npm release read-back", () => {
+  it("can see a tarball after a four-minute delay with bounded, progressively spaced reads", async () => {
+    let elapsed = 0;
+    const reads: number[] = [];
+    const result = await awaitPublished(() => {
+      reads.push(elapsed);
+      return elapsed < 269_000 ? { missing: "tarball" } : { digest: sha256(bytes) };
+    }, { now: () => elapsed, pause: async (ms: number) => { elapsed += ms; } });
+    expect(result).toEqual({ digest: sha256(bytes) });
+    expect(reads.slice(0, 5)).toEqual([0, 5_000, 15_000, 35_000, 65_000]);
+    expect(reads.length).toBeLessThan(15);
+    expect(elapsed).toBeLessThan(300_000);
+  });
+
   it("waits for both the version and the tarball without changing the exact version", async () => {
     const t = fixture((cmd, attempt, args) => {
       expect(args[1]).toBe(`${name}@${version}`);
