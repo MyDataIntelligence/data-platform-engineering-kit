@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
+import { repoRoot } from "./git.js";
 import { packRoot } from "./pack.js";
 import { remoteOf } from "./pipelineView.js";
 import { findSet } from "./setInfo.js";
@@ -45,24 +46,47 @@ const slug = (s: string) =>
 
 /** Where the file to edit lives: the team repository of the set, else this repository's own team.yaml (its remote). */
 export function editTarget(ctx: Ctx, o: { template?: PreviewKind; repo?: string; teamRepo?: TeamRepo } = {}): EditTarget {
-  const set = findSet(ctx.cwd);
+  const set = findSet(ctx.cwd, ctx.env);
   const teamRepo = o.teamRepo ?? teamRepoFor(ctx.env, set?.folder);
-  const dir = o.repo && set ? set.repos.find((r) => r.name.toLowerCase() === o.repo!.toLowerCase())?.path : undefined;
-  const local = dir ?? (set?.repos.find((r) => existsSync(join(r.path, TEAM_FILE)))?.path || ctx.cwd);
-  const copy = teamRepo ? readCopy(ctx.env, teamRepo) : undefined;
-  const text = copy?.content ?? (existsSync(join(local, TEAM_FILE)) ? readUtf8(join(local, TEAM_FILE)) : "");
-  const path = o.template ? templatesOf(parseTeam(text)).find((t) => t.kind === o.template)!.path : TEAM_FILE;
+  const requested = o.repo?.trim();
+  if (o.repo !== undefined && !requested) throw new DpekError("--repo needs a repository name");
+  let local = ctx.cwd;
+  if (requested && set) {
+    const matches = set.repos.filter((r) => r.name.toLowerCase() === requested.toLowerCase());
+    if (!matches.length) throw new DpekError(`'${requested}' is not in this set (${set.repos.map((r) => r.name).join(", ")})`);
+    if (matches.length > 1) throw new DpekError(`'${requested}' names more than one repository in this set`);
+    local = matches[0].path;
+  } else if (requested) {
+    local = repoRoot(ctx.cwd);
+  } else {
+    local = set?.repos.find((r) => existsSync(join(r.path, TEAM_FILE)))?.path ?? ctx.cwd;
+  }
+
+  const ownFile = join(local, TEAM_FILE);
+  const ownExists = existsSync(ownFile);
+  const shared = teamRepo && !(requested && ownExists) ? teamRepo : undefined;
+  let remote: ReturnType<typeof remoteOf> | undefined;
+  if (!shared || (requested && !set)) {
+    try {
+      remote = remoteOf(local);
+    } catch {
+      /* a local team file is still a valid lookup without an Azure DevOps remote */
+    }
+  }
+  if (requested && !set && ![basename(local), remote?.repo].some((name) => name?.toLowerCase() === requested.toLowerCase()))
+    throw new DpekError(`'${requested}' is not the current repository (${remote?.repo ?? basename(local)})`);
+
+  const copy = shared ? readCopy(ctx.env, shared) : undefined;
+  if (o.template && shared && typeof copy?.content !== "string")
+    throw new DpekError("the team repository's template path is not known here; run dpek team show --refresh first");
+  const path = o.template
+    ? templatesOf(parseTeam(shared ? copy?.content : ownExists ? readUtf8(ownFile) : "")).find((t) => t.kind === o.template)!.path
+    : TEAM_FILE;
   const what = o.template ?? "team.yaml";
   const name = what === "team.yaml" ? "team" : `team-${what}-template`;
   const base = { what, path: path.replace(/^\/+/, ""), suggestedBranch: `feature/${slug(name)}`, prTitle: what === "team.yaml" ? "Team: change team.yaml" : `Team: change the ${what} template` } as const;
-  if (teamRepo && !(o.repo && dir && existsSync(join(dir, TEAM_FILE)))) {
-    return { ...base, kind: "teamRepo", org: teamRepo.org, project: teamRepo.project, repo: teamRepo.repo, localPath: teamRepo.localPath, branch: copy?.branch ?? teamRepo.branch };
-  }
-  let remote: { org: string; project: string; repo: string } | undefined;
-  try {
-    remote = remoteOf(local);
-  } catch {
-    remote = undefined;
+  if (shared) {
+    return { ...base, kind: "teamRepo", org: shared.org, project: shared.project, repo: shared.repo, localPath: shared.localPath, branch: copy?.branch ?? shared.branch };
   }
   return { ...base, kind: "repo", localPath: local, org: remote?.org, project: remote?.project, repo: remote?.repo };
 }
