@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { trace } from "./trace.js";
 import type { AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
+import { redact } from "./fabric-redact.js";
 import { cut, day, emit, encode, guardStage, table, top, type Flags } from "./devops.js";
 import { findGroup } from "./library.js";
 import { errorLines, GENERIC_ERROR, stepLog } from "./pipeline.js";
@@ -19,7 +21,7 @@ interface Build {
   startTime?: string;
   finishTime?: string;
   parameters?: string;
-  templateParameters?: Record<string, string>;
+  templateParameters?: Record<string, unknown>;
   definition?: { id: number; name: string };
   requestedFor?: { displayName?: string };
 }
@@ -161,41 +163,77 @@ export async function coverage(c: AdoClient, ctx: Ctx, v: Flags, run: number): P
   emit(ctx, v, { run, coverage: stats }, stats.length ? table([["metric", "covered", "total", "%"], ...stats.map((s) => [s.label ?? "", String(s.covered), String(s.total), String(s.percent)])]) : `run ${run} published no code coverage`);
 }
 
-function queueParams(b: Build): Record<string, string> {
-  let p: Record<string, unknown> = {};
+function queueParams(b: Build): Record<string, unknown> {
+  let p: unknown;
   try {
-    p = b.parameters ? (JSON.parse(b.parameters) as Record<string, unknown>) : {};
+    p = b.parameters ? JSON.parse(b.parameters) : undefined;
   } catch {
-    p = {};
+    p = undefined;
   }
-  return { ...Object.fromEntries(Object.entries(p).map(([k, x]) => [k, String(x)])), ...(b.templateParameters ?? {}) };
+  const entries = p && typeof p === "object" && !Array.isArray(p) ? Object.entries(p) : [];
+  return {
+    ...Object.fromEntries(entries.map(([k, x]) => [k, x !== null && typeof x === "object" ? x : String(x)])),
+    ...b.templateParameters,
+  };
 }
 
+const SECRET_PARAM = /pass|secret|token|key|pwd|credential|connection[_-]?string|authorization|signature|client[_-]?assertion/i;
+
+function displayParam(key: string, value: unknown, declaredSecrets?: ReadonlySet<string>): unknown {
+  if (SECRET_PARAM.test(key) || declaredSecrets?.has(key.toLowerCase())) return "***";
+  if (typeof value === "string") {
+    if (/^\s*[{\[]/.test(value)) {
+      try {
+        const parsed: unknown = JSON.parse(value);
+        const shown = displayParam("", parsed);
+        if (!isDeepStrictEqual(parsed, shown)) return JSON.stringify(shown);
+      } catch { /* an ordinary string: redact recognized credentials below */ }
+    }
+    return redact(value);
+  }
+  if (Array.isArray(value)) return value.map(item => displayParam("", item));
+  if (value && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [redact(name), displayParam(name, item)]));
+  return value;
+}
+
+const paramText = (value: unknown) => typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
+
+/** These reads can echo parameter values in service errors; preserve the diagnosis after redaction. */
+const readParameterFacts = <T>(read: Promise<T>): Promise<T> => read.catch((e: unknown) => {
+  if (e instanceof Error) e.message = redact(e.message);
+  throw e;
+});
+
 export async function vars(c: AdoClient, ctx: Ctx, v: Flags, run: number): Promise<void> {
-  const b = await getBuild(c, run);
-  const def = await c.get<{ variables?: Record<string, { value?: string; isSecret?: boolean; allowOverride?: boolean }>; variableGroups?: { id: number; name?: string }[] }>(`build/definitions/${b.definition?.id}`);
-  const defined = Object.entries(def.variables ?? {}).map(([k, x]) => ({ name: k, value: x.isSecret ? "***" : x.value ?? "", secret: !!x.isSecret }));
+  const b = await readParameterFacts(getBuild(c, run));
+  const def = await readParameterFacts(c.get<{ variables?: Record<string, { value?: string; isSecret?: boolean; allowOverride?: boolean }>; variableGroups?: { id: number; name?: string }[] }>(`build/definitions/${b.definition?.id}`));
+  const declaredSecrets = new Set(Object.entries(def.variables ?? {}).filter(([, x]) => x.isSecret).map(([name]) => name.toLowerCase()));
+  const defined = Object.entries(def.variables ?? {}).map(([k, x]) => ({
+    name: redact(k), value: displayParam(k, x.value ?? "", declaredSecrets), secret: !!x.isSecret || SECRET_PARAM.test(k),
+  }));
   const groups = (def.variableGroups ?? []).map((g) => g.name ?? String(g.id));
-  const q = queueParams(b);
+  const q = Object.fromEntries(Object.entries(queueParams(b)).map(([k, value]) => [redact(k), displayParam(k, value, declaredSecrets)]));
   const sys = { "Build.SourceBranch": b.sourceBranch, "Build.SourceVersion": b.sourceVersion, "Build.Reason": b.reason, "Build.BuildNumber": b.buildNumber, "Build.RequestedFor": b.requestedFor?.displayName };
   emit(ctx, v, { run, pipeline: b.definition?.name, variables: defined, variableGroups: groups, queueTimeParameters: q, system: sys }, [
     `run ${run} ${b.definition?.name ?? ""}`,
     ...Object.entries(sys).map(([k, x]) => `  ${k} = ${x ?? ""}`),
     ...(groups.length ? [`  variable groups: ${groups.join(", ")} (see: dpek library show --group <name>)`] : []),
     ...defined.map((d) => `  ${d.name} = ${d.value}${d.secret ? " (secret)" : ""}`),
-    ...Object.entries(q).map(([k, x]) => `  queue-time ${k} = ${/pass|secret|token|key/i.test(k) ? "***" : x}`),
+    ...Object.entries(q).map(([k, x]) => `  queue-time ${k} = ${paramText(x)}`),
   ].join("\n"));
 }
 
 export async function compare(c: AdoClient, ctx: Ctx, v: Flags, a: number, b2: number): Promise<void> {
-  const [A, B] = [await getBuild(c, a), await getBuild(c, b2)];
-  const [ta, tb] = [await c.get<{ records?: Rec[] }>(`build/builds/${a}/timeline`), await c.get<{ records?: Rec[] }>(`build/builds/${b2}/timeline`)];
+  const [A, B] = [await readParameterFacts(getBuild(c, a)), await readParameterFacts(getBuild(c, b2))];
+  const [ta, tb] = [await readParameterFacts(c.get<{ records?: Rec[] }>(`build/builds/${a}/timeline`)),
+    await readParameterFacts(c.get<{ records?: Rec[] }>(`build/builds/${b2}/timeline`))];
   const stages = (t: { records?: Rec[] }) => Object.fromEntries((t.records ?? []).filter((r) => r.type === "Stage").map((r) => [r.name, { result: r.result ?? r.state, seconds: seconds(r.startTime, r.finishTime) }]));
   const [sa, sb] = [stages(ta), stages(tb)];
   const names = [...new Set([...Object.keys(sa), ...Object.keys(sb)])];
   const stageRows = names.map((n) => ({ stage: n, a: sa[n], b: sb[n] }));
   const [pa, pb] = [queueParams(A), queueParams(B)];
-  const paramNames = [...new Set([...Object.keys(pa), ...Object.keys(pb)])].filter((k) => pa[k] !== pb[k]);
+  const paramNames = [...new Set([...Object.keys(pa), ...Object.keys(pb)])].filter((k) => !isDeepStrictEqual(pa[k], pb[k]));
   let commits: string[] = [];
   if (A.sourceVersion && B.sourceVersion && A.sourceVersion !== B.sourceVersion) {
     const r = await c.get<{ value?: { commitId: string; comment?: string }[] }>(`${c.repoPath()}/commits`, { "searchCriteria.fromCommitId": A.sourceVersion, "searchCriteria.toCommitId": B.sourceVersion, "searchCriteria.$top": 30 }).catch(() => ({ value: [] as { commitId: string; comment?: string }[] }));
@@ -205,10 +243,10 @@ export async function compare(c: AdoClient, ctx: Ctx, v: Flags, a: number, b2: n
     `run ${a}: ${A.result ?? A.status} on ${String(A.sourceBranch).replace("refs/heads/", "")} @ ${String(A.sourceVersion).slice(0, 8)}`,
     `run ${b2}: ${B.result ?? B.status} on ${String(B.sourceBranch).replace("refs/heads/", "")} @ ${String(B.sourceVersion).slice(0, 8)}`,
     `commits between: ${commits.length ? "\n  " + commits.join("\n  ") : A.sourceVersion === B.sourceVersion ? "none (same commit)" : "not available (different branches or history)"}`,
-    `parameters that differ: ${paramNames.length ? paramNames.map((k) => `${k}: ${pa[k] ?? "-"} -> ${pb[k] ?? "-"}`).join("; ") : "none"}`,
+    `parameters that differ: ${paramNames.length ? paramNames.map((k) => `${redact(k)}: ${paramText(displayParam(k, pa[k]) ?? "-")} -> ${paramText(displayParam(k, pb[k]) ?? "-")}`).join("; ") : "none"}`,
     table([["stage", `#${a}`, `#${b2}`, "duration change"], ...stageRows.map((r) => [r.stage, `${r.a?.result ?? "-"} ${dur(r.a?.seconds)}`.trim(), `${r.b?.result ?? "-"} ${dur(r.b?.seconds)}`.trim(), r.a?.seconds !== undefined && r.b?.seconds !== undefined ? `${r.b.seconds - r.a.seconds >= 0 ? "+" : ""}${r.b.seconds - r.a.seconds}s` : ""])]),
   ].join("\n");
-  emit(ctx, v, { a: { run: a, result: A.result, commit: A.sourceVersion }, b: { run: b2, result: B.result, commit: B.sourceVersion }, commits, parameterChanges: paramNames, stages: stageRows }, text);
+  emit(ctx, v, { a: { run: a, result: A.result, commit: A.sourceVersion }, b: { run: b2, result: B.result, commit: B.sourceVersion }, commits, parameterChanges: paramNames.map(redact), stages: stageRows }, text);
 }
 
 // ---- triggers and schedules (read from the YAML of the pipeline) -------------------------------------------------------------
