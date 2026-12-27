@@ -7,6 +7,7 @@ import { DpekError } from "./errors.js";
 import { redact } from "./fabric-redact.js";
 import { cut, day, emit, encode, guardStage, table, top, type Flags } from "./devops.js";
 import { findGroup } from "./library.js";
+import { ADO_PARALLEL, pool } from "./pool.js";
 import { errorLines, GENERIC_ERROR, stepLog } from "./pipeline.js";
 
 interface Build {
@@ -220,15 +221,15 @@ function displayParam(key: string, value: unknown, declaredSecrets?: ReadonlySet
     if (/^\s*[{\[]/.test(value)) {
       try {
         const parsed: unknown = JSON.parse(value);
-        const shown = displayParam("", parsed);
+        const shown = displayParam("", parsed, declaredSecrets);
         if (!isDeepStrictEqual(parsed, shown)) return JSON.stringify(shown);
       } catch { /* an ordinary string: redact recognized credentials below */ }
     }
     return redact(value);
   }
-  if (Array.isArray(value)) return value.map(item => displayParam("", item));
+  if (Array.isArray(value)) return value.map(item => displayParam("", item, declaredSecrets));
   if (value && typeof value === "object")
-    return Object.fromEntries(Object.entries(value).map(([name, item]) => [redact(name), displayParam(name, item)]));
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [redact(name), displayParam(name, item, declaredSecrets)]));
   return value;
 }
 
@@ -259,10 +260,38 @@ export async function vars(c: AdoClient, ctx: Ctx, v: Flags, run: number): Promi
   ].join("\n"));
 }
 
+/** The two reads of a phase are independent. Wait for both before returning an error to the router. */
+async function comparePair<T>(ids: readonly [number, number], read: (id: number) => Promise<T>): Promise<T[]> {
+  if (ADO_PARALLEL === 1) return [await read(ids[0]), await read(ids[1])];
+  const results = await Promise.allSettled(ids.map(read));
+  return results.map(r => {
+    if (r.status === "rejected") throw r.reason;
+    return r.value;
+  });
+}
+
+async function compareSecrets(c: AdoClient, builds: Build[]): Promise<Set<string> | undefined> {
+  const ids = [...new Set(builds.map(b => b.definition?.id))];
+  if (ids.some(id => typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)) return undefined;
+  const lists = await pool(ids, Math.min(2, ADO_PARALLEL), async id => {
+    try {
+      const d = await c.get<{ id?: number; variables?: Record<string, { isSecret?: boolean }> }>(`build/definitions/${id}`);
+      if (d?.id !== undefined && d.id !== id) return undefined;
+      const vars = d?.variables;
+      if (!vars || typeof vars !== "object" || Array.isArray(vars)) return undefined;
+      const entries = Object.entries(vars);
+      if (entries.some(([, v]) => !v || typeof v !== "object" || Array.isArray(v) ||
+        (v.isSecret !== undefined && typeof v.isSecret !== "boolean"))) return undefined;
+      return entries.filter(([, v]) => v.isSecret).map(([name]) => name.toLowerCase());
+    } catch { return undefined; }
+  });
+  return lists.every(list => list !== undefined) ? new Set(lists.flat()) : undefined;
+}
+
 export async function compare(c: AdoClient, ctx: Ctx, v: Flags, a: number, b2: number): Promise<void> {
-  const [A, B] = [await readParameterFacts(getBuild(c, a)), await readParameterFacts(getBuild(c, b2))];
-  const [ta, tb] = [await readParameterFacts(c.get<{ records?: Rec[] }>(`build/builds/${a}/timeline`)),
-    await readParameterFacts(c.get<{ records?: Rec[] }>(`build/builds/${b2}/timeline`))];
+  const ids = [a, b2] as const;
+  const [A, B] = await comparePair(ids, id => readParameterFacts(getBuild(c, id)));
+  const [ta, tb] = await comparePair(ids, id => readParameterFacts(c.get<{ records?: Rec[] }>(`build/builds/${id}/timeline`)));
   const stages = (t: { records?: Rec[] }) => Object.fromEntries((t.records ?? []).filter((r) => r.type === "Stage").map((r) => [r.name, { result: r.result ?? r.state, seconds: seconds(r.startTime, r.finishTime) }]));
   const [sa, sb] = [stages(ta), stages(tb)];
   const names = [...new Set([...Object.keys(sa), ...Object.keys(sb)])];
@@ -274,14 +303,21 @@ export async function compare(c: AdoClient, ctx: Ctx, v: Flags, a: number, b2: n
     const r = await c.get<{ value?: { commitId: string; comment?: string }[] }>(`${c.repoPath()}/commits`, { "searchCriteria.fromCommitId": A.sourceVersion, "searchCriteria.toCommitId": B.sourceVersion, "searchCriteria.$top": 30 }).catch(() => ({ value: [] as { commitId: string; comment?: string }[] }));
     commits = (r.value ?? []).map((x) => `${x.commitId.slice(0, 8)} ${cut(x.comment, 70)}`);
   }
+  const paramChanges = paramNames.map(redact);
+  const data = { a: { run: a, result: A.result, commit: A.sourceVersion }, b: { run: b2, result: B.result, commit: B.sourceVersion }, commits, parameterChanges: paramChanges, stages: stageRows };
+  if (v.json) return void ctx.out(JSON.stringify(data));
+  const declaredSecrets = paramNames.some(k => !SECRET_PARAM.test(k)) ? await compareSecrets(c, [A, B]) : new Set<string>();
+  const parameters = !paramNames.length ? "none" : declaredSecrets === undefined
+    ? `${paramChanges.join(", ")} (values hidden: pipeline variables could not be verified)`
+    : paramNames.map((k) => `${redact(k)}: ${paramText(displayParam(k, pa[k], declaredSecrets) ?? "-")} -> ${paramText(displayParam(k, pb[k], declaredSecrets) ?? "-")}`).join("; ");
   const text = [
     `run ${a}: ${A.result ?? A.status} on ${String(A.sourceBranch).replace("refs/heads/", "")} @ ${String(A.sourceVersion).slice(0, 8)}`,
     `run ${b2}: ${B.result ?? B.status} on ${String(B.sourceBranch).replace("refs/heads/", "")} @ ${String(B.sourceVersion).slice(0, 8)}`,
     `commits between: ${commits.length ? "\n  " + commits.join("\n  ") : A.sourceVersion === B.sourceVersion ? "none (same commit)" : "not available (different branches or history)"}`,
-    `parameters that differ: ${paramNames.length ? paramNames.map((k) => `${redact(k)}: ${paramText(displayParam(k, pa[k]) ?? "-")} -> ${paramText(displayParam(k, pb[k]) ?? "-")}`).join("; ") : "none"}`,
+    `parameters that differ: ${parameters}`,
     table([["stage", `#${a}`, `#${b2}`, "duration change"], ...stageRows.map((r) => [r.stage, `${r.a?.result ?? "-"} ${dur(r.a?.seconds)}`.trim(), `${r.b?.result ?? "-"} ${dur(r.b?.seconds)}`.trim(), r.a?.seconds !== undefined && r.b?.seconds !== undefined ? `${r.b.seconds - r.a.seconds >= 0 ? "+" : ""}${r.b.seconds - r.a.seconds}s` : ""])]),
   ].join("\n");
-  emit(ctx, v, { a: { run: a, result: A.result, commit: A.sourceVersion }, b: { run: b2, result: B.result, commit: B.sourceVersion }, commits, parameterChanges: paramNames.map(redact), stages: stageRows }, text);
+  ctx.out(text);
 }
 
 // ---- triggers and schedules (read from the YAML of the pipeline) -------------------------------------------------------------

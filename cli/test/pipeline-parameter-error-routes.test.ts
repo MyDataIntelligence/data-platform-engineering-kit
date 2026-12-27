@@ -48,10 +48,10 @@ it.each([false, true])("vars hides queue values and nested credentials in output
 });
 
 it.each([false, true])("compare preserves ordinary changes and never shows old or new credentials (json %s)", async json => {
-  const result = await run([...runs, timelines], "compare", "--run", "12", "--with", "13", ...(json ? ["--json"] : []));
+  const result = await run([...runs, timelines, definition], "compare", "--run", "12", "--with", "13", ...(json ? ["--json"] : []));
   expect(result.code, result.error).toBe(0);
   for (const value of hidden) expect(result.text).not.toContain(value);
-  expect(result.calls).toHaveLength(4);
+  expect(result.calls).toHaveLength(json ? 4 : 5);
   if (json) expect(JSON.parse(result.text).parameterChanges).toEqual(["env", "apiToken", "tags", "nested"]);
   else {
     expect(result.text).toContain("env: dev -> test");
