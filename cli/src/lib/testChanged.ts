@@ -1,4 +1,4 @@
-import { countsOf, localRuns, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
+import { completePass as passed, countsOf, localRuns, outcomeOf, recordLocalRuns, type LocalRun } from "./localTests.js";
 import { readSkipHere, skipFor } from "./testSkipHere.js";
 import { switchedOffIn, switchedOffNote } from "./testGuard.js";
 import { spawnSync, withoutShell } from "./proc.js";
@@ -61,8 +61,8 @@ const isTest = (p: string): boolean => PY_TEST.test(p) || JS_TEST.test(p) || /(^
 const MAX_CONFIG_TESTS = 3;
 const CONFIG = /\.(ya?ml|json|sql|toml)$/i;
 const CODE = /\.(py|[cm]?[jt]sx?)$/i;
-/** A file no test belongs to (markdown, text, images): changing only these never needs the tests again. */
-export const isDocOnly = (p: string): boolean => !isTest(p) && !CODE.test(p) && !CONFIG.test(p) && !/(^|\/)(Dockerfile|Makefile|requirements[^/]*\.txt|\.pre-commit-config\.yaml)$/i.test(p);
+/** Conventional documentation paths only. Text files under source and test folders can be fixtures. */
+export const isDocOnly = (p: string): boolean => /^(?:README|CHANGELOG|CONTRIBUTING|docs\/[^/]+)\.(?:md|markdown|rst|adoc)$/i.test(p);
 const arr = (v: string | string[] | undefined): string[] => (Array.isArray(v) ? v : v ? [v] : []);
 
 const stem = (p: string): string => {
@@ -492,7 +492,6 @@ export function testHooksOn(root: string, stage: "commit" | "push"): string[] {
 }
 
 const OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-const passed = (r: LocalRun): boolean => !!r.command && r.exit === 0 && !r.failed && r.passed !== 0 && !r.incomplete;
 
 /** Reporting only. A resumed push has no new commit step. Name recorded local results for
  * the exact pushed tree, without treating them as proof of a new run or a reason to skip a hook. */
@@ -561,6 +560,12 @@ export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: 
   const dbtNotTested = !!r.dbt?.some((d) => d.notTested || (d.needsWorkspace && d.command));
   const picked = r.tests.reduce((n, t) => n + (t.only?.length ?? 0), 0);
   const names = r.tests.flatMap((t) => (t.only ? t.only.map((id) => id.replace(/^.*\//, "")) : [t.file.replace(/^.*\//, "")])).slice(0, 4).join(", ");
+  const incomplete = r.runs?.some((run) => !passed(run)) || !!r.notRunHere?.length;
+  const notRun = r.notRunHere?.length ? `; ${r.notRunHere.join("; ")}` : "";
+  if (incomplete) {
+    const what = `the local selection was incomplete${notRun}`;
+    return { ids: [], what, line: `${before}: ${what}; no test hooks skipped` };
+  }
   const what = r.runs?.length
     ? `${r.tests.length} test file(s) of the changed files passed (${r.runs.map((x) => outcomeOf(x, false)).join("; ")})`
     : r.skipped
@@ -579,8 +584,7 @@ export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: 
         : dbtNotTested
           ? "none ran: the dbt change was not tested"
           : "none: no test touches the changed files";
-  const notRun = r.notRunHere?.length ? `; ${r.notRunHere.join("; ")}` : "";
-  return { ids, what: `${short}${notRun}`, line: `${before}: ${what}${notRun}; ${skipped}` };
+  return { ids, what: short, line: `${before}: ${what}; ${skipped}` };
 }
 
 /** A plain pre-push hook script (not the pre-commit framework) that starts a test runner: its path, or undefined. */
@@ -619,13 +623,14 @@ export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target:
   return { target, base, team, ...(note ? { note } : {}) };
 }
 
-/** Compare the tested files, including uncommitted changes, deletions and both sides of renames.
- * A missing tree or an unfamiliar extension means run the tests. */
-function onlyDocsSince(root: string, from: string, tree: string, rules: TestsConfig["map"]): string[] | undefined {
-  if (!OBJECT_ID.test(from) || !OBJECT_ID.test(tree)) return undefined;
-  const diff = tryGit(root, ["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", from, tree, "--"]);
+/** Only an established docs location following a clean, tested commit qualifies. Text files elsewhere
+ * can be test inputs. Keep deletions and both sides of renames in the comparison. */
+function onlyDocsSince(root: string, tested: LocalRun, tree: string, rules: TestsConfig["map"]): string[] | undefined {
+  if (!tested.tree || !OBJECT_ID.test(tested.tree) || !OBJECT_ID.test(tested.head) || !OBJECT_ID.test(tree)) return undefined;
+  if (git(root, ["rev-parse", "--verify", `${tested.head}^{tree}`], { allowFail: true }).trim() !== tested.tree) return undefined;
+  const diff = tryGit(root, ["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", tested.tree, tree, "--"]);
   const files = diff.out.split("\0").filter(Boolean);
-  const docs = (f: string) => isDocOnly(f) && /\.(md|mdx|markdown|txt|rst|adoc)$/i.test(f) && !rules?.some((rule) => anyGlob(arr(rule.source), f));
+  const docs = (f: string) => isDocOnly(f) && !rules?.some((rule) => anyGlob(arr(rule.source), f));
   return diff.ok && files.length && files.every(docs) ? files : undefined;
 }
 
@@ -736,7 +741,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
         lines.push(`not run again: nothing changed since these tests passed (${tested.at.slice(11, 16)} UTC)`);
         return lines.join("\n");
       }
-      const since = onlyDocsSince(root, tested.tree, tree, cfg.map);
+      const since = onlyDocsSince(root, tested, tree, cfg.map);
       if (since) {
         if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "only docs changed since the tests passed", since });
         lines.push(`not run again: since these tests passed (${tested.head.slice(0, 7)}) only docs changed (${since.slice(0, 5).join(", ")}${since.length > 5 ? ", ..." : ""})`);
@@ -767,7 +772,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     // each outcome is kept on this PC (lib/localTests.ts) for dpek itself (tests.wholeSuite once per commit); never in the PR
     const head = wholeHead || git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
     if (o.background && expected > BACKGROUND_AFTER_MS) {
-      const line = startBackground(ctx, { root, commands: runnable, run: parallel.run, ...(parallel.workers ? { workers: parallel.workers } : {}), ...(parallel.venv ? { venv: true } : {}), startedAt: new Date((ctx.now ?? Date.now)()).toISOString(), expectedMs: expected, tree, head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}) });
+      const line = startBackground(ctx, { root, commands: runnable, ...(runWhole ? { requiredSuite: whole } : {}), ...(notRunHere.length ? { incomplete: true } : {}), run: parallel.run, ...(parallel.workers ? { workers: parallel.workers } : {}), ...(parallel.venv ? { venv: true } : {}), startedAt: new Date((ctx.now ?? Date.now)()).toISOString(), expectedMs: expected, tree, head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}) });
       if (o.json) return JSON.stringify({ ...result, ran: false, background: { state: "running", expectedMs: expected, run: parallel.run } });
       // the same Python as a run in the foreground (testBackground.runBackground), said in the same line
       const bgPy = testEnv(root);
@@ -789,6 +794,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       const r = env ? runner(exec, root, env) : runner(exec, root);
       let code = typeof r === "number" ? r : r.code;
       let output = typeof r === "number" ? "" : r.output;
+      let incomplete = false;
       // a test file that imports a package this PC does not have (fabric_cicd): left out, the rest runs, one line says why
       if (code !== 0 && /pytest/.test(exec) && missingModuleErrors(output)) {
         const again = `${exec} --continue-on-collection-errors`;
@@ -797,14 +803,22 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
         const still = missingModuleErrors(out2);
         if (still) {
           code = 0;
+          incomplete = true;
           output = out2;
           notRunHere.push(`not run here: ${still.files.join(", ") || "a test file"}: module ${still.modules.join(", ")} is not installed on this PC (pip install ${still.modules.map((m) => m.replace(/_/g, "-")).join(" ")} to run it; it cannot be installed here, another Python: dpek test skip-here add ${still.modules[0]} --reason \"<why>\"); the other tests ran${py ? "" : `. ${noVenvHint(root)}`}`);
           lines.push(notRunHere[notRunHere.length - 1]);
         }
       }
       const run: LocalRun = { command: c, exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}), ...(tree ? { tree } : {}), ...(parallel.workers ? { workers: parallel.workers } : {}) };
+      if (incomplete) run.incomplete = true;
+      const requiredIncomplete = c === whole && code === 0 && !passed(run);
       runs.push(run);
-      if (branch) recordLocalRun(root, notRunHere.length ? { ...run, incomplete: true } : run);
+      if (branch && (code !== 0 || requiredIncomplete || i === runnable.length - 1)) recordLocalRuns(root, runs, !!notRunHere.length || (tooBroad && !runWhole));
+      if (requiredIncomplete) {
+        if (!o.json) for (const l of lines) ctx.out(l);
+        const reason = "tests failed: the required whole suite did not run completely";
+        throw new TestsFailed(reason, JSON.stringify({ ...result, ran: true, failed: true, reason, runs, notRunHere }));
+      }
       if (code !== 0) {
         if (!o.json) for (const l of lines) ctx.out(l);
         // the work error log: the first real error of the test output; seen before? its known cause and fix
@@ -814,7 +828,11 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
         throw new TestsFailed(`tests failed (exit ${code}): ${c}`, JSON.stringify({ ...result, ran: true, failed: true, runs, ...failedTestsOf(output), ...(notRunHere.length ? { notRunHere } : {}) }));
       }
     }
-    if (!o.json) lines.push(`changed tests passed (${runs.map((r) => outcomeOf(r, false)).join("; ")}); this is for you, not for the PR (its test table holds only functional tests)`);
+    if (!o.json) {
+      const status = runs.every(passed) ? "changed tests passed" : runs.some((r) => r.passed && !r.failed)
+        ? "changed tests passed in part only" : "no verified pass for the changed tests";
+      lines.push(`${status} (${runs.map((r) => outcomeOf(r, false)).join("; ")}); this is for you, not for the PR (its test table holds only functional tests)`);
+    }
   }
   // a test switched off to get green is a fact the agent and the user see (it stops nothing)
   const off = switchedOffIn(root, { base });

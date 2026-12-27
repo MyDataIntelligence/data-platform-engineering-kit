@@ -60,20 +60,36 @@ export function countsOf(output: string): { passed?: number; failed?: number; sk
     const n = (...k: string[]) => k.reduce((a, w) => a + Number(new RegExp(`(\\d+) ${w}(?:,|$)`).exec(own)?.[1] ?? 0), 0);
     return { passed: n("success", "pass"), failed: n("error", "fail", "runtime error"), skipped: n("skipped", "skip") };
   }
-  const lines = text.split(/\r?\n/).filter((l) => /\b\d+ (passed|failed)\b/.test(l));
+  // A zero exit can mean no test actually ran (e.g. all skipped).
+  const unittest = /^Ran (\d+) tests? in .*\r?\n\s*OK(?: \(skipped=(\d+)\))?\s*$/m.exec(text);
+  if (unittest && Number(unittest[1]) === Number(unittest[2] ?? 0)) return { passed: 0, skipped: Number(unittest[2] ?? 0) };
+  const lines = text.split(/\r?\n/).filter((l) => /\b\d+ (passed|failed|skipped)\b/.test(l));
   const last = lines.filter((l) => /tests?\b|=====|passed in|failed in/i.test(l)).pop() ?? lines.pop();
   if (!last) return {};
   const n = (w: string) => {
     const m = new RegExp(`(\\d+) ${w}`).exec(last);
     return m ? Number(m[1]) : undefined;
   };
-  return { passed: n("passed"), failed: n("failed"), skipped: n("skipped") };
+  const skipped = n("skipped");
+  return { passed: n("passed") ?? (skipped ? 0 : undefined), failed: n("failed"), skipped };
 }
 
+export const completePass = (r: LocalRun): boolean =>
+  !!r.command && r.exit === 0 && !r.failed && r.passed !== 0 && (r.passed !== undefined || !r.skipped) && !r.incomplete;
+
 export function recordLocalRun(root: string, run: LocalRun): void {
+  recordLocalRuns(root, [run]);
+}
+
+/** Persist a selection together. Readers must not see the first command as proof for the entire tree. */
+export function recordLocalRuns(root: string, runs: LocalRun[], incomplete = false): void {
+  if (!runs.length) return;
   const s = read(root);
-  const list = (s.branches[run.branch] ?? []).filter((r) => r.command !== run.command || r.criterion !== run.criterion);
-  s.branches[run.branch] = [...list, run].slice(-20);
+  const partial = incomplete || runs.some((run) => !completePass(run));
+  for (const run of runs) {
+    const list = (s.branches[run.branch] ?? []).filter((r) => r.command !== run.command || r.criterion !== run.criterion);
+    s.branches[run.branch] = [...list, partial ? { ...run, incomplete: true } : run].slice(-20);
+  }
   ensureDir(dpekDir(root));
   const tmp = `${file(root)}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(s, null, 2), "utf8");

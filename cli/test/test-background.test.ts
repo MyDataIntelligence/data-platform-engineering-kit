@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { boardFor, readJobs } from "../src/lib/jobs.js";
-import { recordLocalRun } from "../src/lib/localTests.js";
+import { localRuns, recordLocalRun } from "../src/lib/localTests.js";
 import { backgroundFile, expectedMs, parallelPlan, readBackground, runBackground } from "../src/lib/testBackground.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
 
@@ -34,6 +34,18 @@ function slowRepo(suite: string) {
 }
 
 describe("long test runs go to the background by themselves", () => {
+  it("keeps a failed required suite together with the other results and refuses an all-skipped pass", async () => {
+    const { dir, ctx, run } = slowRepo('console.log(process.argv[2] === "all" ? "=== 1 skipped in 0.02s ===" : "1 passed");\n');
+    write(dir, ".agents/skills/_shared/references/team.yaml", 'repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node suite.js {tests}"\n  wholeSuite:\n    command: "node suite.js all"\n    beforePrTo: [main]\n');
+    expect((await run(["test", "changed", "--run"])).code).toBe(0);
+    expect(readBackground(dir)?.requiredSuite).toBe("node suite.js all");
+    runBackground(ctx, backgroundFile(dir));
+    expect(readBackground(dir)?.state).toBe("failed");
+    const recorded = localRuns(dir, "feature/42-orders");
+    expect(recorded).toHaveLength(2);
+    expect(recorded.map(r => [r.exit, r.incomplete])).toEqual([[0, true], [0, true]]);
+  });
+
   it("a run that took 200 s here starts in the background with a job on the board; the outcome comes with wait --tests", async () => {
     const { dir, ctx, started, run } = slowRepo('console.log("690 passed in 1.2s"); process.exit(0);\n');
     const first = await run(["test", "changed", "--run"]);
