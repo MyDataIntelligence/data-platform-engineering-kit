@@ -7,6 +7,7 @@ import { BrowseError, cached, guarded, meOf, normPath, parseRef, repoClientOf, T
 import { NEVER_PUSH } from "./push.js";
 import { zipEntries, zipRead } from "./zip.js";
 import { ADO_PARALLEL, pool } from "../pool.js";
+import { trace } from "../trace.js";
 
 /**
  * The pipeline browser: the pipelines of a project as a folder tree with their latest run, one pipeline with its latest
@@ -563,49 +564,116 @@ export async function browseDrafts(b: Browse, project: string): Promise<{ projec
   });
 }
 
-/** Removes a draft pipeline and its branch; only `draft-*` in `\Drafts`, made by the signed-in user, on a branch that is not protected. */
-export async function browseDraftDelete(b: Browse, project: string, id: number, o: { keepBranch?: boolean } = {}): Promise<{ deleted: { pipeline: { id: number; name: string }; runs: number; branch: string | null; repo: string | null }; runsKept: number; branchKept: string | null }> {
+interface DraftRunIssue {
+  id: number;
+  reason: string;
+}
+
+export interface DraftDeleted {
+  deleted: { pipeline: { id: number; name: string }; runs: number; branch: string | null; repo: string | null };
+  runsKept: number;
+  branchKept: string | null;
+  runIssues?: DraftRunIssue[];
+  dryRun?: true;
+}
+
+/** Removes an owned draft pipeline, its unretained runs, and its own unprotected branch. */
+export async function browseDraftDelete(b: Browse, project: string, id: number, o: { keepBranch?: boolean } = {}): Promise<DraftDeleted> {
   const me = await meOf(b);
   const c = b.client.forProject(project);
   return guarded(b, project, async () => {
     const d = await c.get<DefRaw>(`build/definitions/${id}`);
+    if (d.id !== id) throw new BrowseError("failed", `the definition returned does not match pipeline ${id}; nothing was removed`);
     if (!isDraftDef(d)) throw new BrowseError("badInput", `${d.name} is not a draft (only pipelines named draft-... in ${DRAFT_FOLDER} are removed here)`);
     if (!me.id || d.authoredBy?.id?.toLowerCase() !== me.id.toLowerCase()) throw new BrowseError("noAccess", `${d.name} was made by ${d.authoredBy?.displayName ?? "someone else"}; only the one who made a draft removes it here`);
     const branch = short(d.repository?.defaultBranch);
-    // the runs go first (Azure DevOps keeps the runs of a removed pipeline). A run holds the automatic retention leases of its own
-    // pipeline ("Pipeline:<id>", "Branch:<repo>:<ref>"): those go with it; a lease of something else (a release, a person) keeps the
-    // run, counted in runsKept
-    const ids = ((await c.get<{ value?: { id: number }[] }>("build/builds", { definitions: id, $top: 1000 })).value ?? []).map((x) => x.id);
-    // up to 1000 runs of two or three calls each: ADO_PARALLEL runs at a time, not one after the other
-    const gone = await pool(ids, ADO_PARALLEL, async (r) => {
+    const refName = branch ? `refs/heads/${branch}` : undefined;
+    const listed = await c.request<{ value?: { id: number; definition?: { id?: number } }[] }>(
+      "GET", "build/builds", { query: { definitions: id, $top: 1000 } },
+    );
+    if (!Array.isArray(listed.data.value) || listed.headers.has("x-ms-continuationtoken"))
+      throw new BrowseError("failed", `the run list is incomplete for pipeline ${id}; nothing was removed`);
+    const ids = [...new Set(listed.data.value.map((x) => {
+      if (!Number.isSafeInteger(x?.id) || x.id < 1 || (x.definition?.id !== undefined && x.definition.id !== id))
+        throw new BrowseError("failed", `the run list contains an unverified run for pipeline ${id}; nothing was removed`);
+      return x.id;
+    }))];
+    // Runs go first. Only the exact pipeline and branch can own leases this cleanup may remove.
+    const expectedOwners = new Set([`pipeline:${id}`]);
+    if (d.repository?.id && refName) expectedOwners.add(`branch:${d.repository.id}:${refName}`.toLowerCase());
+    const results = await pool(ids, ADO_PARALLEL, async (run): Promise<true | false | DraftRunIssue> => {
+      let leases;
       try {
-        const leases = (await c.get<{ value?: { leaseId: number; ownerId?: string; definitionId?: number }[] }>(`build/builds/${r}/leases`).catch(() => ({ value: [] }))).value ?? [];
-        const own = leases.filter((l) => /^(pipeline|branch):/i.test(l.ownerId ?? "") && (l.definitionId === undefined || l.definitionId === id) && (!/^pipeline:/i.test(l.ownerId ?? "") || (l.ownerId ?? "").toLowerCase() === `pipeline:${id}`));
-        if (own.length < leases.length) return false;
-        if (own.length) await c.del("build/retention/leases", { ids: own.map((l) => l.leaseId).join(",") });
-        await c.del(`build/builds/${r}`);
+        const response = await c.request<{ value?: { leaseId: number; ownerId?: string; definitionId?: number }[] }>("GET", `build/builds/${run}/leases`);
+        leases = response.data.value;
+        if (!Array.isArray(leases) || response.headers.has("x-ms-continuationtoken"))
+          return { id: run, reason: "retention leases could not be verified: the list is incomplete" };
+      } catch (e) {
+        return { id: run, reason: `retention leases could not be verified: ${(e as Error).message}` };
+      }
+      if (!leases.every((l) => Number.isSafeInteger(l?.leaseId) && l.leaseId > 0 &&
+          expectedOwners.has(l.ownerId?.toLowerCase() ?? "") && (l.definitionId === undefined || l.definitionId === id))) return false;
+      let removedLeases = 0;
+      try {
+        if (leases.length) {
+          await c.del("build/retention/leases", { ids: leases.map((l) => l.leaseId).join(",") });
+          removedLeases = leases.length;
+        }
+        await c.del(`build/builds/${run}`);
         return true;
-      } catch {
-        return false; // kept: counted in runsKept
+      } catch (e) {
+        return { id: run, reason: `run was not removed${removedLeases ? ` after removing ${removedLeases} lease(s)` : ""}: ${(e as Error).message}` };
       }
     });
-    const runs = gone.filter(Boolean).length;
-    await c.del(`build/definitions/${id}`);
+    const runs = results.filter((r) => r === true).length;
+    const runIssues = results.filter((r): r is DraftRunIssue => typeof r === "object");
+    const runsKept = ids.length - runs;
+    try {
+      await c.del(`build/definitions/${id}`);
+    } catch (e) {
+      throw new Error(`draft pipeline ${id} removal was not confirmed: ${runs} run(s) removed, ${runsKept} kept; the branch was not changed: ${(e as Error).message}`);
+    }
+
     let branchGone: string | null = null;
     let kept: string | null = null;
-    // only a branch made for the draft goes with it: its name holds "draft-" (New Draft Pipeline names it so)
     if (branch && o.keepBranch) kept = `branch ${branch} is kept, as asked`;
-    else if (branch && !/draft-/i.test(branch)) kept = `branch ${branch} is kept: its name does not say it was made for the draft`;
+    else if (branch && !branch.split("/").at(-1)?.toLowerCase().startsWith(DRAFT_PREFIX))
+      kept = `branch ${branch} is kept: its name does not say it was made for the draft`;
     else if (branch && protectedBranch(branch)) kept = `branch ${branch} is protected and is kept`;
-    else if (branch && d.repository?.id) {
-      const rc = repoClientOf(b, project, d.repository.id);
-      const repo = await rc.get<{ defaultBranch?: string }>(rc.repoPath());
-      const ref = ((await rc.get<{ value?: { name: string; objectId: string }[] }>(`${rc.repoPath()}/refs`, { filter: `heads/${branch}` })).value ?? []).find((r) => r.name === `refs/heads/${branch}`);
-      if (ref && short(repo.defaultBranch) !== branch) {
-        await rc.post(`${rc.repoPath()}/refs`, [{ name: ref.name, oldObjectId: ref.objectId, newObjectId: ZERO }]);
-        branchGone = branch;
-      } else if (ref) kept = `branch ${branch} is the default branch of the repository and is kept`;
+    else if (branch && refName) {
+      try {
+        if (!d.repository?.id || !d.repository.defaultBranch?.startsWith("refs/heads/"))
+          throw new Error("the draft's repository or branch could not be verified");
+        const rc = repoClientOf(b, project, d.repository.id);
+        const repo = await rc.get<{ id?: string; defaultBranch?: string }>(rc.repoPath());
+        if (!repo.defaultBranch?.startsWith("refs/heads/") || (repo.id !== undefined && repo.id !== d.repository.id))
+          throw new Error("the repository's identity or default branch could not be verified");
+        if (repo.defaultBranch === refName) kept = `branch ${branch} is the default branch of the repository and is kept`;
+        else {
+          const refs = await rc.get<{ value?: { name: string; objectId: string }[] }>(`${rc.repoPath()}/refs`, { filter: `heads/${branch}` });
+          if (!Array.isArray(refs.value)) throw new Error("the branch list could not be verified");
+          const matching = refs.value.filter((r) => r?.name === refName);
+          if (!matching.length) kept = `branch ${branch} was already absent`;
+          else {
+            const [ref] = matching;
+            if (matching.length !== 1 || !/^[0-9a-f]{40}$/i.test(ref.objectId) || ref.objectId === ZERO)
+              throw new Error("the branch commit could not be verified");
+            const changed = await rc.post<{ value?: { name?: string; success?: boolean; updateStatus?: string }[] }>(
+              `${rc.repoPath()}/refs`, [{ name: ref.name, oldObjectId: ref.objectId, newObjectId: ZERO }],
+            );
+            const [confirmation] = changed.value ?? [];
+            if (!trace.dryRun && (changed.value?.length !== 1 || confirmation?.success !== true || (confirmation.name !== undefined && confirmation.name !== refName)))
+              throw new Error(`Azure DevOps did not confirm the ref update: ${confirmation?.updateStatus ?? "unknown"}`);
+            branchGone = branch;
+          }
+        }
+      } catch (e) {
+        kept = `branch ${branch} was not removed or its removal could not be confirmed: ${(e as Error).message}`;
+      }
     }
-    return { deleted: { pipeline: { id: d.id, name: d.name }, runs, branch: branchGone, repo: d.repository?.name ?? null }, runsKept: ids.length - runs, branchKept: kept };
+    return {
+      deleted: { pipeline: { id: d.id, name: d.name }, runs, branch: branchGone, repo: d.repository?.name ?? null },
+      runsKept, branchKept: kept, ...(runIssues.length ? { runIssues } : {}), ...(trace.dryRun ? { dryRun: true } : {}),
+    };
   });
 }
