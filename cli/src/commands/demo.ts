@@ -255,8 +255,23 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
 
   if (sub === "list") {
-    const all = D.listDemos(ctx.env).map((s) => D.readDemo(ctx.env, s));
-    return out(all.map((d) => ({ id: d.slug, title: d.title, stories: d.stories.map((s) => s.id), folder: D.demoFolder(ctx.env, d.slug) })), all.map((d) => `${d.slug}: ${d.title} (${d.stories.length} stories)`).join(NL) || 'no demos on this PC yet: dpek demo start --story <id>');
+    const rows: { id: string; title: string; stories: number[]; folder: string }[] = [];
+    const unreadable: string[] = [];
+    for (const slug of D.listDemos(ctx.env)) {
+      try {
+        const d = D.readDemo(ctx.env, slug);
+        const stories = d.stories.map((s) => s.id);
+        if (d.slug !== slug || typeof d.title !== "string" || stories.some((id) => !Number.isSafeInteger(id) || id < 1))
+          throw new DpekError("invalid demo metadata");
+        rows.push({ id: slug, title: d.title, stories, folder: D.demoFolder(ctx.env, slug) });
+      } catch {
+        unreadable.push(JSON.stringify(slug));
+      }
+    }
+    const empty = unreadable.length ? "no readable demos on this PC" : "no demos on this PC yet: dpek demo start --story <id>";
+    out(rows, rows.map((d) => `${d.id}: ${d.title} (${d.stories.length} stories)`).join(NL) || empty);
+    if (unreadable.length) throw new DpekError(`invalid or unreadable demo.json for ${unreadable.join(", ")}; check those files or run dpek demo start again`);
+    return;
   }
   if (!["items", "shots", "mark", "check", "slides", "live"].includes(sub ?? "")) throw new DpekError(`usage:${NL}${DEMO_USAGE}`);
 
