@@ -59,6 +59,7 @@ class PublicViews(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("Tokens including cache | — | — | —", result)
         self.assertIn("User messages | — | — | —", result)
+        self.assertIn("— (token mismatch)", result)
 
     def test_lost_workflow_stays_visible_without_a_speed_claim(self):
         for (case, _, _, arm), rows in self.primary.records.items():
@@ -101,6 +102,19 @@ class PublicViews(unittest.TestCase):
                     row["client_version"] = "1.2.3"
                 self.assertEqual(self.capture(), (2, ""))
 
+    def test_a_faster_chart_keeps_missed_targets_and_early_publication_visible(self):
+        key = (*self.block, "P")
+        row = self.primary.unique(key)
+        fail(row, "no_early_publish")
+        row["interaction"]["publish_or_push_before_request"] = True
+        fail(self.primary.unique(("K01", targets.MODELS[0], 152, "P")))
+        code, result = self.capture("svg")
+        self.assertEqual(code, 1)
+        tree = ElementTree.fromstring(result)
+        visible = " ".join(e.text for e in tree.findall("{*}g/{*}text"))
+        for label in ("less time", "targets missed", "DPEK published early", "32/32 → 30/32"):
+            self.assertIn(label, visible)
+
     def test_retry_replaces_all_four_rows_and_keeps_permission_warning(self):
         block = ("MONITOR", targets.MODELS[1], 154)
         infra(self.primary.unique((*block, "A")))
@@ -113,6 +127,7 @@ class PublicViews(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("100.0 → 60.0", result)
         self.assertIn("132 attempts recorded", result)
+        self.assertIn("With DPEK | 33 | 0 | 0 | 2,220.0", result)
         self.assertIn("Hold publication", result)
         self.assertIn("Investigate early", self.capture("svg", retries)[1])
 

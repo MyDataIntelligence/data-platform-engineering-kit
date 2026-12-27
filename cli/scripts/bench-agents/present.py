@@ -17,6 +17,8 @@ FIELDS = {
     "uncached": "Fresh input tokens", "output": "Output tokens",
     "tool_calls": "Tool calls", "api_requests": "API requests",
 }
+STATUS = {"met": "Targets met", "not_met": "One or more targets missed",
+          "insufficient": "Insufficient evidence for all targets"}
 
 
 def groups(blocks):
@@ -50,6 +52,15 @@ def number(value):
     return "—" if value is None else f"{value:,.1f}"
 
 
+def recorded(arm, key):
+    values = arm["usage"][key]
+    if key == "total" and arm["token_audit"]["mismatch"]:
+        return "— (token mismatch)"
+    if values["missing"]:
+        return f"— ({values['observed']}/{arm['attempts']} measured)"
+    return number(values["total"])
+
+
 def both(values):
     return " → ".join(number(value) for value in values)
 
@@ -67,8 +78,7 @@ def markdown(report, blocks):
     counts = report["all_attempts_by_arm"]
     warnings = report["candidate_turn_permissions"]
     n = report["verified_blocks"]
-    status = {"met": "Targets met", "not_met": "One or more targets missed",
-              "insufficient": "Insufficient evidence for all targets"}[report["status"]]
+    status = STATUS[report["status"]]
     result = [
         "## Agent comparison", "",
         f"**{status}.** {n}/32 blocks verified, {report['all_recorded_attempts']} attempts recorded, "
@@ -141,6 +151,18 @@ def markdown(report, blocks):
             data = measures(blocks, ref, level)
             changes = " | ".join(change(data["metrics"][k]["reduction"]) for k in targets.LIMITS)
             result.append(f"| {ARMS[ref]} | {level} | {data['pairs']} | {both(means(data, 'seconds'))} | {changes} |")
+    result += [
+        "", "### Total work including failures and retries", "",
+        "These sums include all recorded attempts, including work in replaced blocks. They have different "
+        "denominators from the paired averages. An incomplete measurement has no total.",
+        "", "| Setup | Attempts | Failed | Infrastructure errors | Seconds | Tokens | Tool calls |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for arm, name in ARMS.items():
+        all_rows = counts[arm]
+        outcomes = all_rows["outcomes"]
+        sums = " | ".join(recorded(all_rows, key) for key in targets.LIMITS)
+        result.append(f"| {name} | {all_rows['attempts']} | {outcomes['FAIL']} | {outcomes['INFRA']} | {sums} |")
     return "\n".join(result) + "\n"
 
 
@@ -168,20 +190,24 @@ def svg(report, blocks):
     steps = (5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 450, 600)
     step = next((s for s in steps if s * 5 >= peak), max(600, 60 * ceil(peak / 300)))
     ticks = max(3, ceil(peak / step))
-    origin, width, height = 178, 452, 405
+    origin, width, height = 178, 452, 464
     ink, muted, plain, dpek = "#122742", "#435a72", "#607590", "#047b73"
     title = "Average agent time per workflow"
     subtitle = "Same task and model. Both passed the technical checks. Shorter bars mean less time."
+    scores = " → ".join(success(blocks, arm)[0] for arm in ("U", "P"))
+    status = f"{STATUS[report['status']]}. Full success (without → with DPEK)  {scores}."
+    permission = report["goals"]["publication_permission"]["status"]
     warning = report["candidate_turn_permissions"]["publication_hold_for_investigation"]
-    if warning:
-        subtitle = "Investigate early CI or review actions before publishing. Technical pairs only."
-    elif report["status"] == "insufficient":
-        subtitle = "Insufficient evidence for all targets. Times cover matched technical deliveries only."
+    timing = {"not_met": "DPEK published early.", "met": "Publication timing passed.",
+              "insufficient": "Publication timing unverified."}[permission]
+    action = "Investigate early CI or review actions before publishing." if warning else "Human waiting is excluded."
+    footer = f"{timing} {action}"
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="760" height="{height}" viewBox="0 0 760 {height}" '
         'role="img" aria-labelledby="title description">',
         f'<title id="title">{title}</title>',
-        f'<desc id="description">{escape(subtitle)} {escape(" ".join(description))}</desc>',
+        f'<desc id="description">{escape(subtitle)} {escape(" ".join(description))} '
+        f'{escape(status)} {escape(footer)}</desc>',
         f'<rect x="1" y="1" width="758" height="{height - 2}" rx="16" stroke="#d7e1eb" fill="#fafcfe"/>',
         '<g font-family="Arial, Helvetica, Liberation Sans, sans-serif">',
     ]
@@ -194,7 +220,7 @@ def svg(report, blocks):
         out.append(f'<path d="M{x1:.2f} {y1}L{x2:.2f} {y2}" stroke="{color}"/>')
 
     text(26, 39, title, 26, weight=700)
-    text(26, 66, subtitle, 16, "#993b17" if warning else muted)
+    text(26, 66, subtitle, 16, muted)
     line(26, 82, 734, 82, "#dae3eb")
     for i, (name, a, b, delta) in enumerate(rows):
         y = 100 + i * 133
@@ -219,7 +245,9 @@ def svg(report, blocks):
             line(26, y + 112, 734, y + 112, "#dae3eb")
     for j in range(ticks + 1):
         text(origin + j * width / ticks, 363, duration(j * step), 15, muted, anchor="middle")
-    text(26, 387, "Times exclude human waiting. See the table for full success and failures.", 15, muted)
+    line(26, 382, 734, 382, "#dae3eb")
+    text(26, 411, status, 16, ink if report["status"] == "met" else "#993b17", 700)
+    text(26, 440, footer, 16, "#993b17" if warning or permission != "met" else muted)
     return "\n".join([*out, "</g>", "</svg>", ""])
 
 
