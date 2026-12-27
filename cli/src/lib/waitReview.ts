@@ -42,6 +42,7 @@ export function reviewSummary(reads: SnapshotReads, prRef?: string, failedLog?: 
     const comment = t.comments.at(-1)!;
     return {
       threadId: t.threadId, ...(t.file ? { file: clip(oneLine(t.file), 160), line: t.line } : {}),
+      ...(t.replyRef ? { replyRef: t.replyRef } : {}),
       author: clip(oneLine(comment.author), 80), text: clip(oneLine(comment.text), 900), comments: t.comments.length,
     };
   });
@@ -49,7 +50,10 @@ export function reviewSummary(reads: SnapshotReads, prRef?: string, failedLog?: 
   // short previews if the reader will need the full thread history anyway.
   const more = open.length > shown.length || shown.some(t => t.comments > 1 || t.text.endsWith("…"))
     || shown.reduce((n, t) => n + t.text.length, 0) > MAX_THREADS * PREVIEW;
-  if (more) for (const t of shown) t.text = clip(t.text, PREVIEW);
+  if (more) for (const t of shown) {
+    t.text = clip(t.text, PREVIEW);
+    delete t.replyRef;
+  }
   return {
     pr: snapshot.prId, ...(prRef ? { url: prRef } : {}), status: snapshot.prStatus, draft: snapshot.draft, head: snapshot.head, merge: snapshot.merge, target: snapshot.target, mergeTarget: snapshot.mergeTarget,
     pipeline, runs: runs.map((r) => ({ id: r.id, state: r.state })), open: open.length, threads: shown,
@@ -65,8 +69,9 @@ export function reviewText(r: NonNullable<ReturnType<typeof reviewSummary>>): st
   for (const t of r.threads) {
     const location = t.file ? ` ${t.file}${t.line ? `:${t.line}` : ""}` : "";
     lines.push(...untrustedBlock(`Thread ${t.threadId}${location}`, t.author, t.text));
+    if (t.replyRef) lines.push(`Reply reference: ${t.replyRef}`);
   }
-  if (r.more) lines.push(`Full discussion: ${r.more}`);
+  if (r.more) lines.push(`Full discussion: ${r.more} --json`);
   if (r.failedLog?.text) lines.push(...untrustedBlock(`Failed log (run ${r.failedLog.run}, log ${r.failedLog.log})`, "pipeline", r.failedLog.text));
   else if (r.failedLog?.unavailable) lines.push(`Failed log unavailable: ${r.failedLog.unavailable}`);
   if (r.status === "active" && (r.pipeline === "failed" || r.open))

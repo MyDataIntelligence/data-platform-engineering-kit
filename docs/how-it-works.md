@@ -43,6 +43,22 @@ definitions, policies and templates 10 min, iterations 1 hour, repositories, pro
 push drops what it changes; a command that writes reads the pull request, the work item and the runs live. `--fresh` (any
 command) or `DPEK_ADO_CACHE=0` skips the cache. No token or secret is ever kept.
 `dpek doctor` checks sign-in, remote, team file, templates, guidelines and installed skills.
+## When review feedback changes
+
+`dpek wait --pr 42 --review` only reads. When the complete feedback fits, it shows a reply reference for each open discussion. For a longer discussion, read `dpek comments get --pr 42 --context` or use the `replyRef` field in `dpek comments get --pr 42 --json`.
+
+After an authorized fix is tested and pushed, use the reference you reviewed in place of the numeric thread ID. Replace the example reference, commit and text with the real ones.
+
+```sh
+dpek comments reply --pr 42 --reply "7@083ef90d248b:fixed:Preserved both columns in commit 5ab31d9."
+```
+
+The same reference works in the `threadId` field of a replies file. Use one answer per referenced thread. Leave the status empty to answer a question without resolving it. A numeric ID alone still works and does not check the earlier discussion.
+
+The CLI checks all references before the first write. When posting and resolving, it checks the discussion again before updating the status. New feedback can leave the answer posted and the discussion open. Inspect the latest comments before trying again, including after a lost response. Avoid resending an existing answer. If the answer is present and the feedback is fully addressed, use the new reference with an empty text field to set only the requested status.
+
+Posting a reply and [changing the thread status](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-threads/update?view=azure-devops-rest-7.1) are separate requests. Feedback arriving during the final update can still be marked resolved. If the returned thread reveals that change, the CLI reports it for review.
+
 ## A new chat when a chat gets big
 
 Every turn sends the whole conversation to the model again, so a long chat costs more per turn. dpek says so itself, at a

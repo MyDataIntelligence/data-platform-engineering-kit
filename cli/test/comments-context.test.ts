@@ -32,6 +32,19 @@ function setup(extra: Route[] = [], threads: unknown=active, prefix=PR) {
 }
 
 describe("comments get --context", () => {
+  it("uses the same reference for JSON and context and keeps it specific to the PR", async () => {
+    const simple = setup();
+    expect(await main(["comments", "get", "--pr", "42", "--json"], simple.ctx)).toBe(0);
+    const ref = JSON.parse(simple.lines[0]).threads[0].replyRef;
+    expect(ref).toMatch(/^7@[a-f0-9]{12}$/);
+    const detail = setup([{ match: refsPath(), respond: () => ({body:{value:[]}}) }]);
+    expect(await main(["comments", "get", "--pr", "42", "--context"], detail.ctx)).toBe(0);
+    expect(detail.lines.join("\n")).toContain(`[reply ${ref}]`);
+    const other = setup([], active, OTHER);
+    expect(await main(["comments", "get", "--pr", LINK, "--json"], other.ctx)).toBe(0);
+    expect(JSON.parse(other.lines[0]).threads[0].replyRef).not.toBe(ref);
+  });
+
   it("adds no default requests, and does not request context without selected threads", async () => {
     const normal=setup();
     expect(await main(["comments","get","--pr","42","--json"],normal.ctx)).toBe(0);
