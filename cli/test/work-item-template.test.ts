@@ -72,13 +72,72 @@ describe("story template: fixed order and a visible source", () => {
     expect(r.out).toContain("## Description");
   });
 
-  it("(d) no access to the templates is skipped silently: built-in, with the hint where to add one", async () => {
+  it("(d) uses a built-in fallback when the read is denied and gives the cause and recovery", async () => {
     const { dir } = makeRepo();
     const r = await run(dir, ["story", "template", "--json"], [{ match: TEMPLATES_LIST, respond: () => ({ status: 403, body: { message: "no access" } }) }]);
     expect(r.code).toBe(0);
     const j = JSON.parse(r.out);
     expect(j.kind).toBe("built-in");
-    expect(j.template).toBe("built-in (no team template found; add .agents/skills/_shared/assets/story-template.md to use your own; added one in Azure DevOps? run again with --refresh-template)");
+    expect(j.template).toContain("built-in (could not read the Azure DevOps team template (HTTP 403)");
+    expect(j.template).toContain("--refresh-template");
+    expect(j.template).toContain(".agents/skills/_shared/assets/story-template.md");
+    expect(j.template).not.toContain("no team template found");
+  });
+
+  it.each([403, 503, "network", "malformed", "bad detail"] as const)("retries a failed %s lookup instead of caching an empty result", async fault => {
+    const { dir } = makeRepo();
+    const home = tmp("dpek-home-");
+    const inaccessible = await run(dir, ["story", "template", "--json"], [
+      { match: TEMPLATES_LIST, respond: () => {
+        if (fault === "network") throw new TypeError("synthetic host details");
+        if (fault === "bad detail") return { body: { value: [{ id: "tpl-1", name: "Synthetic User Story" }] } };
+        return fault === "malformed" ? { body: {} } : { status: fault, headers: { "Retry-After": "0.001" }, body: { message: "synthetic host details" } };
+      } },
+      { match: TEMPLATE_ONE, respond: () => ({ body: {} }) },
+    ], home);
+    expect(inaccessible.code).toBe(0);
+    expect(JSON.parse(inaccessible.out).template).toContain("could not read the Azure DevOps team template");
+    expect(inaccessible.out).not.toContain("synthetic host details");
+    const available = devops([{ id: "tpl-1", name: "Synthetic User Story" }], {
+      "System.Description": "<h2>Context</h2><p>Recovered.</p>",
+    });
+    const recovered = await run(dir, ["story", "template", "--json"], available, home);
+    expect(JSON.parse(recovered.out)).toMatchObject({ kind: "devops", text: expect.stringContaining("Recovered.") });
+    expect(recovered.calls.filter(c => TEMPLATES_LIST.test(c.url))).toHaveLength(1);
+    const cached = await run(dir, ["story", "template", "--json"], [], home);
+    expect(cached.calls).toHaveLength(0);
+  });
+
+  it("does not restore the old cache if an explicit refresh failed", async () => {
+    const { dir } = makeRepo();
+    const home = tmp("dpek-home-");
+    const remote = (text: string) => devops([{ id: "tpl-1", name: "Synthetic User Story" }], {
+      "System.Description": `<h2>Context</h2><p>${text}</p>`,
+    });
+    expect((await run(dir, ["story", "template"], remote("First revision"), home)).out).toContain("First revision");
+    const failed = await run(dir, ["story", "template", "--refresh-template"], [
+      { match: TEMPLATES_LIST, respond: () => ({ status: 503, headers: { "Retry-After": "0.001" } }) },
+    ], home);
+    expect(failed.out).toContain("HTTP 503");
+    expect(failed.out).not.toContain("First revision");
+    const recovered = await run(dir, ["story", "template"], remote("New revision"), home);
+    expect(recovered.out).toContain("New revision");
+  });
+
+  it("warns when the configured file is absent and names invalid local template reads", async () => {
+    const { dir } = makeRepo();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "workItems:\n  storyTemplate: docs/wanted.md\n");
+    write(dir, ".agents/skills/_shared/assets/story-template.md", NL_STORY);
+    const selected = await run(dir, ["story", "template", "--json"]);
+    expect(JSON.parse(selected.out)).toMatchObject({
+      kind: "file", template: ".agents/skills/_shared/assets/story-template.md", warning: expect.stringContaining("configured"),
+    });
+    expect(selected.calls).toHaveLength(0);
+    write(dir, "docs/wanted.md/member", "not a template");
+    const invalid = await run(dir, ["story", "template"]);
+    expect(invalid.code).toBe(1);
+    expect(invalid.errs).toContain("Could not read the work item template");
+    expect(invalid.calls).toHaveLength(0);
   });
 
   it("story create and refine name the template in their result line", async () => {

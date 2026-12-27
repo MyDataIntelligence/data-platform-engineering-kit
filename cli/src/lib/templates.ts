@@ -333,14 +333,21 @@ export function findTemplate(cands: string[], target: string, src: TemplateSourc
     }
   }
   if (src.localRoot) {
+    const readLocal = (file: string): string => {
+      try {
+        return readUtf8(file);
+      } catch {
+        throw new DpekError("Could not read the selected PR template. Check that the template is a readable file.");
+      }
+    };
     for (const p of cands) {
       const full = join(src.localRoot, p);
-      if (existsSync(full)) return { path: p, content: readUtf8(full), from: "local" };
+      if (existsSync(full)) return { path: p, content: readLocal(full), from: "local" };
     }
     const paths = localPaths(src.localRoot);
     for (const p of cands) {
       const hit = caseVariant(paths, p);
-      if (hit) return { path: hit, content: readUtf8(join(src.localRoot, hit)), from: "local" };
+      if (hit) return { path: hit, content: readLocal(join(src.localRoot, hit)), from: "local" };
     }
   }
   return undefined;

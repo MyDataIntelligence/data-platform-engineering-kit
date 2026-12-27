@@ -23,6 +23,7 @@ export interface PrTemplate extends ResolvedTemplate {
   source: string;
   /** the headings of the branch template's block: they stay the last part of the description (templates.ts LAST_MARK) */
   blockHeadings?: string[];
+  warning?: string;
 }
 
 export const DPEK_DEFAULT = "dpek default";
@@ -106,6 +107,9 @@ export function resolvePrTemplate(target: string, src: TemplateSource, team: Tea
   const defaultCands = [...configured, ...TEMPLATE_DIRS.map((d) => (d ? `${d}/` : "") + "pull_request_template.md")];
   const branch = findTemplate(branchCands, target, src);
   const repoDefault = findTemplate(defaultCands, target, src);
+  const warning = configured.length && repoDefault?.path.toLowerCase() !== configured[0].toLowerCase()
+    ? "Configured default PR template was not selected. Check pullRequest.template and the target branch."
+    : undefined;
   const dpek = () => {
     const text = (o.dpekDefault ?? (() => dpekDefaultTemplate(team?.language)))();
     return text ? { path: DPEK_DEFAULT, content: text, from: "dpek" as const } : undefined;
@@ -133,11 +137,12 @@ export function resolvePrTemplate(target: string, src: TemplateSource, team: Tea
         ],
         source: `${short(branch.path)} + ${base.from === "dpek" ? DPEK_DEFAULT : short(base.path)}`,
         blockHeadings: own,
+        ...(warning ? { warning } : {}),
       };
     }
     return one(branch);
   }
-  if (repoDefault) return one(repoDefault);
+  if (repoDefault) return { ...one(repoDefault), ...(warning ? { warning } : {}) };
   if (!hasTeam(team)) {
     const d = dpek();
     if (d) return one(d);

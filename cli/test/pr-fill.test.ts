@@ -207,6 +207,26 @@ describe("dpek pr create / template / fill", () => {
     expect(f[3]).toMatchObject({ name: "Required user actions", suggested: { value: "None" } });
   });
 
+  it("identifies local PR templates and reports that a configured default was not selected", async () => {
+    const dir = setup();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "pullRequest:\n  template: docs/wanted.md\n");
+    const net = fakeFetch([{
+      match: new RegExp(PR_BASE + "/42\\?"),
+      respond: () => ({ body: { ...existing(EMPTY), targetRefName: "refs/heads/without-template-ref" } }),
+    }]);
+    const { ctx, lines, errs } = ctxFor(dir, net.fn);
+    expect(await main(["pr", "template", "--pr", "42", "--json"], ctx, commands)).toBe(0);
+    expect(JSON.parse(lines.join("\n"))).toMatchObject({
+      template: "pull_request_template.md", templateOrigin: "working tree",
+      warning: expect.stringContaining("Configured default PR template was not selected"),
+    });
+    expect(net.calls.map(c => c.method)).toEqual(["GET"]);
+    write(dir, "docs/wanted.md/member", "not a template");
+    expect(await main(["pr", "template", "--pr", "42", "--json"], ctx, commands)).toBe(1);
+    expect(errs.join("\n")).toContain("Could not read the selected PR template");
+    expect(net.calls.map(c => c.method)).toEqual(["GET", "GET"]);
+  });
+
   it("pr fill: one call fills the block (before -> after), writes the PR and requeues the validation that failed", async () => {
     const dir = setup();
     const patched: any[] = [];
