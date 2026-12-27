@@ -19,6 +19,14 @@ FIELDS = {
 }
 STATUS = {"met": "Targets met", "not_met": "One or more targets missed",
           "insufficient": "Insufficient evidence for all targets"}
+AVERAGES = {
+    "time": ("seconds", "Agent time"),
+    "messages": ("user_messages", "Messages from you"),
+    "tokens": ("total", "Tokens incl. reused input"),
+    "tools": ("tool_calls", "Tool calls"),
+    "input": ("uncached", "Fresh input tokens"),
+    "requests": ("api_requests", "Service requests"),
+}
 
 
 def groups(blocks):
@@ -251,6 +259,79 @@ def svg(report, blocks):
     return "\n".join([*out, "</g>", "</svg>", ""])
 
 
+def average(report, blocks, view):
+    """Keep the groups on one scale. Pool the underlying pairs, never the two means."""
+    field, title = AVERAGES[view]
+
+    def label(value):
+        if field == "seconds":
+            return number(value) + " s"
+        if field in ("total", "uncached"):
+            return f"{value:,.0f}" if value >= 1 else number(value)
+        return number(value)
+
+    rows = []
+    description = []
+    for key, name in ((None, "Overall"), ("K01", "Story and change"), ("MONITOR", "Build fix and review")):
+        subset = blocks if key is None else {k: v for k, v in blocks.items() if k[0] == key}
+        data = measures(subset)
+        n = data["pairs"]
+        a, b = means(data, field)
+        group = f"{name} · {n} {'pair' if n == 1 else 'pairs'}"
+        available = a is not None and b is not None
+        outcome = f"Without DPEK {label(a)}, with DPEK {label(b)}" if available else "Average unavailable"
+        description.append(f"{group}. {outcome}.")
+        rows.append((group, a, b, data["metrics"][field]["reduction"]))
+
+    peak = max([v for _, a, b, _ in rows for v in (a, b) if v is not None] + [1])
+    ink, muted, plain, dpek, loss = "#122742", "#435a72", "#607590", "#047b73", "#993b17"
+    scores = " → ".join(success(blocks, arm)[0] for arm in ("U", "P"))
+    status = STATUS[report["status"]]
+    timing = report["goals"]["publication_permission"]["status"]
+    hold = report["candidate_turn_permissions"]["publication_hold_for_investigation"]
+    warning = {"not_met": "Early publication", "insufficient": "Publication timing unknown"}.get(timing, "")
+    if hold:
+        warning = " • ".join(filter(None, (warning, "Check early CI or review actions")))
+    footer = f"Full success {scores} · {status}"
+    height = 362 if warning else 342
+    out = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="424" height="{height}" viewBox="0 0 424 {height}" '
+        'role="img" aria-labelledby="title description">',
+        f'<title id="title">{escape(title)} per workflow</title>',
+        f'<desc id="description">Means on paired technical successes. {escape(" ".join(description))} '
+        f'{escape(footer)}. {escape(warning)}</desc>',
+        f'<rect x="1" y="1" width="422" height="{height - 2}" rx="15" stroke="#d7e1eb" fill="#fafcfe"/>',
+        '<g font-family="Arial, Helvetica, Liberation Sans, sans-serif">',
+    ]
+
+    def text(x, y, value, size=14, color=ink, weight=400, anchor="start"):
+        out.append(f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="{size}" '
+                   f'fill="{color}" font-weight="{weight}">{escape(value)}</text>')
+
+    text(18, 30, title, 22, weight=700)
+    text(18, 51, "Average where both passed the technical checks", 14, muted)
+    for i, (group, a, b, delta) in enumerate(rows):
+        y = 81 + i * 80
+        out.append(f'<path d="M18 {y - 19}h388" stroke="#d7e1eb"/>')
+        text(18, y, group, 15, weight=700)
+        if delta is not None:
+            color = muted if abs(delta) < 0.0005 else ("#05675e" if delta > 0 else loss)
+            text(406, y, change(delta), 15, color, 700, "end")
+        if a is None or b is None:
+            text(18, y + 34, "Average unavailable", color=muted)
+            continue
+        for j, (name, value, color) in enumerate(((ARMS["U"], a, plain), (ARMS["P"], b, dpek))):
+            yy = y + 11 + j * 22
+            text(18, yy + 12, name, 14, muted if not j else "#05675e", 700)
+            out.append(f'<rect x="129" y="{yy}" width="{192 * value / peak:.2f}" height="14" rx="3" fill="{color}"/>')
+            text(406, yy + 12, label(value), 14, weight=700, anchor="end")
+    out.append('<path d="M18 303h388" stroke="#d7e1eb"/>')
+    text(18, 327, footer, 12 if len(footer) > 55 else 13, muted if report["status"] == "met" else loss, 700)
+    if warning:
+        text(18, 348, warning, 13, loss, 700)
+    return "\n".join([*out, "</g>", "</svg>", ""])
+
+
 def render(plan, primary, retries, view):
     """Use the registered scorer, including its whole-block replacement and exit rules."""
     result = targets.assess(plan, primary, retries)
@@ -259,6 +340,6 @@ def render(plan, primary, retries, view):
         return 2
     selected, _ = targets.retry_blocks(primary, retries, plan)
     blocks, _, _, _ = targets.verify_blocks(primary, selected, targets.CLIENT_VERSION)
-    output = {"markdown": markdown, "svg": svg}[view](result, blocks)
+    output = average(result, blocks, view) if view in AVERAGES else {"markdown": markdown, "svg": svg}[view](result, blocks)
     sys.stdout.buffer.write(output.encode("utf-8"))
     return {"met": 0, "not_met": 1, "insufficient": 2}[result["status"]]

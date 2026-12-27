@@ -15,6 +15,7 @@ import sys
 import tarfile
 import tempfile
 
+import present
 import run
 import sandbox
 import targets
@@ -226,7 +227,6 @@ def assess_saved(directory, requested_round=None, json_output=False, view=None):
     if quota:
         print("Collection hit quota. No additional attempt was started.", file=sys.stderr)
     if view:
-        import present
         if any(batch is None for _, _, batch in retries.values()):
             raise RepeatError("A reserved retry has no saved design. Use --assess for the collection details.")
         additions = [(json.loads(plan), batch) for _, plan, batch in retries.values()]
@@ -396,6 +396,8 @@ def parse_args(argv=None):
                         help="Print comparison tables for a completed assessment")
     output.add_argument("--svg", dest="view", action="store_const", const="svg",
                         help="Print a bar chart for a completed assessment")
+    output.add_argument("--average", dest="view", choices=present.AVERAGES,
+                        help="Print a compact SVG with the two workflow means and the pooled mean")
     parser.add_argument("--round", type=int, help="Registered round; defaults to 1 in plan/run mode")
     parser.add_argument("--output", type=Path, help="Fresh main result directory")
     parser.add_argument("--retry", nargs=4, metavar=("MAIN_DIR", "CASE", "MODEL", "REP"),
@@ -408,7 +410,7 @@ def parse_args(argv=None):
     if args.json and not args.assess:
         parser.error("--json requires --assess")
     if args.view and not args.assess:
-        parser.error("--markdown and --svg require --assess")
+        parser.error("--markdown, --svg and --average require --assess")
     if args.round is not None and args.round < 1:
         parser.error("--round must be positive")
     if args.run:

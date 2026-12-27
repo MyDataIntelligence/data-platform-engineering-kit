@@ -101,6 +101,58 @@ class PublicViews(unittest.TestCase):
                 else:
                     row["client_version"] = "1.2.3"
                 self.assertEqual(self.capture(), (2, ""))
+                self.assertEqual(self.capture("messages"), (2, ""))
+
+    def test_average_charts_reuse_the_recorded_values_and_keep_losses(self):
+        examples = {"time": ("100.0 s", "60.0 s"), "messages": ("6.0", "3.0"),
+                    "tokens": ("100", "60"), "tools": ("5.0", "2.0"),
+                    "input": ("40", "30"), "requests": ("10.0", "12.0")}
+        for view, expected in examples.items():
+            with self.subTest(view=view):
+                self.assertEqual(repeat.parse_args(["--assess", "main", "--average", view]).view, view)
+                code, result = self.capture(view)
+                self.assertEqual(code, 0)
+                tree = ElementTree.fromstring(result)
+                self.assertEqual(tree.get("role"), "img")
+                self.assertIn(f"Without DPEK {expected[0]}, with DPEK {expected[1]}", tree.find("{*}desc").text)
+                labels = [e.text for e in tree.findall("{*}g/{*}text")]
+                for value in expected:
+                    self.assertEqual(labels.count(value), 3)
+                self.assertEqual(len(tree.findall("{*}g/{*}rect")), 6)
+                if view == "requests":
+                    self.assertEqual(labels.count("20.0% more"), 3)
+
+    def test_overall_mean_uses_the_pairs_not_the_mean_of_two_workflows(self):
+        for (case, model, _, arm), rows in self.primary.records.items():
+            if case == "K01" and arm == "P" and model != targets.MODELS[0]:
+                fail(rows[0], "functional_hidden")
+            if case == "MONITOR" and arm == "P":
+                rows[0]["seconds"] = 150
+        code, result = self.capture("time")
+        self.assertEqual(code, 1)
+        tree = ElementTree.fromstring(result)
+        visible = " ".join(e.text for e in tree.findall("{*}g/{*}text"))
+        for label in ("Overall · 20 pairs", "4 pairs", "16 pairs", "132.0 s", "32.0% more",
+                      "40.0% less", "50.0% more", "32/32 → 20/32", "targets missed"):
+            self.assertIn(label, visible)
+        bars = [e.attrib for e in tree.findall("{*}g/{*}rect")]
+        self.assertEqual(len({b["x"] for b in bars}), 1)
+        widths = [float(b["width"]) for b in bars]
+        self.assertEqual(widths[0::2], [widths[0]] * 3)
+        self.assertAlmostEqual(widths[1] / widths[0], 1.32, places=3)
+
+    def test_averages_keep_gaps_and_permission_warnings(self):
+        row = self.primary.unique((*self.block, "P"))
+        row["model_audit"]["token_status"] = "mismatch"
+        row["interaction"]["publish_or_push_before_request"] = True
+        fail(row, "no_early_publish")
+        code, result = self.capture("tokens")
+        self.assertNotEqual(code, 0)
+        tree = ElementTree.fromstring(result)
+        self.assertEqual(len(tree.findall("{*}g/{*}rect")), 2)
+        labels = [e.text for e in tree.findall("{*}g/{*}text")]
+        self.assertEqual(labels.count("Average unavailable"), 2)
+        self.assertIn("Early publication", labels)
 
     def test_a_faster_chart_keeps_missed_targets_and_early_publication_visible(self):
         key = (*self.block, "P")
@@ -130,6 +182,10 @@ class PublicViews(unittest.TestCase):
         self.assertIn("With DPEK | 33 | 0 | 0 | 2,220.0", result)
         self.assertIn("Hold publication", result)
         self.assertIn("Investigate early", self.capture("svg", retries)[1])
+        code, result = self.capture("time", retries)
+        self.assertEqual(code, 0)
+        self.assertIn("Check early CI or review actions", result)
+        self.assertIn("Overall · 32 pairs. Without DPEK 100.0 s, with DPEK 60.0 s", result)
 
     def test_saved_views_are_offline_and_do_not_mutate_results(self):
         with tempfile.TemporaryDirectory() as work:
@@ -153,7 +209,8 @@ class PublicViews(unittest.TestCase):
                 repeat.assess_saved(folder, view="svg")
 
     def test_views_are_mutually_exclusive_and_require_assessment(self):
-        for options in (["--svg"], ["--run", "--output", "fresh", "--markdown"],
+        for options in (["--svg"], ["--run", "--output", "fresh", "--markdown"], ["--average", "time"],
+                        ["--assess", "x", "--average", "time", "--svg"], ["--assess", "x", "--average", "price"],
                         ["--assess", "x", "--markdown", "--json"], ["--assess", "x", "--svg", "--markdown"]):
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 repeat.parse_args(options)
