@@ -12,7 +12,7 @@ import type { BuildStart, PolicyView } from "./policy.js";
 import { recordedTests, type RecordedTest } from "./prTestRows.js";
 import { changeDescription } from "./prWrite.js";
 import type { TeamConfig } from "./team.js";
-import { codeKindOf, emptyFor, isEmptyText, LAST_MARK, parseSections, resultKindOf } from "./templates.js";
+import { codeKindOf, emptyFor, isEmptyText, LAST_MARK, hasOverflowPointer, parseSections, resultKindOf } from "./templates.js";
 
 /**
  * The TL;DR on top of every pull request description dpek writes (the user: "nobody really reads my PRs"): one sentence
@@ -666,7 +666,12 @@ export async function refreshTldr(ctx: Ctx, client: AdoClient, prId: number, o: 
     if (pr.status !== "active" || !shown) return undefined;
     // the block names the pipeline no more: only one of an older dpek that still calls it green has something to take back
     if (o.takeBackGreen && !shown.checks.some((c) => c.kind === "pipeline" && c.state === "green")) return undefined;
-    const facts = await tldrFacts(ctx.env, client, team, pr, { ...o, root });
+    const facts = await descriptionFacts(ctx.env, client, team, pr, { ...o, root });
+    // The stored block does not include pipeline state. For a short body,
+    // decide no-op against the same normalized text changeDescription uses.
+    const description = dpekMarks(pr.description ?? "");
+    if (!hasOverflowPointer(description) && withFreshTldr(description, facts).trim() === description.trim()) return undefined;
+    if (facts.on && !facts.frozen) facts.pipeline = await pipelineOf(client, pr, o);
     let after: Tldr | undefined;
     const { written } = await changeDescription(
       client,

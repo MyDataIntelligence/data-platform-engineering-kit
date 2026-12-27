@@ -668,6 +668,19 @@ describe("where dpek learns the outcome of the pipeline later: the block is left
     }
   });
 
+  it.each([
+    ["wait", "--pr", "42"],
+    ["pipeline", "follow", "--pr", "42"],
+  ])("reads build policies only once for a current PR description (%s)", async (...argv) => {
+    const s = pushed({ result: "succeeded", policy: "approved", description: FRESH });
+    s.ctx.env.DPEK_ADO_CACHE = "0";
+    expect(await main(argv, s.ctx)).toBe(0);
+    expect(s.patched).toEqual([]);
+    expect(s.pr.description).toBe(FRESH);
+    expect(s.lines.join("\n")).not.toContain("TL;DR");
+    expect(s.calls.filter(c => /policy\/evaluations/.test(c.url))).toHaveLength(1);
+  });
+
   it("dpek wait --pr and a block of an older dpek: its verdict and pipeline go with one write, and the answer gives the author the verdict", async () => {
     const s = pushed({ result: "succeeded", policy: "running" });
     expect(await main(["wait", "--pr", "42"], s.ctx)).toBe(0);
