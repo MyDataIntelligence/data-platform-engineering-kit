@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -164,6 +164,10 @@ export async function main(argv = process.argv.slice(2)) {
     return result.ok ? 0 : 1;
   }
   const result = await runSuite(o, o.delay, cli, false);
+  if (process.env.DPEK_RELEASE_CHECK_REPORT === "1") {
+    try { writeFileSync(3, JSON.stringify(result), "utf8"); }
+    catch { /* Optional reporting must not change the benchmark outcome. */ }
+  }
   if (o.json) console.log(JSON.stringify(result, null, 2));
   else printSuite(result);
   return result.ok ? 0 : 1;
