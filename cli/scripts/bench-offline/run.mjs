@@ -12,6 +12,7 @@ import { SET_CASE } from "./set-fixture.mjs";
 import { inspectSet, makeSetProof, prepareSet, setArgs } from "./set.mjs";
 import { HOOK_CASE, exerciseHook } from "./hook.mjs";
 import { DIAGNOSIS_CASE, exerciseDiagnosis } from "./diagnosis.mjs";
+import { matrix } from "./matrix.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = resolve(here, "../../dist/cli.js");
@@ -20,10 +21,10 @@ export const CASES = ["combined", "split", "late-proof", "scoped", "properties",
 
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-export async function benchmarkCase(mode, delayMs = 0) {
+export async function benchmarkCase(mode, delayMs = 0, entry = cli) {
   assert.ok(CASES.includes(mode), "Unknown case");
   assert.ok(Number.isInteger(delayMs) && delayMs >= 0 && delayMs <= 1000, "Invalid delay");
-  assert.ok(existsSync(cli), "Build the CLI first (npm run build in cli/)");
+  assert.ok(existsSync(entry), "Build the CLI first (npm run build in cli/)");
   const root = mkdtempSync(join(tmpdir(), "dpek-bench-offline-"));
   try {
     const set = mode === SET_CASE;
@@ -36,7 +37,7 @@ export async function benchmarkCase(mode, delayMs = 0) {
     const run = (label, args, expectedExit = 0) => {
       const first = world.trace().length;
       const start = performance.now();
-      const p = command(process.execPath, ["--import", preload, cli, ...args], world.dir, world.env);
+      const p = command(process.execPath, ["--import", preload, entry, ...args], world.dir, world.env);
       const wallMs = performance.now() - start;
       const events = world.trace().slice(first);
       const step = { label, status: p.status, expectedExit, wallMs, stdoutBytes: Buffer.byteLength(p.stdout), stderrBytes: Buffer.byteLength(p.stderr), events };
@@ -106,12 +107,17 @@ function resultFor(mode, delayMs, steps, checks, functional) {
     functionalDigest: digest(functional), steps: steps.map(({ events, ...step }) => ({ ...step, ...metrics([{ ...step, events }]) })) };
 }
 
-function options(argv) {
-  const result = { cases: CASES.filter(mode => mode !== SET_CASE && mode !== HOOK_CASE && mode !== DIAGNOSIS_CASE), repeat: 1, delay: 0, json: false };
+export function options(argv) {
+  const result = { repeat: 1, json: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--json") result.json = true;
-    else if (arg === "--help" || arg === "-h") return { help: true };
+    if (arg === "--json") result.json = true
+    else if (arg === "--matrix") result.matrix = true
+    else if (arg === "--baseline") {
+      const path = argv[++i];
+      if (!path || path.startsWith("--")) throw new Error("Expected a built CLI package directory after --baseline");
+      result.baseline = path;
+    } else if (arg === "--help" || arg === "-h") return { help: true };
     else if (arg === "--case") {
       const cases = (argv[++i] ?? "").split(",");
       if (!cases.every(c => CASES.includes(c))) throw new Error("Unknown case");
@@ -124,15 +130,46 @@ function options(argv) {
       result[arg.slice(2)] = n;
     } else throw new Error("Unknown benchmark option");
   }
+  if (result.matrix && result.delay !== undefined) throw new Error("--matrix sets the delays; omit --delay");
+  result.delay ??= 0;
+  result.cases ??= result.matrix ? CASES : CASES.filter(mode => mode !== SET_CASE && mode !== HOOK_CASE && mode !== DIAGNOSIS_CASE);
   return result;
 }
 
 export async function main(argv = process.argv.slice(2)) {
   const o = options(argv);
   if (o.help) {
-    console.log("Usage: node scripts/bench-offline/run.mjs [--json] [--case " + CASES.join(",") + "] [--repeat 1..20] [--delay 0..1000]\nRequires the built local CLI, Node 22 and Git. No network or real credentials.");
+    console.log("Usage: node scripts/bench-offline/run.mjs [--json] [--case " + CASES.join(",") + "] [--repeat 1..20] [--delay 0..1000 | --matrix] [--baseline <built-cli-directory>]\nRequires the built local CLI, Node 22 and Git. No network or real credentials.");
     return 0;
   }
+  if (o.matrix || o.baseline !== undefined) {
+    const result = await matrix(o, cli, runSuite);
+    if (o.json) console.log(JSON.stringify(result, null, 2));
+    else {
+      for (const measurement of result.measurements) {
+        console.log(`Delay: ${measurement.delayMs} ms`);
+        printSuite(measurement.candidate, "Candidate");
+        if (measurement.baseline) {
+          printSuite(measurement.baseline, "Baseline");
+          for (const pair of measurement.comparison.pairs) {
+            const status = pair.same ? "SAME" : pair.candidate.passed && pair.baseline.passed ? "DIFFERENT" : "UNVERIFIED";
+            console.log(`${status} ${pair.case} #${pair.repeat}`);
+          }
+        }
+        printTotals(measurement.totals);
+      }
+      console.log(result.ok ? "PASS overall" : "FAIL overall");
+      if (result.measurements.length > 1) printTotals(result.totals);
+    }
+    return result.ok ? 0 : 1;
+  }
+  const result = await runSuite(o, o.delay, cli, false);
+  if (o.json) console.log(JSON.stringify(result, null, 2));
+  else printSuite(result);
+  return result.ok ? 0 : 1;
+}
+
+async function runSuite(o, delayMs, entry, safeErrors) {
   const runs = [];
   const comparisons = [];
   for (let repeat = 0; repeat < o.repeat; repeat++) {
@@ -141,30 +178,45 @@ export async function main(argv = process.argv.slice(2)) {
     const ordered = [...o.cases.slice(repeat % o.cases.length), ...o.cases.slice(0, repeat % o.cases.length)];
     for (const mode of ordered) {
       try {
-        const result = await benchmarkCase(mode, o.delay);
+        const result = await benchmarkCase(mode, delayMs, entry);
         block.push(result);
         runs.push({ repeat: repeat + 1, ...result });
       } catch (e) {
-        runs.push({ repeat: repeat + 1, case: mode, ok: false, error: String(e.message ?? e) });
+        runs.push({ repeat: repeat + 1, case: mode, ok: false, error: safeErrors ? "Scenario could not finish; run it separately for details" : String(e.message ?? e) });
       }
     }
     comparisons.push({ repeat: repeat + 1, checks: compareRoutes(block) });
   }
   const ok = runs.length === o.cases.length * o.repeat && runs.every(r => r.ok) && comparisons.every(c => Object.values(c.checks).every(Boolean));
   const result = { schema: 1, ok, runs, comparisons };
-  if (o.json) console.log(JSON.stringify(result, null, 2));
-  else {
-    for (const r of runs) {
-      const m = r.metrics;
-      const reason = r.error ?? Object.entries(r.checks ?? {}).filter(([, pass]) => !pass).map(([name]) => name).join(", ");
-      console.log((r.ok ? "PASS " : "FAIL ") + r.case + (m ? " | " + m.cliCalls + " CLI, " + m.gets + " GET, " + m.writes + " writes" + (m.injectedFaults ? ", " + m.injectedFaults + " injected fault" : "") + ", " + m.gitCalls + " Git, " + m.testCalls + " test, " + m.outputBytes + " B, " + Math.round(m.wallMs) + " ms" : "") + (reason ? " | " + reason : ""));
-    }
-    for (const c of comparisons) for (const [name, pass] of Object.entries(c.checks)) console.log((pass ? "PASS " : "FAIL ") + name);
+  return result;
+}
+
+function printTotals(totals) {
+  for (const [role, { costs, timing }] of Object.entries(totals)) {
+    const { cliCalls, apiCalls, gitCalls, testCalls } = costs;
+    const ms = timing.wallMs === null ? "unknown" : Math.round(timing.wallMs);
+    console.log(`${role} total | ${cliCalls ?? "?"} CLI, ${apiCalls ?? "?"} API, ${gitCalls ?? "?"} Git, ${testCalls ?? "?"} test | ${ms} ms`);
   }
-  return ok ? 0 : 1;
+}
+
+function printSuite({ runs, comparisons }, role) {
+  if (role) console.log(role);
+  for (const r of runs) {
+    const m = r.metrics;
+    const reason = r.error ?? Object.entries(r.checks ?? {}).filter(([, pass]) => !pass).map(([name]) => name).join(", ");
+    console.log((r.ok ? "PASS " : "FAIL ") + r.case + (m ? " | " + m.cliCalls + " CLI, " + m.gets + " GET, " + m.writes + " writes" + (m.injectedFaults ? ", " + m.injectedFaults + " injected fault" : "") + ", " + m.gitCalls + " Git, " + m.testCalls + " test, " + m.outputBytes + " B, " + Math.round(m.wallMs) + " ms" : "") + (reason ? " | " + reason : ""));
+  }
+  for (const c of comparisons) for (const [name, pass] of Object.entries(c.checks)) console.log((pass ? "PASS " : "FAIL ") + name);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { process.exitCode = await main(); }
-  catch (e) { console.error(String(e.message ?? e)); process.exitCode = 1; }
+  catch (e) {
+    const args = process.argv.slice(2);
+    if (args.includes("--json") && (args.includes("--matrix") || args.includes("--baseline")))
+      console.log(JSON.stringify({ schema: 2, ok: false, error: String(e.message ?? e) }));
+    else console.error(String(e.message ?? e));
+    process.exitCode = 1;
+  }
 }
