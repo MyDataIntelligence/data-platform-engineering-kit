@@ -5,46 +5,77 @@ name: tarball
 on:
   workflow_call:
     inputs:
-      version: { type: string, default: "", description: "a version on npm, installed in place of a tarball packed here" }
+      version: { type: string, default: "", description: "an exact version to verify from npm instead of packing the checkout" }
+      sha256: { type: string, default: "", description: "expected archive SHA256 when this workflow published the tested bytes" }
+    outputs:
+      archive_sha256:
+        description: "SHA256 of the archive installed in both smoke jobs"
+        value: ${{ jobs.pack.outputs.sha256 }}
 jobs:
   pack:
-    if: inputs.version == ''
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: cli } }
+    outputs: { sha256: "${{ steps.archive.outputs.sha256 }}" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci --ignore-scripts
-      - run: npm pack
+      - if: inputs.version == ''
+        run: npm ci --ignore-scripts
+      - if: inputs.version == ''
+        run: npm pack
+      - if: inputs.version != ''
+        name: Wait for and verify the exact registry archive
+        env: { PUBLISHED: "${{ inputs.version }}", EXPECTED_SHA256: "${{ inputs.sha256 }}" }
+        run: node scripts/release-registry.mjs download "$PUBLISHED" . "$EXPECTED_SHA256"
+      - name: Identify the archive
+        id: archive
+        env: { PUBLISHED: "${{ inputs.version }}" }
+        run: |
+          node -e '
+            const fs = require("node:fs"), c = require("node:crypto");
+            const version = process.env.PUBLISHED || require("./package.json").version;
+            const filename = `data-platform-engineering-kit-${version}.tgz`;
+            const digest = c.createHash("sha256").update(fs.readFileSync(filename)).digest("hex");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `filename=${filename}\nsha256=${digest}\n`);
+          '
       - uses: actions/upload-artifact@v4
-        with: { name: dpek-tarball, path: cli/data-platform-engineering-kit-*.tgz, if-no-files-found: error, retention-days: 1 }
+        with:
+          name: "${{ inputs.version == '' && 'dpek-tarball' || 'dpek-published-tarball' }}"
+          path: "cli/${{ steps.archive.outputs.filename }}"
+          if-no-files-found: error
+          retention-days: 1
   install:
     needs: pack
-    # also when pack is skipped for a published version
-    if: ${{ !failure() && !cancelled() }}
     strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest] } }
     runs-on: ${{ matrix.os }}
-    env: { DPEK_ADO_PAT: synthetic } # with --offline it is never offered to Azure DevOps
+    env: { DPEK_ADO_PAT: synthetic, DPEK_OPENCODE_VERSION: "" }
     steps:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/download-artifact@v4
-        if: inputs.version == ''
-        with: { name: dpek-tarball }
-      - name: npm install -g of the tarball or of the published version, and a repository to run in
+        with: { name: "${{ inputs.version == '' && 'dpek-tarball' || 'dpek-published-tarball' }}" }
+      - name: Install into an isolated prefix and create a repository
         shell: bash
-        env: { PUBLISHED: "${{ inputs.version }}" }
+        env: { EXPECTED_SHA256: "${{ needs.pack.outputs.sha256 }}" }
         run: |
-          if [ -n "$PUBLISHED" ]; then
-            # the registry can take a few minutes to serve a version it has just accepted
-            for try in $(seq 20); do [ "$(npm view "data-platform-engineering-kit@$PUBLISHED" version 2>/dev/null)" = "$PUBLISHED" ] && break; sleep 15; done
-            # the file npm serves for exactly that version, installed below as the one packed here is
-            npm pack "data-platform-engineering-kit@$PUBLISHED"
-          fi
-          # no install scripts: the CLI and the packages it installs have none
-          tgz=$(ls data-platform-engineering-kit-*.tgz)
-          npm install -g --engine-strict --ignore-scripts "./$tgz"
+          tgz=$(node -e '
+            const fs = require("node:fs"), c = require("node:crypto");
+            const files = fs.readdirSync(".").filter(f => /^data-platform-engineering-kit-[\w.+-]+\.tgz$/.test(f));
+            if (files.length !== 1 || c.createHash("sha256").update(fs.readFileSync(files[0])).digest("hex") !== process.env.EXPECTED_SHA256)
+              throw new Error("archive missing or differs from the packed SHA256");
+            console.log(files[0]);
+          ')
+          prefix=$(node -p 'require("node:path").join(process.env.RUNNER_TEMP, "dpek-smoke-prefix")')
+          # A disposable prefix still provides npm's actual Windows global-layout shims.
+          npm install -g --prefix "$prefix" --engine-strict --ignore-scripts --no-audit --no-fund "./$tgz"
+          node -e '
+            const fs = require("node:fs"), p = require("node:path");
+            const prefix = process.argv[1];
+            fs.appendFileSync(process.env.GITHUB_PATH, (process.platform === "win32" ? prefix : p.join(prefix,"bin")) + "\n");
+            for (const key of ["DPEK_HOME", "DPEK_CONFIG_HOME", "DPEK_LEARN_HOME"])
+              fs.appendFileSync(process.env.GITHUB_ENV, `${key}=${p.join(prefix,key)}\n`);
+          ' "$prefix"
           version=${tgz#data-platform-engineering-kit-}
           echo "DPEK_PACKED=${version%.tgz}" >> "$GITHUB_ENV"
           git init -q -b main repo

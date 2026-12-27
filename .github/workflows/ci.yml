@@ -25,6 +25,7 @@ jobs:
       # npm test names its reporters, so vitest no longer adds the github-actions one (a failed test as a note on the pull request)
       - run: npm test -- --reporter=github-actions
       - run: npm run lint:skills
+      - run: node scripts/release-check.mjs
 
   # The package as a user gets it, installed and started on Linux and on Windows (tarball.yml).
   tarball:

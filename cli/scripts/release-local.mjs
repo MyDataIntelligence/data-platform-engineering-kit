@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PACKAGE, parseArgs, problemsOf, testVerdict, USAGE } from "./release-local-plan.mjs";
+import { REGISTRY, awaitPublished, packageVersions, probePublished } from "./release-registry.mjs";
 
 const cli = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(cli, "..");
@@ -49,13 +50,8 @@ process.on("exit", () => rmSync(work, { recursive: true, force: true, maxRetries
 // An existing public package must return its actual version list. An error (including a masked 404) is not proof
 // of an absent version. Use a new cache, even when the user's npm configuration prefers old or offline data.
 const readVersions = () => {
-  const result = run("npm", ["view", PACKAGE, "versions", "--json", "--prefer-online", "--offline=false", "--prefer-offline=false",
-    "--cache", fileArg(mkdtempSync(join(work, "registry-cache-")))], { cwd: cli });
-  if (result.status !== 0) return undefined;
   try {
-    const data = JSON.parse(String(result.stdout));
-    const versions = typeof data === "string" ? [data] : data;
-    if (Array.isArray(versions) && versions.length && versions.every((v) => typeof v === "string" && /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(v))) return versions;
+    return packageVersions(mkdtempSync(join(work, "registry-cache-")), (args, opts) => run("npm", args, { cwd: cli, ...opts }));
   } catch { /* an unexpected reply is not proof of absence */ }
 };
 
@@ -117,6 +113,7 @@ if (!verdict.failed.length && tests.status !== 0) stop("npm test failed without 
 say(`${verdict.files} test files ran${verdict.allowedAndFailed.length ? `; failed and allowed: ${verdict.allowedAndFailed.join(", ")}` : ", all passed"}`);
 for (const f of verdict.allowedButPassed) say(`note: ${f} was allowed to fail but passed: leave it out next time`);
 step("skill lint", "npm", ["run", "lint:skills"]);
+step("offline release regression", "node", ["scripts/release-check.mjs"]);
 
 // ---- 3. the package as a user gets it: packed, installed into a folder of its own, started ----------------------------------
 say("\n== the packed package, installed and started");
@@ -155,7 +152,7 @@ let archiveDigest;
   if (inst.status !== 0) stop(`the packed package does not install: ${String(inst.stderr).trim().split("\n").pop()}`);
   const dpek = win ? join(prefix, "dpek.cmd") : join(prefix, "bin", "dpek");
   // its own homes and no sign-in of the user's: the run changes nothing on this PC and asks Azure DevOps nothing
-  const env = { ...process.env, DPEK_ADO_PAT: "synthetic", DPEK_HOME: join(work, "home"), DPEK_CONFIG_HOME: join(work, "config"), DPEK_LEARN_HOME: join(work, "learn") };
+  const env = { ...process.env, CI: "true", DPEK_ADO_PAT: "synthetic", DPEK_OPENCODE_VERSION: "", DPEK_HOME: join(work, "home"), DPEK_CONFIG_HOME: join(work, "config"), DPEK_LEARN_HOME: join(work, "learn") };
   const repo = join(work, "repo");
   run("git", ["init", "-q", "-b", "main", repo], { cwd: work });
   run("git", ["-C", repo, "remote", "add", "origin", "https://dev.azure.com/ferron-test/test-project/_git/test-repo"], { cwd: work });
@@ -189,22 +186,28 @@ if (fresh.problems.length) {
 facts.tagAt = fresh.facts.tagAt;
 if (createHash("sha256").update(readFileSync(archive)).digest("hex") !== archiveDigest) stop("the tested archive changed before publish");
 if (o.dryRun) {
-  step("npm publish --dry-run", "npm", ["publish", "--access", "public", "--tag", o.distTag, "--ignore-scripts", "--dry-run", fileArg(archive)]);
+  step("npm publish --dry-run", "npm", ["publish", "--registry", REGISTRY, "--access", "public", "--tag", o.distTag, "--ignore-scripts", "--dry-run", fileArg(archive)]);
   say(`\ndry run done: ${problems.length ? `${problems.length} thing(s) would stop a real release (above)` : "a real release would go on from here"}; nothing was published, tagged or released`);
   process.exit(0);
 }
-const who = out("npm", ["whoami"], { cwd: cli });
+const who = out("npm", ["whoami", "--registry", REGISTRY], { cwd: cli });
 if (!who) stop("you are not signed in to npm: run npm login, then start again (the checks run again)");
 say(`\n== publish ${PACKAGE}@${version} to npm as ${who}, dist-tag ${o.distTag} (npm asks for your one-time code)`);
-const pub = spawnSync("npm", ["publish", "--access", "public", "--tag", o.distTag, "--ignore-scripts", fileArg(archive)], { cwd: cli, stdio: "inherit", shell: win });
+const pub = spawnSync("npm", ["publish", "--registry", REGISTRY, "--access", "public", "--tag", o.distTag, "--ignore-scripts", fileArg(archive)], { cwd: cli, stdio: "inherit", shell: win });
 if (pub.status !== 0) stop("npm publish failed");
-// the registry can take a few minutes to serve a version it has just accepted
-let served = false;
-for (let i = 0; i < 20 && !served; i++) {
-  served = out("npm", ["view", `${PACKAGE}@${version}`, "version"], { cwd: tmpdir() }) === version;
-  if (!served) spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 15000)"]);
+// A successful publish may not be visible on all registry reads yet. Verify
+// the exact tested bytes before writing the tag or announcing the release.
+try {
+  await awaitPublished(probePublished(version, work, archiveDigest, (args, opts) => run("npm", args, opts)));
+  say(`npm serves the tested ${PACKAGE}@${version} archive (SHA256 ${archiveDigest})`);
+} catch (error) {
+  console.error(`npm accepted ${PACKAGE}@${version}, but registry verification did not finish: ${error.message}
+` +
+    `Do not publish again. Verify with: node cli/scripts/release-registry.mjs download ${version} ./verified-release ${archiveDigest}
+` +
+    `No new tag or GitHub release was attempted. Release commit: ${head}`);
+  process.exit(1);
 }
-say(served ? `npm serves ${PACKAGE}@${version}` : `npm accepted the publish but does not serve ${version} yet: check npm view ${PACKAGE} dist-tags in a few minutes`);
 
 // ---- 5. the tag and the GitHub release -----------------------------------------------------------------------------------------
 if (!o.github) say("no tag and no GitHub release (--no-github)");

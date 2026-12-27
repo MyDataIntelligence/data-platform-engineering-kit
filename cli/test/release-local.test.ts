@@ -58,12 +58,12 @@ describe("a release from a PC: what stops it before anything is published", () =
       expect(i, needle).toBeGreaterThan(-1);
       return i;
     };
-    const publish = at('["publish", "--access", "public", "--tag", o.distTag, "--ignore-scripts", fileArg(archive)]');
-    for (const before of ["problemsOf(facts)", '["ci", "--ignore-scripts"]', '["run", "build"]', "testVerdict(", '["run", "lint:skills"]', '"--engine-strict"', '["whoami"]']) expect(at(before)).toBeLessThan(publish);
+    const publish = at('["publish", "--registry", REGISTRY, "--access", "public", "--tag", o.distTag, "--ignore-scripts", fileArg(archive)]');
+    for (const before of ["problemsOf(facts)", '["ci", "--ignore-scripts"]', '["run", "build"]', "testVerdict(", '["run", "lint:skills"]', '"--engine-strict"', '["whoami", "--registry", REGISTRY]']) expect(at(before)).toBeLessThan(publish);
     // the tag and the release come after the publish, so a tag never names a version that is not on npm
     expect(at('["push", "origin", tag]')).toBeGreaterThan(publish);
     // a dry run leaves before it signs in or publishes
-    expect(at("dry run done")).toBeLessThan(at('["whoami"]'));
+    expect(at("dry run done")).toBeLessThan(at('["whoami", "--registry", REGISTRY]'));
   });
 });
 
@@ -71,6 +71,7 @@ describe("a release from a PC: what stops it before anything is published", () =
 // The script can exercise its publish path without touching Git, npm or a network.
 const transport = String.raw`
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import cp from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
@@ -79,6 +80,8 @@ const trace = process.env.PREFLIGHT_TRACE;
 const head = "a".repeat(40);
 const version = "1.2.3";
 const packName = "data-platform-engineering-kit-" + version + ".tgz";
+const archiveBytes = "synthetic verified archive";
+const registryIntegrity = createHash("sha512").update(archiveBytes).digest("base64");
 let packed, published = false, fetches = 0, tagReads = 0, versionReads = 0;
 const unquote = v => v.replace(/^"|"$/g, "");
 const ok = (out = "") => ({status: 0, stdout: out, stderr: ""});
@@ -110,7 +113,13 @@ cp.spawnSync = (command, args, opts) => {
   }
   if (cmd === "npm") {
     if (args[0] === "view") {
-      if (args[2] !== "versions") return ok(published ? version : "");
+      if (args[2] !== "versions") {
+        if (!published || mode === "publish-unverified") return {...bad(),stderr:"npm error code E403"};
+        return ok(JSON.stringify({version,dist:{
+          integrity:"sha512-"+registryIntegrity,
+          tarball:"https://registry.npmjs.org/data-platform-engineering-kit/-/"+packName,
+        }}));
+      }
       versionReads++;
       if (mode === "registry" || (mode === "late-registry" && versionReads > 1)) return bad();
       if (mode === "registry-malformed") return ok('{"error":{"code":"E404"}}');
@@ -126,8 +135,12 @@ cp.spawnSync = (command, args, opts) => {
     }
     if (args[0] === "pack") {
       const destination = args[args.indexOf("--pack-destination")+1];
+      if (args[1]?.startsWith("data-platform-engineering-kit@")) {
+        writeFileSync(join(destination,packName), mode === "publish-different" ? "another archive" : archiveBytes);
+        return ok(JSON.stringify([{name:"data-platform-engineering-kit",version,filename:packName}]));
+      }
       packed = join(destination,packName);
-      writeFileSync(packed,"synthetic verified archive");
+      writeFileSync(packed,archiveBytes);
       if (mode === "pack-malformed") return ok("{}");
       const files = ["cli.js","run.js","tools/lintSkills.js"].map(p=>"dist/"+p).concat([
         "package.json","pack/LICENSE","pack/CHANGELOG.md","pack/dpek.png","pack/skills/example/SKILL.md","pack/skills/example/tracked.log"
@@ -147,6 +160,7 @@ cp.spawnSync = (command, args, opts) => {
       return ok();
     }
   }
+  if (cmd === "node" && args[0] === "scripts/release-check.mjs") return mode === "offline-check" ? bad() : ok();
   if (/dpek(?:\.cmd)?$/.test(cmd)) {
     if (args[0] === "--version") return ok(version);
     if (args[0] === "doctor") return ok(JSON.stringify({checks:["node","git","remote","auth","shims"].map(name=>({name,status:"OK"}))}));
@@ -162,7 +176,7 @@ function exercise(mode: string, extra: string[] = []) {
     const cli = join(root, "cli");
     const scripts = join(cli, "scripts");
     mkdirSync(scripts, { recursive: true });
-    for (const script of ["release-local.mjs", "release-local-plan.mjs"]) copyFileSync(join(__dirname, "..", "scripts", script), join(scripts, script));
+    for (const script of ["release-local.mjs", "release-local-plan.mjs", "release-registry.mjs"]) copyFileSync(join(__dirname, "..", "scripts", script), join(scripts, script));
     writeFileSync(join(cli, "package.json"), JSON.stringify({ version: "1.2.3" }));
     const preload = join(root, "transport.mjs");
     const trace = join(root, "trace.jsonl");
@@ -212,7 +226,26 @@ describe("local release preflight and exact archive", () => {
     const publish = run.npm.find(a => a[0] === "publish")!;
     expect(publish).toContain(install.at(-1));
     expect(publish).toEqual(expect.arrayContaining(["next", "--ignore-scripts"]));
+    for (const command of run.npm.filter(a => a[0] === "publish" || a[0] === "whoami" || a[0] === "view"))
+      expect(command[command.indexOf("--registry") + 1]).toBe("https://registry.npmjs.org/");
     expect(run.npm.find(a => a[0] === "pack")).toEqual(expect.arrayContaining(["--ignore-scripts", "--json"]));
+    expect(run.npm.map(a => a[0]).slice(-3)).toEqual(["publish", "view", "pack"]);
+  });
+
+  it("fails before packing or publishing if the offline release regression fails", () => {
+    const run = exercise("offline-check");
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("offline release regression failed");
+    expect(run.npm.some(a => a[0] === "pack" || a[0] === "publish")).toBe(false);
+  });
+
+  it.each(["publish-unverified", "publish-different"])("never republishes or tags after unverified acceptance (%s)", mode => {
+    const run = exercise(mode);
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("npm accepted");
+    expect(run.output).toContain("Do not publish again");
+    expect(run.calls.some(c => c.cmd === "git" && ["tag", "push"].includes(c.args[0]))).toBe(false);
+    expect(run.npm.filter(a => a[0] === "publish")).toHaveLength(1);
   });
 
   it.each(["late-fetch", "late-tag", "late-registry", "late-published"])("stops a failed recheck (%s) after installation", mode => {
