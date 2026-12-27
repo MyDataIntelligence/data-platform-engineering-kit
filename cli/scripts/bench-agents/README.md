@@ -54,6 +54,20 @@ npm run bench:repeat -- --run --retry ./results/main-1 K01 'openai/gpt-6-luna#lo
 
 Supply the same `--kit` and baseline source when needed. The retry verifies the recorded kit and client identities and reserves a new sibling location under `main-1.retries/`. All four arms run in one attempt. The original results stay intact. Subsequent `--assess ./results/main-1` discovers those retries automatically. A reserved retry cannot be launched again, including after an interruption. A missing result or a functional failure alone does not authorize a retry. If collection recorded a quota stop, the shortcut starts no more attempts.
 
+To inspect an interrupted primary collection without starting any process that uses a model:
+
+```sh
+npm run --silent bench:repeat -- --status ./results/main-1
+```
+
+This read-only JSON lists the slots in the original registered order. A slot directory without a final result is
+`started_without_result`, an absent slot is `no_slot_directory`, and conflicting or unreadable records are `unverified`.
+The report identifies recorded quota. Run it after stopping all collection processes for a stable snapshot.
+Exit 0 means the primary collection has all verified PASS or FAIL records. Exit 2 means incomplete or unverified
+collection. Use `--assess` for scoring and registered whole-block infrastructure retries. The runner requires an
+unused output directory and cannot append a subset of jobs safely, so this status command never starts a continuation.
+
+
 The local tests can run without OpenCode. Add `DPEK_REPEAT_TEST_TARBALL=/path/to/1.4.0.tgz` to exercise the exact release bytes via the installed checkout dependencies.
 
 ```sh

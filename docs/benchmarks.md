@@ -27,6 +27,7 @@ npm run build
 | Deterministic release checks including scoring tests on Linux | `node scripts/release-check.mjs` |
 | Print the registered agent plan as JSON | `npm run --silent bench:repeat` |
 | Check the installed runtime and local candidate | `npm run bench:repeat -- --check` |
+| Inspect which conversations have finished, without spending provider quota | `npm run --silent bench:repeat -- --status ./bench-results/main-1` |
 | Score a saved registered run and its retries | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --json` |
 
 The [CLI matrix](../cli/scripts/bench-offline/README.md) checks that both builds pass each independent test and produce the same functional result. Missing costs remain unknown. Compare repeated passes on the same machine before making a speed claim.
