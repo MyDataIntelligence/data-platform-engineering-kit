@@ -31,7 +31,7 @@ function world({ rows = [row(42)], detail = row(42), pages = false, stuck = fals
     } },
     { match: /pullrequests\/42\?/, respond: () => ({ body: detail }) },
     { match: /pullrequests\/43\?/, respond: () => ({ body: row(43, "release") }) },
-    { method: "PATCH", match: /pullrequests\/\d+\?/, respond: () => ({ body: {} }) },
+    { method: "PATCH", match: /pullrequests\/\d+\?/, respond: c => ({ body: { pullRequestId: Number(/pullrequests\/(\d+)/.exec(c.url)![1]), ...c.body } }) },
   ]);
   const { ctx, errs } = ctxFor(dir, f.fn);
   const run = (extra: string[] = []) => main([

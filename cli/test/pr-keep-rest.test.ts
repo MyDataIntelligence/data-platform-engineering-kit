@@ -22,7 +22,7 @@ async function update(description: string, args: string[], status = "active", du
   const pr = { pullRequestId: 42, repository: { project: { id: "22222222-2222-2222-2222-222222222222" } }, title: "Zelf gekozen titel", status, description, sourceRefName: "refs/heads/feature/1234-order", targetRefName: "refs/heads/main" };
   const http = fakeFetch([
     { match: /pullrequests\/42\?/i, respond: () => ({ body: pr }) },
-    { method: "PATCH", match: /pullrequests\/42\?/i, respond: () => ({ body: {} }) },
+    { method: "PATCH", match: /pullrequests\/42\?/i, respond: c => ({ body: Object.assign(pr, c.body) }) },
     { match: /policy\/evaluations/, respond: () => {
       duringPolicy?.(pr);
       return { body: { value: [] } };

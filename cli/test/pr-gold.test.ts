@@ -17,7 +17,7 @@ function world(description: string, team = "language: en\n", extra: Route[] = []
   const posts: any[] = [];
   const routes: Route[] = [
     ...extra,
-    { method: "PATCH", match: new RegExp(PR_BASE + "\\?"), respond: (c) => (patches.push(c.body), { body: {} }) },
+    { method: "PATCH", match: new RegExp(PR_BASE + "\\?"), respond: (c) => (patches.push(c.body), { body: { pullRequestId: 7, ...c.body } }) },
     { method: "POST", match: new RegExp(PR_BASE + "/threads\\?"), respond: (c) => (posts.push(c.body), { body: { id: 31 } }) },
     { match: new RegExp(PR_BASE + "\\?"), respond: () => ({ body: { pullRequestId: 7, status: "active", description, sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main" } }) },
   ];
@@ -207,7 +207,7 @@ describe("dpek pr copy", () => {
     const posted: any[] = [];
     const replies: { thread: string; body: any }[] = [];
     const routes: Route[] = [
-      { method: "PATCH", match: new RegExp(base(57) + "\\?"), respond: (c) => (patches.push(c.body), { body: {} }) },
+      { method: "PATCH", match: new RegExp(base(57) + "\\?"), respond: (c) => (patches.push(c.body), { body: { pullRequestId: 57, ...c.body } }) },
       { method: "POST", match: new RegExp(base(57) + "/threads/(\\d+)/comments\\?"), respond: (c) => (replies.push({ thread: /threads\/(\d+)\/comments/.exec(c.url)![1], body: c.body }), { body: { id: 2 } }) },
       { method: "POST", match: new RegExp(base(57) + "/threads\\?"), respond: (c) => (posted.push(c.body), { body: { id: 90 + posted.length } }) },
       { match: new RegExp(base(57) + "/threads\\?"), respond: () => ({ body: { value: posted.map((p, i) => ({ id: 91 + i, comments: p.comments })) } }) },
@@ -249,7 +249,7 @@ describe("dpek pr copy", () => {
     const posted: any[] = [];
     const patches: any[] = [];
     const routes: Route[] = [
-      { method: "PATCH", match: new RegExp(base(57) + "\\?"), respond: (c) => (patches.push(c.body), { body: {} }) },
+      { method: "PATCH", match: new RegExp(base(57) + "\\?"), respond: (c) => (patches.push(c.body), { body: { pullRequestId: 57, ...c.body } }) },
       { method: "POST", match: new RegExp(base(57) + "/threads\\?"), respond: (c) => (posted.push(c.body), { body: { id: 90 + posted.length } }) },
       { match: new RegExp(base(57) + "/threads\\?"), respond: () => ({ body: { value: posted.map((p, i) => ({ id: 91 + i, comments: p.comments })) } }) },
       { match: new RegExp(base(41) + "/threads\\?"), respond: () => ({ body: { value: [{ id: 3, status: "closed", comments: [{ id: 1, content: "**Volledige beschrijving**\n\n## Wijzigingen\n\n- de rest", author: { displayName: "x" } }] }] } }) },

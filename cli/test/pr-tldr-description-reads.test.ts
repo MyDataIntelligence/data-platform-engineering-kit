@@ -24,7 +24,7 @@ function world(mode: "empty" | "rejected" | "unavailable", off = false, descript
   write(dir, ".agents/skills/_shared/references/team.yaml", `language: en\nrepositories:\n  - name: test-repo\n    defaultTarget: main\n${off ? "pullRequest:\n  tldr: false\n" : ""}`);
   const http = fakeFetch([
     { match: /pullrequests\/42\?/i, respond: () => ({ body: { ...pr, description } }) },
-    { method: "PATCH", match: /pullrequests\/42\?/i, respond: () => ({ body: {} }) },
+    { method: "PATCH", match: /pullrequests\/42\?/i, respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
     { match: /policy\/evaluations/, respond: () => mode === "unavailable" ? { status: 403, body: { message: "no access" } }
       : { body: { value: mode === "rejected" ? [policy] : [] } } },
     { match: /build\/builds\?/, respond: () => ({ body: { value: [{ sourceVersion: sha, status: "completed", result: "succeeded", definition: { id: 1 }, repository: { name: "test-repo" } }] } }) },

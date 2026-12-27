@@ -140,6 +140,53 @@ describe("uncertain overflow or PR description mutation", () => {
     expect(t.mutations().filter(prPatch)).toHaveLength(0);
   });
 
+  it("restores the original comment after a concurrent title edit, without writing the PR", async () => {
+    const t = fixture();
+    t.w.fail = (c) => {
+      if (commentPatch(c) && c.body.content === NEXT) t.pr().title = "Collaborator title";
+    };
+    await expect(writeDescription(t.client, ID, fit, "en", {}, {
+      prepare(current) {
+        if (current.title !== "Old title") throw Error("changed");
+      },
+    })).rejects.toThrow("The original overflow comment was restored");
+    expect(t.pr()).toMatchObject({ title: "Collaborator title", description: "Old short text" });
+    expect(t.root().content).toBe(OLD);
+    expect(t.mutations().filter(commentPatch)).toHaveLength(2);
+    expect(t.mutations().filter(prPatch)).toHaveLength(0);
+  });
+
+  it("does not claim restoration when the server only acknowledges a compensating write", async () => {
+    const t = fixture();
+    t.w.fail = (c) => {
+      if (!commentPatch(c)) return;
+      if (c.body.content === OLD) return { status: 200, message: "incomplete response" };
+      t.pr().title = "Collaborator title";
+    };
+    await expect(writeDescription(t.client, ID, fit, "en", {}, {
+      prepare(current) {
+        if (current.title !== "Old title") throw Error("changed");
+      },
+    })).rejects.toThrow("The overflow comment could not be restored safely");
+    expect(t.root().content).toBe(NEXT);
+    expect(t.mutations().filter(commentPatch)).toHaveLength(2);
+    expect(t.mutations().filter(prPatch)).toHaveLength(0);
+  });
+
+  it.each([false, true])("reads back an incomplete successful PATCH once (stored %s)", async stored => {
+    const t = fixture();
+    t.w.fail = (c) => {
+      if (!prPatch(c)) return;
+      if (stored) Object.assign(t.pr(), c.body);
+      return { status: 200, message: "incomplete response" };
+    };
+    const update = writeDescription(t.client, ID, { description: "New text" }, "en", { title: "New title" });
+    if (stored) await expect(update).resolves.toBeUndefined();
+    else await expect(update).rejects.toThrow("description write could not be verified");
+    expect(t.pr()).toMatchObject({ description: stored ? "New text" : "Old short text", title: stored ? "New title" : "Old title" });
+    expect(t.w.calls.map(c => c.method)).toEqual(["PATCH", "GET"]);
+  });
+
   it("reports uncertainty when the description applied but another edit made the comment unverifiable", async () => {
     const t = fixture();
     t.w.fail = (c) => {

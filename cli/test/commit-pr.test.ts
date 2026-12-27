@@ -40,7 +40,7 @@ const routes = (posted: any[], existing?: any): Route[] => [
   { match: new RegExp(PR_BASE + "\\?.*searchCriteria"), respond: () => ({ body: { value: existing ? [existing] : [] } }) },
   { match: new RegExp(PR_BASE + "/\\d+\\?"), respond: () => ({ body: existing }) },
   { method: "POST", match: new RegExp(PR_BASE + "\\?"), respond: (c) => (posted.push(c.body), { body: { pullRequestId: 43 } }) },
-  { method: "PATCH", match: new RegExp(PR_BASE + "/\\d+"), respond: (c) => (posted.push({ patch: c.body }), { body: {} }) },
+  { method: "PATCH", match: new RegExp(PR_BASE + "/\\d+"), respond: (c) => (posted.push({ patch: c.body }), { body: { pullRequestId: Number(/pullrequests\/(\d+)/i.exec(c.url)![1]), ...c.body } }) },
   { match: /repositories\/test-repo\?/, respond: () => ({ body: { id: "repo-1", project: { id: "proj-1" } } }) },
 ];
 
@@ -371,7 +371,7 @@ describe("dpek commit --pr: the integration test and several repositories", () =
     const routes2: Route[] = [
       pr("test-repo", 7),
       pr("test-repo-two", 8),
-      { method: "PATCH", match: /pullrequests\/\d+\?/, respond: (c) => (patched.push({ url: c.url, body: c.body }), { body: {} }) },
+      { method: "PATCH", match: /pullrequests\/\d+\?/, respond: (c) => (patched.push({ url: c.url, body: c.body }), { body: { pullRequestId: Number(/pullrequests\/(\d+)/i.exec(c.url)![1]), ...c.body } }) },
     ];
     const { ctx } = ctxFor(a.dir, fakeFetch(routes2).fn);
     const out = await linkPrsInDirs(ctx, [{ dir: a.dir, id: 7 }, { dir: b.dir, id: 8 }]);

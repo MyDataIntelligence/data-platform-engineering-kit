@@ -487,7 +487,7 @@ describe("dpek crossrepo status and link-prs", () => {
     const routes: Route[] = [
       storyRoute([rel("r-a", 11), rel("r-b", 12)]),
       ...prRoutes,
-      { method: "PATCH", match: /repositories\/test-project\/pullrequests\/11\?/, respond: (c) => ((patched[11] = c.body.description), { body: {} }) },
+      { method: "PATCH", match: /repositories\/test-project\/pullrequests\/11\?/, respond: (c) => ((patched[11] = c.body.description), { body: { pullRequestId: 11, ...c.body } }) },
       { method: "PATCH", match: /repositories\/test-developers\/pullrequests\/12\?/, respond: () => ({ status: 403, body: { message: "no access" } }) },
     ];
     const { ctx, lines, errs } = ctxFor(w.a.dir, fakeFetch(routes).fn);
@@ -504,8 +504,8 @@ describe("dpek crossrepo status and link-prs", () => {
     const routes: Route[] = [
       storyRoute([rel("r-a", 11), rel("r-b", 12)]),
       ...prRoutes,
-      { method: "PATCH", match: /repositories\/test-project\/pullrequests\/11\?/, respond: (c) => ((patched[11] = c.body.description), { body: {} }) },
-      { method: "PATCH", match: /repositories\/test-developers\/pullrequests\/12\?/, respond: (c) => ((patched[12] = c.body.description), { body: {} }) },
+      { method: "PATCH", match: /repositories\/test-project\/pullrequests\/11\?/, respond: (c) => ((patched[11] = c.body.description), { body: { pullRequestId: 11, ...c.body } }) },
+      { method: "PATCH", match: /repositories\/test-developers\/pullrequests\/12\?/, respond: (c) => ((patched[12] = c.body.description), { body: { pullRequestId: 12, ...c.body } }) },
     ];
     const { ctx, lines } = ctxFor(w.a.dir, fakeFetch(routes).fn);
     write(w.a.dir, ".agents/skills/_shared/references/team.yaml", "language: nl\n");
@@ -527,7 +527,7 @@ describe("dpek crossrepo status and link-prs", () => {
       ...prRoutes,
       { match: /repositories\/test-developers\/pullrequests\/12\?/, respond: () => ({ body: prB }) },
       { method: "PATCH", match: /wit\/workitems\/7\?/, respond: (c) => ((linkOps = c.body), { body: {} }) },
-      { method: "PATCH", match: /pullrequests\/1[12]\?/, respond: () => ({ body: {} }) },
+      { method: "PATCH", match: /pullrequests\/1[12]\?/, respond: c => ({ body: { pullRequestId: Number(/pullrequests\/(\d+)/.exec(c.url)![1]), ...c.body } }) },
     ];
     const { ctx, lines } = ctxFor(w.a.dir, fakeFetch(routes).fn);
     expect(await main(["crossrepo", "link-prs", "--story", "7", "--pr", "test-developers!12"], ctx, commands)).toBe(0);

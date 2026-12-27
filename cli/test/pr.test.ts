@@ -134,7 +134,7 @@ describe("dpek pr create", () => {
     const { dir } = setup();
     const { fn, calls } = fakeFetch(
       adoRoutes(
-        [{ method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: {} }) }],
+        [{ method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) }],
         { existing: { pullRequestId: 42, status: "active", sourceRefName: "refs/heads/feature/1234-zoekfunctie", targetRefName: "refs/heads/main" } },
       ),
     );
@@ -259,7 +259,7 @@ describe("dpek pr update", () => {
     writeFileSync(f, "Extra uitleg met é.", "utf8");
     const { fn, calls } = fakeFetch([
       { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing }) },
-      { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: {} }) },
+      { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
     ]);
     const { ctx, lines } = ctxFor(dir, fn);
     expect(await main(["pr", "update", "--pr", "https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/42", "--section", "Beschrijving", "--append-file", f, "--draft", "true"], ctx)).toBe(0);
@@ -365,7 +365,7 @@ describe("dpek pr, one-call agent flows", () => {
     const existing = { pullRequestId: 42, title: "t", status: "active", description: "## Samenvatting\n\nEerste.\n\n## Testen\n\nUnit-test gedraaid.\n", sourceRefName: "refs/heads/x", targetRefName: "refs/heads/main" };
     const { fn, calls } = fakeFetch([
       { match: new RegExp(PR_BASE + "/42\?"), respond: () => ({ body: existing }) },
-      { method: "PATCH", match: new RegExp(PR_BASE + "/42\?"), respond: () => ({ body: {} }) },
+      { method: "PATCH", match: new RegExp(PR_BASE + "/42\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
     ]);
     const { ctx, lines } = ctxFor(dir, fn);
     const url = "https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/42";
@@ -382,7 +382,7 @@ describe("dpek pr, one-call agent flows", () => {
     const existing = { pullRequestId: 42, title: "t", status: "active", description: "## A\n\none\n\n## B\n\ntwo\n", sourceRefName: "refs/heads/x", targetRefName: "refs/heads/main" };
     const { fn, calls } = fakeFetch([
       { match: new RegExp(PR_BASE + "/42\?"), respond: () => ({ body: existing }) },
-      { method: "PATCH", match: new RegExp(PR_BASE + "/42\?"), respond: () => ({ body: {} }) },
+      { method: "PATCH", match: new RegExp(PR_BASE + "/42\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
     ]);
     const { ctx, errs } = ctxFor(dir, fn);
     expect(await main(["pr", "update", "--pr", "42", "--section", "B", "--replace-text", "nieuw"], ctx)).toBe(0);

@@ -189,7 +189,7 @@ describe("dpek pr create / template / fill", () => {
   const EMPTY = `## Samenvatting\n\nDe export maakt nu een bestand per dag.\n\n## Tests\n\nNog niet uitgevoerd.\n\n## ${BLOCK}\n\n- Change type: <feature | bugfix | hotfix | maintenance>\n- Release summary: <one sentence>\n- Impact: <what changes in behaviour>\n- Required user actions: None|<...>\n`;
   const prRoutes = (patched: any[], requeued: string[], evals: any[] = []): Route[] => [
     { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing(EMPTY) }) },
-    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: {} }) },
+    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: { pullRequestId: 42, ...c.body } }) },
     { match: /repositories\/test-repo\?/, respond: () => ({ body: { id: "repo-1", project: { id: "proj-1" } } }) },
     { match: /policy\/evaluations\?/, respond: () => ({ body: { value: evals } }) },
     { method: "PATCH", match: /policy\/evaluations\/ev-1/, respond: () => (requeued.push("ev-1"), { body: {} }) },
