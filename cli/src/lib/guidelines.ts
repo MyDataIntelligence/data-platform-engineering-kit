@@ -669,8 +669,8 @@ export function formatGuidelines(r: GuidelinesResult, compact = false): string {
 }
 
 /**
- * The rules for the files of a task, once: the same files with the same rules again within the session give one line
- * (`full` prints them again). Without a conversation identifier always show the rules.
+ * Recompute the rules every time. A known conversation can reuse a complete display for
+ * another set of files only when every source covers the entire request. Full and JSON always print.
  */
 export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; full?: boolean; cwd?: string }): string {
   if (!o.paths.length) throw new DpekError("usage: dpek guidelines show --paths <file>[,<file>...] [--prevent <topic>] [--full] [--json]");
@@ -685,7 +685,11 @@ export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; f
   const text = withPersonal(formatGuidelines(r, !o.full));
   // Keep the compact and full renderings distinct: a full-only read of the older logger
   // wording does not certify that the agent has seen the compact rendering of configured print scopes.
-  if (shownBefore(ctx, root, "show", paths, text, !!o.full))
+  // An empty path set is reserved for an unscoped compact rendering. Ignore only
+  // the file count in the heading. Keep the sources, line numbers, code rules and preferences.
+  const uniform = !o.full && r.sources.length > 0 && !r.more.length && r.sources.every(s => s.appliesTo.length === paths.length);
+  const rendered = uniform ? text.replace(/^Guidelines for \d+ file\(s\); /, "") : text;
+  if (shownBefore(ctx, root, "show", uniform ? [] : paths, rendered, !!o.full))
     return `Same ${r.rules.length + personal.length} rule(s) as before for ${paths.join(", ")}: write by them (all again: dpek guidelines show --paths ${paths.join(",")} --full).`;
   return text;
 }
@@ -1151,7 +1155,7 @@ export function rulesShown(root: string, now: number): boolean {
 
 const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
 
-/** Reuse only the same rendering for these files in a known conversation. */
+/** A hit never extends the original display's lifetime. */
 function shownBefore(ctx: Ctx, root: string, kind: "show" | "check", files: string[], text: string, full: boolean): boolean {
   const client = ["OPENCODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "DPEK_SESSION_ID"].find((name) => ctx.env[name]?.trim());
   if (!client && kind === "check") return false;

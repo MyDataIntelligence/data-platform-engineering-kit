@@ -30,6 +30,73 @@ const run = async (dir: string, argv: string[], routes: Route[] = [], env: Recor
 };
 
 describe("guidelines before writing, commit as the safety net", () => {
+  it("reuses a complete, identical display across files but checks per-path scopes and restores all output on request", async () => {
+    const dir = teamRepo();
+    const show = async (paths: string, ...flags: string[]) => (await run(dir, ["guidelines", "show", "--paths", paths, ...flags])).out;
+    const rule = "Function names start with a verb";
+    expect(await show("src/a.py", "--json")).toContain(rule);
+    expect(await show("src/b.py", "--full")).toContain(rule);
+    expect(await show("src/a.py")).toContain(rule);
+    const other = await show("src/b.py,tests/test_b.py");
+    expect(other).toMatch(/^Same .* as before for src\/b\.py, tests\/test_b\.py/);
+    expect(other).not.toContain(rule);
+    expect(other).toContain("--full");
+    expect(await show("src/b.py", "--full")).toContain(rule);
+    expect(JSON.parse(await show("src/c.py", "--json")).paths).toEqual(["src/c.py"]);
+    expect(await show("src/a.py,src/b.sql")).toContain("(for src/a.py)");
+    expect(await show("src/a.py,src/c.sql")).toContain("(for src/a.py)");
+    write(dir, "src/nested/AGENTS.md", "- Use the project registry.\n");
+    expect(await show("src/nested/d.py")).toContain("Use the project registry.");
+    expect(await show("src/e.py")).toContain(rule);
+    write(dir, ".github/guidelines/python.md", TEAM_RULES + "- Prefer named parameters.\n");
+    expect(await show("src/f.py")).toContain("Prefer named parameters.");
+    const receipts = readFileSync(dpekDir(dir, "guidelines-shown.json"), "utf8");
+    expect(receipts).not.toContain("src/f.py");
+    expect(receipts).not.toContain(rule);
+  });
+
+  it("never transfers a partial display, another worktree's receipt or a display without a session to a different file", async () => {
+    const dir = teamRepo();
+    const other = tmp("dpek-guidelines-copy-");
+    sh(dir, ["worktree", "add", "--detach", other, "HEAD"]);
+    const show = async (cwd: string, path: string, env: Record<string, string> = {}) =>
+      (await run(cwd, ["guidelines", "show", "--paths", path], [], env)).out;
+    const rule = "Function names start with a verb";
+    expect(await show(dir, "src/a.py")).toContain(rule);
+    expect(await show(other, "src/b.py")).toContain(rule);
+    expect(await show(dir, "src/b.py", { OPENCODE_SESSION_ID: "another" })).toContain(rule);
+    const unknown = { OPENCODE_SESSION_ID: "", CODEX_THREAD_ID: "", CODEX_SESSION_ID: "", DPEK_SESSION_ID: "" };
+    expect(await show(dir, "src/a.py", unknown)).toContain(rule);
+    expect(await show(dir, "src/b.py", unknown)).toContain(rule);
+    write(dir, "AGENTS.md", Array.from({ length: 140 }, (_, i) => `- Rule ${i} applies to every file, including the example programs.`).join("\n"));
+    expect(await show(dir, "src/c.py")).toContain("more rule(s)");
+    expect(await show(dir, "src/d.py")).toContain("more rule(s)");
+  });
+
+  it("refreshes private solutions independently on a new path and does not prolong the eight-hour limit", async () => {
+    const dir = teamRepo();
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    ctx.env.OPENCODE_SESSION_ID = "guideline-reuse";
+    let time = Date.UTC(2026, 0, 1, 12);
+    ctx.now = () => time;
+    const show = async (name: string) => {
+      lines.length = 0;
+      expect(await main(["guidelines", "show", "--paths", name, "--prevent", "warehouse mapping"], ctx, commands)).toBe(0);
+      return lines.join("\n");
+    };
+    expect(await show("src/a.py")).toContain("Function names start");
+    time += 8 * 60 * 60 * 1000 - 1;
+    write(ctx.env.DPEK_CONFIG_HOME!, "insights/private-notes/verified.md", "Warehouse mapping\nFix: use receipt_key\nVerified: sample passed");
+    const repeat = await show("src/b.py");
+    expect(repeat).toMatch(/^Same /);
+    expect(repeat).toContain("use receipt_key");
+    expect(readFileSync(dpekDir(dir, "guidelines-shown.json"), "utf8")).not.toContain("receipt_key");
+    time++;
+    expect(await show("src/c.py")).toContain("Function names start");
+    time--;
+    expect(await show("src/d.py")).toContain("Function names start");
+  });
+
   it("expires a display on rule changes, clock changes and the eight-hour limit", async () => {
     const dir = teamRepo();
     const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);

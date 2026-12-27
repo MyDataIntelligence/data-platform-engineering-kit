@@ -152,12 +152,15 @@ describe("the summary after a pull request", () => {
     const clean = (await prSummary(w.ctx)).join("\n");
     expect(clean).toMatch(/1 changed file\(s\), no deviation found by the checks, nothing to settle/);
     expect(clean).toContain("none: no question");
+    expect(clean).toContain("Chat only, never in the PR. Up to 5 short lines, one per topic");
+    expect(clean).toContain("known unchecked deviations, invalidated principles and lasting whole-layer decisions");
     write(w.dir, "src/b.ts", "fetch(1)\n");
     sh(w.dir, ["mv", "src/a.ts", "src/start.ts"]);
     const s = (await prSummary(w.ctx)).join("\n");
     expect(s).toContain("- architecture: Never call fetch in src (1 file(s))");
     expect(s).toContain("- to settle: 1 rule out of date");
     expect(s).toContain("ONE question with one option per topic: apply its guidelines now");
+    expect(s).toContain("Change nothing before the answer.");
     expect(s).not.toContain("src/b.ts");
   });
 
