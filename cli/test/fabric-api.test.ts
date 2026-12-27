@@ -253,6 +253,7 @@ describe("definitions (long-running operations)", () => {
     expect(a.out).toContain("nb_load: 2 definition part(s)\n  notebook-content.py (16 bytes)");
     expect(a.out).toContain("pl_main: 1 definition part(s)\n  pipeline-content.json (17 bytes)");
     expect(a.out).toMatch(/nope: .+/);
+    expect(a.calls.filter(c => c.method === "GET" && c.url.endsWith("/items"))).toHaveLength(1);
     const b = await go([itemsRoute, post(/\/items\/nb-1\/getDefinition$/, { definition: { parts: defParts } }), post(/\/items\/pl-1\/getDefinition$/, { definition: { parts: pl } })], ["item", "definition", "--workspace", "DEV-test-project", "--item", "nb_load,pl_main", "--part", "content.json"]);
     expect(b.out).toContain('pipeline-content.json of pl_main:\n{"activities":[]}');
     expect(b.out).toContain("nb_load: no part 'content.json'; its parts: notebook-content.py, .platform");

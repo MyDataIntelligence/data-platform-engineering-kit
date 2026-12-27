@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DpekError } from "../lib/errors.js";
 import { isCapacityFull } from "../lib/fabric-diag.js";
-import { cliArg, executionDataFromParams, isDone, isLostPoll, MAX_LOST_POLLS, type FabricClient, type FabricItem, type FabricWorkspace, type JobInstance } from "../lib/fabric.js";
+import { cliArg, executionDataFromParams, FabricJobStartUncertain, isDone, isLostPoll, MAX_LOST_POLLS, type FabricClient, type FabricItem, type FabricWorkspace, type JobInstance } from "../lib/fabric.js";
 import { durationText, oneLine, toTable } from "../lib/fabric-ops.js";
 import { refreshAfterCopyRun } from "../lib/fabric-sql-refresh.js";
 import { heartbeat } from "../lib/jobs.js";
@@ -45,6 +45,7 @@ export interface RunRow {
   jobId?: string;
   job?: JobInstance;
   error?: string;
+  inspect?: string;
   /** how often Fabric said the capacity was full when this item was started */
   capacityWaits: number;
   /** after a full capacity: not started again before this time (15 s more per refusal), so a freeing capacity is not hammered */
@@ -74,7 +75,15 @@ export async function runItems(s: Setup, client: FabricClient, ws: FabricWorkspa
   const { ctx, v } = s;
   const type = v.type as string | undefined;
   const items: FabricItem[] = [];
-  for (const n of names) items.push(await client.resolveItem(wsId, n, type));
+  // Resolve the complete list before starting work. A name and an id can be the same item.
+  const snapshot = await client.items(wsId);
+  const seen = new Set<string>();
+  for (const name of names) {
+    const item = await client.resolveItem(wsId, name, type, snapshot);
+    const key = item.id.toLowerCase();
+    if (!seen.has(key)) items.push(item);
+    seen.add(key);
+  }
   const notRunnable = items.filter((i) => !["Notebook", "DataPipeline", "CopyJob"].includes(i.type));
   if (notRunnable.length) throw new DpekError(`only notebooks, pipelines and Copy jobs run on demand: ${notRunnable.map((i) => `${i.displayName} (${i.type})`).join(", ")}. Nothing was started.`);
   const max = maxParallelSpark(s.team);
@@ -107,11 +116,14 @@ export async function runItems(s: Setup, client: FabricClient, ws: FabricWorkspa
       } catch (e) {
         const m = (e as Error).message;
         // the capacity is full: the item stays in the queue and starts when a Spark slot frees or at the next round
-        if (isCapacityFull(m)) {
+        if (e instanceof FabricJobStartUncertain) {
+          r.state = "error";
+          r.error = e.reason;
+          r.inspect = e.inspect;
+        } else if (isCapacityFull(m)) {
           r.capacityWaits++;
           r.notBefore = Date.now() + (pollMs > 0 ? 15_000 * r.capacityWaits : 0);
-        }
-        else {
+        } else {
           r.state = "error";
           r.error = m;
         }
@@ -168,6 +180,7 @@ export async function runItems(s: Setup, client: FabricClient, ws: FabricWorkspa
 }
 
 const cause = (r: RunRow): string => {
+  if (r.inspect) return oneLine(`The job may be running. Check before starting it again. ${r.error}`, 160);
   if (r.error) return oneLine(r.error, 160);
   if (r.job?.status !== "Failed") return "";
   // the deepest real error of the chain (failed cell, exception); a log that could not be read or was not found is no cause:
@@ -186,7 +199,8 @@ function report(s: Setup, ws: FabricWorkspace, rows: RunRow[], wallMs: number, r
   ];
   lines.push(...refreshed);
   const queued = rows.filter((r) => r.state === "queued");
-  if (!s.v.wait && queued.length) lines.push(`${queued.length} Spark item(s) wait for a free slot (fabric.maxParallelSpark): run the same call with --wait to start them as slots free`);
+  if (!s.v.wait && queued.length) lines.push(`${queued.length} Spark item(s) have not started. When a slot is free, run only the waiting items with --wait. Keep the same parameters.`);
+  for (const r of rows.filter(x => x.inspect)) lines.push(`${r.item.displayName}: ${r.inspect}`);
   const w = cliArg(ws.name, ws.id);
   for (const r of rows.filter((x) => x.lost)) lines.push(`${r.item.displayName}: do not start it again; follow it with: dpek fabric status --workspace ${w} --item ${cliArg(r.item.displayName, r.item.id)} --job ${r.jobId} --wait`);
   for (const r of rows.filter((x) => x.job?.status === "Failed")) {
@@ -195,7 +209,7 @@ function report(s: Setup, ws: FabricWorkspace, rows: RunRow[], wallMs: number, r
   }
   emit(
     s,
-    { workspace: ws.name, wallMs: s.v.wait ? wallMs : undefined, ...(refreshed.length ? { sqlEndpointRefresh: refreshed } : {}), items: rows.map((r) => ({ item: r.item.displayName, type: r.item.type, status: status(r), job: r.jobId ?? null, duration: duration(r.job), cause: cause(r) || null })) },
+    { workspace: ws.name, wallMs: s.v.wait ? wallMs : undefined, ...(refreshed.length ? { sqlEndpointRefresh: refreshed } : {}), items: rows.map((r) => ({ item: r.item.displayName, type: r.item.type, status: status(r), job: r.jobId ?? null, duration: duration(r.job), cause: cause(r) || null, inspect: r.inspect })) },
     lines.join("\n"),
   );
   const bad = rows.filter((r) => r.state === "error" || (s.v.wait && r.job?.status !== "Completed"));

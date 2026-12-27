@@ -14,6 +14,7 @@ import {
   executionDataFromParams,
   fabricWorkspaces,
   FabricClient,
+  FabricJobStartUncertain,
   FabricHttpError,
   formatJob,
   formatPlan,
@@ -638,6 +639,7 @@ export async function startJob(s: Setup, client: FabricClient, ws: FabricWorkspa
     if (freed.length && !v.json) ctx.out(`closed ${freed.length} warm Livy session(s) of this PC in ${ws.name} to free the capacity for the notebook`);
   }
   const jobId = await client.startJob(wsId, item, exec).catch((e) => {
+    if (e instanceof FabricJobStartUncertain) throw e;
     if (classifyError(String((e as Error).message)).kind === "capacity") throw new DpekError(`${(e as Error).message}; ${CAPACITY_HINT(ws.name)}`);
     throw e;
   });
@@ -812,9 +814,10 @@ async function itemDefinitions(s: Setup, names: string[]): Promise<void> {
   const out = s.v.out as string | undefined;
   const max = num(s.v, "max-bytes", 20_000);
   type One = { item: string; error?: string; path?: string; truncated?: boolean; text?: string; out?: string; files?: string[]; parts?: { path: string; bytes: number }[] };
+  const snapshot = client.items(t.id);
   const results = await mapLimit(names, DEFINITIONS_AT_ONCE, async (name): Promise<One> => {
     try {
-      const it = await client.resolveItem(t.id, name, typeArg(s));
+      const it = await client.resolveItem(t.id, name, typeArg(s), await snapshot);
       const r = await client.lro("POST", `/workspaces/${t.id}/items/${it.id}/getDefinition${fmt ? `?format=${encodeURIComponent(fmt)}` : ""}`);
       const parts = (r.data?.definition?.parts ?? []) as { path: string; payload: string; payloadType?: string }[];
       if (!parts.length) return { item: it.displayName, error: `${it.type} '${it.displayName}' has no definition` };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { join } from "node:path";
-import { FabricClient, makeFabricAuth } from "../src/lib/fabric.js";
+import { FabricClient, FabricHttpError, FabricJobStartUncertain, makeFabricAuth } from "../src/lib/fabric.js";
 import { fakeFetch, tmp, type Route } from "./helpers.js";
 
 const auth = async () => "Bearer t";
@@ -12,6 +12,33 @@ function client(routes: Route[]) {
   const waits: number[] = [];
   return { f, waits, c: new FabricClient(auth, f.fn, { sleep: async (ms) => void waits.push(ms) }) };
 }
+
+describe("job receipts", () => {
+  const item = { id: "n", displayName: "load", type: "Notebook" };
+  const start = (respond: Route["respond"]) => client([{ method: "POST", match: /jobs\/instances\?jobType=/, respond }]);
+
+  it.each([408, 500, 502, 503, 504, 202])("supplies a history lookup for an uncertain %s and sends the job only once", async status => {
+    const { c, f } = start(() => ({ status }));
+    await expect(c.startJob("w", item)).rejects.toMatchObject({ inspect: "dpek fabric jobs --workspace w --item n --top 3" });
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it("distinguishes a dropped connection from a clear refusal", async () => {
+    const lost = start(() => { throw new TypeError("fetch failed"); });
+    await expect(lost.c.startJob("w", item)).rejects.toBeInstanceOf(FabricJobStartUncertain);
+    expect(lost.f.calls).toHaveLength(1);
+    const refused = start(() => ({ status: 403 }));
+    await expect(refused.c.startJob("w", item)).rejects.toBeInstanceOf(FabricHttpError);
+    expect(refused.f.calls).toHaveLength(1);
+  });
+
+  it("takes an id only from the end of a job location path", async () => {
+    const { c } = start(() => ({ status: 202, headers: { location: "/jobs/instances/abc-123?api-version=1" } }));
+    await expect(c.startJob("w", item)).resolves.toBe("abc-123");
+    const invalid = start(() => ({ status: 202, headers: { location: "/jobs/instances/abc-123/cancel" } }));
+    await expect(invalid.c.startJob("w", item)).rejects.toBeInstanceOf(FabricJobStartUncertain);
+  });
+});
 
 describe("a long-running operation (lro)", () => {
   it("is looked at after 1 s, not after the full Retry-After: a definition that is ready at once takes a second, not 20", async () => {
