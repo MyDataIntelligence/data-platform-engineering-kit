@@ -67,7 +67,7 @@ It removes only what is provably the old Hub's (a marker it wrote, a generated s
 
 ## Benchmarks
 
-[Compare the CLI and agent workflows](docs/benchmarks.md) with local Git and simulated Azure DevOps. The offline suite needs no model account. The separate conversation benchmark starts real agent calls only with `--run`.
+[Repeat the CLI and agent comparisons](docs/benchmarks.md#repeat-a-comparison) from a source checkout. In a built `cli/`, `npm run bench -- --matrix` exercises 14 offline scenarios at three delays. `npm run --silent bench:repeat` prints the registered conversation plan. Only `--run` starts real model calls.
 
 ## Commands
 
