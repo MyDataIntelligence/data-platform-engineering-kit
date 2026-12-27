@@ -326,7 +326,7 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
     if (!onStoryBranch) L.push("Verify the story branch before editing in each repository.");
     else {
       L.push("Implement locally. Read code and dpek guidelines show --paths <files> --prevent <topic> together.",
-        `Keep existing tests. Add boundary cases. Run tests${runner ? ` (${runner})` : ""} and print exact examples together in a separate successful shell before publishing.`,
+        `Keep existing tests unchanged. Add compact boundary tests separately. Run tests${runner ? ` (${runner})` : ""} and print exact examples together in a separate successful shell before publishing.`,
         'Only on request for a PR with local changes: dpek commit --pr --subject "<what>" --summary-text "<why>" --body-file <tmp>',
         `File outside repo: ${testHeading ? `start with "## ${testHeading}"` : "verify the test heading"}, then observed inputs and outputs only. Omit unit tests and logs.`);
     }

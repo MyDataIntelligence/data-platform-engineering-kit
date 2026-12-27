@@ -273,7 +273,8 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
   }
   (moves ? act : (t: string) => lines.push(t))(`story ${o.id} '${wi.title}': ${stateText}`);
   // Without --context or --work a start stops at the branch, link and state.
-  if (!o.json && !dry && !o.work) lines.push(o.context ? `Done: story ${o.id} is started.` : `Done: story ${o.id} is started. Implementing is a separate request (the user says "pak story ${o.id} op"); end the answer here, without a question.`);
+  if (!o.json && !dry && !o.work) lines.push(o.context ? `Done: story ${o.id} is started.` :
+    `Done: story ${o.id} is started. Start only? Stop here. Implementing is a separate request (the user says "pak story ${o.id} op" or "story ${o.id} doen"). Already asked? Read dpek story context --id ${o.id} and implement locally.`);
   let extra: Record<string, unknown> = {};
   if (raw) {
     // The branch, link and state operations have succeeded. Context is a read
