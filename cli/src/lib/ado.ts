@@ -444,10 +444,16 @@ export async function repoDefaultBranch(c: AdoClient): Promise<string | undefine
 }
 
 /**
- * The work item with all fields and its links, read once per client: `pr create` needed its title, its linked pull requests and
+ * The work item with all fields and its links, read once per client and phase: `pr create` needed its title, its linked pull requests and
  * its acceptance criteria, and read it three times. A failed read is not kept.
  */
 const fullItems = new WeakMap<AdoClient, Map<number, Promise<WorkItemFull>>>();
+
+/** End one observation without changing the repository or credentials bound to the client. */
+export function forgetWorkItem(c: AdoClient, id: number): void {
+  fullItems.get(c)?.delete(id);
+}
+
 export interface WorkItemFull {
   rev?: number;
   fields?: Record<string, unknown>;
