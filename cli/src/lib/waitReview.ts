@@ -19,10 +19,11 @@ export async function reviewFailedLog(reads: SnapshotReads): Promise<FailedLog |
   return text ? { run, log, text, untrusted: true } : { run, log, unavailable: "the failed step log was empty or could not be read" };
 }
 
-const compact = (value: string, limit: number): string => {
-  const clean = cleanUntrusted(value).text.replace(/\s+/g, " ").trim();
-  return clean.length <= limit ? clean : clean.slice(0, limit - 1) + "…";
-};
+const oneLine = (value: string) => cleanUntrusted(value).text.replace(/\s+/g, " ").trim();
+const clip = (clean: string, limit: number) =>
+  clean.length <= limit ? clean : clean.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
+const MAX_THREADS = 10;
+const PREVIEW = 360;
 
 /** A foreground review is a read. No todo, notification, PR description or thread is written. */
 export function reviewSummary(reads: SnapshotReads, prRef?: string, failedLog?: FailedLog) {
@@ -37,18 +38,23 @@ export function reviewSummary(reads: SnapshotReads, prRef?: string, failedLog?: 
     : !runs.length ? "no-current-run"
     : runs.every((b) => b.state === "succeeded") ? "succeeded" : "check-result";
   const open = threads.filter(isOpenThread);
-  const shown = open.slice(0, 10).map((t) => {
+  const shown = open.slice(0, MAX_THREADS).map((t) => {
     const comment = t.comments.at(-1)!;
     return {
-      threadId: t.threadId, ...(t.file ? { file: compact(t.file, 160), line: t.line } : {}),
-      author: compact(comment.author, 80), text: compact(comment.text, 360), comments: t.comments.length,
+      threadId: t.threadId, ...(t.file ? { file: clip(oneLine(t.file), 160), line: t.line } : {}),
+      author: clip(oneLine(comment.author), 80), text: clip(oneLine(comment.text), 900), comments: t.comments.length,
     };
   });
+  // Spend unused preview space only if the entire discussion fits. Keep the
+  // short previews if the reader will need the full thread history anyway.
+  const more = open.length > shown.length || shown.some(t => t.comments > 1 || t.text.endsWith("…"))
+    || shown.reduce((n, t) => n + t.text.length, 0) > MAX_THREADS * PREVIEW;
+  if (more) for (const t of shown) t.text = clip(t.text, PREVIEW);
   return {
     pr: snapshot.prId, ...(prRef ? { url: prRef } : {}), status: snapshot.prStatus, draft: snapshot.draft, head: snapshot.head, merge: snapshot.merge, target: snapshot.target, mergeTarget: snapshot.mergeTarget,
     pipeline, runs: runs.map((r) => ({ id: r.id, state: r.state })), open: open.length, threads: shown,
     ...(failedLog ? { failedLog } : {}),
-    ...(open.length > shown.length || shown.some((t) => t.comments > 1 || t.text.endsWith("…"))
+    ...(more
       ? { more: `dpek comments get --pr ${prRef ? `"${prRef}"` : snapshot.prId}` } : {}),
   };
 }
