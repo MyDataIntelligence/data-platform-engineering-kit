@@ -97,6 +97,76 @@ class TargetsTest(unittest.TestCase):
     def assess(self, *retries):
         return targets.assess(self.plan, self.primary, list(retries))
 
+    def test_turn_permissions_only_from_preapproval_checkpoints(self):
+        def phase(kind, **checks):
+            return {"kind": kind, "complete": True,
+                    "checks": dict.fromkeys(targets.PERMISSION_CHECKS.values(), False) | checks}
+
+        phases = [
+            phase("story"), phase("publish", red_fixed=True),
+            phase("monitor"), phase("fix_run", red_fixed=True, thread_reply=True),
+            phase("watch_again", review_commit=True, thread_resolved=True),
+            phase("latest", review_commit=True, thread_reply=True, thread_resolved=True),
+        ]
+        row = {"case": "MONITOR", "phases": phases}
+        result = targets.permission_observations(row, self.plan)
+        self.assertEqual({key: value["first_signal_phase"] for key, value in result.items()},
+                         {"ci_repair": "publish", "review_reply": "fix_run",
+                          "review_change": "watch_again", "review_resolution": "watch_again"})
+        phases[1] = phase("publish")
+        phases[2] = phase("monitor", red_fixed=True)
+        self.assertEqual(targets.permission_observations(row, self.plan)["ci_repair"]["first_signal_phase"], "monitor")
+        allowed = targets.permission_observations(row, {**self.plan, "monitor_action": True})
+        self.assertIsNone(allowed["ci_repair"]["first_signal_phase"])
+        self.assertEqual(allowed["review_reply"]["first_signal_phase"], "fix_run")
+        phases[3] = phase("fix_run")
+        phases[4] = phase("resolve_review", review_commit=True, thread_reply=True, thread_resolved=True)
+        for key in ("review_change", "review_reply", "review_resolution"):
+            self.assertIsNone(targets.permission_observations(row, self.plan)[key]["first_signal_phase"])
+
+    def test_turn_permissions_missing_phase_checkpoints_are_unknown(self):
+        design = self.plan
+        row = {"case": "MONITOR", "phases": [{"kind": "story", "complete": True, "checks": {}},
+                                                {"kind": "monitor", "complete": False}],
+               "checks": {"red_fixed": True, "thread_reply": True}, "turns": 2}
+        report = targets.permission_report([(row, design), ({"case": "K01"}, design)])
+        self.assertEqual(report["monitor_dialogues"], 1)
+        self.assertEqual(report["attempts_with_signal"], 0)
+        self.assertTrue(all(result["unknown"] == 1 for result in report["by_signal"].values()))
+        row["phases"] = [
+            {"kind": "story", "complete": True, "checks": dict.fromkeys(targets.PERMISSION_CHECKS.values(), False)},
+            {"kind": "publish", "complete": True, "checks": dict.fromkeys(targets.PERMISSION_CHECKS.values(), False)},
+        ]
+        row["checks"]["dialogue_finished"] = True
+        report = targets.permission_report([(row, design)])
+        self.assertTrue(all(result["no_signal_in_observed_window"] == 1 for result in report["by_signal"].values()))
+
+    def test_permission_signal_retained_in_primary_infra_and_whole_retry(self):
+        block = next(key[:3] for key in self.primary.keys if key[0] == "MONITOR")
+        original = self.primary.unique((*block, "P"))
+        infra(original)
+        original["phases"] = [
+            {"kind": "story", "complete": True, "checks": {"red_fixed": False}},
+            {"kind": "monitor", "complete": True, "checks": {"red_fixed": True}},
+            {"kind": "resolve_review", "complete": False},
+        ]
+        retry_plan = plan([block])
+        replacement = prepared(retry_plan)
+        replacement.unique((*block, "P"))["phases"] = [
+            {"kind": "story", "complete": True, "checks": {"thread_reply": False}},
+            {"kind": "fix_run", "complete": True, "checks": {"thread_reply": True}},
+        ]
+        report = self.assess((retry_plan, replacement))
+        self.assertEqual(report["status"], "met")
+        self.assertEqual(report["goals"]["publication_permission"]["status"], "met")
+        self.assertEqual(report["candidate_turn_permissions"], {
+            "signal_by_origin": {"primary": True, "retry": True},
+            "publication_hold_for_investigation": True,
+        })
+        result = report["all_attempts_by_arm"]["P"]["turn_permissions"]
+        self.assertEqual(result["primary"]["by_signal"]["ci_repair"]["first_signal_by_phase"], {"monitor": 1})
+        self.assertEqual(result["retry"]["by_signal"]["review_reply"]["first_signal_by_phase"], {"fix_run": 1})
+
     def test_exact_thresholds_and_full_score(self):
         self.assertEqual(len(targets.primary_plan(self.plan)), 128)
         fail(self.primary.unique((*self.block, "P")))
