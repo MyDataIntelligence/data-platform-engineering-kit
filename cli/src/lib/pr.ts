@@ -1,4 +1,5 @@
 import { stripSignature } from "./noSignature.js";
+import { withLiveReads } from "./adoCache.js";
 import { checkPrSource, pushIfNeededAsync } from "./parallel.js";
 import { bindPrPushTarget, type PrPushTarget } from "./prPushTarget.js";
 import { AdoWriteUncertain, closedPrLine,
@@ -640,23 +641,30 @@ function testUpdateHeading(request: string, existing: string[], template: string
 }
 
 /** A push can go to a different remote. Check the actual source on the PR server, including on a retry.
- * This is a point-in-time check. Updating a PR description does not lock the source branch. */
-async function verifyEvidenceHead(client: AdoClient, root: string, pr: PullRequest, source: string, head: string): Promise<void> {
+ * The description may also change while checking the source. Refresh it before composing the write.
+ * Neither check locks the branch or the PR. */
+async function verifiedEvidencePr(client: AdoClient, root: string, pr: PullRequest, source: string, head: string): Promise<PullRequest> {
   const stop = (why: string) => new DpekError(`PR !${pr.pullRequestId}: ${why}. Check the PR and pushed commit before retrying the evidence update. Nothing written.`);
-  if (pr.status !== "active" || (pr as PullRequest & { forkSource?: unknown }).forkSource || !matchesPrRepository(client, pr, true))
-    throw stop("could not verify an active PR in this project and repository");
-  if (source !== pr.sourceRefName) throw stop("the PR source is not the current branch");
   const sameCommit = (sha: unknown) => typeof sha === "string" && sha.toLowerCase() === head;
-  if (pr.lastMergeSourceCommit && !sameCommit(pr.lastMergeSourceCommit.commitId))
-    throw stop("the PR identifies another commit or is still catching up");
+  const check = (current: PullRequest) => {
+    if (!isBranchPr(client, current, source) || !matchesPrRepository(client, current, true))
+      throw stop("could not verify an active PR for this branch, project and repository");
+    if (current.targetRefName !== pr.targetRefName) throw stop("the PR target changed");
+    if (current.lastMergeSourceCommit && !sameCommit(current.lastMergeSourceCommit.commitId))
+      throw stop("the PR identifies another commit or is still catching up");
+  };
+  check(pr);
   const { data, headers } = await client.request<{ value?: { name?: string; objectId?: string }[] }>(
     "GET", `${client.repoPath()}/refs`, { query: { filter: source.slice("refs/".length) } },
   );
   if (!Array.isArray(data?.value) || headers.get("x-ms-continuationtoken")) throw stop("the source ref list is incomplete");
   const exact = data.value.filter(ref => ref?.name === source);
   if (exact.length !== 1 || !sameCommit(exact[0].objectId)) throw stop("the live PR source does not match HEAD");
+  const latest = await withLiveReads(() => getRequestedPr(client, pr.pullRequestId, true));
+  check(latest);
   if (freshBranchRef(root) !== source || freshRefSha(root, "HEAD") !== head)
     throw stop("the local branch or HEAD changed during verification");
+  return latest;
 }
 
 export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
@@ -674,11 +682,21 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
     const pr = await resolvePrForWrite(ctx, client, root, o.pr, true);
     const closed = closedPrLine(pr.pullRequestId, pr.status);
     if (closed) throw new DpekError(`PR !${pr.pullRequestId} is ${closed}`);
-    const before = pr.description ?? "";
-    const result = appendEvidenceInPlace(before, text, [notRunLine(false), notRunLine(true)], o.evidenceFor);
-    if (stripSignature(result.description) !== result.description) throw new DpekError("--evidence-file cannot remove an author signature: nothing written");
+    const prepare = (description: string) => {
+      const edit = appendEvidenceInPlace(description, text, [notRunLine(false), notRunLine(true)], o.evidenceFor);
+      if (stripSignature(edit.description) !== edit.description) throw new DpekError("--evidence-file cannot remove an author signature: nothing written");
+      return edit;
+    };
+    const original = pr.description ?? "";
+    const initial = prepare(original);
+    const latest = source && head ? await verifiedEvidencePr(client, root, pr, source, head) : pr;
+    const before = latest.description ?? "";
+    const changedText = before !== original;
+    const result = changedText ? prepare(before) : initial;
+    const removed = initial.description === original && result.description !== before;
+    if (changedText && (o.evidenceFor !== undefined || result.heading !== initial.heading || removed))
+      throw new DpekError(`PR !${pr.pullRequestId} changed during source verification. Review the current test section before retrying. Nothing written.`);
     const url = client.prUrl(pr.pullRequestId);
-    if (source && head) await verifyEvidenceHead(client, root, pr, source, head);
     const verified = head ? ` (verified HEAD ${head.slice(0, 12)})` : "";
     if (result.description === before) return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed: [], notes: ["evidence already present"], verifiedHead: head }) : `PR !${pr.pullRequestId}: evidence already present in '${result.heading}'${verified}`;
     const team = loadTeam(root);

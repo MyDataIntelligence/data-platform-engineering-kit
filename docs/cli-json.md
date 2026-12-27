@@ -130,11 +130,15 @@ intended checkout. A set update rejects PR numbers, PR links and the dedicated e
 
 After a review fix, `dpek pr update --pr 42 --evidence-file proof.md --verify-head --json` also verifies that the
 active PR in this repository has the current local branch as its source and that the live source ref points to HEAD.
-Run it from the checkout you tested and pushed. This adds one source-ref lookup. It refuses forks, missing or
-conflicting source data and locally changed commits during verification. A successful response includes the full
+Run it from the checkout you tested and pushed. This adds a source-ref lookup and a fresh PR read. It refuses forks,
+missing or conflicting source data, a changed target and locally changed commits during verification. A general
+observation goes into the latest text so an unrelated author edit made during the lookup survives. A changed
+heading, a removed observation or any description change with `--evidence-for` stops the update for review.
+A successful response includes the full
 `verifiedHead`, including when the same observation is already present. If the service is still catching up, check
-the PR and retry only the evidence update. This is a point-in-time comparison. It cannot lock a branch during an
-edit, establish which version was actually tested or replace the final CI check.
+the PR and retry only the evidence update. This is a point-in-time comparison. Another edit between the last read
+and the write can still conflict. The check cannot lock the branch, establish which version was actually tested
+or replace the final CI check.
 
 `dpek pipeline follow --all-repos` and `dpek status --all-repos` check each repository separately. They do not accept a single
 `--pr` or `--run`. The same number can identify different resources in different organizations.

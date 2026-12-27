@@ -48,7 +48,7 @@ export const PR_USAGE = [
   "    Changes ONE section and keeps the rest. Use a file for long text. --replace-text \"\" uses the team's empty-section text.",
   "dpek pr update [--pr <url|N>] --evidence-file f.md [--evidence-for <label>] [--verify-head] [--json]  (label e.g. AC-12)",
   "    Input/result only, no heading. --all-repos: shared edits, no PR ref.",
-  "    --verify-head after a push requires --pr and matches the live PR source branch and commit to this checkout before appending.",
+  "    --verify-head after a push requires --pr. It checks the live source branch and commit against this checkout and rereads the PR before appending.",
   "    One real observation goes in the sole existing test section of one PR. No other update options. Other text, title and state stay. Shared --all-repos updates cannot use --pr or --evidence-file.",
   "    --evidence-for \"AC-12\" appends one line of evidence to the line with a unique label (e.g. - AC-12: check order total). A full criterion must match the existing line exactly.",
   "dpek pr update [--pr <url|N>] --remove-section \"<heading>\" [--remove-section ...] | --no-criteria | --criteria",
