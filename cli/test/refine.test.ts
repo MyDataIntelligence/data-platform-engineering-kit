@@ -2,13 +2,16 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { run as refine } from "../src/commands/refine.js";
 import { closedFile } from "../src/lib/idleChats.js";
+import * as proc from "../src/lib/proc.js";
+import type { Ctx } from "../src/lib/context.js";
 import type { ApiRunner } from "../src/lib/opencodeApi.js";
 import { addComment, addVersion, readRefinement, refinementFile, refinementsDir, saveRefinement } from "../src/lib/refinement.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch } from "./helpers.js";
+import { routeJson } from "./route-output.js";
 import { setup } from "./storiesWorld.js";
 
 const NOW = Date.parse("2026-12-02T10:00:00Z");
@@ -42,6 +45,26 @@ function fakeOpencode(known: string[] = [WRITER, OTHER]) {
     return ok([]);
   };
   return { run, prompts, sessions, hooks, stop: () => (down = true), start: () => (down = false) };
+}
+
+/** The normal router and OpenCode protocol, with only the native process boundary replaced. */
+async function refineRoute(args: string[], ctx: Ctx, api: ApiRunner) {
+  const realSpawn = proc.spawnSync;
+  const spawn = vi.spyOn(proc, "spawnSync").mockImplementation(((cmd: string, argv: string[] | object, opts?: object) => {
+    if (cmd === "opencode" && Array.isArray(argv)) return api(argv, "");
+    if (cmd.startsWith("opencode ")) {
+      const match = /^opencode api (GET|POST) (\S+)(?: --data "(.*)")?$/.exec(cmd);
+      if (!match) throw new Error("unexpected synthetic OpenCode call");
+      const [, method, path, data] = match;
+      return api(["api", method, path, ...(data === undefined ? [] : ["--data", data.replaceAll('\\"', '"')])], cmd);
+    }
+    return Array.isArray(argv) ? realSpawn(cmd, argv, opts) : realSpawn(cmd, argv);
+  }) as typeof proc.spawnSync);
+  try {
+    expect(await main(["refine", ...args], ctx)).toBe(0);
+  } finally {
+    spawn.mockRestore();
+  }
 }
 
 function world(session: string | undefined = WRITER) {
@@ -80,19 +103,19 @@ describe("dpek refine: a story's refinement as a review, tied to the chat that w
   it("the whole loop stays in one chat: v1, comments, send, v2 with the comments processed, approve starts the run there", async () => {
     const w = world();
     const api = fakeOpencode();
-    await refine(["ask", "--id", "4827", "--title", "Returns: one status per return"], w.ctx, api.run);
+    await refineRoute(["ask", "--id", "4827", "--title", "Returns: one status per return"], w.ctx, api.run);
     expect(w.lines.join("\n")).toContain("dpek refine write --id 4827 --file");
-    await refine(["write", "--id", "4827", "--file", w.file("v1.json", V1), "--json"], w.ctx, api.run);
+    await refineRoute(["write", "--id", "4827", "--file", w.file("v1.json", V1), "--json"], w.ctx, api.run);
     expect(w.last().story).toMatchObject({ status: "waiting_user", currentVersion: 1, session: { id: WRITER } });
     // a line without an id got one
     expect(w.last().refs[0].sections.summary[0].id).toBe("sum-1");
 
     // the user reviews from outside the chat (the Refine page): no session in the environment
     const page = w.as(undefined);
-    await refine(["comment", "--id", "4827", "--item", "ac-2", "--kind", "change", "--text", "Make it incremental.", "--quote", "rebuilt in full"], page, api.run);
-    await refine(["verdict", "--id", "4827", "--item", "ac-1", "--verdict", "approve"], page, api.run);
-    await refine(["answer", "--id", "4827", "--item", "q-1", "--text", "four"], page, api.run);
-    await refine(["send", "--id", "4827", "--json"], page, api.run);
+    await refineRoute(["comment", "--id", "4827", "--item", "ac-2", "--kind", "change", "--text", "Make it incremental.", "--quote", "rebuilt in full"], page, api.run);
+    await refineRoute(["verdict", "--id", "4827", "--item", "ac-1", "--verdict", "approve"], page, api.run);
+    await refineRoute(["answer", "--id", "4827", "--item", "q-1", "--text", "four"], page, api.run);
+    await refineRoute(["send", "--id", "4827", "--json"], page, api.run);
     expect(w.last().delivery).toEqual({ delivered: true, session: WRITER });
     expect(w.last().story.status).toBe("waiting_agent");
     expect(w.last().comments.map((c) => c.status)).toEqual(["sent", "sent", "sent"]);
@@ -104,7 +127,7 @@ describe("dpek refine: a story's refinement as a review, tied to the chat that w
 
     // the agent writes v2: the changed line keeps its id, a new one gets the next number
     const v2 = { sections: { ...V1.sections, criteria: [V1.sections.criteria[0], { id: "ac-2", text: "The model is incremental." }, { text: "The first sign-up date is kept." }], questions: [] }, changes: [{ itemId: "ac-2", text: "From a full rebuild to incremental." }] };
-    await refine(["write", "--id", "4827", "--file", w.file("v2.json", v2), "--json"], w.ctx, api.run);
+    await refineRoute(["write", "--id", "4827", "--file", w.file("v2.json", v2), "--json"], w.ctx, api.run);
     const after = w.last();
     expect(after.story).toMatchObject({ status: "waiting_user", currentVersion: 2 });
     expect(after.refs[1].sections.criteria.map((c) => c.id)).toEqual(["ac-1", "ac-2", "ac-3"]);
@@ -112,8 +135,8 @@ describe("dpek refine: a story's refinement as a review, tied to the chat that w
     expect(after.comments.every((c) => c.status === "processed" && c.processedInVersion === 2)).toBe(true);
 
     // approve: the run starts in the same chat, with what was agreed
-    await refine(["comment", "--id", "4827", "--item", "task-1", "--kind", "note", "--text", "Use the existing staging model."], page, api.run);
-    await refine(["approve", "--id", "4827", "--note", "Small commits.", "--json"], page, api.run);
+    await refineRoute(["comment", "--id", "4827", "--item", "task-1", "--kind", "note", "--text", "Use the existing staging model."], page, api.run);
+    await refineRoute(["approve", "--id", "4827", "--note", "Small commits.", "--json"], page, api.run);
     expect(w.last().story.status).toBe("running");
     expect(api.prompts.map((p) => p.session)).toEqual([WRITER, WRITER]);
     expect(api.prompts[1].text).toContain("Run story 4827 from refinement v2 (3 acceptance criteria)");
@@ -121,7 +144,14 @@ describe("dpek refine: a story's refinement as a review, tied to the chat that w
     expect(api.prompts[1].text).toContain("note: Small commits.");
     expect(api.prompts[1].text).toContain("dpek prompt render story-run --id 4827");
     // approved: a new version needs the user to reopen it
-    await expect(refine(["write", "--id", "4827", "--file", w.file("v3.json", v2)], w.ctx, api.run)).rejects.toThrow(/approved.*reopen/);
+    const before = readRefinement(w.ctx.env, 4827);
+    expect(await routeJson(w, ["refine", "write", "--id", "4827", "--file", w.file("v3.json", v2), "--json"], 1))
+      .toMatchObject({ error: { message: expect.stringMatching(/approved.*reopen/) } });
+    expect(readRefinement(w.ctx.env, 4827)).toEqual(before);
+    await refineRoute(["reopen", "--id", "4827", "--json"], page, api.run);
+    expect(w.last().story).toMatchObject({ status: "waiting_user", currentVersion: 2 });
+    expect(w.last().delivery).toEqual({ delivered: true, session: WRITER });
+    expect(api.prompts[2]).toMatchObject({ session: WRITER, text: expect.stringContaining("user reopened the refinement") });
   });
 
   it("another chat in the same folder gets nothing and cannot write; it takes over only by an explicit attach", async () => {
@@ -136,7 +166,7 @@ describe("dpek refine: a story's refinement as a review, tied to the chat that w
     expect(api.prompts.every((p) => p.session === WRITER)).toBe(true);
 
     // the user's explicit choice: the other chat gets a handoff and from then on the comments
-    await refine(["session", "--id", "4827", "--attach", OTHER, "--json"], w.as(undefined), api.run);
+    await refineRoute(["session", "--id", "4827", "--attach", OTHER, "--json"], w.as(undefined), api.run);
     expect(w.last().story).toMatchObject({ session: { id: OTHER, title: `chat ${OTHER}` } });
     expect(api.prompts[api.prompts.length - 1]).toMatchObject({ session: OTHER });
     expect(api.prompts[api.prompts.length - 1].text).toContain("Take over the refinement of story 4827");
@@ -156,7 +186,7 @@ describe("dpek refine: a story's refinement as a review, tied to the chat that w
     expect(w.last().comments[0]).toMatchObject({ status: "not_delivered", reason: "the chat is closed" });
     expect(w.last().story.status).toBe("waiting_user");
     expect(api.prompts).toEqual([]);
-    await refine(["show", "--id", "4827", "--check-session", "--json"], page, api.run);
+    await refineRoute(["show", "--id", "4827", "--check-session", "--json"], page, api.run);
     expect((JSON.parse(w.lines[w.lines.length - 1]) as { sessionState: { state: string } }).sessionState.state).toBe("closed");
 
     w.ctx.now = () => Date.parse("2026-12-02T12:00:00Z");
@@ -197,13 +227,13 @@ describe("dpek refine: a story's refinement as a review, tied to the chat that w
   it("request from the page: the chosen chat is asked to write v1; take-back and a wrong file say what to do", async () => {
     const w = world(undefined);
     const api = fakeOpencode();
-    await refine(["request", "--id", "4827", "--title", "Returns: one status per return", "--state", "Active", "--json"], w.ctx, api.run);
+    await refineRoute(["request", "--id", "4827", "--title", "Returns: one status per return", "--state", "Active", "--json"], w.ctx, api.run);
     expect(w.last().delivery).toMatchObject({ delivered: false, reason: "noSession" });
-    await refine(["request", "--id", "4827", "--session", WRITER, "--json"], w.ctx, api.run);
+    await refineRoute(["request", "--id", "4827", "--session", WRITER, "--json"], w.ctx, api.run);
     expect(w.last().story).toMatchObject({ status: "waiting_agent", title: "Returns: one status per return", state: "Active", session: { id: WRITER, title: `chat ${WRITER}` } });
     expect(api.prompts[0]).toMatchObject({ session: WRITER });
     expect(api.prompts[0].text.split("\n")[0]).toBe("Refine story 4827: write v1");
-    await refine(["take-back", "--id", "4827", "--json"], w.ctx, api.run);
+    await refineRoute(["take-back", "--id", "4827", "--json"], w.ctx, api.run);
     expect(w.last().story.status).toBe("new");
     await expect(refine(["write", "--id", "4827", "--file", w.file("bad.json", { sections: { criteria: [{ id: "ac-1", text: "a" }, { id: "ac-1", text: "b" }] } })], w.as(WRITER), api.run)).rejects.toThrow(/ac-1 is used twice/);
     await expect(refine(["write", "--id", "4827", "--file", w.file("bad2.json", { sections: { summary: ["x"] } })], w.as(WRITER), api.run)).rejects.toThrow(/at least one acceptance criterion/);

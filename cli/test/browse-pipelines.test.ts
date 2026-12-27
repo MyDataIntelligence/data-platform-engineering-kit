@@ -8,14 +8,14 @@ import {
   artifactDir,
   browseArtifactFiles,
   browseArtifactOpen,
-  browseArtifacts,
+  type browseArtifacts,
   browseDraftCreate,
   browseDraftDelete,
-  browseDrafts,
-  browsePipeline,
-  browsePipelines,
-  browseRun,
-  browseRunPlan,
+  type browseDrafts,
+  type browsePipeline,
+  type browsePipelines,
+  type browseRun,
+  type browseRunPlan,
   draftName,
   emptyDraftYaml,
   foldersOf,
@@ -25,6 +25,10 @@ import {
 } from "../src/lib/browse/pipelines.js";
 import { zipEntries, zipRead } from "../src/lib/browse/zip.js";
 import { ctxFor, fakeFetch, tmp, write, type Route } from "./helpers.js";
+import { routeJson } from "./route-output.js";
+
+const browseRoute = <T>(s: ReturnType<typeof setup>, sub: string, ...args: string[]) =>
+  routeJson<T>(s, ["browse", sub, "--project", "test-project", ...args]);
 
 const NOW = Date.parse("2026-11-27T10:00:00Z");
 const C1 = "1".repeat(40);
@@ -174,7 +178,7 @@ describe("pipeline browser: reads", () => {
         }),
       },
     ]);
-    const r = await browsePipelines(s.b(), "test-project");
+    const r = await browseRoute<Awaited<ReturnType<typeof browsePipelines>>>(s, "pipelines");
     expect(r.cached).toBe(false);
     expect(r.pipelines.map((p) => [p.id, p.folder, p.yamlPath, p.isDraft, p.mine, p.latestRun?.state ?? null, p.latestRun?.pr ?? null])).toEqual([
       [1, "\\orders\\ci", "pipelines/orders-ci.yml", false, true, "running", null],
@@ -184,10 +188,10 @@ describe("pipeline browser: reads", () => {
     ]);
     expect(r.pipelines[0]).toMatchObject({ repo: "repo-a", defaultBranch: "main", webUrl: "https://dev.azure.com/ferron-test/test-project/_build?definitionId=1" });
     expect(r.folders.find((f) => f.path === "\\orders")?.pipelines).toBe(2);
-    const again = await browsePipelines(s.b(), "test-project");
+    const again = await browseRoute<Awaited<ReturnType<typeof browsePipelines>>>(s, "pipelines");
     expect(again.cached).toBe(true);
     expect(s.calls.filter((c) => /build\/definitions\?/.test(c.url))).toHaveLength(1);
-    await browsePipelines(s.b(true), "test-project");
+    await browseRoute<Awaited<ReturnType<typeof browsePipelines>>>(s, "pipelines", "--refresh");
     expect(s.calls.filter((c) => /build\/definitions\?/.test(c.url))).toHaveLength(2);
   });
 
@@ -197,7 +201,7 @@ describe("pipeline browser: reads", () => {
       { match: /build\/builds\?/, respond: () => ({ body: { value: [build(2049, { sourceVersion: C2, triggerInfo: { "pr.number": "812", "pr.sourceBranch": "refs/heads/feature/4711-x" }, sourceBranch: "refs/pull/812/merge" }), build(2048, { requestedFor: { id: "x", displayName: "Other Person" } })] } }) },
       { method: "POST", match: /git\/repositories\/r1\/commitsbatch/, respond: () => ({ body: { value: [{ commitId: C1, comment: "Rename customer_nr\n\nbody" }, { commitId: C2, comment: "Guard empty customer number" }] } }) },
     ]);
-    const r = await browsePipeline(s.b(), "test-project", 1, 3);
+    const r = await browseRoute<Awaited<ReturnType<typeof browsePipeline>>>(s, "pipeline", "--pipeline", "1", "--top", "3");
     expect(r.runs.map((x) => [x.id, x.branch, x.pr, x.message, x.requestedFor.isMe, x.durationSeconds])).toEqual([
       [2049, "feature/4711-x", 812, "Guard empty customer number", true, 300],
       [2048, "main", null, "Rename customer_nr", false, 300],
@@ -216,7 +220,7 @@ describe("pipeline browser: run form and run", () => {
 
   it("the form comes from the YAML on the pipeline's default branch (or the ref given)", async () => {
     const s = setup(routes());
-    const plan = await browseRunPlan(s.b(), "test-project", 21);
+    const plan = await browseRoute<Awaited<ReturnType<typeof browseRunPlan>>>(s, "run-plan", "--pipeline", "21");
     expect(plan.ref).toEqual({ name: "feature/draft-x", kind: "branch", commit: C2, message: "ci: draft" });
     expect(plan.parameters.map((p) => [p.name, p.type, p.value])).toEqual([
       ["greeting", "string", "hello"],
@@ -226,7 +230,7 @@ describe("pipeline browser: run form and run", () => {
       ["Draft", false],
       ["Check", true],
     ]);
-    await browseRunPlan(s.b(), "test-project", 21, "tag:v1");
+    await browseRoute<Awaited<ReturnType<typeof browseRunPlan>>>(s, "run-plan", "--pipeline", "21", "--ref", "tag:v1");
     expect(s.calls.filter((c) => /items\?/.test(c.url))[1].url).toContain("versionDescriptor.versionType=tag");
   });
 
@@ -234,7 +238,7 @@ describe("pipeline browser: run form and run", () => {
     const s = setup([...routes(), { method: "POST", match: /pipelines\/21\/runs\?/, respond: () => ({ body: { id: 339, name: "20261127.1" } }) }]);
     const dir = tmp();
     write(dir, "c.json", JSON.stringify({ parameters: { greeting: "hoi" }, variables: { debugLogging: "true" }, skipStages: ["Check"] }));
-    const r = await browseRun(s.b(), "test-project", 21, { branch: "feature/draft-x-v2", changesFile: join(dir, "c.json") });
+    const r = await browseRoute<Awaited<ReturnType<typeof browseRun>>>(s, "run", "--pipeline", "21", "--branch", "feature/draft-x-v2", "--changes-file", join(dir, "c.json"));
     expect(r).toMatchObject({ id: 339, branch: "feature/draft-x-v2", skipped: ["Check"], changed: { parameters: ["greeting"], variables: ["debugLogging"] }, webUrl: "https://dev.azure.com/ferron-test/test-project/_build/results?buildId=339" });
     expect(s.calls.find((c) => c.method === "POST")!.body).toEqual({
       resources: { repositories: { self: { refName: "refs/heads/feature/draft-x-v2" } } },
@@ -243,7 +247,9 @@ describe("pipeline browser: run form and run", () => {
       stagesToSkip: ["Check"],
     });
     write(dir, "bad.json", JSON.stringify({ parameters: { greeting: "hey" } }));
-    await expect(browseRun(s.b(), "test-project", 21, { branch: "b", changesFile: join(dir, "bad.json") })).rejects.toMatchObject({ kind: "badInput" });
+    expect(await routeJson(s, [
+      "browse", "run", "--project", "test-project", "--pipeline", "21", "--branch", "b", "--changes-file", join(dir, "bad.json"),
+    ], 1)).toMatchObject({ error: { kind: "badInput" } });
     expect(s.calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
 
@@ -263,16 +269,16 @@ describe("pipeline browser: artifacts", () => {
       { match: /_apis\/artifact\/x/, respond: () => ({ bytes: zip }) },
     ]);
     rmSync(artifactDir(s.b(), "test-project", 339, "robot-report"), { recursive: true, force: true });
-    expect((await browseArtifacts(s.b(), "test-project", 339)).artifacts).toEqual([
+    expect((await browseRoute<Awaited<ReturnType<typeof browseArtifacts>>>(s, "artifacts", "--run", "339")).artifacts).toEqual([
       { name: "robot-report", type: "PipelineArtifact", bytes: 120, files: null },
       { name: "huge", type: "Container", bytes: 500 * 1024 * 1024, files: null },
     ]);
-    expect((await browseArtifactFiles(s.b(), "test-project", 339, "robot-report")).files).toEqual([
+    expect((await browseRoute<Awaited<ReturnType<typeof browseArtifactFiles>>>(s, "artifact-files", "--run", "339", "--artifact", "robot-report")).files).toEqual([
       { path: "report.html", bytes: 19 },
       { path: "sub/robot-debug.log", bytes: 7 },
       { path: "shot.png", bytes: 7 },
     ]);
-    const html = await browseArtifactOpen(s.b(), "test-project", 339, "robot-report", "report.html");
+    const html = await browseRoute<Awaited<ReturnType<typeof browseArtifactOpen>>>(s, "artifact-open", "--run", "339", "--artifact", "robot-report", "--path", "report.html");
     expect(html).toMatchObject({ kind: "html", content: "<h1>report hoi</h1>", bytes: 19 });
     expect((await browseArtifactOpen(s.b(), "test-project", 339, "robot-report", "sub/robot-debug.log")).kind).toBe("log");
     expect(await browseArtifactOpen(s.b(), "test-project", 339, "robot-report", "shot.png")).toMatchObject({ kind: "binary", content: null });
@@ -311,7 +317,7 @@ describe("pipeline browser: drafts", () => {
 
   it("create: the YAML on a new branch from the default branch, then the pipeline in \\Drafts pointing at it", async () => {
     const s = setup([...repoRoutes(), { method: "POST", match: /build\/definitions\?/, respond: (c) => ({ body: { id: 21, name: c.body.name } }) }]);
-    const r = await browseDraftCreate(s.b(), { project: "test-project", repo: "repo-a", name: "x", branch: "feature/draft-x", empty: true });
+    const r = await browseRoute<Awaited<ReturnType<typeof browseDraftCreate>>>(s, "draft-create", "--repo", "repo-a", "--name", "x", "--branch", "feature/draft-x", "--empty");
     expect(r).toEqual({ pipeline: { id: 21, name: "draft-x", folder: "\\Drafts" }, repo: "repo-a", branch: "feature/draft-x", startedFrom: "main", yamlPath: "pipelines/draft-x.yml", commit: C2, webUrl: "https://dev.azure.com/ferron-test/test-project/_build?definitionId=21" });
     const push = s.calls.find((c) => /pushes/.test(c.url))!.body;
     expect(push.refUpdates).toEqual([{ name: "refs/heads/feature/draft-x", oldObjectId: "0".repeat(40) }]);
@@ -347,7 +353,7 @@ describe("pipeline browser: drafts", () => {
 
   it("delete: only my draft-* in \\Drafts; the pipeline and its draft branch go", async () => {
     const s = setup(delRoutes(draftDef()));
-    expect(await browseDraftDelete(s.b(), "test-project", 21)).toEqual({ deleted: { pipeline: { id: 21, name: "draft-x" }, runs: 1, branch: "feature/draft-x", repo: "repo-a" }, runsKept: 1, branchKept: null });
+    expect(await browseRoute<Awaited<ReturnType<typeof browseDraftDelete>>>(s, "draft-delete", "--pipeline", "21")).toEqual({ deleted: { pipeline: { id: 21, name: "draft-x" }, runs: 1, branch: "feature/draft-x", repo: "repo-a" }, runsKept: 1, branchKept: null });
     expect(s.calls.find((c) => c.method === "DELETE" && /retention\/leases/.test(c.url))!.url).toContain("ids=121%2C122");
     expect(s.calls.some((c) => c.method === "DELETE" && /build\/builds\/2\?/.test(c.url))).toBe(false);
     expect(s.calls.find((c) => c.method === "POST" && /refs/.test(c.url))!.body).toEqual([{ name: "refs/heads/feature/draft-x", oldObjectId: C2, newObjectId: "0".repeat(40) }]);
@@ -367,7 +373,7 @@ describe("pipeline browser: drafts", () => {
 
   it("delete keeps a branch whose name does not say it was made for the draft", async () => {
     const s = setup(delRoutes(draftDef({ repository: { id: "r1", name: "repo-a", defaultBranch: "refs/heads/feature/4711-work" } })));
-    const r = await browseDraftDelete(s.b(), "test-project", 21);
+    const r = await browseRoute<Awaited<ReturnType<typeof browseDraftDelete>>>(s, "draft-delete", "--pipeline", "21");
     expect(r.deleted.branch).toBeNull();
     expect(r.branchKept).toMatch(/is kept/);
     expect(s.calls.some((c) => c.method === "POST")).toBe(false);
@@ -379,7 +385,7 @@ describe("pipeline browser: drafts", () => {
       { match: /build\/builds\?/, respond: () => ({ body: { value: [build(1)] } }) },
       { match: /stats\/branches\?/, respond: () => ({ body: { aheadCount: 2 } }) },
     ]);
-    const r = await browseDrafts(s.b(), "test-project");
+    const r = await browseRoute<Awaited<ReturnType<typeof browseDrafts>>>(s, "drafts");
     expect(r.drafts.map((d) => [d.id, d.branch, d.runs, d.branchAhead, d.createdAt, d.mine])).toEqual([[21, "feature/draft-x", 1, 2, "2026-11-25T08:00:00Z", true]]);
   });
 

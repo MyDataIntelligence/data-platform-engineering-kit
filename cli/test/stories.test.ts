@@ -5,12 +5,13 @@ import { main } from "../src/router.js";
 import { writeLookIn } from "../src/lib/machineScan.js";
 import { readSettings, saveSettings, storiesOf } from "../src/lib/stories/core.js";
 import { artifactLinks, listWiql, storyBoard, storyList, storyShow } from "../src/lib/stories/read.js";
-import { refineApply, refineAsk, refineRead } from "../src/lib/stories/refine.js";
-import { fixBranchName, storyDraft, storyLink } from "../src/lib/stories/start.js";
+import { type refineApply, type refineAsk, refineRead } from "../src/lib/stories/refine.js";
+import { fixBranchName, type storyDraft, storyLink } from "../src/lib/stories/start.js";
 import { partOf } from "../src/lib/stories/template.js";
 import { storyComment, storyEdit, storyForm, storyMove, storyNew, storyTask } from "../src/lib/stories/write.js";
 import { ctxFor, fakeFetch, tmp } from "./helpers.js";
 import { P, setup } from "./storiesWorld.js";
+import { routeJson } from "./route-output.js";
 
 
 describe("story browser settings", () => {
@@ -66,7 +67,7 @@ describe("story browser lists", () => {
     mkdirSync(join(setDir, "repo-a", ".git"), { recursive: true });
     writeFileSync(join(setDir, "repo-a", ".git", "HEAD"), "ref: refs/heads/feature/101-export\n");
     writeFileSync(join(setDir, ".dpek-set.json"), JSON.stringify({ story: 101, branch: "feature/101-export", repos: [{ name: "repo-a", source: "x", path: join(setDir, "repo-a") }] }));
-    const r = await storyList(t.s(), { view: "sprint" });
+    const r = await routeJson<Awaited<ReturnType<typeof storyList>>>(t, ["stories", "list", "--view", "sprint"]);
     expect(r.iterationPath).toBe("test-project\\Sprint 3");
     expect(r.types).toEqual(["User Story", "Bug"]);
     expect(r.cached).toBe(false);
@@ -115,7 +116,7 @@ describe("story browser lists", () => {
 describe("story browser board", () => {
   it("columns per state of the team's board, items in the column of their state", async () => {
     const t = setup();
-    const r = await storyBoard(t.s(), {});
+    const r = await routeJson<Awaited<ReturnType<typeof storyBoard>>>(t, ["stories", "board"]);
     expect(r.board).toBe("Stories");
     expect(r.columns.map((c) => [c.name, c.states, c.isDone, c.items.map((x) => x.id)])).toEqual([
       ["New", ["New"], false, [301]],
@@ -206,7 +207,9 @@ describe("story browser item", () => {
 describe("story browser edits", () => {
   it("edit writes only the changed fields, with the revision test; the other sections of the description stay", async () => {
     const t = setup();
-    const r = await storyEdit(t.s(), { id: 101, rev: 4, title: "bench-a1b2c3 Export the orders report", priority: 1, sections: "## Description\n\nAs a planner, I want a CSV export, so that I can share it.\n" });
+    const file = join(t.ctx.cwd, "sections.md");
+    writeFileSync(file, "## Description\n\nAs a planner, I want a CSV export, so that I can share it.\n");
+    const r = await routeJson<Awaited<ReturnType<typeof storyEdit>>>(t, ["stories", "edit", "--id", "101", "--rev", "4", "--title", "bench-a1b2c3 Export the orders report", "--priority", "1", "--sections-file", file]);
     expect(r).toMatchObject({ status: "saved", id: 101, rev: 5, changed: ["Microsoft.VSTS.Common.Priority", "System.Description"] });
     const ops = t.written[0].body as { op: string; path: string; value: any }[];
     expect(ops[0]).toEqual({ op: "test", path: "/rev", value: 4 });
@@ -219,7 +222,7 @@ describe("story browser edits", () => {
   it("someone saved in between: status conflict with the current version and their changes; nothing written", async () => {
     const t = setup();
     t.items[101].rev = 6;
-    const r = await storyEdit(t.s(), { id: 101, rev: 4, title: "mine" });
+    const r = await routeJson<Awaited<ReturnType<typeof storyEdit>>>(t, ["stories", "edit", "--id", "101", "--rev", "4", "--title", "mine"]);
     expect(r.status).toBe("conflict");
     if (r.status !== "conflict") return;
     expect(r).toMatchObject({ id: 101, yourRev: 4, rev: 6 });
@@ -249,15 +252,17 @@ describe("story browser edits", () => {
 
   it("ticking a task sets the Completed state of Task; unticking the Proposed one", async () => {
     const t = setup();
-    expect(await storyTask(t.s(), { id: 202, done: true })).toMatchObject({ status: "saved", state: "Closed" });
+    expect(await routeJson<Awaited<ReturnType<typeof storyTask>>>(t, ["stories", "task", "--id", "202", "--done"])).toMatchObject({ status: "saved", state: "Closed" });
     expect(t.items[202].fields["System.State"]).toBe("Closed");
-    expect(await storyTask(t.s(), { id: 201, done: false, rev: 2 })).toMatchObject({ status: "saved", state: "New" });
+    expect(await routeJson<Awaited<ReturnType<typeof storyTask>>>(t, ["stories", "task", "--id", "201", "--rev", "2", "--undone"])).toMatchObject({ status: "saved", state: "New" });
     expect(await storyTask(t.s(), { id: 201, done: false, rev: 1 })).toMatchObject({ status: "saved", changed: [] });
   });
 
   it("a comment is posted as HTML", async () => {
     const t = setup();
-    const r = await storyComment(t.s(), { id: 101, markdown: "Checked:\n- header" });
+    const file = join(t.ctx.cwd, "comment.md");
+    writeFileSync(file, "Checked:\n- header");
+    const r = await routeJson<Awaited<ReturnType<typeof storyComment>>>(t, ["stories", "comment", "--id", "101", "--text-file", file]);
     expect(t.written[0].body).toEqual({ text: "<p>Checked:</p><ul><li>header</li></ul>" });
     expect(r.comment.id).toBe(9);
     await expect(storyComment(t.s(), { id: 101, markdown: " " })).rejects.toThrow(/empty/);
@@ -267,12 +272,12 @@ describe("story browser edits", () => {
 describe("story browser refine", () => {
   it("asks the agent for a proposal file, shows it per part and writes only the chosen parts", async () => {
     const t = setup();
-    const ask = await refineAsk(t.s(), 101);
+    const ask = await routeJson<Awaited<ReturnType<typeof refineAsk>>>(t, ["stories", "refine-ask", "--id", "101"]);
     expect(ask.gaps).toEqual(["Out of scope"]);
     expect(ask.prompt).toContain(ask.proposalFile);
     expect(ask.prompt).toContain("do not change the work item");
     writeFileSync(ask.proposalFile, "## Description\n\nAs a planner, I want a CSV export.\n\n## Acceptance criteria\n\n- [ ] The file has a header\n- [ ] Dates are ISO\n\n## Tasks\n\n- Write the export\n- Document the export\n");
-    const p = await refineRead(t.s(), 101);
+    const p = await routeJson<Awaited<ReturnType<typeof refineRead>>>(t, ["stories", "refine", "--id", "101"]);
     expect(p.parts.map((x) => [x.part, x.changed])).toEqual([
       ["description", true],
       ["criteria", true],
@@ -280,7 +285,7 @@ describe("story browser refine", () => {
     ]);
     expect(p.tasks.new).toEqual(["Document the export"]);
     expect(t.written).toEqual([]); // reading a proposal writes nothing
-    const r = await refineApply(t.s(), { id: 101, rev: 4, parts: ["criteria", "tasks"] });
+    const r = await routeJson<Awaited<ReturnType<typeof refineApply>>>(t, ["stories", "refine-apply", "--id", "101", "--rev", "4", "--parts", "criteria,tasks"]);
     expect(r).toMatchObject({ status: "saved", applied: ["criteria", "tasks"], tasksCreated: [500] });
     const patch = t.written[0].body as { path: string; value: string }[];
     expect(patch.map((o) => o.path)).toEqual(["/rev", "/fields/Microsoft.VSTS.Common.AcceptanceCriteria"]);
@@ -317,7 +322,7 @@ describe("story browser new and link", () => {
 
   it("a new story: 'story' is the process's story type", async () => {
     const t = setup();
-    expect((await storyNew(t.s(), { type: "story", title: "bench-a1b2c3 New" })).type).toBe("User Story");
+    expect((await routeJson<Awaited<ReturnType<typeof storyNew>>>(t, ["stories", "new", "--type", "story", "--title", "bench-a1b2c3 New"])).type).toBe("User Story");
     expect(t.written[0].url).toContain("/$User%20Story?");
   });
 
@@ -335,13 +340,13 @@ describe("story browser new and link", () => {
     const t = setup();
     const set = tmp("dpek-set-");
     writeFileSync(join(set, ".dpek-set.json"), JSON.stringify({ story: 101, branch: "feature/101-export", repos: [{ name: "repo-a", source: "x", path: join(set, "repo-a") }] }));
-    const r = await storyLink(t.s(), { id: 202, set });
+    const r = await routeJson<Awaited<ReturnType<typeof storyLink>>>(t, ["stories", "link", "--id", "202", "--set", set]);
     expect(r.linked).toEqual([{ repo: "repo-a", branch: "feature/101-export", added: true }]);
     expect(r.prs).toEqual([{ repo: "repo-a", id: 56, added: true }]);
     expect(t.written.map((c) => c.body[0].value.url)).toEqual(["vstfs:///Git/Ref/p1%2Fr1%2FGBfeature%2F101-export", "vstfs:///Git/PullRequestId/p1%2Fr1%2F56"]);
   });
 
-  it("a fix branch is feature/<id>-<slug> (only the team's prefixes), unless team.yaml names an allowed pattern; a draft file reads as sections", () => {
+  it("a fix branch is feature/<id>-<slug> (only the team's prefixes), unless team.yaml names an allowed pattern; a draft file reads as sections", async () => {
     const t = setup();
     const s = t.s();
     expect(fixBranchName(s, 301, "Totals are wrong!")).toBe("feature/301-totals-are-wrong");
@@ -356,7 +361,7 @@ describe("story browser new and link", () => {
     expect(fixBranchName(s, 301, "x")).toBe("fix/301");
     const f = join(tmp(), "draft.md");
     writeFileSync(f, "## Description\n\nA\n\n## Acceptance criteria\n\n- [ ] B\n");
-    expect(storyDraft(f).sections).toEqual([
+    expect((await routeJson<Awaited<ReturnType<typeof storyDraft>>>(t, ["stories", "draft", "--draft-file", f])).sections).toEqual([
       { heading: "Description", markdown: "A" },
       { heading: "Acceptance criteria", markdown: "- [ ] B" },
     ]);
@@ -404,7 +409,7 @@ describe("an item in another project than the saved one", () => {
 describe("the form of a type", () => {
   it("says whether the process of the project has that type (a Basic process has no Bug), so New Bug from This File can hide itself", async () => {
     const t = setup();
-    expect((await storyForm(t.s(), { type: "Bug" })).typeExists).toBe(true);
+    expect((await routeJson<Awaited<ReturnType<typeof storyForm>>>(t, ["stories", "form", "--type", "Bug"])).typeExists).toBe(true);
     const basic = setup();
     basic.routes.unshift({ match: /\/_apis\/wit\/workitemtypes\?/, respond: () => ({ body: { value: [{ name: "Epic" }, { name: "Issue" }, { name: "Task" }] } }) });
     expect((await storyForm(basic.s(), { type: "Bug" })).typeExists).toBe(false);
@@ -426,3 +431,68 @@ describe("Start Work across projects of one organisation", () => {
   });
 });
 
+
+describe("story browser discovery and work item actions through the CLI", () => {
+  it("uses the chosen project and team for settings data, with default team and current sprint", async () => {
+    const t = setup();
+    t.routes.unshift(
+      { match: /\/_apis\/projects\?/, respond: () => ({ body: { value: [{ id: "p2", name: "test-project-agile" }, { id: "p1", name: "test-project" }] } }) },
+      { match: /\/_apis\/projects\/test-project\/teams\?/, respond: () => ({ body: { value: [{ id: "b", name: "Another Team" }, { id: "a", name: "Team A" }] } }) },
+      { match: /\/_apis\/projects\/test-project\?/, respond: () => ({ body: { defaultTeam: { id: "a" } } }) },
+      { match: /\/_apis\/wit\/classificationnodes\/areas\?/, respond: () => ({ body: { name: "test-project", children: [{ name: "Team A", children: [{ name: "Orders" }] }] } }) },
+    );
+    expect(await routeJson(t, ["stories", "projects"])).toEqual({
+      org: "ferron-test",
+      projects: [{ id: "p1", name: "test-project" }, { id: "p2", name: "test-project-agile" }],
+    });
+    expect(await routeJson(t, ["stories", "teams"])).toEqual({
+      project: "test-project",
+      teams: [{ id: "a", name: "Team A", isDefault: true }, { id: "b", name: "Another Team", isDefault: false }],
+    });
+    expect(await routeJson(t, ["stories", "areas"])).toEqual({
+      project: "test-project", team: "Team A", defaultArea: "test-project\\Team A",
+      areas: [{ path: "test-project\\Team A", includeChildren: true }],
+      all: ["test-project", "test-project\\Team A", "test-project\\Team A\\Orders"],
+    });
+    expect(await routeJson(t, ["stories", "iterations"])).toMatchObject({
+      team: "Team A", current: "test-project\\Sprint 3",
+      iterations: [{ id: "i2", timeFrame: "past" }, { id: "i3", timeFrame: "current" }],
+    });
+    expect(t.written).toEqual([]);
+  });
+
+  it("activates a proposed work item and adds a child preserving area and iteration", async () => {
+    const t = setup();
+    expect(await routeJson(t, ["stories", "activate", "--id", "301"])).toMatchObject({
+      status: "saved", id: 301, rev: 3, state: "Active", assignedTo: "Test User",
+    });
+    expect(t.written[0].body).toEqual([
+      { op: "test", path: "/rev", value: 2 },
+      { op: "add", path: "/fields/System.AssignedTo", value: "test.user@example.test" },
+      { op: "add", path: "/fields/System.State", value: "Active" },
+    ]);
+    expect(await routeJson(t, ["stories", "add-task", "--parent", "101", "--title", "Document the header"])).toMatchObject({
+      id: 500, title: "Document the header", state: "New",
+    });
+    expect(t.written[1].body).toContainEqual({ op: "add", path: "/relations/-", value: {
+      rel: "System.LinkTypes.Hierarchy-Reverse", url: "https://dev.azure.com/ferron-test/_apis/wit/workItems/101",
+    } });
+    expect(t.items[500].fields).toMatchObject({ "System.AreaPath": "test-project\\Team A", "System.IterationPath": "test-project\\Sprint 3" });
+    expect(t.written.map((c) => c.method)).toEqual(["PATCH", "POST"]);
+  });
+
+  it("keeps a new story draft local while handing off the template and user notes", async () => {
+    const t = setup();
+    const notes = join(t.ctx.cwd, "notes.md");
+    writeFileSync(notes, "Include only open orders.");
+    const draft = await routeJson<{ draftFile: string; type: string; prompt: string }>(t, [
+      "stories", "draft-ask", "--type", "story", "--title", "Export orders", "--notes-file", notes,
+    ]);
+    expect(draft.type).toBe("User Story");
+    expect(draft.prompt).toContain("Include only open orders.");
+    expect(draft.prompt).toContain("Do not create the work item.");
+    expect(draft.prompt).toContain(draft.draftFile);
+    expect(await routeJson(t, ["stories", "draft", "--draft-file", draft.draftFile], 1)).toMatchObject({ error: { kind: "notFound" } });
+    expect(t.written).toEqual([]);
+  });
+});
