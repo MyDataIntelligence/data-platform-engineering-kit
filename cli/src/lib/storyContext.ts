@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getPr, shortBranch, type AdoClient } from "./ado.js";
 import { findStoryBranchNames } from "./branches.js";
@@ -8,7 +8,10 @@ import { fieldFor, fieldsToSections, htmlToMd, isAcceptanceHeading, isGap, loadS
 import { clientForDir, resolveRepoDirs, type RepoDir } from "./repos.js";
 import { tryGit } from "./gitx.js";
 import { ACCEPTANCE_FIELD } from "./fieldLayout.js";
-import { emptyFor, headingsMatch, parseSections } from "./templates.js";
+import { emptyFor, headingsMatch, parseSections, resultKindOf } from "./templates.js";
+import { currentBranch } from "./git.js";
+import { refTemplateSource, resolvePrTemplate } from "./prTemplate.js";
+import { looksLikeSecretFile } from "./commitLeftOut.js";
 import { loadTeam, type TeamConfig } from "./team.js";
 import { readWorkItem, type WorkItemRead } from "./workitems.js";
 import { prLanguage } from "./language.js";
@@ -42,6 +45,29 @@ export interface StoryContext {
   keywords: string[];
   files: RankedFile[];
   prevention?: { count: number; matched: string[] };
+  work?: { onStoryBranch: boolean; runner?: string; testHeading?: string };
+}
+
+/** Hints for one checked-out repository. Do not copy command arguments, body text
+ * or arbitrary instructions from a template. Creation resolves the live target again. */
+export function localWorkHints(root: string, team: TeamConfig, started?: Record<string, unknown>): NonNullable<StoryContext["work"]> {
+  const hints: NonNullable<StoryContext["work"]> = { onStoryBranch: false };
+  if (!started || typeof started.base !== "string") return hints;
+  try {
+    if (currentBranch(root) !== started.branch) return hints;
+    hints.onStoryBranch = true;
+    const cmd = (team as { tests?: { command?: string } }).tests?.command;
+    const runner = typeof cmd === "string" && /^(?:python3? -m (?:unittest|pytest)|pytest|node --test|npm test|vitest|dotnet test|go test)(?=\s|$)/.exec(cmd.trim());
+    if (runner) hints.runner = runner[0];
+    const tpl = resolvePrTemplate(started.base, refTemplateSource(root), team);
+    if (tpl) {
+      const candidates = parseSections(tpl.content).sections.filter(s => resultKindOf(s.heading) === "tests");
+      const title = candidates[0]?.heading;
+      if (candidates.length === 1 && /^(?:(?:functional|functionele) )?(?:tests?|testen|testing|validatie|validation|verification|verificatie|test results|testresultaten)(?: \((?:optional|optioneel)\))?$/i.test(title))
+        hints.testHeading = title;
+    }
+  } catch { /* Missing local hints must never cause a successful start to be retried. */ }
+  return hints;
 }
 
 const sub = (w: string) => w.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean);
@@ -106,15 +132,16 @@ async function prFiles(client: AdoClient, id: number): Promise<{ title: string; 
 
 function listFiles(dir: string): string[] {
   const out = tryGit(dir, ["ls-files", "-z"]).out.split("\0").filter(Boolean);
-  return out.filter((p) => !SKIP_DIR.test(p) && !SKIP_FILE.test(p)).slice(0, MAX_FILES_SCANNED);
+  return out.filter(p => !SKIP_DIR.test(p) && !SKIP_FILE.test(p) &&
+    !/(?:^|\/)team\.ya?ml$/i.test(p) && !looksLikeSecretFile(p) && !/[\r\n]/.test(p)).slice(0, MAX_FILES_SCANNED);
 }
 
 function readText(dir: string, rel: string, budget: { left: number }): string | undefined {
   try {
     const p = join(dir, rel);
-    const size = statSync(p).size;
-    if (size > MAX_BYTES) return undefined;
-    budget.left -= size;
+    const stat = lstatSync(p);
+    if (!stat.isFile() || stat.size > Math.min(MAX_BYTES, budget.left)) return undefined;
+    budget.left -= stat.size;
     const buf = readFileSync(p);
     if (buf.includes(0)) return undefined;
     return buf.toString("utf8").toLowerCase();
@@ -273,6 +300,18 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
   if (prs.length) L.push("", "Linked PRs:", ...prs.map((p) => `- !${p.id} [${p.status}] ${p.title}`));
   const otherBranches = start ? result.branches.filter((b) => !start.branches.includes(b)) : result.branches;
   if (otherBranches.length) L.push("", "Linked branches:", ...otherBranches.map((b) => `- ${b}`));
+  if (result.work) {
+    L.push("", `Relevant paths: ${files.map(f => multi ? `${f.repo}/${f.path}` : f.path).join(", ") || "(inspect repository)"}`);
+    const { onStoryBranch, runner, testHeading } = result.work;
+    if (!onStoryBranch) L.push("Verify the story branch before editing in each repository.");
+    else {
+      L.push("Implement locally. Read code and dpek guidelines show --paths <files> --prevent <topic> together.",
+        `Keep existing tests. Add boundary cases. Run tests${runner ? ` (${runner})` : ""} and print exact examples together in a separate successful shell before publishing.`,
+        'Only on request for a PR with local changes: dpek commit --pr --subject "<what>" --summary-text "<why>" --body-file <tmp>',
+        `File outside repo: ${testHeading ? `start with "## ${testHeading}"` : "verify the test heading"}, then observed inputs and outputs only. Omit unit tests and logs.`);
+    }
+    return L.join("\n");
+  }
   L.push("", `Keywords: ${keywords.join(", ") || "(none)"}`, "", `Most relevant files (top ${files.length}, no contents):`);
   if (!files.length) L.push("(no file matched; read the repository map with your own tools)");
   files.forEach((f, i) => L.push(`${String(i + 1).padStart(2)}. ${multi ? `${f.repo}:` : ""}${f.path}  (${f.reason})`));
