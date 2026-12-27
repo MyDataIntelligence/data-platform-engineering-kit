@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { budgetFile } from "../src/lib/budget.js";
 import { TEAM_PROMPT_DIR } from "../src/lib/e2e/prompts.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, tmp, write } from "./helpers.js";
@@ -122,4 +123,98 @@ it("lists a recorded improvement and persists only an explicit ignore or restore
   expect(await w.json("insights", "improve", "--ignore", id)).toMatchObject({ open: 0 });
   expect(await w.json("insights", "improve")).toMatchObject({ open: 0 });
   expect(await w.json("insights", "improve", "--restore", id)).toMatchObject({ open: 1 });
+});
+
+it.each(["start", "done", "wait", "drop"])("rejects a mixed todo %s batch without changing its first point or revision", async (sub) => {
+  const w = world();
+  w.ctx.env.OPENCODE_SESSION_ID = "ses_route";
+  await w.json("todo", "add", "Verify receipt", "Check totals");
+  const before = await w.json("todo", "list");
+  expect(await w.run("todo", sub, "1", "98", "--why", "Await review")).toMatchObject({
+    code: 1, error: expect.stringContaining("no point 98"),
+  });
+  expect(await w.json("todo", "list")).toEqual(before);
+  expect(await w.json("todo", sub, "1", "--why", "Await review")).toMatchObject({ touched: [1] });
+});
+
+it("protects the main agent's list when a subagent tries to advance, clear or take points", async () => {
+  const w = world();
+  w.ctx.env.OPENCODE_SESSION_ID = "ses_route";
+  await w.json("todo", "add", "Verify receipt", "Check totals");
+  await w.json("todo", "done", "1");
+  const before = await w.json("todo", "list");
+  w.ctx.env.DPEK_JOB = "T1";
+  for (const sub of ["next", "clear"]) {
+    expect(await w.run("todo", sub)).toMatchObject({ code: 1, error: expect.stringContaining("subagent") });
+  }
+  w.ctx.env.OPENCODE_SESSION_ID = "ses_worker";
+  expect(await w.json("todo", "take")).toMatchObject({ taken: 0 });
+  delete w.ctx.env.DPEK_JOB;
+  w.ctx.env.OPENCODE_SESSION_ID = "ses_route";
+  expect(await w.json("todo", "list")).toEqual(before);
+});
+
+it("keeps a different chat's saved budget when this chat has no limit to change", async () => {
+  const w = world();
+  const file = budgetFile(w.ctx.env, w.dir);
+  const old = JSON.stringify({ sessionID: "ses_previous", limit: 5, step: 5 });
+  write(file, "", old);
+  for (const sub of ["raise", "off"]) {
+    expect(await w.run("budget", sub)).toMatchObject({ code: 1, error: expect.stringContaining("no budget for this chat") });
+  }
+  expect(await w.run("budget", "set", "101%")).toMatchObject({ code: 1, error: expect.stringContaining("percentage") });
+  expect(readFileSync(file, "utf8")).toBe(old);
+});
+
+it("preserves quiet hours and notification mode after invalid changes", async () => {
+  const w = world();
+  await w.json("watch", "config", "--notify", "needed");
+  expect((await w.run("watch", "quiet", "--for", "10m")).code).toBe(0);
+  const before = await w.json("watch", "config");
+  expect(before).toMatchObject({ notify: "needed", quietUntil: w.ctx.now!() + 600_000 });
+  expect((await w.run("watch", "quiet", "--until", "25:90")).code).toBe(1);
+  expect((await w.run("watch", "config", "--notify", "sometimes")).code).toBe(1);
+  expect(await w.json("watch", "config")).toEqual(before);
+});
+
+it("keeps a goal active and all criteria intact after an unreadable handoff, replacement or missing proof", async () => {
+  const w = world();
+  write(w.dir, ".dpek-set.json", JSON.stringify({ story: 101, branch: "feature/101-export", repos: [] }));
+  const id = ["--id", "101"];
+  const missing = join(w.dir, "missing.md");
+  const before = await w.json("goal", "set", ...id, "--text", "Export receipts", "--criterion", "Check totals");
+  expect(before.autopilot).toBe(true);
+  for (const args of [
+    ["handoff", "--new-chat", ...id, "--text-file", missing, "--user-asked"],
+    ["goal", "set", ...id, "--text", "Replacement", "--criteria-file", missing],
+    ["goal", "criterion", ...id, "--n", "1", "--result", "pass"],
+  ]) {
+    expect((await w.run(...args)).code).toBe(1);
+    expect(await w.json("goal", "show", ...id)).toEqual(before);
+  }
+});
+
+it("retains confirmed preferences on a refused reset, unknown edit, or invalid learning request", async () => {
+  const w = world();
+  await w.json("prefs", "add", "Use a table.");
+  const before = await w.json("prefs", "profile");
+  expect(before.active).toHaveLength(1);
+  for (const args of [["reset"], ["edit", "99", "Use a list."], ["mode", "auto", "--after", "1"],
+    ["learn", "Use a list.", "--session", "invalid session"], ["profile", "--for", "unknown-command"]]) {
+    expect((await w.run("prefs", ...args)).code).toBe(1);
+    expect(await w.json("prefs", "profile")).toEqual(before);
+  }
+});
+
+it("refuses repository skill changes outside a checkout and leaves the global file alone", async () => {
+  const w = world();
+  const home = w.ctx.env.HOME!;
+  const file = ".codex/skills/story/SKILL.md";
+  write(home, file, "Existing skill");
+  for (const sub of ["diff", "uninstall"]) {
+    expect(await w.run("skills", sub, "--client", "codex", "--into-repo")).toMatchObject({
+      code: 1, error: expect.stringContaining("needs a git repository"),
+    });
+    expect(readFileSync(join(home, file), "utf8")).toBe("Existing skill");
+  }
 });

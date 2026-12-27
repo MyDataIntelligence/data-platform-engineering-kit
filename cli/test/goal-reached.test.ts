@@ -28,8 +28,12 @@ describe("goal check: the work itself reaches the goal (a linked PR open and eve
     expect(await main(["goal", "set", "--id", "101", "--text", "PR with both criteria proven"], t.ctx)).toBe(0);
     for (const n of ["1", "2"]) expect(await main(["criteria", "record", "--id", "101", "--criterion", n, "--result", "pass", "--evidence", "test_orders"], t.ctx)).toBe(0);
     t.lines.length = 0;
+    t.calls.length = 0;
     expect(await main(["goal", "check", "--json"], t.ctx)).toBe(0);
     expect(JSON.parse(t.lines[0])).toMatchObject({ reached: true, state: "done", by: "PR !77 open and 2/2 criteria proven" });
+    const story = t.calls.filter((c) => /\/wit\/workitems\/101\?/.test(c.url));
+    expect(story).toHaveLength(1);
+    expect(new URL(story[0].url).searchParams.get("$expand")).toBe("relations");
   });
 
   it("one criterion still open, or the PR abandoned: not reached", async () => {
@@ -41,6 +45,28 @@ describe("goal check: the work itself reaches the goal (a linked PR open and eve
       await main(["goal", "check", "--json"], t.ctx);
       expect(JSON.parse(t.lines[0]), status).toMatchObject({ reached: false, state: "active" });
     }
+  });
+
+  it("reads a repeated PR link in its own project once and verifies the returned identity", async () => {
+    const t = world("active");
+    t.items[101].relations = Array(2).fill({ rel: "ArtifactLink", url: "vstfs:///Git/PullRequestId/p2%2Fr2%2F77" });
+    let pr = 78;
+    t.routes.unshift({
+      match: /\/p2\/_apis\/git\/pullrequests\/77\?/,
+      respond: () => ({ body: { pullRequestId: pr, status: "active", repository: { id: "r2", project: { id: "p2" } } } }),
+    });
+    await main(["goal", "set", "--id", "101", "--text", "Verify export"], t.ctx);
+    for (const n of ["1", "2"]) await main(["criteria", "record", "--id", "101", "--criterion", n, "--result", "pass", "--evidence", "test_orders"], t.ctx);
+    const check = async () => {
+      t.calls.length = t.lines.length = 0;
+      expect(await main(["goal", "check", "--json"], t.ctx)).toBe(0);
+      const reads = t.calls.filter(c => c.url.includes("/git/pullrequests/"));
+      expect(reads.map(c => new URL(c.url).pathname)).toEqual(["/ferron-test/p2/_apis/git/pullrequests/77"]);
+      return JSON.parse(t.lines[0]);
+    };
+    expect(await check()).toMatchObject({ reached: false, state: "active", facts: [expect.stringContaining("could not read")] });
+    pr = 77;
+    expect(await check()).toMatchObject({ reached: true, by: "PR !77 open and 2/2 criteria proven" });
   });
 
   it("what the story still misses is said per item, with the command (it only said 'goal not reached: <text>')", async () => {

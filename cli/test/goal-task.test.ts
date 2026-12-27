@@ -168,3 +168,159 @@ describe("goal check: the process budget per repository (audit 2026-12-03)", () 
     expect(withUpstream.gits).toEqual(["status --porcelain=v2 --branch"]);
   });
 });
+
+describe("rechecking a goal after new information arrives", () => {
+  const id = ["--id", "task-receipts"];
+  const proof = ["goal", "criterion", ...id, "--n", "1", "--result", "pass", "--evidence", "test_totals"];
+  const fail = ["criteria", "record", ...id, "--criterion", "1", "--result", "fail", "--reason", "Missing row"];
+  async function prepared(dir: string, text = "Verify totals", routes: Parameters<typeof fakeFetch>[0] = []) {
+    const f = fakeFetch(routes);
+    const c = ctxFor(dir, f.fn);
+    const run = async (...argv: string[]) => {
+      c.lines.length = c.errs.length = 0;
+      const code = await main([...argv, "--json"], c.ctx);
+      expect(code, c.errs.join("\n")).toBe(0);
+      return JSON.parse(c.lines[0]);
+    };
+    await run("goal", "set", ...id, "--text", text, "--criterion", "Verify receipt rows");
+    await run(...proof);
+    return { ...c, run, calls: f.calls, check: () => run("goal", "check", ...id) };
+  }
+
+  it("replaces evidence and reasons together with the result, through either command", async () => {
+    const w = await prepared(makeRepo().dir);
+    await w.run(...fail);
+    const check = await w.check();
+    expect(check.reached).toBe(false);
+    expect(check.criteria[0]).not.toHaveProperty("evidence");
+    expect(check.criteria[0]).toMatchObject({ result: "fail", reason: "Missing row" });
+    const pass = await w.run(...proof);
+    expect(pass.goal.criteria[0]).toEqual({ text: "Verify receipt rows", result: "pass", evidence: "test_totals" });
+    expect((await w.check()).reached).toBe(true);
+  });
+
+  it.each(["{", "[]", '{"goal":{"state":"active"}}', JSON.stringify({
+    goal: { state: "active", text: "Verify totals", criteria: [{ text: "Verify receipt rows", result: "pass" }] },
+  })])("does not mistake damaged state for an absent goal or replace it (%s)", async raw => {
+    const { dir } = makeRepo();
+    const w = await prepared(dir);
+    const file = join(dir, ".git", "dpek", "run-task-receipts.json");
+    const before = readFileSync(file, "utf8");
+    writeFileSync(file, raw);
+    for (const cmd of [["check", ...id], ["set", ...id, "--text", "Replacement"], ["clear", ...id]]) {
+      w.lines.length = w.errs.length = 0;
+      expect(await main(["goal", ...cmd, "--json"], w.ctx)).toBe(1);
+      expect(w.lines).toEqual([]);
+      expect(w.errs.join("\n")).toContain("run-task-receipts.json");
+      expect(readFileSync(file, "utf8")).toBe(raw);
+    }
+    writeFileSync(file, before);
+    expect(await w.check()).toMatchObject({ reached: true, state: "done" });
+  });
+
+  it("requires a deliberate resume before changing a result on a closed goal", async () => {
+    const w = await prepared(makeRepo().dir);
+    expect((await w.check()).state).toBe("done");
+    expect(await main(fail, w.ctx)).toBe(1);
+    expect(w.errs.join("\n")).toContain("goal resume --id task-receipts");
+    expect((await w.check()).criteria[0].result).toBe("pass");
+    await w.run("goal", "resume", ...id);
+    await w.run(...fail);
+    expect(await w.check()).toMatchObject({ reached: false, state: "active" });
+  });
+
+  it("does not turn denied access into a verified PR or a request for a new one", async () => {
+    let allowed = false;
+    const w = await prepared(makeRepo().dir, "Open a PR", [{
+      match: /\/pullrequests\?/i,
+      respond: () => allowed ? { body: { value: [{ pullRequestId: 7, status: "active", sourceRefName: "refs/heads/main" }] } } : { status: 403, body: { message: "Denied" } },
+    }]);
+    const first = await w.check();
+    expect(first).toMatchObject({ reached: false, state: "active", facts: [expect.stringContaining("could not check the pull request")] });
+    expect(JSON.stringify(first)).not.toContain("pr create");
+    allowed = true;
+    expect(await w.check()).toMatchObject({ reached: true, state: "done" });
+    expect(w.calls.map((c) => c.method)).toEqual(["GET", "GET"]);
+  });
+
+  it("does not attest an unpushed branch when there is no remote tracking ref", async () => {
+    const { dir } = makeRepo();
+    sh(dir, ["checkout", "-b", "feature/receipts"]);
+    sh(dir, ["commit", "--allow-empty", "-m", "Local"]);
+    const w = await prepared(dir);
+    expect(await w.check()).toMatchObject({ reached: false, state: "active" });
+    sh(dir, ["push", "-u", "origin", "feature/receipts"]);
+    expect(await w.check()).toMatchObject({ reached: true, state: "done" });
+  });
+
+  it("keeps a goal open when a set is missing a repository or is unreadable", async () => {
+    const dir = tmp();
+    const source = makeRepo().dir;
+    const ok = { name: "receipts", source, path: source };
+    const save = (extra: object[]) => write(dir, ".dpek-set.json", JSON.stringify({ story: 0, branch: "main", repos: [ok, ...extra] }));
+    save([{ name: "totals" }]);
+    const w = await prepared(dir);
+    expect(await w.check()).toMatchObject({ reached: false, state: "active", missing: [expect.stringContaining("totals")] });
+    write(dir, ".dpek-set.json", "{");
+    expect(await w.check()).toMatchObject({ reached: false, state: "active", missing: [expect.stringContaining("set")] });
+    save([{ source }]);
+    expect(await w.check()).toMatchObject({ reached: false, state: "active", missing: [expect.stringContaining("set")] });
+    save([{ name: "totals", path: makeRepo().dir, branch: "feature/receipts" }]);
+    expect(await w.check()).toMatchObject({ reached: false, state: "active", missing: [expect.stringContaining("feature/receipts")] });
+    save([{ name: "totals", path: makeRepo().dir }]);
+    expect(await w.check()).toMatchObject({ reached: true, state: "done" });
+  });
+
+  it("checks the PR of a single repository in a set and rejects another branch", async () => {
+    const dir = tmp();
+    const source = makeRepo().dir;
+    write(dir, ".dpek-set.json", JSON.stringify({ story: 0, branch: "main", repos: [{ name: "receipts", source, path: source }] }));
+    let ref = "refs/heads/another";
+    const w = await prepared(dir, "Open a PR", [{
+      match: /\/pullrequests\?/i, respond: () => ({ body: { value: [{ pullRequestId: 7, status: "active", sourceRefName: ref }] } }),
+    }]);
+    expect(await w.check()).toMatchObject({ reached: false, state: "active" });
+    ref = "refs/heads/main";
+    expect(await w.check()).toMatchObject({ reached: true, state: "done" });
+    expect(w.calls).toHaveLength(2);
+  });
+
+  it("does not borrow a parent repository's PR for an ambiguous set", async () => {
+    const dir = join(makeRepo().dir, "set");
+    const repos = ["receipts", "totals"].map(name => {
+      const path = makeRepo().dir;
+      return { name, path, source: path };
+    });
+    write(dir, ".dpek-set.json", JSON.stringify({ story: 0, branch: "main", repos }));
+    const w = await prepared(dir, "Open a PR");
+    expect(await w.check()).toMatchObject({ reached: false, state: "active", facts: [expect.stringContaining("repository of the PR")] });
+    expect(w.calls).toHaveLength(0);
+  });
+
+  it.each(["replacement", "extra task"])("does not close a goal during a concurrent change (%s)", async (change) => {
+    const { dir } = makeRepo();
+    const w = await prepared(dir, "Open a PR", [{
+      match: /\/pullrequests\?/i, respond: () => ({ body: { value: [{ pullRequestId: 7, status: "active", sourceRefName: "refs/heads/main" }] } }),
+    }]);
+    const other = ctxFor(dir, fakeFetch([]).fn);
+    w.ctx.env.OPENCODE_SESSION_ID = "ses_goal";
+    other.ctx.env = { ...w.ctx.env };
+    const update = change === "replacement"
+      ? ["goal", "set", ...id, "--text", "Verify refunds", "--criterion", "Check refund totals"]
+      : ["todo", "add", "Verify refunds"];
+    const service = w.ctx.fetch!;
+    let replaced = false;
+    w.ctx.fetch = async (...args) => {
+      const response = await service(...args);
+      replaced = await main(update, other.ctx) === 0;
+      return response;
+    };
+    const result = await w.check();
+    expect(replaced).toBe(true);
+    expect(result).toMatchObject({ reached: false, state: "active" });
+    if (change === "replacement") expect(result).toMatchObject({ goal: "Verify refunds", criteria: [{ text: "Check refund totals", result: "open" }] });
+    else expect(result.openTodos).toBe(1);
+    expect(result).not.toHaveProperty("by");
+    expect(await w.check()).toMatchObject({ reached: false, state: "active" });
+  });
+});

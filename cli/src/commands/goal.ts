@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
@@ -91,7 +92,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (result === "pass" && !v.evidence?.trim()) throw new DpekError("a passed criterion needs --evidence (a run link, a test name, a query and its outcome)");
     const g = writeGoal(ctx, id, (cur) => {
       if (!cur?.criteria?.[n - 1]) throw new DpekError(`${what}'s goal has ${cur?.criteria?.length ?? 0} criteria; there is no criterion ${n}`);
-      const criteria = cur.criteria.map((c, i) => (i === n - 1 ? { ...c, result, ...(v.evidence ? { evidence: v.evidence } : {}), ...(v.reason ? { reason: v.reason } : {}) } : c));
+      if (cur.state === "done") throw new DpekError(`${what}'s goal is closed. To change it, run dpek goal resume --id ${id} first`);
+      // Only the evidence and reason of this observation belong to its verdict.
+      const criteria = cur.criteria.map((c, i) => (i === n - 1 ? { text: c.text, result, ...(v.evidence ? { evidence: v.evidence } : {}), ...(v.reason ? { reason: v.reason } : {}) } : c));
       return { ...cur, criteria };
     });
     return void ctx.out(show(g));
@@ -99,26 +102,40 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
 
   if (sub === "check") {
     let g = readGoal(ctx, id);
-    const open = openJobs(ctx, id);
+    let open = openJobs(ctx, id);
     // the to-do list of this chat (only when the user asked for one): an open point holds the goal open, like an open job
-    const todo = openTodos(ctx);
+    let todo = openTodos(ctx);
     let by: string | undefined;
     let missing: string[] = [];
     let facts: string[] = [];
-    const own = g?.criteria ?? [];
     if (g?.state === "active" && !open && !todo) {
-      if (isTaskId(id) || own.length) {
+      if (isTaskId(id) || g.criteria?.length) {
         // the goal's own criteria (a free task, or a story goal set with criteria), pushed, a PR when the goal asks for one;
         // what cannot be checked is a fact, not an error. Every criterion passed and nothing else open: the goal IS reached
         const t = await taskCheck(ctx, g);
         ({ missing, facts } = t);
-        if (t.reached) by = `${own.length}/${own.length} criteria passed${t.pushed ? ", pushed" : ""}`;
+        const n = g.criteria?.length ?? 0;
+        if (t.reached) by = `${n}/${n} criteria passed${t.pushed ? ", pushed" : ""}`;
       } else {
         const s = await storyCheck(ctx, id);
         ({ by, missing, facts } = s);
       }
     }
-    if (by) g = writeGoal(ctx, id, (cur) => (cur ? { ...cur, state: "done" } : cur));
+    if (by) {
+      // A slow remote read may finish after another chat changed the goal or added work.
+      const checked = g;
+      g = writeGoal(ctx, id, (cur) => {
+        open = openJobs(ctx, id);
+        todo = openTodos(ctx);
+        if (!cur || !isDeepStrictEqual(cur, checked) || open || todo) {
+          by = undefined;
+          facts = [`the goal or its pending work changed during the check. Run dpek goal check --id ${id} again`];
+          return cur;
+        }
+        return { ...cur, state: "done" };
+      });
+    }
+    const own = g?.criteria ?? [];
     const reached = !g || g.state === "done";
     const passed = own.filter((c) => c.result === "pass").length;
     const count = own.length ? ` (${passed}/${own.length} criteria passed)` : "";
@@ -137,7 +154,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
           ...(todo ? { openTodos: todo } : {}),
           goal: g?.text ?? null,
           ...(by ? { by } : {}),
-          ...(own.length ? { criteria: own.map((c, i) => ({ n: i + 1, text: c.text, result: c.result ?? "open", ...(c.evidence ? { evidence: c.evidence } : {}), ...(c.result !== "pass" ? { record: recordCommand(id, i + 1) } : {}) })) } : {}),
+          ...(own.length ? { criteria: own.map((c, i) => ({ n: i + 1, text: c.text, result: c.result ?? "open", ...(c.evidence ? { evidence: c.evidence } : {}), ...(c.reason ? { reason: c.reason } : {}), ...(c.result !== "pass" ? { record: recordCommand(id, i + 1) } : {}) })) } : {}),
           ...(missing.length ? { missing } : {}),
           ...(facts.length ? { facts } : {}),
           ...(next ? { next } : {}),

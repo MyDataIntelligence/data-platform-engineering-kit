@@ -2,6 +2,7 @@ import { snapshot, validity, type Snapshot } from "./freshness.js";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import type { WorkItemFull } from "../ado.js";
 import { BrowseError } from "../browse/core.js";
 import { configHome } from "../configHome.js";
 import { ACCEPTANCE_FIELD, DESCRIPTION } from "../fieldLayout.js";
@@ -54,7 +55,8 @@ export async function readCriteria(s: Stories, id: number): Promise<ItemCriteria
   return itemCriteria(s, id, await s.c.get<WorkItem>(`wit/workitems/${id}`));
 }
 
-async function itemCriteria(s: Stories, id: number, w: WorkItem): Promise<ItemCriteria> {
+async function itemCriteria(s: Stories, id: number, w: WorkItemFull): Promise<ItemCriteria> {
+  if (!w.fields) throw new BrowseError("failed", `work item ${id} did not return its fields`);
   const type = String(w.fields[F.type] ?? "");
   // a bug has no acceptance criteria: it is proven by its Repro Steps (Reproduce, Fix End to End)
   if (isBug(type)) throw new BrowseError("badInput", `${id} is a ${type}: bugs have no acceptance criteria; use Reproduce or Fix End to End`);
@@ -209,8 +211,8 @@ export function statusOf(file: string, id: number, criteria: Criterion[], now?: 
   return { id, total: list.length, proven: list.filter((x) => x.result === "pass").length, criteria: list, stateFile: file };
 }
 
-export async function criteriaStatus(ctx: Ctx, s: Stories, id: number): Promise<CriteriaStatus> {
-  const cur = await readCriteria(s, id);
+export async function criteriaStatus(ctx: Ctx, s: Stories, id: number, item?: WorkItemFull): Promise<CriteriaStatus> {
+  const cur = item ? await itemCriteria(s, id, item) : await readCriteria(s, id);
   return statusOf(stateFile(ctx, id, "criteria"), id, cur.criteria, snapshot(ctx,id));
 }
 
