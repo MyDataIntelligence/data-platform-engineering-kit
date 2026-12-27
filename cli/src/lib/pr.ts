@@ -1,5 +1,6 @@
 import { stripSignature } from "./noSignature.js";
 import { checkPrSource, pushIfNeededAsync } from "./parallel.js";
+import { bindPrPushTarget, type PrPushTarget } from "./prPushTarget.js";
 import { AdoWriteUncertain, closedPrLine,
   type AdoClient,
   branchRef,
@@ -22,6 +23,7 @@ import {
   workItemFromBranch,
   git,
   originSha,
+  repoRoot,
   freshRefSha,
   canReuseGitObjects,
 } from "./git.js";
@@ -104,6 +106,7 @@ export function checkExistingPrTarget(pr: PullRequest | undefined, target?: stri
 export interface PrCreateReuse {
   templates: RefTemplateMemo;
   explicitTarget?: string;
+  client?: AdoClient;
   before?: { branch: string; pr?: PullRequest };
   source?: { branch: string; head: string };
   pushed?: boolean;
@@ -135,10 +138,19 @@ export async function prSummaryAfterWrite(ctx: Ctx, applies?: () => Promise<bool
 }
 
 export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): Promise<string> {
-  const { root, client } = repoClient(ctx);
+  // A combined publication keeps the same API repository after local hooks.
+  const { root, client } = reuse?.client ? { root: repoRoot(ctx.cwd), client: reuse.client } : repoClient(ctx);
   const branch = reuse?.source?.branch ?? currentBranch(root);
   const expectedHead = reuse?.source?.head ?? (o.dryRun ? undefined : freshRefSha(root, "HEAD"));
   if (!o.dryRun) checkPrSource(root, branch, expectedHead ?? "", reuse?.pushed);
+  // Capture before the REST reads. An update of an existing PR can still
+  // proceed without a valid push route, as that path never pushes.
+  let pushTarget: PrPushTarget | undefined;
+  let pushTargetError: unknown;
+  if (!o.dryRun && !trace.dryRun && !reuse?.source && originSha(root, branch) !== expectedHead) {
+    try { pushTarget = bindPrPushTarget(root, client.remote); }
+    catch (error) { pushTargetError = error; }
+  }
   const team = teamOrStop(root, "no pull request made or changed", "pull request targets and template");
 
   // --target, else team.yaml (the branches.targets rule for this branch, then defaultTarget), else the branch this one was
@@ -402,7 +414,8 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   const recovery = await import("./prRecover.js");
   const head = trace.dryRun ? undefined : expectedHead;
   // The combined route already completed its push. Never push a different HEAD on the way to the POST.
-  const pushed = reuse?.source ? reuse.pushed : await pushIfNeededAsync(root, branch, false, head);
+  if (pushTargetError) throw pushTargetError;
+  const pushed = reuse?.source ? reuse.pushed : await pushIfNeededAsync(root, branch, false, head, pushTarget);
   checkPrSource(root, branch, expectedHead ?? "", pushed);
   const request = {
     sourceRefName: branchRef(branch),
