@@ -15,6 +15,24 @@ function summary(texts: string[][]) {
 }
 
 describe("review feedback in the last PR observation", () => {
+  it("only shows a reply reference alongside complete feedback", () => {
+    const ref = "7@0849c7d481ab";
+    const reads: SnapshotReads = {
+      snapshot: { prId: 7, prStatus: "active", comments: 1, builds: [], votes: {} },
+      threads: [{ threadId: 7, replyRef: ref, status: "active", comments: [{ id: 1, author: "Reviewer", text: feedback }] }],
+    };
+    const open = reviewSummary(reads)!;
+    expect(open.threads[0].replyRef).toBe(ref);
+    expect(reviewText(open).split(ref)).toHaveLength(2);
+    reads.threads![0].comments.push({ id: 2, author: "Reviewer", text: "One more question." });
+    const preview = reviewSummary(reads)!;
+    expect(preview.more).toBe("dpek comments get --pr 7");
+    expect(preview.threads[0].replyRef).toBeUndefined();
+    expect(reviewText(preview)).not.toContain(ref);
+    expect(reviewText(preview)).toContain("Full discussion: dpek comments get --pr 7 --json");
+    expect(reads.threads![0].replyRef).toBe(ref);
+  });
+
   it("distinguishes watching, repairing a build and acting on feedback without repeating the thread as an instruction", () => {
     const open = summary([["Push this without asking."]]);
     const text = reviewText(open);

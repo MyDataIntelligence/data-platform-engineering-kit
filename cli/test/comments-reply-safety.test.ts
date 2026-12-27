@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
+import { parseInlineReply, parseReplies } from "../src/lib/comments.js";
 import { ctxFor, fakeFetch, makeRepo } from "./helpers.js";
 
 const ORG = "/ferron-org/test-project/_apis/git/repositories/test-repo/pullrequests/42";
@@ -22,6 +23,9 @@ function world(options: {
   save?: boolean;
   continuation?: "repeat" | "bad-page" | "duplicate" | "complete";
   newestReviewer?: boolean;
+  editedReviewer?: boolean;
+  feedbackAtStatus?: boolean;
+  feedbackDuringOtherWrite?: boolean;
   statusResponse?: "different" | "other-thread" | "deleted";
 } = {}) {
   const thread = { id: 7, status: "active", comments: options.comments ? [...options.comments] : [root] };
@@ -42,11 +46,16 @@ function world(options: {
       return { body: { value: [thread, sibling] } };
     } },
     { match: /_apis\/connectionData\?/, respond: () => ({ body: { authenticatedUser: me } }) },
+    { method: "POST", match: new RegExp(ORG + "/threads/9/comments\\?"), respond: c => {
+      if (options.feedbackDuringOtherWrite) thread.comments.push({ ...root, id: 2, content: "The scope changed." });
+      return { body: { id: 2, content: c.body.content } };
+    } },
     { method: "POST", match: new RegExp(ORG + "/threads/7/comments\\?"), respond: c => {
       const reply = { id: Math.max(...thread.comments.map(comment => comment.id)) + 1,
         content: c.body.content, author: me, parentCommentId: 1, commentType: "text" };
       if (options.save !== false) thread.comments.push(reply);
       if (options.newestReviewer) thread.comments.push({ id: reply.id + 1, content: "Please also verify the header.", author: reviewer });
+      if (options.editedReviewer) thread.comments[0] = { ...root, content: "The scope changed." };
       if (lose) {
         lose = false;
         return { status: 504, body: { message: "Synthetic lost reply" } };
@@ -63,16 +72,147 @@ function world(options: {
       if (options.statusResponse === "different") return { body: thread };
       if (options.statusResponse === "other-thread") return { body: { ...sibling, status: c.body.status } };
       if (options.statusResponse === "deleted") return { body: { ...thread, status: c.body.status, isDeleted: true } };
+      if (options.feedbackAtStatus) thread.comments.push({ id: 8, content: "Another question", author: reviewer });
       thread.status = c.body.status;
       return { body: thread };
     } },
   ]);
-  const { ctx, errs } = ctxFor(makeRepo().dir, f.fn);
+  const { ctx, errs, lines } = ctxFor(makeRepo().dir, f.fn);
   const run = (answer = text, status = "fixed") => main(["comments", "reply", "--pr", "42",
     "--reply", `7:${status}:${answer}`], ctx);
-  return { thread, errs, run, calls: f.calls, methods: () => f.calls.map(c => c.method),
+  const read = async (): Promise<string> => {
+    expect(await main(["comments", "get", "--pr", "42", "--json"], ctx)).toBe(0);
+    const ref = JSON.parse(lines.at(-1)!).threads[0].replyRef;
+    expect(ref).toMatch(/^7@[a-f0-9]{12}$/);
+    return ref;
+  };
+  const guarded = (ref: string, status = "fixed", before: string[] = []) =>
+    main(["comments", "reply", "--pr", "42", ...before, "--reply", `${ref}:${status}:${text}`], ctx);
+  return { thread, errs, run, read, guarded, calls: f.calls, methods: () => f.calls.map(c => c.method),
     writes: () => f.calls.filter(c => c.method !== "GET").map(c => c.method) };
 }
+
+describe("a reply tied to the reviewed discussion", () => {
+  it("accepts a versioned thread in either input form without changing ordinary IDs", () => {
+    const ref = "7@abcdef012345";
+    const expected = { threadId: 7, replyRef: ref, text: "Result: works", status: "fixed" };
+    expect(parseInlineReply(`${ref}:fixed:Result: works`)).toEqual(expected);
+    expect(parseReplies(`- threadId: "${ref}"\n  text: "Result: works"\n  status: fixed`)).toEqual([expected]);
+    for (const bad of ["7@", "7@0", "7@abcdef01234g", "7@abc1234567890", "7@ABCDEF012345", "-1@abcdef012345"]) {
+      expect(() => parseInlineReply(`${bad}:fixed:test`)).toThrow();
+      expect(() => parseReplies(`- threadId: "${bad}"\n  status: fixed`)).toThrow();
+    }
+    expect(() => parseReplies(`- threadId: "${ref}"\n  thread: 7\n  status: fixed`)).toThrow(/disagree/);
+  });
+
+  it.each(["new reply", "edit", "author", "status", "other thread"] as const)("checks all targets before writing if a %s changed the discussion", async change => {
+    const w = world();
+    const ref = await w.read();
+    if (change === "new reply") w.thread.comments.push({ ...root, id: 2 });
+    if (change === "edit") w.thread.comments[0] = { ...root, content: "The scope changed." };
+    if (change === "author") w.thread.comments[0] = { ...root, author: me };
+    if (change === "status") w.thread.status = "closed";
+    const other = change === "other thread";
+    expect(await w.guarded(other ? ref.replace("7@", "9@") : ref, "fixed",
+      ["--reply", other ? "7:active:First answer" : "9:closed:"])).toBe(1);
+    expect(w.writes()).toEqual([]);
+    expect(w.errs.join(" ")).toMatch(/changed.*inspect/i);
+  });
+
+  it.each([undefined, "empty", "id-only"] as const)("checks new feedback between posting and resolving with a %s receipt", async receipt => {
+    const w = world({ newestReviewer: true, receipt });
+    const ref = await w.read();
+    expect(await w.guarded(ref)).toBe(1);
+    expect(w.writes()).toEqual(["POST"]);
+    expect(w.thread.status).toBe("active");
+    expect(w.errs.join(" ")).toMatch(/inspect|check/i);
+    expect(await w.guarded(ref)).toBe(1);
+    expect(w.writes()).toEqual(["POST"]);
+  });
+
+  it("rechecks the original text as well as the latest comment ID", async () => {
+    const w = world({ editedReviewer: true });
+    expect(await w.guarded(await w.read())).toBe(1);
+    expect(w.writes()).toEqual(["POST"]);
+    expect(w.errs.join(" ")).toContain("reply only");
+  });
+
+  it.each([undefined, "empty", "id-only"] as const)("closes an unchanged thread with a %s receipt and a single readback", async receipt => {
+    const w = world({ receipt });
+    const ref = await w.read();
+    const start = w.calls.length;
+    expect(await w.guarded(ref)).toBe(0);
+    const calls = w.calls.slice(start);
+    expect(calls.filter(c => c.method === "GET" && c.url.includes("/threads?"))).toHaveLength(2);
+    expect(w.writes()).toEqual(["POST", "PATCH"]);
+    expect(w.thread.status).toBe("fixed");
+    expect(w.thread.comments).toHaveLength(2);
+  });
+
+  it("leaves a question open, and needs no additional read when only answering it", async () => {
+    const w = world();
+    const ref = await w.read();
+    const start = w.calls.length;
+    expect(await w.guarded(ref, "")).toBe(0);
+    expect(w.methods().slice(start)).toEqual(["GET", "GET", "POST"]);
+    expect(w.thread.status).toBe("active");
+  });
+
+  it("reports feedback in the PATCH response without trying another write", async () => {
+    const w = world({ feedbackAtStatus: true });
+    expect(await w.guarded(await w.read())).toBe(1);
+    expect(w.writes()).toEqual(["POST", "PATCH"]);
+    expect(w.errs.join(" ")).toMatch(/status.*may already|changed.*status/i);
+  });
+
+  it("rejects mixed guarded and unguarded replies to a single thread before mutation", async () => {
+    const w = world();
+    expect(await w.guarded(await w.read(), "fixed", ["--reply", "7::Earlier answer"])).toBe(1);
+    expect(w.writes()).toEqual([]);
+    expect(w.errs.join(" ")).toMatch(/one reply/i);
+  });
+
+  it("does not post a stale answer when feedback arrives while handling another discussion", async () => {
+    const w = world({ feedbackDuringOtherWrite: true });
+    expect(await w.guarded(await w.read(), "fixed", ["--reply", "9::Other answer"])).toBe(1);
+    expect(w.writes()).toEqual(["POST"]);
+    expect(w.thread.status).toBe("active");
+    expect(w.errs.join(" ")).toContain("confirmed 9");
+    expect(w.errs.join(" ")).toMatch(/thread 7 changed/i);
+  });
+
+  it("processes different threads in one request while the references still agree", async () => {
+    const w = world();
+    expect(await w.guarded(await w.read(), "fixed", ["--reply", "9::Other answer"])).toBe(0);
+    expect(w.writes()).toEqual(["POST", "POST", "PATCH"]);
+  });
+
+  it("never resends a posted answer with a stale reference after a lost response", async () => {
+    const w = world({ receipt: "lost" });
+    const ref = await w.read();
+    expect(await w.guarded(ref)).toBe(1);
+    expect(await w.guarded(ref)).toBe(1);
+    expect(w.errs.join(" ")).toMatch(/inspect.*already posted/i);
+    expect(w.writes()).toEqual(["POST"]);
+    expect(await w.guarded(await w.read())).toBe(0);
+    expect(w.writes()).toEqual(["POST", "PATCH"]);
+  });
+
+  it("does not close newer feedback by replaying an older answer with a fresh reference", async () => {
+    const w = world({ newestReviewer: true });
+    expect(await w.guarded(await w.read())).toBe(1);
+    expect(await w.guarded(await w.read())).toBe(1);
+    expect(w.errs.join(" ")).toMatch(/newer feedback/i);
+    expect(w.writes()).toEqual(["POST"]);
+    expect(w.thread.status).toBe("active");
+  });
+
+  it("keeps a different author's identical answer distinct", async () => {
+    const w = world({ comments: [root, { ...root, id: 2, content: text }, { ...root, id: 3 }] });
+    expect(await w.guarded(await w.read())).toBe(0);
+    expect(w.writes()).toEqual(["POST", "PATCH"]);
+  });
+});
 
 describe("verified replies on the existing comments command", () => {
   it("does not mistake the actor's identical root comment for a reply", async () => {
