@@ -19,7 +19,7 @@ const report = capture?.finish();
 let scorer = "blocked";
 let status = cliStatus;
 if (status === 0 && process.platform === "linux") {
-  status = check("python3", ["-B", "-m", "unittest", "test_dialogue", "test_summarize", "test_example_summary", "test_provenance", "test_targets", "test_repeat"],
+  status = check("python3", ["-B", "-m", "unittest", "test_dialogue", "test_summarize", "test_example_summary", "test_provenance", "test_targets", "test_repeat", "test_repeat_status"],
     fileURLToPath(new URL("./bench-agents/", import.meta.url)));
   scorer = status === 0 ? "passed" : "failed";
 } else if (status === 0) {
