@@ -86,8 +86,36 @@ describe("criteria and story actions through the CLI router", () => {
     expect(await execute(progress)).toMatchObject({ waiting: true });
     sendAnswer.mockReturnValueOnce({ ok: true, kind: "question", sessionID: "ses_fixture", answer: "Weekly" });
     expect(await execute(answer)).toEqual({ ok: true, kind: "question", sessionID: "ses_fixture", answer: "Weekly", id: 101 });
-    expect(sendAnswer).toHaveBeenLastCalledWith("ses_fixture", "Weekly", { choice: 2 });
+    expect(sendAnswer).toHaveBeenLastCalledWith("ses_fixture", "Weekly", { choice: 2, story: { kind: "form", question: "Which export?", choices: ["Daily", "Weekly"], beforeSend: expect.any(Function) } });
     expect((await execute(progress)).waiting).toBeFalsy();
+    expect(await execute(answer, 1)).toMatchObject({ error: { message: expect.stringMatching(/no open question or plan/) } });
+    expect(sendAnswer).toHaveBeenCalledTimes(2);
     expect(calls).toEqual([]);
+  });
+
+  it("allows explicit plan text and keeps a newer wait published during delivery", async () => {
+    const { ctx, execute } = world();
+    const { progress } = await import("../src/lib/e2e/run.js");
+    const text = join(ctx.cwd, "answer.md");
+    writeFileSync(text, "Continue with the stated plan.");
+    const start = () => execute(["story", "progress", "--id", "101", "--session", "ses_fixture",
+      "--waiting", "plan", "--plan-file", join(ctx.cwd, "plan.md")]);
+    const answer = ["story", "answer", "--id", "101", "--text-file", text];
+    await start();
+    sendAnswer.mockReset();
+    sendAnswer.mockImplementationOnce((_session, _value, opts) => {
+      progress(ctx, { id: 101, session: "ses_new", waiting: "plan", planFile: "new-plan.md" });
+      opts.story.beforeSend();
+    });
+    expect(await execute(answer, 1)).toMatchObject({ error: { message: expect.stringMatching(/changed before/) } });
+    await start();
+    sendAnswer.mockImplementationOnce((sessionID, value, opts) => {
+      expect(opts.story.kind).toBe("chat");
+      opts.story.beforeSend();
+      progress(ctx, { id: 101, waiting: "input", question: { kind: "question", text: "Which day?" } });
+      return { ok: true, kind: "chat", sessionID, answer: value };
+    });
+    expect(await execute(answer)).toMatchObject({ kind: "chat", answer: "Continue with the stated plan." });
+    expect(progress(ctx, { id: 101 })).toMatchObject({ waiting: true, question: { text: "Which day?" } });
   });
 });

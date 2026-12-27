@@ -180,12 +180,32 @@ export async function runStoryE2e(argv: string[], ctx: Ctx): Promise<void> {
       // the bar (or a colleague's terminal) answers what the run waits for, in the run's own opencode session
       const { answerValue } = await import("./jobs.js");
       const { answerSession } = await import("../lib/opencodeApi.js");
-      const cur = run.progress(ctx, { id: idOf(v) });
-      if (!cur.session) throw new BrowseError("badInput", `story ${idOf(v)}: the run has no session to answer in (dpek story progress --id ${idOf(v)} --session <id>)`);
-      const a = answerValue(cur.question, str(v, "choice"), str(v, "text-file"));
-      const r = answerSession(cur.session, a.value, { choice: a.choice });
-      run.progress(ctx, { id: idOf(v), resume: true });
-      return { data: { ...r, id: idOf(v) }, text: `story ${idOf(v)}: answered (${r.kind}) in ${r.sessionID}` };
+      const id = idOf(v);
+      const cur = run.progress(ctx, { id });
+      if (!cur.session) throw new BrowseError("badInput", `story ${id}: the run has no session to answer in (dpek story progress --id ${id} --session <id>)`);
+      if (!cur.waiting || cur.stopped || cur.waitingBy === "idle" || cur.waitingBy === "budget") {
+        throw new BrowseError("badInput", `story ${id}: the run has no open question or plan to answer; check its current state (dpek story progress --id ${id})`);
+      }
+      const kind = cur.waitingFor === "approval" ? "permission" :
+        cur.waitingFor === "input" && (cur.waitingBy === "opencode" || cur.question?.kind === "question") ? "form" : "chat";
+      const choice = str(v, "choice");
+      const textFile = str(v, "text-file");
+      if (kind === "chat" && choice) throw new BrowseError("badInput", "write your answer to the story's plan or input stop in a --text-file, or answer in the story chat");
+      const a = answerValue(cur.question, choice, textFile);
+      const r = answerSession(cur.session, a.value, { choice: a.choice, story: {
+        kind,
+        question: kind === "form" ? cur.question?.text : undefined,
+        choices: kind === "form" ? cur.question?.choices?.map((choice) => choice.label) : undefined,
+        beforeSend: () => {
+          const latest = run.progress(ctx, { id });
+          if ((latest.rev ?? 0) !== (cur.rev ?? 0) || latest.session !== cur.session || !latest.waiting) {
+            throw new BrowseError("badInput", `story ${id}: the run changed before the answer was sent; check its current question`);
+          }
+        },
+      } });
+      // OpenCode may already have advanced the run after accepting the answer.
+      run.progress(ctx, { id, resume: true, ifRev: cur.rev ?? 0 });
+      return { data: { ...r, id }, text: `story ${id}: answered (${r.kind}) in ${r.sessionID}` };
     }
     if (sub === "yolo") {
       if (!v.on === !v.off) throw new BrowseError("badInput", "pass --on or --off");

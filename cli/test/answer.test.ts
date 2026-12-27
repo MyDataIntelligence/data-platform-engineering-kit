@@ -60,6 +60,47 @@ describe("answering a waiting session from outside the chat", () => {
     expect(none.calls.at(-1)).toMatchObject({ path: "/api/session/ses_abc/prompt", body: { text: "ga door met test-consumer" } });
   });
 
+  it("rejects a missing, foreign, replaced or ambiguous story form before any POST", () => {
+    const session = "ses_abc";
+    const path = `GET /api/session/${session}/form`;
+    const form = { id: "frm_one", sessionID: session, fields: [{ key: "q0", description: "Which export?", options: [{ label: "Daily" }] }] };
+    const opts = { story: { kind: "form" as const, question: "Which export?", choices: ["Daily"], beforeSend() {} } };
+    for (const data of [[], [{ ...form, sessionID: "ses_other" }],
+      [{ ...form, fields: [{ key: "q0", description: "Which day?" }] }], [form, { ...form, id: "frm_two" }],
+      [{ ...form, id: undefined }], [{ ...form, fields: [{ key: "q0", description: "Which export?", options: [{ label: "Weekly" }] }] }]]) {
+      const api = fakeApi({ [path]: { data } });
+      expect(() => answerSession(session, "Daily", opts, api.run)).toThrow(/missing, ambiguous or changed/);
+      expect(api.calls.map((c) => c.method)).toEqual(["GET"]);
+    }
+    const legacy = fakeApi({ "GET /api/form/request": { data: [{ ...form, sessionID: undefined }] } });
+    expect(() => answerSession(session, "Daily", opts, legacy.run)).toThrow(/which session owns/);
+    const valid = fakeApi({ [path]: { data: [form] } });
+    expect(answerSession(session, "Daily", opts, valid.run)).toMatchObject({ kind: "question", answer: "Daily" });
+    expect(valid.calls.at(-1)).toMatchObject({ path: `/api/session/${session}/form/frm_one/reply`, body: { answer: { q0: "Daily" } } });
+  });
+
+  it("sends a plan as text only when it cannot answer a native permission instead", () => {
+    const form = "GET /api/session/ses_abc/form";
+    const permission = "GET /api/session/ses_abc/permission";
+    const options = { story: { kind: "chat" as const, beforeSend() {} } };
+    const pending = { id: "per_live", sessionID: "ses_abc" };
+    const blocked = fakeApi({ [form]: [], [permission]: [pending] });
+    expect(() => answerSession("ses_abc", "Approve the plan", options, blocked.run)).toThrow(/open OpenCode request/);
+    expect(blocked.calls.map((c) => c.method)).toEqual(["GET", "GET"]);
+    const approvalApi = fakeApi({ [permission]: [pending] });
+    const approval = { story: { kind: "permission" as const, beforeSend() {} } };
+    expect(() => answerSession("ses_abc", "Approve the plan", approval, approvalApi.run)).toThrow(/--choice/);
+    expect(approvalApi.calls.map((c) => c.method)).toEqual(["GET"]);
+    expect(answerSession("ses_abc", "reject", { ...approval, choice: 2 }, approvalApi.run)).toMatchObject({ kind: "permission", answer: "reject" });
+    expect(approvalApi.calls.at(-1)).toMatchObject({ path: "/api/session/ses_abc/permission/per_live/reply", body: { decision: "reject", reply: "reject" } });
+    const unknown = fakeApi({ [form]: [], [permission]: { unexpected: null } });
+    expect(() => answerSession("ses_abc", "Approve the plan", options, unknown.run)).toThrow(/readable list/);
+    expect(unknown.calls.map((c) => c.method)).toEqual(["GET", "GET"]);
+    const clear = fakeApi({ [form]: [], [permission]: [] });
+    expect(answerSession("ses_abc", "Approve the plan", options, clear.run)).toMatchObject({ kind: "chat" });
+    expect(clear.calls.at(-1)).toMatchObject({ path: "/api/session/ses_abc/prompt", body: { text: "Approve the plan" } });
+  });
+
   it("refuses what is not a session id or an api path, and says when opencode has no api command (1.x)", () => {
     expect(() => answerSession("ses_abc; rm -rf", "x", {}, fakeApi({}).run)).toThrow(/not an opencode session id/);
     expect(() => opencodeApi("GET", "/api/x & calc", undefined, fakeApi({}).run)).toThrow(/not an opencode api path/);

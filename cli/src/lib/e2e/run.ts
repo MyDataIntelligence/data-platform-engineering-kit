@@ -11,13 +11,17 @@ import { chatList, readList } from "../todo.js";
 /** The progress of a run, written by the agent (`dpek story progress`) and read by the bar for its badge. */
 export const WAITING_FOR = ["plan", "input", "approval"] as const;
 
-export function progress(ctx: Ctx, o: { id: number; step?: number; total?: number; label?: string; steps?: string[]; done?: boolean; action?: string; options?: Record<string, boolean>; stop?: boolean; waiting?: string; planFile?: string; resume?: boolean; question?: RunState["question"]; session?: string }): RunState & { stateFile: string } {
+export function progress(ctx: Ctx, o: { id: number; step?: number; total?: number; label?: string; steps?: string[]; done?: boolean; action?: string; options?: Record<string, boolean>; stop?: boolean; waiting?: string; planFile?: string; resume?: boolean; ifRev?: number; question?: RunState["question"]; session?: string }): RunState & { stateFile: string } {
   const file = stateFile(ctx, o.id, "run");
   const empty: RunState = { schema: 1, id: o.id, running: false, step: 0, total: 0, label: "", steps: [], updatedAt: "" };
   const writing = o.step !== undefined || o.total !== undefined || o.label !== undefined || o.steps !== undefined || o.done || o.action !== undefined || o.options !== undefined || o.stop || o.waiting !== undefined || o.resume || o.session !== undefined;
   if (!writing) return { ...fromTodo(ctx, readState<RunState>(file, empty)), stateFile: file };
   // read and write as one step: the plugin and another agent write the same file
-  return withStateLock(file, () => progressLocked(ctx, o, file, readState<RunState>(file, empty)));
+  return withStateLock(file, () => {
+    const current = readState<RunState>(file, empty);
+    if (o.ifRev !== undefined && (current.rev ?? 0) !== o.ifRev) return { ...current, stateFile: file };
+    return progressLocked(ctx, o, file, current);
+  });
 }
 
 /**
