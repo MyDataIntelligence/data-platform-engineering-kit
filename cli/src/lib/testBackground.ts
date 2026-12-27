@@ -7,7 +7,7 @@ import { projectVenv, testEnv, withTestEnv } from "./commit.js";
 import type { Ctx } from "./context.js";
 import { workItemFromBranch } from "./git.js";
 import { addJob, boardFor, readJobs, setState, type Board } from "./jobs.js";
-import { allLocalRuns, countsOf, outcomeOf, recordLocalRun, type LocalRun } from "./localTests.js";
+import { allLocalRuns, completePass, countsOf, outcomeOf, recordLocalRuns, type LocalRun } from "./localTests.js";
 import { firstErrorOf, parseLines } from "./pipelineLog.js";
 import { spawn, spawnSync } from "./proc.js";
 import { noteWorkErrorsNow } from "./workErrors.js";
@@ -30,6 +30,8 @@ export interface BackgroundRun {
   root: string;
   /** the commands as test changed chose them (recorded like this, so the tree check knows them) */
   commands: string[];
+  requiredSuite?: string;
+  incomplete?: boolean;
   /** what really runs: the commands with their workers */
   run: string[];
   workers?: number;
@@ -244,13 +246,14 @@ export function runBackground(ctx: Ctx, stateFile: string): void {
     }
     const output = readFileSync(r.log, "utf8").slice(from);
     const run: LocalRun = { command: r.commands[i], exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head: r.head, branch: r.branch, files: r.files, ...(r.criterion ? { criterion: r.criterion } : {}), ...(r.tree ? { tree: r.tree } : {}), ...(r.workers ? { workers: r.workers } : {}) };
+    if (r.commands[i] === r.requiredSuite && !code && !completePass(run)) code = 1;
     runs.push(run);
-    if (r.branch) recordLocalRun(r.root, run);
     exit = code;
     // the work error log: the first real error of the test output, as a foreground run keeps it
     const failure = code !== 0 ? firstErrorOf(parseLines(output.slice(-200_000))) : null;
     if (failure) noteWorkErrorsNow(ctx, [{ source: /pytest/.test(r.commands[i]) ? "pytest" : "test", message: failure.text, branch: r.branch || undefined, ref: `${r.head} ${r.commands[i]}` }]);
   }
+  if (r.branch) recordLocalRuns(r.root, runs, r.incomplete);
   const took = runs.reduce((s, x) => s + x.durationMs, 0);
   const done: BackgroundRun = { ...r, state: exit === 0 ? "passed" : "failed", exit, endedAt: new Date((ctx.now ?? Date.now)()).toISOString(), outcome: `${runs.map((x) => outcomeOf(x, false)).join("; ")} in ${minutes(took)}` };
   writeBackground(done);

@@ -2,7 +2,7 @@ import type { AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import type { Lang } from "./e2e/criteria.js";
 import { checkActionSections } from "./prActions.js";
-import { evidenceOf, outcomeOf } from "./localTests.js";
+import { completePass, evidenceOf, outcomeOf } from "./localTests.js";
 import { checkNoise } from "./prNoise.js";
 import { notRunLine, pendingFunctionalTest, type PendingTest } from "./prPendingTest.js";
 import type { TeamConfig } from "./team.js";
@@ -126,7 +126,8 @@ export const notRunYet = (team: TeamConfig) => (String(team.language ?? "").toLo
 export function withLocalRuns(st: import("./e2e/workitem.js").CriteriaStatus, runs: import("./localTests.js").LocalRun[], nl: boolean): import("./e2e/workitem.js").CriteriaStatus {
   const criteria = st.criteria.map((c) => {
     if (c.result === "pass") return c;
-    const r = runs.filter((x) => x.criterion === c.n && x.exit === 0).pop();
+    const r = runs.filter((x) => x.criterion === c.n).pop();
+    if (r && !completePass(r)) return c;
     return r ? { ...c, result: "pass" as const, evidence: `${evidenceOf(r, nl)}: ${outcomeOf(r, nl)}`, reason: undefined } : c;
   });
   return { ...st, criteria, proven: criteria.filter((c) => c.result === "pass").length };

@@ -2,7 +2,8 @@ import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { main } from "../src/router.js";
-import { commandsFor, missingModuleErrors, planTests, testChanged } from "../src/lib/testChanged.js";
+import { commandsFor, missingModuleErrors, planTests, pushTestsAlreadyGreen, testChanged } from "../src/lib/testChanged.js";
+import { localRuns, recordLocalRun } from "../src/lib/localTests.js";
 import { skipFor } from "../src/lib/testSkipHere.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
 
@@ -134,6 +135,9 @@ describe("a test file that needs a package this PC does not have", () => {
     expect(ran[1]).toContain("--continue-on-collection-errors");
     expect(out).toContain("not run here: tests/unit/test_discount.py: module fabric_cicd is not installed on this PC (pip install fabric-cicd to run it; it cannot be installed here, another Python: dpek test skip-here add fabric_cicd --reason \"<why>\"); the other tests ran");
     expect(out).toContain("changed tests passed");
+    const installed = vi.fn(() => 0);
+    testChanged(ctx, { base: "main", run: true }, installed);
+    expect(installed).toHaveBeenCalledOnce();
   });
 });
 
@@ -330,6 +334,101 @@ describe("dpek test changed", () => {
     write(dir, "src/orders/other.py", "def o(): return 7\n");
     expect((await run(dir, ["changed", "--run"])).out).toContain("running: node ok.js tests/unit/test_other.py");
   });
+
+  it.each(["reverted work", "deleted source", "renamed source", "changed SQL", "changed script"])(
+    "does not reuse a green test when a documentation edit accompanies %s",
+    async (change) => {
+      const dir = repo('repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node ok.js {tests}"\n');
+      write(dir, "ok.js", "process.exit(0);\n");
+      write(dir, "src/orders/other.py", "def o(): return 4\n");
+      sh(dir, ["add", "."]);
+      sh(dir, ["commit", "-m", "change order selection"]);
+      if (change === "reverted work") write(dir, "src/orders/other.py", "def o(): return 5\n");
+      const args = ["changed", "--run", "--branch"];
+      expect((await run(dir, args)).out).toContain("running: node ok.js tests/unit/test_other.py");
+      write(dir, "README.md", "# Orders\n");
+      if (change === "reverted work") sh(dir, ["restore", "src/orders/other.py"]);
+      if (change === "deleted source") sh(dir, ["rm", "src/orders/discount.py"]);
+      if (change === "renamed source") sh(dir, ["mv", "src/orders/discount.py", "discount.md"]);
+      if (change === "changed SQL") write(dir, "orders.sql", "select 1\n");
+      if (change === "changed script") write(dir, "orders.sh", "exit 1\n");
+      const again = await run(dir, args);
+      expect(again.code).toBe(0);
+      expect(again.out).not.toContain("only docs changed");
+      expect(again.out).toContain("running: node ok.js tests/unit/test_other.py");
+    },
+  );
+
+  it("retests a markdown file explicitly covered by the team's test map", () => {
+    const dir = repo('repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  map:\n    - source: README.md\n      tests: tests/unit/test_other.py\n');
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    write(dir, "README.md", "# Orders\n");
+    const run = vi.fn(() => 0);
+    testChanged(ctx, { run: true, branch: true }, run);
+    write(dir, "README.md", "# Orders with a discount\n");
+    testChanged(ctx, { run: true, branch: true }, run);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not bypass a push hook after a partial or failed check of the same tree", () => {
+    const dir = repo();
+    write(dir, ".pre-commit-config.yaml", "repos:\n  - repo: local\n    hooks:\n      - id: unit-tests\n        entry: make test\n        stages: [pre-push]\n");
+    write(dir, "src/orders/other.py", "def o(): return 4\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "change order selection"]);
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    testChanged(ctx, { run: true, branch: true }, () => 0);
+    const branch = "feature/5-x";
+    const [green] = localRuns(dir, branch);
+    expect(pushTestsAlreadyGreen(dir, branch)?.ids).toEqual(["unit-tests"]);
+    recordLocalRun(dir, { ...green, command: "another check", incomplete: true });
+    expect(pushTestsAlreadyGreen(dir, branch)).toBeUndefined();
+    recordLocalRun(dir, { ...green, command: "another check", exit: 1 });
+    expect(pushTestsAlreadyGreen(dir, branch)).toBeUndefined();
+  });
+
+  it("runs the configured full suite again when the tree changes under the same HEAD", async () => {
+    const dir = repo('repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node ok.js {tests}"\n  wholeSuite:\n    command: "node ok.js all"\n    beforePrTo: [main]\n');
+    write(dir, "ok.js", "process.exit(0);\n");
+    write(dir, "src/orders/other.py", "def o(): return 4\n");
+    expect((await run(dir, ["changed", "--run"])).out).toContain("running: node ok.js all");
+    write(dir, "src/orders/other.py", "def o(): return 5\n");
+    expect((await run(dir, ["changed", "--run"])).out).toContain("running: node ok.js all");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-m", "new commit with the same tree"]);
+    expect((await run(dir, ["changed", "--run"])).out).toContain("running: node ok.js all");
+  });
+
+  it("chooses tests for a reverted local edit even without --branch", () => {
+    const dir = repo();
+    const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+    write(dir, "src/orders/other.py", "def o(): return 4\n");
+    sh(dir, ["commit", "-am", "change order selection"]);
+    write(dir, "src/orders/other.py", "def o(): return 5\n");
+    testChanged(ctx, { run: true }, () => 0);
+    sh(dir, ["restore", "src/orders/other.py"]);
+    write(dir, "README.md", "# Orders\n");
+    const retest = vi.fn(() => 0);
+    testChanged(ctx, { run: true }, retest);
+    expect(retest).toHaveBeenCalledOnce();
+  });
+
+  it.each([{ exit: 1 }, { failed: 1 }, { passed: 0 }, { tree: undefined }, { tree: "b".repeat(40) }])(
+    "never trusts an older pass over the newest incomplete or failed check %o",
+    (result) => {
+      const dir = repo();
+      const { ctx } = ctxFor(dir, fakeFetch([]).fn);
+      write(dir, "src/orders/other.py", "def o(): return 4\n");
+      sh(dir, ["commit", "-am", "change order selection"]);
+      testChanged(ctx, { run: true, branch: true, criterion: 1 }, () => 0);
+      const [green] = localRuns(dir, "feature/5-x");
+      recordLocalRun(dir, { ...green, criterion: 2, ...result });
+      write(dir, "README.md", "# Orders\n");
+      const retest = vi.fn(() => 0);
+      testChanged(ctx, { run: true, branch: true }, retest);
+      expect(retest).toHaveBeenCalledOnce();
+    },
+  );
 
   it("a selection of more than half of the suite does not run without --all", async () => {
     const dir = repo('repositories:\n  - name: test-repo\n    defaultTarget: main\ntests:\n  command: "node ok.js {tests}"\n');

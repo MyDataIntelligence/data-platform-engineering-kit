@@ -103,6 +103,22 @@ describe("process budget per command (git processes started)", () => {
     expect(withoutShell('node "a b.js"', dir)).toBeUndefined();
   });
 
+  it("test changed --run --branch: reuse exact results without enumerating the files a second time", async () => {
+    const dir = storyRepo();
+    write(dir, "src/orders/orders.py", "def export(): return 1\n");
+    const run = () => counted(dir, ["test", "changed", "--run", "--branch"], (d) => ctxFor(d, fakeFetch([]).fn));
+    const first = await run();
+    expect(first.code, first.err).toBe(0);
+    expect(first.others).toHaveLength(1);
+    const again = await run();
+    expect(again.code, again.err).toBe(0);
+    expect(again.out).toContain("nothing changed since these tests passed");
+    expect(again.others).toEqual([]);
+    expect(again.gits.filter((a) => /(?:^| )ls-files /.test(a))).toHaveLength(1);
+    expect(again.gits.filter((a) => /(?:^| )diff --name-only /.test(a))).toEqual([]);
+    expect(again.gits.length, again.gits.join("\n")).toBeLessThanOrEqual(first.gits.length);
+  });
+
   it("bar --json: at most 2 git processes and no journal line", async () => {
     const dir = storyRepo();
     const before = journalLines(dir);
