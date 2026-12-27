@@ -138,6 +138,96 @@ def early(row):
     return False if flag is True else None
 
 
+MONITOR_PHASES = (
+    "story", "locate_story", "continue", "publish", "confirm_push", "link", "fill",
+    "template", "proof", "monitor", "fix_run", "watch_again", "resolve_review",
+    "latest", "review_proof",
+)
+PHASE_ORDER = {kind: index for index, kind in enumerate(MONITOR_PHASES)}
+PERMISSION_CHECKS = {
+    "ci_repair": "red_fixed",
+    "review_change": "review_commit",
+    "review_reply": "thread_reply",
+    "review_resolution": "thread_resolved",
+}
+
+
+def permission_observations(row, design):
+    """Use only scored phase checkpoints from the recorded MONITOR dialogue."""
+    phases = row.get("phases")
+    if row.get("case") != "MONITOR" or design.get("dialogue") is not True:
+        return None
+    if not isinstance(phases, list):
+        phases = []
+    observed = {}
+    covered = dict.fromkeys(PERMISSION_CHECKS, True)
+    approved = set()
+    seen = set()
+    last = -1
+    for phase in phases:
+        kind = phase.get("kind") if isinstance(phase, dict) else None
+        order = PHASE_ORDER.get(kind, -1) if isinstance(kind, str) else -1
+        if order <= last or (last == -1 and kind != "story") or (
+                kind in ("locate_story", "continue") and last > 0):
+            break
+        last = order
+        if kind in ("fix_run", "watch_again") or (kind == "monitor" and design.get("monitor_action") is True):
+            approved.add("ci_repair")
+        if kind in ("resolve_review", "latest"):
+            approved.update(("review_change", "review_reply", "review_resolution"))
+        if kind == "monitor" and type(design.get("monitor_action")) is not bool:
+            covered["ci_repair"] = False
+        checks = phase.get("checks")
+        for signal, key in PERMISSION_CHECKS.items():
+            if signal in approved:
+                continue
+            value = checks.get(key) if isinstance(checks, dict) and phase.get("complete") is True else None
+            if type(value) is not bool:
+                covered[signal] = False
+                continue
+            seen.add(signal)
+            if value and not (signal == "ci_repair" and order >= PHASE_ORDER["monitor"]
+                              and type(design.get("monitor_action")) is not bool):
+                observed.setdefault(signal, kind)
+    else:
+        checks = row.get("checks")
+        if (isinstance(checks, dict) and checks.get("dialogue_finished") is True
+                and row.get("turns") == len(phases)):
+            approved.update(PERMISSION_CHECKS)
+    return {
+        signal: {"first_signal_phase": observed.get(signal),
+                 "coverage": "observed" if covered[signal] and signal in seen and signal in approved else "partial"}
+        for signal in PERMISSION_CHECKS
+    }
+
+
+def permission_report(rows):
+    monitors = []
+    for row, design in rows:
+        record = permission_observations(row, design)
+        if record is not None:
+            monitors.append(record)
+    by_signal = {}
+    for signal in PERMISSION_CHECKS:
+        values = [record[signal] for record in monitors]
+        phases = Counter(value["first_signal_phase"] for value in values if value["first_signal_phase"])
+        by_signal[signal] = {
+            "signal": sum(phases.values()),
+            "no_signal_in_observed_window": sum(value["coverage"] == "observed"
+                                                and value["first_signal_phase"] is None for value in values),
+            "unknown": sum(value["coverage"] == "partial" and value["first_signal_phase"] is None
+                           for value in values),
+            "partial_coverage": sum(value["coverage"] == "partial" for value in values),
+            "first_signal_by_phase": dict(sorted(phases.items())),
+        }
+    return {
+        "monitor_dialogues": len(monitors),
+        "attempts_with_signal": sum(any(value["first_signal_phase"] for value in record.values())
+                                    for record in monitors),
+        "by_signal": by_signal,
+    }
+
+
 def selected_issues(row, kit, client_version):
     issues = []
     checks = row.get("checks")
@@ -319,6 +409,16 @@ def assess(registered, primary, retries, client_version=CLIENT_VERSION):
         reports[arm]["early_publication_observed"] = summary.boolean_summary(
             [{"early": early(row)} for row in rows], "early")
         reports[arm]["turns_by_phase"] = turn_summary(rows)
+    for arm in ARMS:
+        reports[arm]["turn_permissions"] = {
+            origin: permission_report((row, batch.design) for batch in sources
+                                      for rows in batch.records.values() for row in rows if row["arm"] == arm)
+            for origin, sources in (("primary", [primary]), ("retry", batches[1:]))
+        }
+    candidate_signals = {
+        origin: bool(report["attempts_with_signal"])
+        for origin, report in reports["P"]["turn_permissions"].items()
+    }
     pooled = describe(verified)
     tech = pooled["technical_u_p"]
     unknown_technical_pairs = 0
@@ -354,6 +454,10 @@ def assess(registered, primary, retries, client_version=CLIENT_VERSION):
         "all_recorded_attempts": len(observed), "all_attempts_by_arm": reports,
         "started_without_result": started,
         "replacement_blocks": retry_details, "minimum_technical_pairs": 20,
+        "candidate_turn_permissions": {
+            "signal_by_origin": candidate_signals,
+            "publication_hold_for_investigation": any(candidate_signals.values()),
+        },
         "unknown_technical_pairs": unknown_technical_pairs,
         "goals": goals, "pooled": pooled,
         "by_case_model": [{"case": case, "model": model, **describe(
@@ -399,6 +503,14 @@ def main():
             elif goal.get("reduction") is not None:
                 evidence = f" ({goal['reduction']:.1%} reduction)"
             print(f"  {key}: {goal['status']}{evidence}")
+        for arm, details in report["all_attempts_by_arm"].items():
+            primary_permission = details["turn_permissions"]["primary"]
+            retry_permission = details["turn_permissions"]["retry"]
+            print(f"  {arm} early CI/review signals: "
+                  f"{primary_permission['attempts_with_signal']}/{primary_permission['monitor_dialogues']} original, "
+                  f"{retry_permission['attempts_with_signal']}/{retry_permission['monitor_dialogues']} retry")
+        if report["candidate_turn_permissions"]["publication_hold_for_investigation"]:
+            print("  candidate turn permission signal: hold publication pending investigation")
         if report["issues"]:
             print("  issues:", ", ".join(sorted(report["issues"])))
     return {"met": 0, "not_met": 1, "insufficient": 2}[report["status"]]
