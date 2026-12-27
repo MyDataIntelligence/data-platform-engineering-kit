@@ -15,6 +15,8 @@ export interface LocalRun {
   passed?: number;
   failed?: number;
   skipped?: number;
+  /** Part of the selected work could not run here. Never reuse this as a complete pass. */
+  incomplete?: boolean;
   durationMs: number;
   /** ISO time the run ended */
   at: string;

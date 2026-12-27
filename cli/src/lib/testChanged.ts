@@ -10,7 +10,7 @@ import { parse as parseYaml } from "yaml";
 import { type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { currentBranch, git, mergeBase, repoRoot } from "./git.js";
-import { ARTIFACT_EXCLUDES, PLAIN_PATHS } from "./gitx.js";
+import { ARTIFACT_EXCLUDES, PLAIN_PATHS, tryGit } from "./gitx.js";
 import { targetFor } from "./baseBranch.js";
 import { repoNameOf } from "./branch.js";
 import { anyGlob } from "./glob.js";
@@ -491,20 +491,23 @@ export function testHooksOn(root: string, stage: "commit" | "push"): string[] {
   }
 }
 
+const OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const passed = (r: LocalRun): boolean => !!r.command && r.exit === 0 && !r.failed && r.passed !== 0 && !r.incomplete;
+
 /** Reporting only. A resumed push has no new commit step. Name recorded local results for
  * the exact pushed tree, without treating them as proof of a new run or a reason to skip a hook. */
 export function resumedPushTests(root: string, branch: string, head: string): string {
   const unknown = "push resumed, no verified local test result for this tree";
   try {
     const records = localRuns(root, branch);
-    if (!records.length || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) return unknown;
+    if (!records.length || !OBJECT_ID.test(head)) return unknown;
     const [oid, name, ...changes] = git(root, ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"]).split("\n");
     if (oid !== `# branch.oid ${head}` || name !== `# branch.head ${branch}` || changes.some((l) => l && !l.startsWith("# "))) return unknown;
     const tree = git(root, ["rev-parse", `${head}^{tree}`]);
     if (!tree || tree.length !== head.length) return unknown;
     const runs = records.filter((r) => r.branch === branch && r.tree === tree);
     if (!runs.length) return unknown;
-    if (runs.some((r) => r.exit !== 0 || r.failed || r.passed === 0 || !r.command)) return "push resumed, not all recorded local checks on this tree passed";
+    if (!runs.every(passed)) return "push resumed, not all recorded local checks on this tree passed";
     return `push resumed, ${runs.length} recorded local test command(s) passed on this exact tree`;
   } catch {
     // The push already succeeded. An unreadable local journal must not turn it into a retry.
@@ -520,8 +523,8 @@ export function pushTestsAlreadyGreen(root: string, branch: string): { ids: stri
   const ids = testHooksOnPush(root);
   if (!ids.length || !branch) return undefined;
   const tree = git(root, ["rev-parse", "HEAD^{tree}"], { allowFail: true }).trim();
-  const run = tree ? localRuns(root, branch).filter((r) => r.exit === 0 && r.tree === tree).pop() : undefined;
-  return run ? { ids, at: run.at } : undefined;
+  const runs = tree ? localRuns(root, branch).filter((r) => r.tree === tree && r.branch === branch) : [];
+  return runs.length && runs.every(passed) ? { ids, at: runs[runs.length - 1].at } : undefined;
 }
 
 /**
@@ -616,16 +619,29 @@ export function resolveBase(ctx: Ctx, root: string, baseArg?: string): { target:
   return { target, base, team, ...(note ? { note } : {}) };
 }
 
+/** Compare the tested files, including uncommitted changes, deletions and both sides of renames.
+ * A missing tree or an unfamiliar extension means run the tests. */
+function onlyDocsSince(root: string, from: string, tree: string, rules: TestsConfig["map"]): string[] | undefined {
+  if (!OBJECT_ID.test(from) || !OBJECT_ID.test(tree)) return undefined;
+  const diff = tryGit(root, ["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", from, tree, "--"]);
+  const files = diff.out.split("\0").filter(Boolean);
+  const docs = (f: string) => isDocOnly(f) && /\.(md|mdx|markdown|txt|rst|adoc)$/i.test(f) && !rules?.some((rule) => anyGlob(arr(rule.source), f));
+  return diff.ok && files.length && files.every(docs) ? files : undefined;
+}
+
 export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => number | { code: number; output: string } = defaultRunner): string {
   const root = repoRoot(ctx.cwd);
   const { target, base: mergeBaseSha, team, note: targetNote } = resolveBase(ctx, root, o.base);
   const cfg = ((team as { tests?: TestsConfig }).tests ?? {}) as TestsConfig;
   // a branch that carries another feature's commits: only this work's own changes choose the tests (--base: as given)
-  const foreign = foreignBase(root, mergeBaseSha, git(root, ["branch", "--show-current"], { allowFail: true }).trim(), target);
+  const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
+  const foreign = foreignBase(root, mergeBaseSha, branch, target);
   const branchBase = foreign && !o.base ? foreign.shared : mergeBaseSha;
-  // only what changed since the last green run of this branch here: a small follow-up change does not run everything again
-  const branchName = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
-  const lastGreen = !o.base && !o.branch && branchName ? localRuns(root, branchName).filter((r) => r.exit === 0 && r.head).pop() : undefined;
+  // Only advance the base to a commit whose contents actually passed. The run can include local edits.
+  const history = branch ? localRuns(root, branch).filter((r) => r.branch === branch) : [];
+  const last = history[history.length - 1];
+  const lastGreen = !o.base && !o.branch && last?.tree && OBJECT_ID.test(last.head) && history.every((r) => r.tree !== last.tree || passed(r))
+    && git(root, ["rev-parse", "--verify", `${last.head}^{tree}`], { allowFail: true }).trim() === last.tree ? last : undefined;
   const base = lastGreen?.head ?? branchBase;
   // tracked and new files in one list: `-t` marks the new ones with "?" (the changed files need those)
   const listed = git(root, [...PLAIN_PATHS, "ls-files", "-t", "--cached", "--others", "--exclude-standard"], { allowFail: true })
@@ -691,12 +707,16 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   }
   // the whole suite only where team.yaml asks for it (tests.wholeSuite.beforePrTo), once per commit
   const whole = cfg.wholeSuite?.command && (cfg.wholeSuite.beforePrTo ?? []).some((b) => b.toLowerCase() === target.toLowerCase()) ? cfg.wholeSuite.command : undefined;
+  const latest = new Map(history.map((r) => [r.command, r]));
+  const tree = o.run && (whole || runnable.length) ? workTree(root) : "";
+  const wholeHead = whole && tree ? git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim() : "";
+  let runWhole = false;
   if (whole) {
-    const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
-    const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
-    const done = localRuns(root, branch).some((r) => r.command === whole && r.head === head && r.exit === 0);
+    const previous = latest.get(whole);
+    const done = wholeHead && previous && passed(previous) && previous.head === wholeHead && previous.tree === tree;
     if (!o.json) lines.push(done ? `whole suite (team.yaml tests.wholeSuite, before a PR to ${target}): already passed on this commit, not again` : `whole suite (team.yaml tests.wholeSuite, before a PR to ${target}): once on this commit: ${whole}`);
-    if (!done) runnable.push(whole);
+    runWhole = !done;
+    if (runWhole && !runnable.includes(whole)) runnable.push(whole);
   }
   const hook = testsInCommitHook(root);
   if (hook && !o.json) lines.push(`note: the repository's pre-commit hook runs tests itself (${hook}); dpek commit starts it, so do not run them again by hand`);
@@ -706,28 +726,22 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     ...dbt.filter((d) => d.notTested).map((d) => `dbt project ${d.project}: not tested: ${d.notTested}`),
     ...dbt.filter((d) => d.needsWorkspace && d.command).map((d) => `dbt project ${d.project}: not run here (a Fabric ${d.route} target needs its workspace): ${d.command}`),
   ];
-  // the same tests passed before and since then only docs changed (markdown, text): not again
-  if (o.run && runnable.length) {
-    const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
-    const last = branch ? localRuns(root, branch).filter((r) => r.exit === 0 && runnable.includes(r.command)).pop() : undefined;
-    if (last?.head && runnable.every((c) => localRuns(root, branch).some((r) => r.command === c && r.exit === 0 && r.head === last.head))) {
-      const since = changedFiles(root, last.head);
-      if (since.length && since.every(isDocOnly)) {
-        if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "only docs changed since the tests passed", since });
-        lines.push(`not run again: since these tests passed (${last.head.slice(0, 7)}) only docs changed (${since.slice(0, 5).join(", ")}${since.length > 5 ? ", ..." : ""})`);
+  // Check exact equality first. Only compare documentation if every selected command last passed on one tree.
+  if (tree && runnable.length && !runWhole && !notRunHere.length) {
+    const recent = history.filter((r) => runnable.includes(r.command) && latest.get(r.command) === r);
+    const tested = recent[recent.length - 1];
+    if (tested?.tree && tested.head && runnable.every((c) => latest.has(c)) && recent.every((r) => passed(r) && r.tree === tested.tree)) {
+      if (tested.tree === tree) {
+        if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "nothing changed since the tests passed" });
+        lines.push(`not run again: nothing changed since these tests passed (${tested.at.slice(11, 16)} UTC)`);
         return lines.join("\n");
       }
-    }
-  }
-  // the same work (git tree) passed these tests already: not again
-  const tree = o.run && runnable.length ? workTree(root) : "";
-  if (tree) {
-    const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
-    const green = branch ? localRuns(root, branch).filter((r) => r.exit === 0 && r.tree === tree) : [];
-    if (runnable.every((c) => green.some((r) => r.command === c))) {
-      if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "nothing changed since the tests passed" });
-      lines.push(`not run again: nothing changed since these tests passed (${green[green.length - 1].at.slice(11, 16)} UTC)`);
-      return lines.join("\n");
+      const since = onlyDocsSince(root, tested.tree, tree, cfg.map);
+      if (since) {
+        if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "only docs changed since the tests passed", since });
+        lines.push(`not run again: since these tests passed (${tested.head.slice(0, 7)}) only docs changed (${since.slice(0, 5).join(", ")}${since.length > 5 ? ", ..." : ""})`);
+        return lines.join("\n");
+      }
     }
   }
   // one run in the background at a time per folder: a running one is followed, not started again; a failure on this same work is shown
@@ -751,8 +765,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const expected = parallel.workers ? Math.round(oneWorker / parallel.workers) : oneWorker;
   if (o.run && runnable.length) {
     // each outcome is kept on this PC (lib/localTests.ts) for dpek itself (tests.wholeSuite once per commit); never in the PR
-    const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
-    const branch = git(root, ["branch", "--show-current"], { allowFail: true }).trim();
+    const head = wholeHead || git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
     if (o.background && expected > BACKGROUND_AFTER_MS) {
       const line = startBackground(ctx, { root, commands: runnable, run: parallel.run, ...(parallel.workers ? { workers: parallel.workers } : {}), ...(parallel.venv ? { venv: true } : {}), startedAt: new Date((ctx.now ?? Date.now)()).toISOString(), expectedMs: expected, tree, head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}) });
       if (o.json) return JSON.stringify({ ...result, ran: false, background: { state: "running", expectedMs: expected, run: parallel.run } });
@@ -791,7 +804,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       }
       const run: LocalRun = { command: c, exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}), ...(tree ? { tree } : {}), ...(parallel.workers ? { workers: parallel.workers } : {}) };
       runs.push(run);
-      if (branch) recordLocalRun(root, run);
+      if (branch) recordLocalRun(root, notRunHere.length ? { ...run, incomplete: true } : run);
       if (code !== 0) {
         if (!o.json) for (const l of lines) ctx.out(l);
         // the work error log: the first real error of the test output; seen before? its known cause and fix
