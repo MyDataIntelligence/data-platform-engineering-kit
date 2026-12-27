@@ -142,16 +142,19 @@ describe("PR creation on a branch with multiple targets", () => {
     expect(t.errs.join(" ")).toMatch(/pushed.*PR/i);
   });
 
-  it("reports partial publication when one push URL accepts and another rejects", async () => {
+  it("refuses multiple push URLs before either destination is changed", async () => {
     const t = setup(() => [], false, false);
     const other = tmp();
     sh(other, ["init", "--bare"]);
     sh(t.dir, ["push", other, "HEAD:refs/heads/" + source]);
     sh(t.dir, ["config", "--add", "remote.origin.pushurl", t.bare]);
     sh(t.dir, ["config", "--add", "remote.origin.pushurl", other]);
+    const otherBefore = sh(other, ["show-ref"]);
     expect(await t.run("commit")).toBe(1);
     expect(t.calls).toEqual([]);
-    expect(t.errs.join(" ")).toMatch(/some.*destinations|multiple.*destination/i);
+    expect(t.errs.join(" ")).toContain("verify one origin push destination");
+    expect(sh(t.bare, ["show-ref"])).toBe(t.before[1]);
+    expect(sh(other, ["show-ref"])).toBe(otherBefore);
     expect(t.errs.join(" ")).not.toContain(t.bare);
   });
 

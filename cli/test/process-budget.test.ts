@@ -309,16 +309,20 @@ describe("network git (A2)", () => {
     sh(dir, ["add", "."]);
     sh(dir, ["commit", "-m", "feat: more"]);
     // imported together: a test above starts a fresh module graph (a new dpek process)
-    const [{ pushIfNeededAsync }, proc] = await Promise.all([import("../src/lib/parallel.js"), import("../src/lib/proc.js")]);
+    const [{ pushIfNeededAsync }, proc, { bindPrPushTarget }, { parseRemote }] = await Promise.all([
+      import("../src/lib/parallel.js"), import("../src/lib/proc.js"), import("../src/lib/prPushTarget.js"), import("../src/lib/ado.js"),
+    ]);
+    const target = bindPrPushTarget(dir, parseRemote(git(dir, ["config", "--get", "remote.origin.url"])));
     const calls: string[] = [];
     proc.observeSpawns((_c, a) => calls.push(a.join(" ")));
-    expect(await pushIfNeededAsync(dir, "feature/77-export")).toBe(true);
+    expect(await pushIfNeededAsync(dir, "feature/77-export", false, undefined, target)).toBe(true);
     expect(await pushIfNeededAsync(dir, "feature/77-export")).toBe(false);
     proc.observeSpawns(undefined);
     expect(calls.filter((a) => a.startsWith("ls-remote"))).toEqual([]);
     expect(calls.filter((a) => a.startsWith("push"))).toHaveLength(1);
-    // HEAD and the upstream come from the .git files: the push is the only git process
-    expect(calls, calls.join("\n")).toHaveLength(1);
+    // HEAD and upstream still come from .git. The push rechecks both local transports.
+    expect(calls, calls.join("\n")).toHaveLength(3);
+    expect(calls.slice(0, 2)).toEqual(["remote get-url --push --all origin", "remote get-url origin"]);
     sh(dir, ["branch", "--unset-upstream"]);
     calls.length = 0;
     proc.observeSpawns((_c, a) => calls.push(a.join(" ")));

@@ -9,6 +9,8 @@ import { addedConflictMarkers, conflictsOfMerge, holdsConflictMarkers, isTextFil
 import { readSetFile } from "./setFile.js";
 import { saveOutput } from "./dpekDir.js";
 import { gitAsync, gitRawAsync, pushPrSource } from "./parallel.js";
+import { bindPrPushTarget, type PrPushTarget } from "./prPushTarget.js";
+import { trace } from "./trace.js";
 import { digestHookOutput, filesNamedBy, formatHookFailure } from "./hookDigest.js";
 import { ARTIFACT_EXCLUDES, diffWithStatus, excludeDpekFiles, hasWorkToCommit, PLAIN_PATHS } from "./gitx.js";
 import { filesLine, leaveOut, leftOutLine, SKIP_LEFT_OUT, stagedSecrets, stagedTerraformArtifacts, terraformArtifactRefusal, workBesidesLeftOut, type LeftOut } from "./commitLeftOut.js";
@@ -40,7 +42,7 @@ export interface CommitOpts extends PrOptions {
   /** the call is dpek commit --pr: the command to run again says --pr */
   asPr?: boolean;
   /** Private hand-off to PR creation, including the exact commit used for a resumed push. */
-  publication?: { branch: string; createOnly: boolean; head?: string };
+  publication?: { branch: string; createOnly: boolean; head?: string; target?: PrPushTarget };
   /** run the tests of the changed files before the commit, with or without a test hook (dpek commit --pr) */
   testsFirst?: boolean;
 }
@@ -370,7 +372,7 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
     if (pushHooks.length && !o.json) ctx.out(`git hooks running on push: ${pushHooks.join(", ")}`);
     const t1 = Date.now();
     const r = o.publication
-      ? await pushPrSource(root, branch, head, !!o.noVerify, o.publication.createOnly, pushEnv)
+      ? await pushPrSource(root, branch, head, !!o.noVerify, o.publication.createOnly, o.publication.target, pushEnv)
       : await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], pushEnv);
     const ms = Date.now() - t1;
     if (r.status === 0) return { pushed: "pushed" in r ? !!r.pushed : true, ms, head };
@@ -766,7 +768,7 @@ async function beforeCommitPr(ctx: Ctx, root: string, branch: string, reuse: PrC
   if (!reuse.before) {
     const { repoClientAt } = await import("./context.js");
     const { prForCreation } = await import("./pr.js");
-    const pr = await prForCreation(repoClientAt(ctx, root).client, branch, reuse.explicitTarget);
+    const pr = await prForCreation(reuse.client ?? repoClientAt(ctx, root).client, branch, reuse.explicitTarget);
     reuse.before = { branch, pr };
   }
   return reuse.before.pr;
@@ -819,7 +821,7 @@ async function checkPrBeforeCommit(ctx: Ctx, root: string, team: ReturnType<type
   const story = o.story ?? workItemFromBranch(branch);
   if (!story || o.draft || o.anyway || !team.pullRequest?.draftUntilCriteriaProven) return;
   const { repoClientAt } = await import("./context.js");
-  const { client } = repoClientAt(ctx, root);
+  const client = reuse.client ?? repoClientAt(ctx, root).client;
   const { requiredPrCriteria, notProvenError } = await import("./e2e/prSection.js");
   const blocked = await requiredPrCriteria(ctx, client, story, team).then(
     (c) => c && c.status.proven < c.status.total ? notProvenError(c.status, story, c.lang, "push") : undefined,
@@ -876,9 +878,13 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
     branch = name;
   }
   if (target === branch) throw new DpekError(`you are on the target branch '${branch}'; check out a feature branch first`);
-  const reuse: PrCreateReuse = { templates: new Map(), explicitTarget: o.target };
+  const { repoClientAt } = await import("./context.js");
+  const { client } = repoClientAt(ctx, root);
+  const reuse: PrCreateReuse = { templates: new Map(), explicitTarget: o.target, client };
+  const publication: NonNullable<CommitOpts["publication"]> = {
+    branch, createOnly: !originSha(root, branch), target: trace.dryRun ? undefined : bindPrPushTarget(root, client.remote),
+  };
   await checkPrBeforeCommit(ctx, root, team, branch, o, reuse, preparedBody, target);
-  const publication: NonNullable<CommitOpts["publication"]> = { branch, createOnly: !originSha(root, branch) };
   if (!publication.createOnly || o.target) {
     const open = await beforeCommitPr(ctx, root, branch, reuse);
     if (target && !o.target) (await import("./pr.js")).checkExistingPrTarget(open, target);

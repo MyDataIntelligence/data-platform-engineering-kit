@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { spawn, spawnSync } from "./proc.js";
 import { configHome } from "./configHome.js";
 import { DpekError } from "./errors.js";
+import { checkPrPushTarget, type PrPushTarget } from "./prPushTarget.js";
 import { bareHint, freshBranchRef, freshRefSha, originSha, trackOrigin, type GitResult } from "./git.js";
 import { gitCommonDir } from "./storyWorktrees.js";
 import { gitGate, trace } from "./trace.js";
@@ -79,12 +80,13 @@ export function withRepoLock<R>(dir: string, fn: () => Promise<R>): Promise<R> {
 }
 
 /** git without blocking: other repositories go on meanwhile (a hook running tests, a push, a fetch). Same result as gitRaw. */
-export function gitRawAsync(cwd: string, args: string[], env?: Record<string, string>): Promise<GitResult> {
+export function gitRawAsync(cwd: string, args: string[], env?: Record<string, string>, beforeStart?: () => void): Promise<GitResult> {
   if (gitGate(cwd, args)) return Promise.resolve({ status: 0, stdout: "", stderr: "" });
   return withRepoLock(
     cwd,
     () =>
       new Promise<GitResult>((done, fail) => {
+        beforeStart?.();
         const child = spawn("git", args, { cwd, env: env ? { ...process.env, ...env } : undefined, stdio: ["ignore", "pipe", "pipe"] });
         let stdout = "";
         let stderr = "";
@@ -170,11 +172,15 @@ export function checkPrSource(cwd: string, branch: string, head: string, pushed 
 
 /** Push only the checked commit. An empty lease accepts a new branch or an unchanged tip,
  * never a fast-forward of an unseen remote branch. A SHA refspec needs explicit upstream tracking. */
-export async function pushPrSource(cwd: string, branch: string, head: string, noVerify: boolean, createOnly: boolean, env?: Record<string, string>) {
-  checkPrSource(cwd, branch, head);
+export async function pushPrSource(cwd: string, branch: string, head: string, noVerify: boolean, createOnly: boolean, target: PrPushTarget | undefined, env?: Record<string, string>) {
   const dst = `refs/heads/${branch}`;
   const lease = createOnly ? [`--force-with-lease=${dst}:`] : [];
-  const r = await gitRawAsync(cwd, ["push", "--porcelain", ...lease, ...(noVerify ? ["--no-verify"] : []), "origin", `${head}:${dst}`], env);
+  const beforeStart = () => {
+    checkPrSource(cwd, branch, head);
+    if (!target) throw new DpekError("cannot verify the origin push destination. Nothing pushed or changed on the PR.");
+    checkPrPushTarget(cwd, target, env);
+  };
+  const r = await gitRawAsync(cwd, ["push", "--porcelain", ...lease, ...(noVerify ? ["--no-verify"] : []), "origin", `${head}:${dst}`], env, beforeStart);
   const updated = /^[ *+]\t/m.test(r.stdout);
   if (r.status !== 0) {
     if (updated) throw new DpekError(`pushed '${branch}' to some destinations only. Inspect all push destinations before retrying. PR not changed.`);
@@ -191,13 +197,13 @@ export async function pushPrSource(cwd: string, branch: string, head: string, no
 }
 
 /** pushIfNeeded without blocking (the push of `pr create` may run a pre-push hook). */
-export async function pushIfNeededAsync(cwd: string, branch: string, noVerify = false, head = freshRefSha(cwd, "HEAD")): Promise<boolean> {
+export async function pushIfNeededAsync(cwd: string, branch: string, noVerify = false, head = freshRefSha(cwd, "HEAD"), target?: PrPushTarget): Promise<boolean> {
   if (!head) throw new DpekError("cannot identify HEAD before PR creation");
   if (originSha(cwd, branch) === head) {
     if (!(await upstreamIsOrigin(cwd, branch))) await gitAsync(cwd, trackOrigin(branch));
     return false;
   }
-  const r = await pushPrSource(cwd, branch, head, noVerify, false);
+  const r = await pushPrSource(cwd, branch, head, noVerify, false, target);
   if (r.status !== 0) throw new DpekError(`git push failed: ${gitErrorLine(r.stderr)}`);
   return r.pushed;
 }
