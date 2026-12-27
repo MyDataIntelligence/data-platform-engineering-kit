@@ -560,11 +560,11 @@ export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: 
   const dbtNotTested = !!r.dbt?.some((d) => d.notTested || (d.needsWorkspace && d.command));
   const picked = r.tests.reduce((n, t) => n + (t.only?.length ?? 0), 0);
   const names = r.tests.flatMap((t) => (t.only ? t.only.map((id) => id.replace(/^.*\//, "")) : [t.file.replace(/^.*\//, "")])).slice(0, 4).join(", ");
-  const incomplete = r.runs?.some((run) => !passed(run)) || !!r.notRunHere?.length;
-  const notRun = r.notRunHere?.length ? `; ${r.notRunHere.join("; ")}` : "";
-  if (incomplete) {
-    const what = `the local selection was incomplete${notRun}`;
-    return { ids: [], what, line: `${before}: ${what}; no test hooks skipped` };
+  if (dbtNotTested || r.notRunHere?.length || r.runs?.some((run) => !passed(run))) {
+    const notRun = r.notRunHere?.length ? `; ${r.notRunHere.join("; ")}` : "";
+    const dbtOnly = dbtNotTested && !r.runs?.length;
+    const what = (dbtOnly ? "the dbt change was not tested" : "the local selection was incomplete") + notRun;
+    return { ids: [], what: dbtOnly ? `none ran: ${what}` : what, line: `${before}: ${what}; no test hooks skipped` };
   }
   const what = r.runs?.length
     ? `${r.tests.length} test file(s) of the changed files passed (${r.runs.map((x) => outcomeOf(x, false)).join("; ")})`
@@ -572,18 +572,14 @@ export function testsBeforePush(ctx: Ctx, root: string, branch: string, runner: 
       ? `the tests of the changed files passed already (${r.skipped})`
       : r.tooBroad
         ? "the changed files touch more than half of the suite: not run here"
-        : dbtNotTested
-          ? "the dbt change was not tested"
-          : "no test belongs to the changed files";
+        : "no test belongs to the changed files";
   const short = r.runs?.length
     ? `${picked ? `${picked} test(s)` : `${r.tests.length} test file(s)`} of the changed files (${names}${r.tests.length > 4 ? ", ..." : ""}): ${r.runs.map((x) => outcomeOf(x, false)).join("; ")}`
     : r.skipped
       ? "the tests of the changed files (passed already on this work)"
       : r.tooBroad
         ? "none here: the change touches more than half of the suite (the pipeline runs it)"
-        : dbtNotTested
-          ? "none ran: the dbt change was not tested"
-          : "none: no test touches the changed files";
+        : "none: no test touches the changed files";
   return { ids, what: short, line: `${before}: ${what}; ${skipped}` };
 }
 
