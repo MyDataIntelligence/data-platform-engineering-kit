@@ -44,6 +44,23 @@ describe("the pull request template of a target", () => {
     expect(t.content).not.toMatch(/Wijzigingen/);
   });
 
+  it("keeps a missing default warning when a complete branch template wins", () => {
+    const root = repo({ ".azuredevops/pull_request_template.md": DEFAULT, ".azuredevops/pull_request_template/branches/staging.md": "## Samenvatting\n\n## Release metadata\n" });
+    const withTemplate = (template: string) => resolvePrTemplate("staging", { localRoot: root }, { pullRequest: { template } })!;
+    expect(withTemplate("docs/pr/missing.md")).toMatchObject({
+      source: "branches/staging.md", warning: expect.stringContaining("Configured default PR template"),
+    });
+    expect(withTemplate(".azuredevops/pull_request_template.md").warning).toBeUndefined();
+  });
+
+  it("reports a directory configured on the target before using an unrelated default template", () => {
+    const team = { pullRequest: { template: "docs/pr/template.md" } };
+    const files: Record<string, string> = { "docs/pr/template.md/entry": "part", ".azuredevops/pull_request_template.md": DEFAULT };
+    const readRef = (_branch: string, p: string) => files[p];
+    expect(() => resolvePrTemplate("main", { readRef, listRef: () => Object.keys(files) }, team)).toThrow(/directory/);
+    expect(resolvePrTemplate("main", { readRef, listRef: () => ["docs/pr/template.md-more/entry"] }, team)?.source).toBe("pull_request_template.md");
+  });
+
   it("puts a block after dpek's default when the repository has no default template", () => {
     const root = repo({ ".azuredevops/pull_request_template/branches/staging.md": METADATA });
     const t = resolvePrTemplate("staging", { localRoot: root }, {}, { dpekDefault: fakeDefault })!;

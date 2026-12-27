@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { canReuseGitObjects, freshRefSha, git } from "./git.js";
 import { packRoot } from "./pack.js";
 import { spawnSync } from "./proc.js";
+import { DpekError } from "./errors.js";
 import { findTemplate, headingsMatch, parseSections, TEMPLATE_DIRS, type ResolvedTemplate, type TemplateSource } from "./templates.js";
 import type { TeamConfig } from "./team.js";
 
@@ -110,6 +111,12 @@ export function resolvePrTemplate(target: string, src: TemplateSource, team: Tea
   const warning = configured.length && repoDefault?.path.toLowerCase() !== configured[0].toLowerCase()
     ? "Configured default PR template was not selected. Check pullRequest.template and the target branch."
     : undefined;
+  if (warning) {
+    // ls-tree -r lists files, so an explicitly configured directory can look like a missing file.
+    const prefix = configured[0].replace(/\/+$/, "").toLowerCase() + "/";
+    if (src.listRef?.(target)?.some(p => p.toLowerCase().startsWith(prefix)))
+      throw new DpekError("Could not read the configured PR template. Set pullRequest.template to a file, not a directory.");
+  }
   const dpek = () => {
     const text = (o.dpekDefault ?? (() => dpekDefaultTemplate(team?.language)))();
     return text ? { path: DPEK_DEFAULT, content: text, from: "dpek" as const } : undefined;
@@ -120,6 +127,7 @@ export function resolvePrTemplate(target: string, src: TemplateSource, team: Tea
     from: t.from === "dpek" ? "local" : t.from,
     parts: [{ path: t.path, from: t.from }],
     source: t.from === "dpek" ? DPEK_DEFAULT : short(t.path),
+    ...(warning ? { warning } : {}),
   });
   if (branch) {
     const base = repoDefault ? { ...repoDefault } : dpek();
@@ -142,7 +150,7 @@ export function resolvePrTemplate(target: string, src: TemplateSource, team: Tea
     }
     return one(branch);
   }
-  if (repoDefault) return { ...one(repoDefault), ...(warning ? { warning } : {}) };
+  if (repoDefault) return one(repoDefault);
   if (!hasTeam(team)) {
     const d = dpek();
     if (d) return one(d);
