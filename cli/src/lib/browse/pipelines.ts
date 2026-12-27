@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { AdoClient } from "../ado.js";
+import { AdoHttpError, AdoWriteUncertain, type AdoClient } from "../ado.js";
 import { branchOf, checkSkips, mergeParameters, mergeVariables, planStages, readChanges, runState, seconds, variablesOf, yamlFacts, type PlanStage, type RawBuild, type RunState, type VarRow } from "../pipelineView.js";
 import { BrowseError, cached, guarded, meOf, normPath, parseRef, repoClientOf, TTL, versionQuery, type Browse, type ReadMeta } from "./core.js";
 import { NEVER_PUSH } from "./push.js";
@@ -464,6 +464,20 @@ const protectedBranch = (branch: string) => {
   return NEVER_PUSH.includes(s) || s.startsWith("release/");
 };
 
+const fullCommit = (sha: unknown): sha is string =>
+  typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) && sha !== ZERO;
+
+async function deleteDraftRef(client: AdoClient, name: string, sha: string): Promise<void> {
+  const changed = await client.post<{ value?: { name?: string; success?: boolean; updateStatus?: string }[] }>(
+    `${client.repoPath()}/refs`, [{ name, oldObjectId: sha, newObjectId: ZERO }],
+  );
+  if (trace.dryRun) return;
+  const results = changed?.value;
+  const confirmation = Array.isArray(results) && results.length === 1 ? results[0] : undefined;
+  if (confirmation?.success !== true || (confirmation.name !== undefined && confirmation.name !== name))
+    throw new Error(`Azure DevOps did not confirm the ref update: ${confirmation?.updateStatus ?? "unknown"}`);
+}
+
 export interface DraftCreated {
   pipeline: { id: number; name: string; folder: string };
   repo: string;
@@ -514,11 +528,21 @@ export async function browseDraftCreate(b: Browse, o: { project: string; repo: s
     }
     if (!queue?.id) queue = ((await c.get<{ value?: { id: number }[] }>("distributedtask/queues", { queueNames: "Azure Pipelines" })).value ?? [])[0];
     const yamlPath = `pipelines/${full}.yml`;
+    const ref = `refs/heads/${branch}`;
+    const inspectBranch = "Check the remote branch with dpek browse branches before trying another write.";
     const push = await rc.post<{ commits?: { commitId: string }[] }>(`${rc.repoPath()}/pushes`, {
-      refUpdates: [{ name: `refs/heads/${branch}`, oldObjectId: ZERO }],
+      refUpdates: [{ name: ref, oldObjectId: ZERO }],
       commits: [{ comment: `ci: draft pipeline ${full}`, parents: [baseRef.objectId], changes: [{ changeType: "add", item: { path: `/${yamlPath}` }, newContent: { content, contentType: "rawtext" } }] }],
+    }).catch((e: Error) => {
+      if (!(e instanceof AdoWriteUncertain)) throw e;
+      throw new Error(`the push of branch ${branch} could not be confirmed: ${e.message}. No pipeline or rollback was attempted. ${inspectBranch}`);
     });
-    const commit = push.commits?.[0]?.commitId ?? "";
+    const commit = push?.commits?.length === 1 ? push.commits[0]?.commitId ?? "" : "";
+    if (!trace.dryRun && !fullCommit(commit))
+      throw new Error(`the commit on branch ${branch} could not be confirmed. No pipeline or rollback was attempted. ${inspectBranch}`);
+    const unknownCreation = (reason: string) => new Error(
+      `pipeline creation could not be confirmed for ${full}: ${reason}. Branch ${branch} at ${commit} was kept. Check dpek browse drafts --refresh and inspect the branch before trying another write.`,
+    );
     let made: { id: number; name: string };
     try {
       made = await c.post<{ id: number; name: string }>("build/definitions", {
@@ -528,14 +552,23 @@ export async function browseDraftCreate(b: Browse, o: { project: string; repo: s
         quality: "definition",
         queueStatus: "enabled",
         process: { type: 2, yamlFilename: yamlPath },
-        repository: { id: repo.id, name: repo.name, type: "TfsGit", defaultBranch: `refs/heads/${branch}` },
+        repository: { id: repo.id, name: repo.name, type: "TfsGit", defaultBranch: ref },
         ...(queue?.id ? { queue: { id: queue.id } } : {}),
       });
     } catch (e) {
-      // no pipeline: the branch goes again, so nothing half-made stays behind
-      await rc.post(`${rc.repoPath()}/refs`, [{ name: `refs/heads/${branch}`, oldObjectId: commit, newObjectId: ZERO }]).catch(() => undefined);
-      throw e;
+      // A conflict may identify another definition. An uncertain reply may have created this one.
+      if (!(e instanceof AdoHttpError) || e.status < 400 || e.status >= 500 || e.status === 409)
+        throw unknownCreation((e as Error).message);
+      const refusal = `pipeline creation was refused for ${full}: ${e.message}`;
+      try {
+        await deleteDraftRef(rc, ref, commit);
+      } catch (rollback) {
+        throw new Error(`${refusal}. Rollback of branch ${branch} at ${commit} was not confirmed: ${(rollback as Error).message}. ${inspectBranch}`);
+      }
+      throw new Error(`${refusal}; branch rollback confirmed for ${branch}`);
     }
+    if (!trace.dryRun && (!Number.isSafeInteger(made?.id) || made.id <= 0 || made.name !== full))
+      throw unknownCreation("Azure DevOps did not return this pipeline's id and name");
     return { pipeline: { id: made.id, name: made.name, folder: DRAFT_FOLDER }, repo: repo.name, branch, startedFrom: base, yamlPath, commit, webUrl: defUrl(b, o.project, made.id) };
   });
 }
@@ -695,12 +728,7 @@ export async function browseDraftDelete(b: Browse, project: string, id: number, 
       const { client: rc, name, sha } = candidate;
       try {
         // Compare and swap the tip read before the first mutation. A newer push must keep the branch.
-        const changed = await rc.post<{ value?: { name?: string; success?: boolean; updateStatus?: string }[] }>(
-          `${rc.repoPath()}/refs`, [{ name, oldObjectId: sha, newObjectId: ZERO }],
-        );
-        const [confirmation] = changed.value ?? [];
-        if (!trace.dryRun && (changed.value?.length !== 1 || confirmation?.success !== true || (confirmation.name !== undefined && confirmation.name !== name)))
-          throw new Error(`Azure DevOps did not confirm the ref update: ${confirmation?.updateStatus ?? "unknown"}`);
+        await deleteDraftRef(rc, name, sha);
         branchGone = branch ?? null;
       } catch (e) {
         kept = unconfirmed(e);
