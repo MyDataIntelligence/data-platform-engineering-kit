@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess as sp
 import sys
 import tarfile
@@ -245,6 +246,68 @@ def assess_saved(directory, requested_round=None, json_output=False):
         return sp.run(python_args("targets.py", args), check=False).returncode
 
 
+def slot_mode(path):
+    try:
+        return path.lstat().st_mode
+    except FileNotFoundError:
+        return None
+
+
+def collection_status(directory, requested_round=None):
+    """Describe the saved primary slots in registered order without authorizing any work."""
+    number, registration, primary = original(directory, requested_round)
+    registered = json.loads(registration)
+    slots = []
+    counts = dict.fromkeys(("pass", "fail", "infra", "started_without_result", "no_slot_directory", "unverified"), 0)
+    design_verified = not any(name.startswith(("registered_design", "run_client", "run_kits"))
+                              for name in primary.issues)
+    for job in registered["jobs"]:
+        key = (job["case"], job["model"], job["rep"], job["arm"])
+        tag = targets.result_name(key)
+        folder = directory / tag
+        mode = slot_mode(folder)
+        rows = primary.records.get(key, [])
+        state = "unverified"
+        if design_verified and mode is None and not rows:
+            state = "no_slot_directory"
+        elif design_verified and mode is not None and stat.S_ISDIR(mode):
+            result_file = folder / "result.json"
+            result = slot_mode(result_file)
+            if result is None and not rows:
+                state = "started_without_result"
+            elif result is not None and stat.S_ISREG(result) and len(rows) == 1:
+                try:
+                    row = targets.read_object(result_file) if result_file.resolve() == result_file else {}
+                except ValueError:
+                    row = {}
+                if row != rows[0]:
+                    row = {}
+                kit = primary.design["kits"].get(job["arm"])
+                outcome = row.get("status")
+                if row.get("tag") == tag and outcome == "INFRA":
+                    if (row.get("client_version") == targets.CLIENT_VERSION and "kit" in row
+                            and row["kit"] == kit and isinstance(row.get("infra"), str) and row["infra"].strip()):
+                        state = "infra"
+                elif row.get("tag") == tag and outcome in ("PASS", "FAIL"):
+                    if not targets.selected_issues(row, kit, targets.CLIENT_VERSION):
+                        state = outcome.lower()
+        counts[state] += 1
+        slots.append({**job, "slot": tag, "state": state})
+    report = {
+        "round": number,
+        "planned": len(slots),
+        "snapshot_only": True,
+        "design_verified": design_verified,
+        "quota_observed": saw_quota(primary),
+        "counts": counts,
+        "validation_issues": dict(sorted(primary.issues.items())),
+        "primary_slots": slots,
+    }
+    print(json.dumps(report, indent=2))
+    complete = counts["pass"] + counts["fail"] == len(slots) and not primary.issues
+    return 0 if complete else 2
+
+
 def launch_round(number, candidate, older, output, block=None):
     return sp.run(python_args("run.py", ["--run", *flags(number, block), "--kit", candidate,
                                         "--baseline", older, "--output", output]), env=runner_env()).returncode
@@ -320,6 +383,7 @@ def parse_args(argv=None):
     mode.add_argument("--check", action="store_true", help="Check the installed runtime and local packages offline")
     mode.add_argument("--run", action="store_true", help="Explicitly opt in to provider usage")
     mode.add_argument("--assess", type=Path, metavar="MAIN_DIR", help="Score local saved results, including reserved retries")
+    mode.add_argument("--status", type=Path, metavar="MAIN_DIR", help="List registered primary slots and saved collection state as JSON")
     parser.add_argument("--json", action="store_true", help="Print the saved assessment as JSON")
     parser.add_argument("--round", type=int, help="Registered round; defaults to 1 in plan/run mode")
     parser.add_argument("--output", type=Path, help="Fresh main result directory")
@@ -352,6 +416,10 @@ def main():
     try:
         if args.assess:
             return assess_saved(args.assess.resolve(strict=True), args.round, args.json)
+        if args.status:
+            if args.status.is_symlink():
+                raise RepeatError("The saved benchmark directory must not be a symbolic link.")
+            return collection_status(args.status.resolve(strict=True), args.round)
         if args.check:
             return check_local(args)
         if args.run:
