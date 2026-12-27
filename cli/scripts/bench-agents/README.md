@@ -46,6 +46,21 @@ npm run --silent bench:repeat -- --assess ./results/main-1 --json
 
 Assessment reads saved results and regenerates the same registered plan using the original runner. It does not start OpenCode, npm or any provider request. Incomplete results remain visible and cannot confirm the targets.
 
+### Regenerate the tables and chart
+
+After all 32 blocks have been verified, print either view from those same files. In a UTF-8 shell, choose fresh output names outside the results directory.
+
+```sh
+npm run --silent bench:repeat -- --assess ./results/main-1 --markdown > comparison.md
+npm run --silent bench:repeat -- --assess ./results/main-1 --svg > comparison.svg
+```
+
+Each command returns the assessment status. A missed target (1) still produces a report. Insufficient evidence (2) can include fewer than 20 technical pairs. An unverified or incomplete block prevents both views. Run `--assess` without a view to diagnose collection issues. Shell redirection can still create an empty file on failure.
+
+The table includes all four setups and the outcomes for each workflow and model. The chart uses the same zero-based scale for both workflows. It compares elapsed agent time only where both agents delivered technically. Both views keep regressions and missing measurements visible. Investigate any permission warning before publication even if the numeric targets pass.
+
+### Retry an infrastructure failure
+
 If an original block has a recorded infrastructure failure, assessment lists its safe retry identifier. Retry that entire case, model and repetition with one explicit operation. For example, with an eligible block:
 
 ```sh
