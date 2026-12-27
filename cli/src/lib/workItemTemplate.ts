@@ -44,7 +44,8 @@ interface TemplateLookup {
   note?: string;
   failed?: true;
 }
-type Cached = Omit<TemplateLookup, "failed"> & { at: number; ok: boolean };
+type CacheEntry = Omit<TemplateLookup, "failed"> & { at: number; ok: boolean };
+type Cached = CacheEntry & { validatedText: true };
 
 const cacheFile = (root: string) => dpekDir(root, "cache", "devops-templates.json");
 
@@ -56,11 +57,11 @@ function readCache(root: string): Record<string, Cached> {
   }
 }
 
-function writeCache(root: string, key: string, v?: Cached): void {
+function writeCache(root: string, key: string, v?: CacheEntry): void {
   try {
     const f = cacheFile(root);
     const cache = readCache(root);
-    if (v) cache[key] = v;
+    if (v) cache[key] = { ...v, validatedText: true };
     else if (key in cache) delete cache[key];
     else return;
     ensureDir(dirname(f));
@@ -88,8 +89,14 @@ const htmlToMarkdown = (html: string): string =>
 
 /** The template's main text field (Description, or ReproSteps for a Bug) and acceptance criteria as markdown with `## ` sections; undefined without headings. */
 export function devopsTemplateText(fields: Record<string, unknown>, layout: FieldLayout = DEFAULT_LAYOUT): string | undefined {
-  const desc = htmlToMarkdown(String(fields[layout.primary] ?? ""));
-  const ac = layout.acceptance === layout.primary ? "" : htmlToMarkdown(String(fields[ACCEPTANCE_FIELD] ?? ""));
+  const textField = (field: string) => {
+    const value = fields[field];
+    if (value === undefined || value === null) return "";
+    if (typeof value !== "string") throw new DpekError("Invalid text field in the work item template.");
+    return htmlToMarkdown(value);
+  };
+  const desc = textField(layout.primary);
+  const ac = layout.acceptance === layout.primary ? "" : textField(ACCEPTANCE_FIELD);
   const text = [desc, ac && !/^##\s+acceptance/im.test(desc) ? `## Acceptance criteria\n\n${ac}` : ""].filter(Boolean).join("\n\n");
   return /^##\s+\S/m.test(text) ? `${text}\n` : undefined;
 }
@@ -103,8 +110,8 @@ export async function devopsTemplate(root: string, client: AdoClient, team: Team
   const teamName = String((team.azureDevOps as { team?: string } | undefined)?.team ?? `${client.remote.project} Team`);
   const key = `${client.remote.org}/${client.remote.project}/${teamName}/${type}`;
   const hit = readCache(root)[key];
-  // Old cache entries can contain a failed lookup. Only successful responses can be reused.
-  if (!refresh && hit?.ok && now - hit.at < (hit.text ? TTL_OK_MS : TTL_ABSENT_MS))
+  // Older caches may contain strings produced by coercing malformed template fields.
+  if (!refresh && hit?.ok && hit.validatedText === true && now - hit.at < (hit.text ? TTL_OK_MS : TTL_ABSENT_MS))
     return { text: hit.text, name: hit.name, note: hit.note };
   // the same lookup already on its way (the item and its criteria are read side by side): its answer, not a second read
   const flight = `${root}|${key}`;
@@ -123,7 +130,7 @@ const asking = new Map<string, Promise<TemplateLookup>>();
 
 async function askDevops(root: string, client: AdoClient, teamName: string, key: string, type: string, now: number): Promise<TemplateLookup> {
   const tc = client.forTeam(teamName);
-  let result: Cached;
+  let result: CacheEntry;
   try {
     const list = (await tc.get<{ value?: { id: string; name: string }[] }>("wit/templates", { workitemtypename: type }))?.value;
     if (!Array.isArray(list) || list.some(t => !t || typeof t.id !== "string" || !t.id || typeof t.name !== "string"))
