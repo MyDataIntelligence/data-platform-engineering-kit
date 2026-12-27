@@ -13,6 +13,8 @@ export interface ZipEntry {
   offset: number;
 }
 
+export class UnsupportedZipError extends Error {}
+
 const EOCD = 0x06054b50;
 const CEN = 0x02014b50;
 const LOC = 0x04034b50;
@@ -28,7 +30,7 @@ export function zipEntries(buf: Buffer): ZipEntry[] {
   if (end < 0) throw new Error("not a zip file");
   const count = buf.readUInt16LE(end + 10);
   let at = buf.readUInt32LE(end + 16);
-  if (count === 0xffff || at === 0xffffffff) throw new Error("this artifact is a zip64 archive; download it instead");
+  if (count === 0xffff || at === 0xffffffff) throw new UnsupportedZipError("this artifact is a zip64 archive; download it instead");
   const out: ZipEntry[] = [];
   for (let n = 0; n < count; n++) {
     if (buf.readUInt32LE(at) !== CEN) throw new Error("the zip's file list is damaged");
@@ -52,5 +54,5 @@ export function zipRead(buf: Buffer, e: ZipEntry): Buffer {
   const data = buf.subarray(start, start + e.compressedBytes);
   if (e.method === 0) return Buffer.from(data);
   if (e.method === 8) return inflateRawSync(data);
-  throw new Error(`the zip entry ${e.path} uses compression method ${e.method}`);
+  throw new UnsupportedZipError(`the zip entry ${e.path} uses compression method ${e.method}`);
 }

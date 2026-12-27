@@ -5,7 +5,7 @@ import type { AdoClient } from "../ado.js";
 import { branchOf, checkSkips, mergeParameters, mergeVariables, planStages, readChanges, runState, seconds, variablesOf, yamlFacts, type PlanStage, type RawBuild, type RunState, type VarRow } from "../pipelineView.js";
 import { BrowseError, cached, guarded, meOf, normPath, parseRef, repoClientOf, TTL, versionQuery, type Browse, type ReadMeta } from "./core.js";
 import { NEVER_PUSH } from "./push.js";
-import { zipEntries, zipRead } from "./zip.js";
+import { UnsupportedZipError, zipEntries, zipRead } from "./zip.js";
 import { ADO_PARALLEL, pool } from "../pool.js";
 import { trace } from "../trace.js";
 
@@ -344,23 +344,31 @@ const safePart = (s: string) => (/^\.*$/.test(s) ? "_" : safe(s));
 export const artifactDir = (b: Browse, project: string, run: number, name: string) => join(tmpdir(), "dpek-artifacts", safe(`${b.org}-${project}-${run}-${name}`));
 
 /** The artifact as a zip in a temporary folder; a finished run's artifact does not change, so a zip already there is used again. */
-async function artifactZip(b: Browse, project: string, run: number, name: string): Promise<{ zip: string; buf: Buffer } | { tooLarge: number }> {
+async function artifactZip<T>(b: Browse, project: string, run: number, name: string, inspect: (buf: Buffer) => T): Promise<{ zip: string; result: T } | { tooLarge: number }> {
   const a = (await artifactList(b, project, run)).find((x) => x.name === name);
   if (!a) throw new BrowseError("notFound", `run ${run} has no artifact '${name}'`);
   const size = Number(a.resource?.properties?.artifactsize ?? 0);
   if (size > MAX_ARTIFACT_ZIP) return { tooLarge: size };
   const zip = join(artifactDir(b, project, run, name), `${safe(name)}.zip`);
-  if (existsSync(zip) && statSync(zip).size > 0) return { zip, buf: readFileSync(zip) };
+  if (!b.refresh && existsSync(zip) && statSync(zip).size > 0) {
+    try {
+      return { zip, result: inspect(readFileSync(zip)) };
+    } catch (e) {
+      if (e instanceof UnsupportedZipError) throw e;
+      // A damaged download from an older CLI does not make the artifact permanently unavailable.
+    }
+  }
   const url = a.resource?.downloadUrl;
   if (!url) throw new BrowseError("failed", `artifact '${name}' has no download address (type ${a.resource?.type ?? "unknown"})`);
   const zipUrl = /format=zip/i.test(url) ? url : `${url}${url.includes("?") ? "&" : "?"}%24format=zip`;
   const bytes = Buffer.from(await b.client.fetchBytes(zipUrl, MAX_ARTIFACT_ZIP));
+  const result = inspect(bytes);
   mkdirSync(dirname(zip), { recursive: true });
   // written aside and then renamed: a half-written zip (the CLI stopped) would otherwise be used again for good
   const part = `${zip}.${process.pid}.tmp`;
   writeFileSync(part, bytes);
   renameSync(part, zip);
-  return { zip, buf: bytes };
+  return { zip, result };
 }
 
 /** Paths inside the artifact, without the artifact's own top folder. */
@@ -368,9 +376,9 @@ const inside = (name: string, p: string) => (p.startsWith(`${name}/`) ? p.slice(
 
 export async function browseArtifactFiles(b: Browse, project: string, run: number, name: string): Promise<{ run: number; artifact: string; files: { path: string; bytes: number }[] | null; tooLarge: boolean }> {
   return guarded(b, project, async () => {
-    const z = await artifactZip(b, project, run, name);
+    const z = await artifactZip(b, project, run, name, zipEntries);
     if ("tooLarge" in z) return { run, artifact: name, files: null, tooLarge: true };
-    return { run, artifact: name, files: zipEntries(z.buf).map((e) => ({ path: inside(name, e.path), bytes: e.bytes })), tooLarge: false };
+    return { run, artifact: name, files: z.result.map((e) => ({ path: inside(name, e.path), bytes: e.bytes })), tooLarge: false };
   });
 }
 
@@ -395,13 +403,26 @@ export interface OpenResult {
 
 export async function browseArtifactOpen(b: Browse, project: string, run: number, name: string, path?: string, maxBytes = 2 * 1024 * 1024): Promise<OpenResult> {
   return guarded(b, project, async () => {
-    const z = await artifactZip(b, project, run, name);
+    const want = path?.replace(/^\/+/, "") ?? "";
+    if (!path) {
+      const z = await artifactZip(b, project, run, name, (buf) => {
+        try {
+          zipEntries(buf);
+        } catch (e) {
+          if (!(e instanceof UnsupportedZipError)) throw e; // zip64 is still downloadable as a raw archive
+        }
+        return buf.length;
+      });
+      if ("tooLarge" in z) throw new BrowseError("badInput", `artifact '${name}' is ${Math.round(z.tooLarge / 1048576)} MB; open it in the browser`);
+      return { run, artifact: name, path: null, file: z.zip, bytes: z.result, kind: "zip", content: null };
+    }
+    const z = await artifactZip(b, project, run, name, (buf) => {
+      const entry = zipEntries(buf).find((x) => inside(name, x.path) === want);
+      return entry ? zipRead(buf, entry) : undefined;
+    });
     if ("tooLarge" in z) throw new BrowseError("badInput", `artifact '${name}' is ${Math.round(z.tooLarge / 1048576)} MB; open it in the browser`);
-    if (!path) return { run, artifact: name, path: null, file: z.zip, bytes: z.buf.length, kind: "zip", content: null };
-    const want = path.replace(/^\/+/, "");
-    const e = zipEntries(z.buf).find((x) => inside(name, x.path) === want);
-    if (!e) throw new BrowseError("notFound", `artifact '${name}' has no file '${want}'`);
-    const data = zipRead(z.buf, e);
+    const data = z.result;
+    if (!data) throw new BrowseError("notFound", `artifact '${name}' has no file '${want}'`);
     const file = join(artifactDir(b, project, run, name), "files", ...want.split("/").map(safePart));
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, data);
