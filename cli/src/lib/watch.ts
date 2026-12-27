@@ -538,6 +538,8 @@ export interface RunDeps {
   notifier?: Notifier;
   /** The caller already checked this exact PR for an empty set of build policies. */
   initial?: Snapshot;
+  /** The explicit PR review only needs timelines for visible failures and the final failed log. */
+  deferDoneFailedDetails?: boolean;
   /** A foreground review only saw earlier builds immediately after a push. */
   earlyRecheck?: boolean;
   /** Automatic hooks may not infer just one PR when the branch has several. */
@@ -627,7 +629,7 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
     if (skip > 0) skip--;
     else try {
       const previousBranchPr = deps.explicitBranch && prev?.prId ? { id: prev.prId, target: prev.targetRef } : undefined;
-      const deferFailedDetails = !first && spec.until !== "done";
+      const deferFailedDetails = deps.deferDoneFailedDetails || !first && spec.until !== "done";
       const cur = first ?? await takeSnapshot(client, root, spec, deps.reads, {
         automaticBranch: deps.automaticBranch, explicitBranch: deps.explicitBranch, previousBranchPr, deferFailedDetails,
       });
@@ -652,7 +654,9 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
       if (deferFailedDetails) {
         const failedEvents = new Set(events.filter(e => e.kind === "build" && e.bad).map(e => e.run));
         const wantLog = reached && deps.reads?.wantFailedLog === true;
-        const needed = cur.builds.filter(b => b.bad && (failedEvents.has(b.id) || (wantLog && b.state === "failed")));
+        // The initial terminal event names every run, but stores only the first failed ID.
+        const firstSummary = !prior && spec.until === "done" && failedEvents.size > 0;
+        const needed = cur.builds.filter(b => b.bad && (firstSummary || failedEvents.has(b.id) || (wantLog && b.state === "failed")));
         if (needed.length) {
           const log = await readFailedDetails(client, needed, wantLog);
           if (wantLog && deps.reads) deps.reads.failedLogTarget = log;
