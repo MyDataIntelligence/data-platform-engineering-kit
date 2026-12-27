@@ -107,8 +107,9 @@ def verified_archive(file):
 def npm_pack(directory):
     home = directory / "npm-home"
     home.mkdir(mode=0o700)
+    # npm rejects two configuration levels pointing to one file, even /dev/null.
     env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(home), "CI": "1",
-           "NPM_CONFIG_USERCONFIG": "/dev/null", "NPM_CONFIG_GLOBALCONFIG": "/dev/null",
+           "NPM_CONFIG_USERCONFIG": str(home / "user.npmrc"), "NPM_CONFIG_GLOBALCONFIG": str(home / "global.npmrc"),
            "NPM_CONFIG_UPDATE_NOTIFIER": "false"}
     result = sp.run(["npm", "pack", f"{PACKAGE}@{BASE_VERSION}", "--ignore-scripts",
                      "--registry=https://registry.npmjs.org/", "--no-audit", "--no-fund", "--fetch-retries=0",

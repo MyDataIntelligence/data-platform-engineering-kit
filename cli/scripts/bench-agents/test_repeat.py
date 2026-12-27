@@ -109,6 +109,19 @@ class Repeat(unittest.TestCase):
         with self.assertRaisesRegex(repeat.RepeatError, "pinned"):
             repeat.assess_saved(main)
 
+    def test_isolated_pack_uses_distinct_npm_config_files_and_no_user_credentials(self):
+        with (
+            patch.dict(os.environ, {"NODE_AUTH_TOKEN": "private", "NPM_CONFIG_USERCONFIG": "outside"}),
+            patch.object(repeat.sp, "run", return_value=repeat.sp.CompletedProcess([], 0)) as command,
+        ):
+            repeat.npm_pack(self.root)
+        env = command.call_args.kwargs["env"]
+        self.assertNotIn("NODE_AUTH_TOKEN", env)
+        self.assertIn("--ignore-scripts", command.call_args.args[0])
+        self.assertNotEqual(env["NPM_CONFIG_USERCONFIG"], env["NPM_CONFIG_GLOBALCONFIG"])
+        for key in ["NPM_CONFIG_USERCONFIG", "NPM_CONFIG_GLOBALCONFIG"]:
+            self.assertEqual(Path(env[key]).parent, self.root / "npm-home")
+
     def test_digest_precedes_extraction(self):
         invalid = self.root / "invalid.tgz"
         invalid.write_bytes(b"synthetic mismatching content")
