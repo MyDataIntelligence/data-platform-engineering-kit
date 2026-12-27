@@ -585,16 +585,10 @@ export async function browseDrafts(b: Browse, project: string): Promise<{ projec
   });
 }
 
-interface DraftRunIssue {
-  id: number;
-  reason: string;
-}
-
 export interface DraftDeleted {
   deleted: { pipeline: { id: number; name: string }; runs: number; branch: string | null; repo: string | null };
   runsKept: number;
   branchKept: string | null;
-  runIssues?: DraftRunIssue[];
   dryRun?: true;
 }
 
@@ -619,44 +613,28 @@ export async function browseDraftDelete(b: Browse, project: string, id: number, 
         throw new BrowseError("failed", `the run list contains an unverified run for pipeline ${id}; nothing was removed`);
       return x.id;
     }))];
-    // Runs go first. Only the exact pipeline and branch can own leases this cleanup may remove.
+    // Preflight every run before the first deletion. Only the exact pipeline and branch can own leases we may remove.
     const expectedOwners = new Set([`pipeline:${id}`]);
     if (d.repository?.id && refName) expectedOwners.add(`branch:${d.repository.id}:${refName}`.toLowerCase());
-    const results = await pool(ids, ADO_PARALLEL, async (run): Promise<true | false | DraftRunIssue> => {
-      let leases;
+    const plans = await pool(ids, ADO_PARALLEL, async (run) => {
       try {
         const response = await c.request<{ value?: { leaseId: number; ownerId?: string; definitionId?: number }[] }>("GET", `build/builds/${run}/leases`);
-        leases = response.data.value;
-        if (!Array.isArray(leases) || response.headers.has("x-ms-continuationtoken"))
-          return { id: run, reason: "retention leases could not be verified: the list is incomplete" };
+        const leases = response.data.value;
+        if (!Array.isArray(leases) || response.headers.has("x-ms-continuationtoken") ||
+            leases.some((l) => !Number.isSafeInteger(l?.leaseId) || l.leaseId < 1 || typeof l.ownerId !== "string" || !l.ownerId))
+          throw new Error("the list is incomplete");
+        const own = leases.every((l) => expectedOwners.has(l.ownerId!.toLowerCase()) && (l.definitionId === undefined || l.definitionId === id));
+        return { run, leaseIds: own ? leases.map((l) => l.leaseId) : undefined };
       } catch (e) {
-        return { id: run, reason: `retention leases could not be verified: ${(e as Error).message}` };
-      }
-      if (!leases.every((l) => Number.isSafeInteger(l?.leaseId) && l.leaseId > 0 &&
-          expectedOwners.has(l.ownerId?.toLowerCase() ?? "") && (l.definitionId === undefined || l.definitionId === id))) return false;
-      let removedLeases = 0;
-      try {
-        if (leases.length) {
-          await c.del("build/retention/leases", { ids: leases.map((l) => l.leaseId).join(",") });
-          removedLeases = leases.length;
-        }
-        await c.del(`build/builds/${run}`);
-        return true;
-      } catch (e) {
-        return { id: run, reason: `run was not removed${removedLeases ? ` after removing ${removedLeases} lease(s)` : ""}: ${(e as Error).message}` };
+        return { run, error: (e as Error).message };
       }
     });
-    const runs = results.filter((r) => r === true).length;
-    const runIssues = results.filter((r): r is DraftRunIssue => typeof r === "object");
-    const runsKept = ids.length - runs;
-    try {
-      await c.del(`build/definitions/${id}`);
-    } catch (e) {
-      throw new Error(`draft pipeline ${id} removal was not confirmed: ${runs} run(s) removed, ${runsKept} kept; the branch was not changed: ${(e as Error).message}`);
-    }
+    const unknown = plans.find((plan) => plan.error !== undefined);
+    if (unknown) throw new Error(`retention leases could not be verified for run ${unknown.run}; nothing was removed: ${unknown.error}`);
 
-    let branchGone: string | null = null;
+    let candidate: { client: AdoClient; name: string; sha: string } | undefined;
     let kept: string | null = null;
+    const unconfirmed = (e: unknown) => `branch ${branch} was not removed or its removal could not be confirmed: ${(e as Error).message}`;
     if (branch && o.keepBranch) kept = `branch ${branch} is kept, as asked`;
     else if (branch && !branch.split("/").at(-1)?.toLowerCase().startsWith(DRAFT_PREFIX))
       kept = `branch ${branch} is kept: its name does not say it was made for the draft`;
@@ -679,22 +657,58 @@ export async function browseDraftDelete(b: Browse, project: string, id: number, 
             const [ref] = matching;
             if (matching.length !== 1 || !/^[0-9a-f]{40}$/i.test(ref.objectId) || ref.objectId === ZERO)
               throw new Error("the branch commit could not be verified");
-            const changed = await rc.post<{ value?: { name?: string; success?: boolean; updateStatus?: string }[] }>(
-              `${rc.repoPath()}/refs`, [{ name: ref.name, oldObjectId: ref.objectId, newObjectId: ZERO }],
-            );
-            const [confirmation] = changed.value ?? [];
-            if (!trace.dryRun && (changed.value?.length !== 1 || confirmation?.success !== true || (confirmation.name !== undefined && confirmation.name !== refName)))
-              throw new Error(`Azure DevOps did not confirm the ref update: ${confirmation?.updateStatus ?? "unknown"}`);
-            branchGone = branch;
+            candidate = { client: rc, name: ref.name, sha: ref.objectId };
           }
         }
       } catch (e) {
-        kept = `branch ${branch} was not removed or its removal could not be confirmed: ${(e as Error).message}`;
+        kept = unconfirmed(e);
+      }
+    }
+
+    // Start no further destructive action once an outcome is uncertain.
+    let runs = 0;
+    for (const { run, leaseIds } of plans) {
+      if (!leaseIds) continue; // a verified external lease intentionally keeps this run
+      if (leaseIds.length) {
+        try {
+          await c.del("build/retention/leases", { ids: leaseIds.join(",") });
+        } catch (e) {
+          throw new Error(`removal of retention leases for run ${run} was not confirmed after ${runs} run(s) removed; no further deletion was attempted: ${(e as Error).message}`);
+        }
+      }
+      try {
+        await c.del(`build/builds/${run}`);
+        runs++;
+      } catch (e) {
+        throw new Error(`run ${run} removal was not confirmed${leaseIds.length ? " after removing its leases" : ""}; ${runs} earlier run(s) removed; no further deletion was attempted: ${(e as Error).message}`);
+      }
+    }
+    const runsKept = ids.length - runs;
+    try {
+      await c.del(`build/definitions/${id}`);
+    } catch (e) {
+      throw new Error(`draft pipeline ${id} removal was not confirmed: ${runs} run(s) removed, ${runsKept} kept; the branch was not changed: ${(e as Error).message}`);
+    }
+
+    let branchGone: string | null = null;
+    if (candidate) {
+      const { client: rc, name, sha } = candidate;
+      try {
+        // Compare and swap the tip read before the first mutation. A newer push must keep the branch.
+        const changed = await rc.post<{ value?: { name?: string; success?: boolean; updateStatus?: string }[] }>(
+          `${rc.repoPath()}/refs`, [{ name, oldObjectId: sha, newObjectId: ZERO }],
+        );
+        const [confirmation] = changed.value ?? [];
+        if (!trace.dryRun && (changed.value?.length !== 1 || confirmation?.success !== true || (confirmation.name !== undefined && confirmation.name !== name)))
+          throw new Error(`Azure DevOps did not confirm the ref update: ${confirmation?.updateStatus ?? "unknown"}`);
+        branchGone = branch ?? null;
+      } catch (e) {
+        kept = unconfirmed(e);
       }
     }
     return {
       deleted: { pipeline: { id: d.id, name: d.name }, runs, branch: branchGone, repo: d.repository?.name ?? null },
-      runsKept, branchKept: kept, ...(runIssues.length ? { runIssues } : {}), ...(trace.dryRun ? { dryRun: true } : {}),
+      runsKept, branchKept: kept, ...(trace.dryRun ? { dryRun: true } : {}),
     };
   });
 }
