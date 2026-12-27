@@ -534,6 +534,8 @@ export interface RunDeps {
   notifier?: Notifier;
   /** The caller already checked this exact PR for an empty set of build policies. */
   initial?: Snapshot;
+  /** A foreground review only saw earlier builds immediately after a push. */
+  earlyRecheck?: boolean;
   /** Automatic hooks may not infer just one PR when the branch has several. */
   automaticBranch?: boolean;
   /** A foreground --branch must identify its PR unambiguously, but still reads its review threads. */
@@ -569,6 +571,11 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
   const notifier = deps.notifier ?? osNotify;
   const all: WatchEvent[] = [];
   const start = now();
+  // When the build list lags behind the ref, take the second look after ten
+  // seconds. Spread the other three over the time left in the default slice.
+  const early = deps.record === false && deps.earlyRecheck && spec.timeoutMs >= 90_000;
+  const anchor = early ? start + 10_000 : start;
+  const interval = early ? Math.ceil((spec.timeoutMs - 10_000) / 3) : spec.intervalMs;
   let prev: Snapshot | undefined;
   let first = deps.initial;
   let failures = 0;
@@ -716,7 +723,8 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
     }
     // `dpek wait`: the job of the subagent that waits stays fresh on the board (see watchRun.ts)
     if (deps.record === false) heartbeat(ctx, `waiting for ${spec.pr ? `PR !${spec.pr}` : `branch ${spec.branch ?? "current"}`}`);
-    await sleep(deps.record === false ? nextLookIn(start, at, spec.intervalMs, spec.timeoutMs) : spec.intervalMs);
+    await sleep(deps.record !== false ? spec.intervalMs : at < anchor ? anchor - at :
+      nextLookIn(anchor, at, interval, start + spec.timeoutMs - anchor));
     if (deps.stop?.()) return { reason: "stopped", events: all };
   }
 }

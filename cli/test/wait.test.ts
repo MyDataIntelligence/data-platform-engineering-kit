@@ -395,6 +395,51 @@ describe("dpek wait right after a push: the run of the commit before is not the 
     expect(s.lines).toEqual(["still running: PR !42 (no run for commit 2222222 yet; the newest run, ci succeeded, is of commit 1111111, 30 s); next: dpek wait --pr 42 --max 30s"]);
   });
 
+  it("checks a lagging PR review after ten seconds, preserving the four follow-up reads", async () => {
+    const looks: number[] = [];
+    const s = pushed((t) => {
+      looks.push(t);
+      return t === 0 ? [prRun(7, OLD, "completed", "succeeded")] :
+        [prRun(8, NEW, t < 100_000 ? "inProgress" : "completed", t < 100_000 ? undefined : "succeeded")];
+    }, { policy: "approved", buildId: 8 });
+    expect(await main(["wait", "--pr", "42", "--review", "--json"], s.ctx)).toBe(0);
+    expect(looks).toEqual([0, 10_000, 40_000, 70_000, 100_000]);
+    expect(JSON.parse(s.lines[0])).toMatchObject({ done: true, failed: false, review: { pipeline: "succeeded", head: NEW } });
+  });
+
+  it("returns a fast failure from the new commit instead of old green and never starts another run", async () => {
+    const s = pushed(t => t ? [prRun(8, NEW, "completed", "failed")] : [prRun(7, OLD, "completed", "succeeded")]);
+    expect(await main(["wait", "--pr", "42", "--review", "--json"], s.ctx)).toBe(0);
+    expect(s.at()).toBe(10_000);
+    expect(JSON.parse(s.lines[0])).toMatchObject({ done: true, failed: true, review: { pipeline: "failed", head: NEW } });
+    expect(s.calls.every(call => call.method === "GET")).toBe(true);
+  });
+
+  it.each([
+    ["explicit interval", ["--interval", "20s"], 20_000],
+    ["explicit slice", ["--max", "80s"], 20_000],
+    ["background", ["--background"], 30_000],
+  ] as const)("keeps the existing %s for a review after a push", async (_, args, delay) => {
+    const s = pushed(t => t ? [prRun(8, NEW, "completed", "succeeded")] : [prRun(7, OLD, "completed", "failed")], { policy: "approved", buildId: 8 });
+    expect(await main(["wait", "--pr", "42", "--review", "--json", ...args], s.ctx)).toBe(0);
+    expect(s.at()).toBe(delay);
+    expect(JSON.parse(s.lines[0])).toMatchObject({ done: true, review: { pipeline: "succeeded" } });
+  });
+
+  it("retains normal spacing for an already active current build", async () => {
+    const s = pushed(t => [prRun(8, NEW, t ? "completed" : "inProgress", t ? "succeeded" : undefined)], { policy: "approved", buildId: 8 });
+    expect(await main(["wait", "--pr", "42", "--review", "--json"], s.ctx)).toBe(0);
+    expect(s.at()).toBe(25_000);
+  });
+
+  it("does not grant a green review if the push never gets a run", async () => {
+    const s = pushed(() => [prRun(7, OLD, "completed", "succeeded")]);
+    expect(await main(["wait", "--pr", "42", "--review", "--json"], s.ctx)).toBe(0);
+    expect(s.at()).toBe(70_000);
+    expect(JSON.parse(s.lines[0])).toMatchObject({ done: false, state: expect.stringContaining("no run for commit 2222222 yet") });
+    expect(s.calls.filter(c => c.url.includes("policy/evaluations"))).toHaveLength(1);
+  });
+
   it("--pr: no run for the pushed commit after a minute while a build policy is queued: why, with both commits, and never failed", async () => {
     const s = pushed(() => [prRun(7, OLD, "completed", "failed")]);
     expect(await main(["wait", "--pr", "42"], s.ctx)).toBe(0);
