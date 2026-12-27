@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { trace } from "./trace.js";
-import type { AdoClient } from "./ado.js";
+import { AdoHttpError, type AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { redact } from "./fabric-redact.js";
@@ -121,38 +121,73 @@ interface TestResult {
   durationInMs?: number;
 }
 
-async function failedResults(c: AdoClient, build: number, limit: number): Promise<{ run: TestRun; results: TestResult[] }[]> {
-  const runs = (await c.get<{ value?: TestRun[] }>("test/runs", { buildUri: `vstfs:///Build/Build/${build}`, "api-version": "7.1" })).value ?? [];
-  const out: { run: TestRun; results: TestResult[] }[] = [];
+interface UnreadTestResults {
+  build: number;
+  testRun?: number;
+  reason: string;
+}
+
+const unreadReason = (e: unknown): string => e instanceof AdoHttpError ? `HTTP ${e.status}` : "response unavailable or invalid";
+
+async function failedResults(c: AdoClient, build: number, limit: number): Promise<{ groups: { run: TestRun; results: TestResult[] }[]; unread: UnreadTestResults[] }> {
+  const { value: runs } = await c.get<{ value?: TestRun[] }>("test/runs", { buildUri: `vstfs:///Build/Build/${build}`, "api-version": "7.1" });
+  if (!Array.isArray(runs)) throw new DpekError(`test run list for build ${build} could not be verified`);
+  const groups: { run: TestRun; results: TestResult[] }[] = [];
+  const unread: UnreadTestResults[] = [];
   for (const r of runs) {
-    const res = await c.get<{ value?: TestResult[] }>(`test/runs/${r.id}/results`, { outcomes: "Failed", $top: limit, detailsToInclude: "None", "api-version": "7.1" }).catch(() => ({ value: [] as TestResult[] }));
-    out.push({ run: r, results: res.value ?? [] });
+    try {
+      const { value } = await c.get<{ value?: TestResult[] }>(`test/runs/${r.id}/results`, { outcomes: "Failed", $top: limit, detailsToInclude: "None", "api-version": "7.1" });
+      if (!Array.isArray(value)) throw new DpekError("test result list could not be verified");
+      groups.push({ run: r, results: value });
+    } catch (e) {
+      groups.push({ run: r, results: [] });
+      unread.push({ build, testRun: r.id, reason: unreadReason(e) });
+    }
   }
-  return out;
+  return { groups, unread };
 }
 
 const nameOf = (r: TestResult) => r.automatedTestName ?? r.testCaseTitle ?? "";
 
 export async function tests(c: AdoClient, ctx: Ctx, v: Flags, run: number): Promise<void> {
   const b = await getBuild(c, run);
-  const groups = await failedResults(c, run, top(v, 50));
+  const { groups, unread } = await failedResults(c, run, top(v, 50));
   const failed = groups.flatMap((g) => g.results);
   // flaky marker: the same test in the failed results of the previous runs of this pipeline
   const history = Math.max(0, Number(typeof v.history === "string" ? v.history : 5));
   const prior: Set<string>[] = [];
   if (history && b.definition?.id && failed.length) {
-    const prev = (await c.get<{ value?: Build[] }>("build/builds", { definitions: b.definition.id, $top: history + 1, queryOrder: "queueTimeDescending", statusFilter: "completed" })).value ?? [];
-    for (const p of prev.filter((x) => x.id !== run).slice(0, history)) prior.push(new Set((await failedResults(c, p.id, 200)).flatMap((g) => g.results.map(nameOf))));
+    try {
+      const { value: prev } = await c.get<{ value?: Build[] }>("build/builds", { definitions: b.definition.id, $top: history + 1, queryOrder: "queueTimeDescending", statusFilter: "completed" });
+      if (!Array.isArray(prev)) throw new DpekError("build history could not be verified");
+      for (const p of prev.filter((x) => x.id !== run).slice(0, history)) {
+        try {
+          const earlier = await failedResults(c, p.id, 200);
+          unread.push(...earlier.unread);
+          prior.push(new Set(earlier.groups.flatMap((g) => g.results.map(nameOf))));
+        } catch (e) {
+          unread.push({ build: p.id, reason: unreadReason(e) });
+        }
+      }
+    } catch (e) {
+      unread.push({ build: run, reason: `history: ${unreadReason(e)}` });
+    }
   }
   const totals = groups.reduce((a, g) => ({ total: a.total + (g.run.totalTests ?? 0), passed: a.passed + (g.run.passedTests ?? 0) }), { total: 0, passed: 0 });
   const rows = failed.map((r) => {
     const n = nameOf(r);
     const times = prior.filter((s) => s.has(n)).length;
-    const flaky = prior.length === 0 ? undefined : times === 0 ? "new" : times === prior.length ? "failing in all previous runs" : `intermittent: failed in ${times} of ${prior.length} previous runs`;
+    const flaky = unread.length || !prior.length ? undefined : times === 0 ? "new" : times === prior.length ? "failing in all previous runs" : `intermittent: failed in ${times} of ${prior.length} previous runs`;
     return { test: n, message: cut(r.errorMessage, 300), stack: (r.stackTrace ?? "").split("\n").slice(0, 3).join(" | ").slice(0, 300), flaky };
   });
-  const head = `run ${run}: ${groups.length} test run(s), ${totals.total} test(s), ${totals.passed} passed, ${failed.length} failed`;
-  emit(ctx, v, { run, testRuns: groups.length, total: totals.total, passed: totals.passed, failed: rows }, [head, ...rows.flatMap((r) => [`  FAILED ${r.test}${r.flaky ? `  [${r.flaky}]` : ""}`, ...(r.message ? [`    ${r.message}`] : []), ...(r.stack ? [`    at ${r.stack}`] : [])])].join("\n"));
+  const failureText = unread.length ? `${failed.length} failure detail(s) available (incomplete)` : `${failed.length} failed`;
+  const head = `run ${run}: ${groups.length} test run(s), ${totals.total} test(s), ${totals.passed} passed, ${failureText}`;
+  emit(ctx, v, { run, testRuns: groups.length, total: totals.total, passed: totals.passed, failed: rows, ...(unread.length ? { complete: false, unread } : {}) },
+    [head,
+      ...rows.flatMap((r) => [`  FAILED ${r.test}${r.flaky ? `  [${r.flaky}]` : ""}`, ...(r.message ? [`    ${r.message}`] : []), ...(r.stack ? [`    at ${r.stack}`] : [])]),
+      ...unread.map((x) => `  unread: build ${x.build}${x.testRun === undefined ? "" : `, test run ${x.testRun}`} (${x.reason})`),
+    ].join("\n"));
+  if (unread.length) throw new DpekError("pipeline test results are incomplete; see the unread test details or history above");
 }
 
 // ---- coverage, variables, compare ---------------------------------------------------------------------------------------
@@ -307,16 +342,30 @@ export async function triggerShow(c: AdoClient, ctx: Ctx, v: Flags, ref: string)
 export async function scheduleList(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
   const defs = await c.list<Def>("build/definitions", { $top: top(v, 100), includeAllProperties: true });
   const rows: { pipeline: string; id: number; source: string; schedule: string }[] = [];
+  const unread: { pipeline: string; id: number; reason: string }[] = [];
+  const f = typeof v.filter === "string" ? v.filter.toLowerCase() : "";
   for (const d of defs) {
+    if (f && !d.name.toLowerCase().includes(f)) continue;
     for (const t of d.triggers ?? []) if (t.triggerType === "schedule") for (const s of t.schedules ?? []) rows.push({ pipeline: d.name, id: d.id, source: "classic", schedule: JSON.stringify(s) });
     if (d.process?.yamlFilename && d.repository?.type === "TfsGit") {
-      const y = await yamlOf(c, d).catch(() => undefined);
-      for (const s of y?.schedules ?? []) rows.push({ pipeline: d.name, id: d.id, source: "yaml", schedule: `${s.cron}${s.branches?.include ? ` on ${list(s.branches.include).join(",")}` : ""}${s.always ? " (always)" : ""}` });
+      try {
+        if (!d.repository.id) throw new DpekError("pipeline repository could not be verified");
+        const y = await yamlOf(c, d);
+        const schedules = y?.schedules ?? [];
+        if (!Array.isArray(schedules)) throw new DpekError("pipeline schedules are not a list");
+        for (const s of schedules) rows.push({ pipeline: d.name, id: d.id, source: "yaml", schedule: `${s.cron}${s.branches?.include ? ` on ${list(s.branches.include).join(",")}` : ""}${s.always ? " (always)" : ""}` });
+      } catch (e) {
+        unread.push({ pipeline: d.name, id: d.id, reason: unreadReason(e) });
+      }
     }
   }
-  const f = typeof v.filter === "string" ? v.filter.toLowerCase() : "";
-  const out = rows.filter((r) => !f || r.pipeline.toLowerCase().includes(f));
-  emit(ctx, v, out, out.length ? table([["id", "pipeline", "source", "schedule"], ...out.map((r) => [String(r.id), r.pipeline, r.source, r.schedule])]) : "no scheduled pipelines");
+  const lines = rows.length ? [table([["id", "pipeline", "source", "schedule"], ...rows.map((r) => [String(r.id), r.pipeline, r.source, r.schedule])])] : [];
+  if (unread.length) {
+    lines.push(...unread.map((d) => `  unread YAML: pipeline ${d.id} ${d.pipeline} (${d.reason})`));
+    emit(ctx, v, { complete: false, schedules: rows, unread }, lines.join("\n"));
+    throw new DpekError("pipeline schedule list is incomplete; see the unread YAML above");
+  }
+  emit(ctx, v, rows, lines[0] ?? "no scheduled pipelines");
 }
 
 // ---- pipeline permissions (authorize a pipeline to use a resource) ---------------------------------------------------------
