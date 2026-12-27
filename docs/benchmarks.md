@@ -9,6 +9,20 @@ A completed change has to survive more than a successful command. These two suit
 
 Planning a change? Start with the [optimization guidelines](#optimization-guidelines).
 
+## How CI/CD checks the results
+
+Open the GitHub Actions run and look for **Offline release checks** in **Summary**. Each row shows the outcome and the counts of CLI commands, simulated API requests, Git commands and test runs. A failed operation can be the expected outcome. For example, `test-stop` passes only if failing tests prevent a commit, push and PR. The workflow log keeps the details even when the summary is unavailable.
+
+| Stage | What runs automatically | What happens on failure |
+| --- | --- | --- |
+| [Pull request](../.github/workflows/ci.yml) | Linux builds the CLI, runs unit tests and skill checks, then [10 local workflows](../cli/scripts/release-check.mjs). If those pass, Linux tests the conversation rules, scoring and repeat commands using saved examples. A separate job installs the package on Linux and Windows. | A failing check makes the job red. The summary itself is informational. A manual CI run also runs the full Windows test suite. |
+| [Version tag](../.github/workflows/release.yml) | The release checks the tag and main branch, repeats the Linux checks and requires successful [installation tests](../.github/workflows/tarball.yml) on both systems. It verifies the archive checksum before sending the tested file to npm. | A failure before publication stops the publish step. A merge to main alone publishes nothing. |
+| After publication | The workflow downloads the new version from npm, checks its checksum against the tested archive and repeats the installation tests on both systems. | A failure flags an already published version for investigation. It cannot undo a publication. |
+
+The [10 scenarios](../cli/scripts/bench-offline/README.md) cover three ways to publish a tested change, updating one PR section, stopping on failed tests, recovering a lost response with a matching or stale commit, two ways to monitor reviews, and publishing across repositories. They use local Git projects and simulated services. Run `node scripts/release-check.mjs` from a built `cli/` on Linux to reproduce the checks. The larger matrix adds two PR metadata cases, a PR explanation and a pipeline diagnosis, each at the same three delays as the other ten.
+
+**Real agents run separately.** The [registered comparison](#registered-agent-comparison) uses model quota, an isolated environment for each conversation and a fixed plan. The person preparing a release checks the score and investigates any action taken before permission. GitHub Actions does not enforce the live targets or contact a model for these offline checks. The counts in the summary let you investigate changes in work done. They are not timing thresholds.
+
 ## Repeat a comparison
 
 From a clean source checkout, install the locked dependencies and build once. Use Node 22+ and Git. Run all subsequent commands from `cli/`.

@@ -67,6 +67,16 @@ It removes only what is provably the old Hub's (a marker it wrote, a generated s
 
 ## Benchmarks
 
+### How CI/CD checks the results
+
+| When | What gets checked |
+| --- | --- |
+| Every pull request | GitHub Actions runs 10 offline workflows, including a failed test, a lost PR response and a late review. The run summary shows which passed and how many commands and requests each needed. Linux also checks how conversations are scored. |
+| Before and after an npm release | The tag workflow repeats the offline checks before publishing. It installs the package on Linux and Windows and verifies that the download from npm matches the tested archive. |
+| Separate comparison with real AI agents | The same brief requests go to agents with and without DPEK. We compare finished work, follow-up messages, time, tokens and tool calls. Only this run measures the speed of real agents. |
+
+[See what can stop a release and where to find the checks](docs/benchmarks.md#how-cicd-checks-the-results). A green CI run alone tells you whether the automated checks passed. It gives no estimate of time saved.
+
 [Repeat the CLI and agent comparisons](docs/benchmarks.md#repeat-a-comparison) from a source checkout. In a built `cli/`, `npm run bench -- --matrix` exercises 14 offline scenarios at three delays. `npm run --silent bench:repeat` prints the registered conversation plan. Only `--run` starts real model calls.
 
 ## Commands
