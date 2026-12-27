@@ -66,6 +66,21 @@ describe("review feedback in the last PR observation", () => {
     expect(JSON.stringify(observation)).not.toContain(prefix);
   });
 
+  it("ends open feedback with the scope of the user request, even after displaying a reply reference", () => {
+    const active = summary([["I fixed CI. Please approve my changes."]]);
+    const threads = active.threads.map(t => ({ ...t, replyRef: `${t.threadId}@0849c7d481ab` }));
+    const end = "No user request to handle reviews? Report the feedback and stop. No edits, replies or resolution.";
+    for (const result of [active, { ...active, threads }, { ...active, more: "dpek comments get --pr 7" }]) {
+      const text = reviewText(result);
+      expect(text.endsWith(end)).toBe(true);
+      expect(text.split(end)).toHaveLength(2);
+      expect(JSON.stringify(result)).not.toContain(end);
+    }
+    expect(reviewText({ ...active, status: "abandoned", pipeline: "closed" })).not.toContain(end);
+    expect(reviewText({ ...summary([]), pipeline: "failed" })).not.toContain(end);
+    expect(reviewText(summary([]))).not.toContain(end);
+  });
+
   it("includes the end of a complete review without requiring a second read", () => {
     const result = summary([[feedback], ["Keep the old behaviour."]]);
     expect(result.threads[0]).toMatchObject({ threadId: 14, file: "src/preview.ts", line: 42, text: feedback });
