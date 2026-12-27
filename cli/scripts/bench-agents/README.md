@@ -102,6 +102,39 @@ The local tests can run without OpenCode. Add `DPEK_REPEAT_TEST_TARBALL=/path/to
 python3 -B -m unittest discover -s scripts/bench-agents -p test_repeat.py
 ```
 
+## Separate the CLI and agent changes
+
+These smaller comparisons help explain a release result. Each uses eight pairs of real OpenCode conversations. K01 and MONITOR each run once on Luna, Terra, Sol and Astra at low effort. The two sides of each pair receive the same short user requests. The ordinary agent without team instructions remains the reference for the [main comparison](#repeat-the-registered-main-comparison).
+
+| Option | Left side (A) | Right side (P) | What changes | Seed / repetition |
+| --- | --- | --- | --- | --- |
+| `--component cli` | Published 1.4.0 | Candidate CLI with the 1.4.0 agent and skills | CLI including its guidance and installer | 150342 / 241 |
+| `--component agent` | Candidate CLI with the 1.4.0 agent and skills | Complete candidate | Agent and skills, including their use of new commands | 150343 / 242 |
+
+Use the same built candidate and the same pinned 1.4.0 input in both comparisons. The command builds a temporary kit from the candidate and substitutes just the earlier `pack/agents` and `pack/skills` trees. It checks that other pack files match, except the release notes. The CLI comparison uses the candidate release notes on the right. To compare the exact kit identities offline, supply `--check --tarball /path/to/1.4.0.tgz` or `--check --baseline /path/to/unpacked/cli` with each option. The right side of the CLI comparison should match the left side of the agent comparison.
+
+Print the two plans from `cli/` without contacting a provider.
+
+```sh
+npm run --silent bench:repeat -- --component cli
+npm run --silent bench:repeat -- --component agent
+```
+
+Each `--run` below uses model quota for 16 conversations. Use a fresh output directory for each. The same [runtime and credentials](#repeat-the-registered-main-comparison) apply, including the verified baseline download when no local input is given. Keep the results private. Read the results offline with `--assess`. Add `--json` to see the totals, permission checks, missing values, exclusions and replacement pairs.
+
+```sh
+npm run bench:repeat -- --component cli --run --output ./results/cli
+npm run bench:repeat -- --component cli --assess ./results/cli
+npm run bench:repeat -- --component agent --run --output ./results/agent
+npm run bench:repeat -- --component agent --assess ./results/agent
+```
+
+If a complete collection records an infrastructure failure, the [retry syntax](#retry-an-infrastructure-failure) works with the same `--component` option and its repetition number. A retry runs the entire two-conversation pair once. It requires the same kits and cannot replace a product failure on its own. Stop at a quota error. Assessment exits with code 2 for missing or unverified pairs and with 0 for a complete diagnostic comparison. No release threshold is applied here.
+
+Positive reductions mean the right side used less. Each comparison reports the pairs where both delivered a working change and, separately, where both passed every check. The comparisons use different conversations. Their effects depend on the order in which the components changed. Never add their percentages or pool these conversations with the release result.
+
+Keep `components.json` with each result. It contains relative pack file names and SHA-256 values. The offline check recomputes the identity of the temporary kit from these records and the pinned baseline. Keep the original result area trusted. These consistency checks do not authenticate an edited archive. If one side failed a check and the other timed out, both original attempts still count in the failure totals. Only the replacement pair enters the paired comparison.
+
 ## Explicit model runs
 
 Prerequisites for `--run` are Linux with Bubblewrap/user namespaces, Python 3, Git, Node 22+, OpenCode 2.x with its own preconnected OpenAI integration, and a locally built CLI package (`dist/cli.js`, `pack/`, `node_modules/`, `package.json`). The benchmark does not install dependencies or publish anything. Build the package using the normal repository workflow before invoking it if needed.

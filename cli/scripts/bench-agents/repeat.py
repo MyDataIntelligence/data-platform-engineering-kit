@@ -61,7 +61,11 @@ def runner_env():
 
 
 def plan(round_number, block=None):
-    result = sp.run(python_args("run.py", ["--plan", "--baseline", ".", *flags(round_number, block)]),
+    return render_plan(flags(round_number, block))
+
+
+def render_plan(options):
+    result = sp.run(python_args("run.py", ["--plan", "--baseline", ".", *options]),
                     env=runner_env(), capture_output=True, check=True, timeout=30)
     return result.stdout
 
@@ -158,6 +162,13 @@ def fresh_output(path):
     if archive_root(path).exists():
         raise RepeatError("Choose a fresh output name without a previous retry archive.")
     return path.resolve()
+
+
+def saved_directory(path):
+    directory = Path(path)
+    if directory.is_symlink():
+        raise RepeatError("The saved benchmark directory must not be a symbolic link.")
+    return directory.resolve(strict=True)
 
 
 def original(directory, requested_round=None):
@@ -355,7 +366,7 @@ def launch(args):
         return assess_saved(output, args.round) if (output / "design.json").is_file() else code or 2
 
     dirname, case, model, rep = args.retry
-    directory = Path(dirname).resolve(strict=True)
+    directory = saved_directory(dirname)
     number, _, primary = original(directory, args.round)
     block = (case, model, int(rep)) if rep.isascii() and rep.isdecimal() and len(rep) <= 8 else None
     if block is None or any((*block, arm) not in primary.keys for arm in targets.ARMS):
@@ -383,6 +394,75 @@ def launch(args):
     return assess_saved(directory, number)
 
 
+def component_trial(args):
+    """Keep the two small controls out of the four-arm release assessment."""
+    import components
+    options = components.flags(args.component)
+    if args.assess or args.retry:
+        directory = saved_directory(args.assess or args.retry[0])
+        root = archive_root(directory)
+        primary = components.collection(directory, json.loads(render_plan(options)), BASE_KIT)
+        retries = components.replacements(root, primary, lambda block: json.loads(
+            render_plan(components.flags(args.component, block))), BASE_KIT)
+        if args.assess:
+            data = components.report(args.component, primary, retries, BASE_KIT)
+            if args.json:
+                print(json.dumps(data, indent=2))
+            else:
+                label = "1.4.0 to new CLI" if args.component == "cli" else "new CLI to new CLI with updated agent and skills"
+                print(f"{label}, {data['verified_pairs']} of 8 verified pairs")
+                for arm, totals in data["arms"].items():
+                    print(f"{arm}: {totals['full']} passed and {totals['technical']} delivered in verified pairs. "
+                          f"Across {totals['attempts']} attempts, {totals['failures_in_all_attempts']} conversations "
+                          f"failed a check and {totals['infra']} hit an infrastructure error.")
+                print(f"{len(retries)} replacement pairs. Use --json for exclusions and permission checks.")
+                for level, group in data["comparisons"].items():
+                    print(f"{level}, {group['pairs']} pairs. Reduction from A to P")
+                    for field, counts in group["metrics"].items():
+                        change = counts["reduction"]
+                        print(f"  {field} {change:.1%}" if change is not None else f"  {field} unknown")
+            return 2 if data["excluded"] or any(a["quota_errors"] for a in data["arms"].values()) else 0
+    if not (args.check or args.run):
+        sys.stdout.buffer.write(render_plan(options))
+        return 0
+    if args.check and not (args.baseline or args.tarball):
+        raise RepeatError("The offline component check needs a local 1.4.0 --tarball or --baseline.")
+    if args.retry:
+        _, case, model, rep = args.retry
+        if rep != str(components.SETTINGS[args.component][1]):
+            raise RepeatError("Choose the repetition of this component comparison.")
+        block = case, model, int(rep)
+        if not eligible(block, primary) or any(saw_quota(b) for b in (primary, *retries.values())):
+            raise RepeatError("A component retry requires an infrastructure failure and no quota error.")
+        attempt = root / block_name(block)
+        if block in retries or attempt.exists() or attempt.is_symlink():
+            raise RepeatError("A retry was already reserved for that pair.")
+        options = components.flags(args.component, block)
+        output = attempt / "results"
+    elif args.run:
+        output = fresh_output(args.output)
+    current = sandbox.check_kit(args.kit)
+    check_client(targets.CLIENT_VERSION)
+    with baseline(args.baseline, args.tarball) as previous:
+        with components.pair(args.component, previous, current) as (left, right, manifest):
+            kits = {"A": run.kit_info(left), "P": run.kit_info(right)}
+            components.verify_manifest(args.component, manifest, kits, BASE_KIT)
+            if args.check:
+                print(json.dumps({"component": args.component, "kits": kits}, indent=2))
+                return 0
+            if args.retry:
+                if primary.design["kits"] != kits:
+                    raise RepeatError("The component builds changed since collection.")
+                root.mkdir(mode=0o700, exist_ok=True)
+                attempt.mkdir(mode=0o700)
+            result = sp.run(python_args("run.py", ["--run", *options, "--kit", right,
+                                                  "--baseline", left, "--output", output]), env=runner_env())
+            if not output.is_dir() or output.is_symlink() or not (output / "design.json").is_file():
+                return result.returncode or 2
+            components.save_manifest(output, manifest)
+            return result.returncode
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group()
@@ -401,6 +481,8 @@ def parse_args(argv=None):
     output.add_argument("--average", dest="view", choices=present.AVERAGES,
                         help="Print a compact SVG with the two workflow means and the pooled mean")
     parser.add_argument("--round", type=int, help="Registered round; defaults to 1 in plan/run mode")
+    parser.add_argument("--component", choices=("cli", "agent"),
+                        help="Separate two-arm comparison changing only the CLI or the agent and skills")
     parser.add_argument("--output", type=Path, help="Fresh main result directory")
     parser.add_argument("--retry", nargs=4, metavar=("MAIN_DIR", "CASE", "MODEL", "REP"),
                         help="With --run, retry one original infrastructure block")
@@ -409,6 +491,8 @@ def parse_args(argv=None):
     source.add_argument("--baseline", type=Path, help="Locally unpacked pinned baseline kit")
     source.add_argument("--tarball", type=Path, help="Use an existing pinned 1.4.0 npm tarball")
     args = parser.parse_args(argv)
+    if args.component and (args.round is not None or args.status or args.view):
+        parser.error("--component is separate from main rounds, collection status and release charts")
     if args.json and not args.assess:
         parser.error("--json requires --assess")
     if args.view and not args.assess:
@@ -431,12 +515,16 @@ def parse_args(argv=None):
 def main():
     args = parse_args()
     try:
+        if args.component:
+            import components
+            try:
+                return component_trial(args)
+            except components.ComponentError as error:
+                raise RepeatError(str(error)) from None
         if args.assess:
-            return assess_saved(args.assess.resolve(strict=True), args.round, args.json, args.view)
+            return assess_saved(saved_directory(args.assess), args.round, args.json, args.view)
         if args.status:
-            if args.status.is_symlink():
-                raise RepeatError("The saved benchmark directory must not be a symbolic link.")
-            return collection_status(args.status.resolve(strict=True), args.round)
+            return collection_status(saved_directory(args.status), args.round)
         if args.check:
             return check_local(args)
         if args.run:

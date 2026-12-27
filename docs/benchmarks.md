@@ -47,6 +47,7 @@ npm run build
 | Check the installed runtime and local candidate | `npm run bench:repeat -- --check` |
 | Inspect which conversations have finished, without spending provider quota | `npm run --silent bench:repeat -- --status ./bench-results/main-1` |
 | Score a saved registered run and its retries | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --json` |
+| Plan a [separate comparison of CLI or agent changes](../cli/scripts/bench-agents/README.md#separate-the-cli-and-agent-changes) | `npm run --silent bench:repeat -- --component cli` or `--component agent` |
 
 The [CLI matrix](../cli/scripts/bench-offline/README.md) checks that both builds pass each independent test and produce the same functional result. Missing costs remain unknown. Compare repeated passes on the same machine before making a speed claim.
 
