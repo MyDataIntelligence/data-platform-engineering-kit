@@ -50,8 +50,9 @@ export async function teams(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
 }
 
 export async function dashboards(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
-  const r = await c.request<{ dashboardEntries?: any[]; value?: any[] }>("GET", `dashboard/dashboards`, { query: { "api-version": "7.1-preview.3" } }).catch(() => undefined);
-  const list = r?.data.dashboardEntries ?? r?.data.value ?? [];
+  const r = await c.get<{ dashboardEntries?: any[]; value?: any[] }>("dashboard/dashboards", { "api-version": "7.1-preview.3" });
+  const list = r?.dashboardEntries ?? r?.value;
+  if (!Array.isArray(list)) throw new DpekError("the dashboard list could not be read");
   if (v.show && typeof v.show === "string") {
     const d = list.find((x) => x.name?.toLowerCase() === String(v.show).toLowerCase() || x.id === v.show);
     if (!d) throw new DpekError(`dashboard '${v.show}' not found; dashboards: ${list.map((x) => x.name).join(", ")}`);
