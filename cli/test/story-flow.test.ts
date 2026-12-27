@@ -88,6 +88,9 @@ describe("dpek story start", () => {
     expect(r.lines.join("\n")).toContain("Implementing is a separate request");
     // the same phrase as /start and the story skill: the one that starts the story run
     expect(r.lines.join("\n")).toContain('the user says "pak story 41 op"');
+    expect(r.lines.join("\n")).toContain("Start only? Stop here.");
+    expect(r.lines.join("\n")).toContain('"story 41 doen"');
+    expect(r.lines.join("\n")).toContain("dpek story context --id 41");
     expect(COMMANDS.find((c) => c.name === "start")?.run).toContain("'pak story <id> op'");
   });
 

@@ -119,6 +119,52 @@ describe("dpek story start --context", () => {
     expect(j.context.acceptanceCriteria).toContain("Toon de planning in volgorde.");
   });
 
+  it("uses the team's test selection without turning a runner name into a shortened command", async () => {
+    const t = setup();
+    write(t.dir, ".agents/skills/_shared/references/team.yaml", "language: nl\ntests:\n  command: 'npm test --workspace private-workspace -- {tests}'\n");
+    sh(t.dir, ["add", "."]);
+    sh(t.dir, ["commit", "-m", "workspace tests"]);
+    sh(t.dir, ["push", "origin", "main"]);
+    expect(await t.run(["--work"])).toBe(0);
+    const out = t.lines.join("\n");
+    expect(out).toContain("dpek test changed --run");
+    expect(out).toContain("runner: npm test");
+    expect(out).not.toMatch(/Run tests \(npm test\)|--workspace|private-workspace|\{tests\}/);
+    expect(t.storyReads()).toHaveLength(1);
+  });
+
+  it("uses the configured PR target for the test heading even on a different starting base", async () => {
+    const t = setup();
+    write(t.dir, ".agents/skills/_shared/references/team.yaml", 'language: nl\nbranches:\n  targets:\n    "feature/*": staging\n');
+    write(t.dir, ".azuredevops/pull_request_template.md", "## Wijzigingen\n\n## Validatie\n");
+    sh(t.dir, ["add", "."]);
+    sh(t.dir, ["commit", "-m", "template for staging"]);
+    sh(t.dir, ["push", "origin", "HEAD:staging"]);
+    write(t.dir, ".azuredevops/pull_request_template.md", "## Wijzigingen\n\n## Tests\n");
+    sh(t.dir, ["add", "."]);
+    sh(t.dir, ["commit", "-m", "template for main"]);
+    sh(t.dir, ["push", "origin", "main"]);
+    expect(await t.run(["--work", "--base", "main", "--json"])).toBe(0);
+    expect(JSON.parse(t.lines[0]).context.work.testHeading).toBe("Validatie");
+    expect(t.prReads()).toHaveLength(3);
+    expect(t.storyReads()).toHaveLength(1);
+  });
+
+  it("avoids guessing the PR heading from the starting base on a reused branch", async () => {
+    const t = setup();
+    write(t.dir, ".azuredevops/pull_request_template.md", "## Wijzigingen\n\n## Tests\n");
+    sh(t.dir, ["add", "."]);
+    sh(t.dir, ["commit", "-m", "base template"]);
+    sh(t.dir, ["push", "origin", "main"]);
+    sh(t.dir, ["switch", "-c", BRANCH]);
+    sh(t.dir, ["push", "origin", BRANCH]);
+    expect(await t.run(["--work"])).toBe(0);
+    const out = t.lines.join("\n");
+    expect(out).toContain("verify the test heading");
+    expect(out).not.toContain('start with "## Tests"');
+    expect(t.prReads()).toHaveLength(3);
+  });
+
   it("keeps local credentials and configuration out of suggested code paths", async () => {
     const t = setup();
     write(t.dir, "src/planning/credentials.json", '{"topic":"zoekresultaten"}\n');

@@ -12,7 +12,7 @@ import { emptyFor, headingsMatch, parseSections, resultKindOf } from "./template
 import { currentBranch } from "./git.js";
 import { refTemplateSource, resolvePrTemplate } from "./prTemplate.js";
 import { looksLikeSecretFile } from "./commitLeftOut.js";
-import { loadTeam, type TeamConfig } from "./team.js";
+import { loadTeam, teamTargetFor, type TeamConfig } from "./team.js";
 import { readWorkItem, type WorkItemRead } from "./workitems.js";
 import { prLanguage } from "./language.js";
 
@@ -59,7 +59,11 @@ export function localWorkHints(root: string, team: TeamConfig, started?: Record<
     const cmd = (team as { tests?: { command?: string } }).tests?.command;
     const runner = typeof cmd === "string" && /^(?:python3? -m (?:unittest|pytest)|pytest|node --test|npm test|vitest|dotnet test|go test)(?=\s|$)/.exec(cmd.trim());
     if (runner) hints.runner = runner[0];
-    const tpl = resolvePrTemplate(started.base, refTemplateSource(root), team);
+    // A reused branch can already have a PR to another target. Do not fetch it
+    // or infer the template from the base that would apply to a new branch.
+    if (started.created !== true || typeof started.repo !== "string" || typeof started.branch !== "string") return hints;
+    const target = teamTargetFor(team, started.repo, started.branch) ?? started.base;
+    const tpl = resolvePrTemplate(target, refTemplateSource(root), team);
     if (tpl) {
       const candidates = parseSections(tpl.content).sections.filter(s => resultKindOf(s.heading) === "tests");
       const title = candidates[0]?.heading;
@@ -325,10 +329,11 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
     const { onStoryBranch, runner, testHeading } = result.work;
     if (!onStoryBranch) L.push("Verify the story branch before editing in each repository.");
     else {
+      const tests = runner ? `dpek test changed --run (configured runner: ${runner})` : "focused tests";
       L.push("Implement locally. Read code and dpek guidelines show --paths <files> --prevent <topic> together.",
-        `Keep existing tests. Add boundary cases. Run tests${runner ? ` (${runner})` : ""} and print exact examples together in a separate successful shell before publishing.`,
+        `Keep existing tests unchanged. Add compact boundary tests separately. Run ${tests} and print exact examples in a separate successful shell before publishing. Verify tests actually ran.`,
         'Only on request for a PR with local changes: dpek commit --pr --subject "<what>" --summary-text "<why>" --body-file <tmp>',
-        `File outside repo: ${testHeading ? `start with "## ${testHeading}"` : "verify the test heading"}, then observed inputs and outputs only. Omit unit tests and logs.`);
+        `File outside repo: ${testHeading ? `start with "## ${testHeading}"` : "verify the test heading with the pr skill"}, then observed inputs and outputs only. Omit unit tests and logs.`);
     }
     return L.join("\n");
   }
