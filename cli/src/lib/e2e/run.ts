@@ -48,6 +48,7 @@ function progressLocked(ctx: Ctx, o: Parameters<typeof progress>[1], file: strin
   delete next.waitingFor;
   delete next.planFile;
   delete next.waitingBy;
+  delete next.waitingRequestId;
   delete next.error;
   delete next.question;
   if (o.session) next.session = o.session;

@@ -93,6 +93,25 @@ describe("criteria and story actions through the CLI router", () => {
     expect(calls).toEqual([]);
   });
 
+  it("rejects an explicitly stale request before transport and clears a matched request on resume", async () => {
+    const { ctx, execute } = world();
+    const { progress } = await import("../src/lib/e2e/run.js");
+    const { writeState } = await import("../src/lib/e2e/state.js");
+    const waiting = progress(ctx, { id: 101, session: "ses_fixture", waiting: "approval" });
+    writeState(waiting.stateFile, { ...waiting, waitingRequestId: "per_new" });
+    const answer = ["story", "answer", "--id", "101", "--choice", "2", "--request-id"];
+    sendAnswer.mockReset();
+    expect(await execute([...answer, "per_old"], 1)).toMatchObject({ error: { message: expect.stringMatching(/question changed/) } });
+    expect(sendAnswer).not.toHaveBeenCalled();
+    sendAnswer.mockImplementationOnce((sessionID, value, opts) => {
+      expect(opts.story.requestId).toBe("per_new");
+      opts.story.beforeSend();
+      return { ok: true, kind: "permission", sessionID, answer: value };
+    });
+    expect(await execute([...answer, "per_new"])).toMatchObject({ kind: "permission", answer: "reject" });
+    expect(progress(ctx, { id: 101 }).waitingRequestId).toBeUndefined();
+  });
+
   it("allows explicit plan text and keeps a newer wait published during delivery", async () => {
     const { ctx, execute } = world();
     const { progress } = await import("../src/lib/e2e/run.js");

@@ -107,12 +107,12 @@ function pendingList(sessionID: string, kind: "form" | "permission", run?: ApiRu
 }
 
 function pendingRequest(x: Record<string, unknown>, kind: Pending["kind"], sessionID: string): Pending {
-  if (kind === "permission") return { kind, id: String(x.id ?? x.requestID), sessionID };
+  if (kind === "permission") return { kind, id: String(x.id ?? x.requestID ?? x.permissionID), sessionID };
   const fields = (x.fields ?? x.questions ?? (x.schema as { fields?: unknown })?.fields) as { id?: string; key?: string; description?: string; title?: string; question?: string; text?: string; options?: { label?: string; value?: string }[] }[] | undefined;
   const first = Array.isArray(fields) ? fields[0] : undefined;
   const text = first?.description || first?.question || first?.text || first?.title || (typeof x.title === "string" ? x.title : undefined);
   const choices = Array.isArray(first?.options) ? first.options.map((option) => option.label ?? option.value ?? "") : undefined;
-  return { kind, id: String(x.id ?? x.formID), sessionID, field: first?.id ?? first?.key ?? "q0", text, choices };
+  return { kind, id: String(x.id ?? x.formID ?? x.requestID ?? x.questionID), sessionID, field: first?.id ?? first?.key ?? "q0", text, choices };
 }
 
 /** The open form (question) or permission request of a session, newest first; undefined when it has none. */
@@ -126,6 +126,7 @@ export function pendingOf(sessionID: string, run?: ApiRunner): Pending | undefin
 
 interface StoryAnswerTarget {
   kind: Pending["kind"] | "chat";
+  requestId?: string;
   question?: string;
   choices?: string[];
   beforeSend: () => void;
@@ -144,6 +145,7 @@ function storyPending(sessionID: string, target: StoryAnswerTarget, run?: ApiRun
     const pending = pendingRequest(requests[0], kind, sessionID);
     const line = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 300);
     if (!pending.id || pending.id === "undefined" || pending.id === "null") break;
+    if (target.requestId && target.requestId !== pending.id) break;
     if (target.question && (!pending.text || line(target.question) !== line(pending.text))) break;
     if (target.choices?.length && (pending.choices?.length !== target.choices.length ||
       target.choices.some((choice, i) => line(choice) !== line(pending.choices![i])))) break;

@@ -148,7 +148,7 @@ export const USAGES: Record<string, Load> = {
       "dpek story progress --id <story> [--step k --total n --label t] [--steps a|b|c] [--done] [--stop] [--waiting plan|input|approval [--plan-file f]] [--resume] [--json]",
       "dpek story plan-file --id <story>   (where the plan of a run goes)",
       "dpek story yolo --on|--off [--folder <set>]   (opencode may do everything in the set folder except crossing the limits)",
-      "dpek story answer --id <story> [--choice <n> | --text-file <file>] [--json]   (answers what the run of the story waits for, in its own opencode chat)",
+      "dpek story answer --id <story> [--choice <n> | --text-file <file>] [--request-id <id from story progress --json>] [--json]   (answers what the run waits for in its own opencode chat)",
       "dpek story context --id <n> [--repos a,b] [--top 15] [--json]",
       'dpek story recall --id <n> [--json] | search "<words>" [--json]',
       "dpek story branches [--id <story>] [--json]",

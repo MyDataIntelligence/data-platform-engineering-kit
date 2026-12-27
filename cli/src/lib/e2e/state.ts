@@ -195,6 +195,8 @@ export interface RunState {
   planFile?: string;
   /** who set the waiting: "opencode" (a permission prompt or question) or "idle" (the turn ended); absent when the agent wrote it */
   waitingBy?: string;
+  /** OpenCode request observed by the plugin in this run's session. */
+  waitingRequestId?: string;
   /** the agent's session stopped on an error (a TLS or network error of the model, ...): a short reason */
   error?: string;
   /** the opencode session of the run, so the bar can answer in it (`dpek story answer`) */

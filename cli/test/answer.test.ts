@@ -79,6 +79,21 @@ describe("answering a waiting session from outside the chat", () => {
     expect(valid.calls.at(-1)).toMatchObject({ path: `/api/session/${session}/form/frm_one/reply`, body: { answer: { q0: "Daily" } } });
   });
 
+  it("rejects a same-kind replacement even when it has identical form content", () => {
+    const session = "ses_abc";
+    const form = { id: "frm_new", sessionID: session, fields: [{ key: "q0", description: "Which export?" }] };
+    for (const [kind, current] of [["form", form], ["permission", { id: "per_new", sessionID: session }]] as const) {
+      const fixture = () => fakeApi({ [`GET /api/session/${session}/${kind}`]: [current] });
+      const stale = fixture();
+      const opts = { choice: 2, story: { kind, requestId: "old_request", beforeSend() {} } };
+      expect(() => answerSession(session, "reject", opts, stale.run)).toThrow(/missing, ambiguous or changed/);
+      expect(stale.calls.map((c) => c.method)).toEqual(["GET"]);
+      const fresh = fixture();
+      expect(answerSession(session, "reject", { ...opts, story: { ...opts.story, requestId: current.id } }, fresh.run).ok).toBe(true);
+      expect(fresh.calls.at(-1)).toMatchObject({ method: "POST", path: `/api/session/${session}/${kind}/${current.id}/reply` });
+    }
+  });
+
   it("sends a plan as text only when it cannot answer a native permission instead", () => {
     const form = "GET /api/session/ses_abc/form";
     const permission = "GET /api/session/ses_abc/permission";
