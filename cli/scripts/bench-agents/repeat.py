@@ -406,11 +406,16 @@ def component_trial(args):
             render_plan(components.flags(args.component, block))), BASE_KIT)
         if args.assess:
             data = components.report(args.component, primary, retries, BASE_KIT)
+            runtime = primary.design["component_manifest"].get("run_state")
+            if runtime:
+                data["run_state"] = runtime
             if args.json:
                 print(json.dumps(data, indent=2))
             else:
                 label = "1.4.0 to new CLI" if args.component == "cli" else "new CLI to new CLI with updated agent and skills"
                 print(f"{label}, {data['verified_pairs']} of 8 verified pairs")
+                if runtime:
+                    print("The candidate CLI includes both OpenCode run-state plugins. See --json for digests.")
                 for arm, totals in data["arms"].items():
                     print(f"{arm}: {totals['full']} passed and {totals['technical']} delivered in verified pairs. "
                           f"Across {totals['attempts']} attempts, {totals['failures_in_all_attempts']} conversations "
@@ -444,14 +449,18 @@ def component_trial(args):
     current = sandbox.check_kit(args.kit)
     check_client(targets.CLIENT_VERSION)
     with baseline(args.baseline, args.tarball) as previous:
-        with components.pair(args.component, previous, current) as (left, right, manifest):
+        with components.pair(args.component, previous, current, include_run_state=args.include_run_state) as (
+                left, right, manifest):
             kits = {"A": run.kit_info(left), "P": run.kit_info(right)}
             components.verify_manifest(args.component, manifest, kits, BASE_KIT)
             if args.check:
-                print(json.dumps({"component": args.component, "kits": kits}, indent=2))
+                summary = {"component": args.component, "kits": kits}
+                if args.include_run_state:
+                    summary["run_state"] = manifest["run_state"]
+                print(json.dumps(summary, indent=2))
                 return 0
             if args.retry:
-                if primary.design["kits"] != kits:
+                if primary.design["kits"] != kits or primary.design["component_manifest"] != manifest:
                     raise RepeatError("The component builds changed since collection.")
                 root.mkdir(mode=0o700, exist_ok=True)
                 attempt.mkdir(mode=0o700)
@@ -483,6 +492,8 @@ def parse_args(argv=None):
     parser.add_argument("--round", type=int, help="Registered round; defaults to 1 in plan/run mode")
     parser.add_argument("--component", choices=("cli", "agent"),
                         help="Separate two-arm comparison changing only the CLI or the agent and skills")
+    parser.add_argument("--include-run-state", action="store_true",
+                        help="Include both OpenCode run-state plugins with the CLI in a component check or run")
     parser.add_argument("--output", type=Path, help="Fresh main result directory")
     parser.add_argument("--retry", nargs=4, metavar=("MAIN_DIR", "CASE", "MODEL", "REP"),
                         help="With --run, retry one original infrastructure block")
@@ -491,6 +502,8 @@ def parse_args(argv=None):
     source.add_argument("--baseline", type=Path, help="Locally unpacked pinned baseline kit")
     source.add_argument("--tarball", type=Path, help="Use an existing pinned 1.4.0 npm tarball")
     args = parser.parse_args(argv)
+    if args.include_run_state and not (args.component and (args.run or args.check)):
+        parser.error("--include-run-state is only for --component with --check or --run")
     if args.component and (args.round is not None or args.status or args.view):
         parser.error("--component is separate from main rounds, collection status and release charts")
     if args.json and not args.assess:

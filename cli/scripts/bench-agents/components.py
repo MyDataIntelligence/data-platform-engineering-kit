@@ -16,6 +16,7 @@ import targets
 
 SETTINGS = {"cli": (150342, 241), "agent": (150343, 242)}
 TEXT = ("agents", "skills")
+RUN_STATE = ("plugins/opencode/dpek-run-state.js", "plugins/opencode2/dpek-run-state.js")
 ARMS = ("A", "P")
 METRICS = ("seconds", "total", "uncached", "tool_calls", "api_requests", "user_messages")
 
@@ -61,16 +62,29 @@ def pack_digest(files):
     return digest.hexdigest()
 
 
+def run_state_files(manifest):
+    """Keep the two known installer inputs auditable without allowing a plugin directory."""
+    try:
+        return {name: {side: manifest[side][name] for side in ("previous", "current")} for name in RUN_STATE}
+    except KeyError:
+        raise ComponentError("The run-state comparison needs both plugins in both builds.") from None
+
+
 def identities(manifest):
     old, new = manifest.get("previous"), manifest.get("current")
     old_hash, new_hash = pack_digest(old), pack_digest(new)
+    runtime = {"CHANGELOG.md"}
+    if "run_state" in manifest:
+        if manifest["run_state"] != run_state_files(manifest):
+            raise ComponentError("The run-state digests do not match the two installed plugins.")
+        runtime.update(RUN_STATE)
+
     def fixed(files):
-        return {k: v for k, v in files.items() if k != "CHANGELOG.md" and k.split("/")[0] not in TEXT}
+        return {k: v for k, v in files.items() if k not in runtime and k.split("/")[0] not in TEXT}
     if fixed(old) != fixed(new):
         raise ComponentError("The two builds differ outside the components being compared.")
-    middle = {k: v for k, v in old.items() if k != "CHANGELOG.md"}
-    if "CHANGELOG.md" in new:
-        middle["CHANGELOG.md"] = new["CHANGELOG.md"]
+    middle = {k: v for k, v in old.items() if k not in runtime}
+    middle.update({k: new[k] for k in runtime if k in new})
     return old_hash, pack_digest(middle), new_hash
 
 
@@ -91,9 +105,11 @@ def save_manifest(directory, manifest):
 
 
 @contextmanager
-def pair(component, previous, current):
+def pair(component, previous, current, *, include_run_state=False):
     """The middle kit uses the candidate CLI with both 1.4.0 text trees intact."""
     manifest = {"previous": pack_files(previous), "current": pack_files(current)}
+    if include_run_state:
+        manifest["run_state"] = run_state_files(manifest)
     _, mixed, new = identities(manifest)
     if component == "cli":
         changed = run.digest_tree(current / "dist") != run.digest_tree(previous / "dist")
@@ -130,7 +146,9 @@ def collection(directory, registration, pinned):
             or not isinstance(design.get("kits"), dict) or set(design["kits"]) != {"A", "P"}):
         raise ComponentError("The component collection is unverified or incomplete.")
     kind = "cli" if registration["seed"] == SETTINGS["cli"][0] else "agent"
-    verify_manifest(kind, targets.read_object(directory / "components.json"), design["kits"], pinned)
+    manifest = targets.read_object(directory / "components.json")
+    verify_manifest(kind, manifest, design["kits"], pinned)
+    design["component_manifest"] = manifest
     return targets.Batch(design, keys, records, Counter())
 
 
@@ -145,7 +163,8 @@ def replacements(root, primary, plan, pinned):
                 or not any(infrastructure(primary.unique((*block, a))) for a in ARMS)):
             raise ComponentError("Invalid component retry.")
         batch = collection(folder / "results", plan(block), pinned)
-        if batch.design["kits"] != primary.design["kits"]:
+        if (batch.design["kits"] != primary.design["kits"]
+                or batch.design["component_manifest"] != primary.design["component_manifest"]):
             raise ComponentError("The retry used different builds.")
         found[block] = batch
     return found
