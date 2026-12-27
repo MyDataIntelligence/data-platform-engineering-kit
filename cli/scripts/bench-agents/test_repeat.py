@@ -1,0 +1,235 @@
+"""Offline checks for the benchmark entry point; no model client is invoked."""
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+import hashlib
+from io import BytesIO, StringIO
+import json
+import os
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import repeat
+import targets
+
+
+BLOCK = ("K01", targets.MODELS[0], 151)
+NEW_KIT = {field: "3" * 64 for field in ("cli_sha256", "run_sha256", "dist_sha256", "pack_sha256")}
+NEW_KIT["version"] = "1.5.0"
+
+
+def sample(directory, block=None, failure="timeout"):
+    directory.mkdir()
+    design = json.loads(repeat.plan(1, block))
+    design.update(kits={"A": repeat.BASE_KIT, "P": NEW_KIT}, client="OpenCode",
+                  client_version=targets.CLIENT_VERSION)
+    (directory / "design.json").write_text(json.dumps(design))
+    if failure:
+        key = (*BLOCK, "U")
+        output = directory / targets.result_name(key)
+        output.mkdir()
+        (output / "result.json").write_text(json.dumps({
+            "case": key[0], "model": key[1], "rep": key[2], "arm": key[3],
+            "status": "INFRA", "infra": failure, "rc": 124 if failure == "timeout" else 0,
+        }))
+
+
+class Repeat(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def test_default_and_next_registered_plans(self):
+        with patch.dict(os.environ, {"BENCH_EXAMPLE_OBSERVE": "0"}):
+            raw = repeat.plan(1)
+            plan = json.loads(raw)
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "37fd84d0172c365be647b7b52c3ea79eb369c8b6baf21b481d6ac6f9f7954570")
+        self.assertEqual(len(plan["jobs"]), 128)
+        self.assertEqual(plan["reps"], [151, 152, 153, 154])
+        self.assertEqual(plan["seed"], 150127)
+        self.assertTrue(plan["cli_output"] and plan["example_observation"])
+        following = json.loads(repeat.plan(2))
+        self.assertEqual(following["seed"], 150128)
+        self.assertEqual(following["reps"], [155, 156, 157, 158])
+        for design in (plan, following):
+            self.assertEqual(len(targets.primary_plan(design)), 128)
+
+    def test_modes_reject_ambiguous_or_unasked_side_effects(self):
+        invalid = [
+            ["--output", "fresh"], ["--retry", "a", *map(str, BLOCK)],
+            ["--run"], ["--run", "--output", "x", "--retry", "a", *map(str, BLOCK)],
+            ["--assess", "x", "--kit", "q"], ["--round", "0"],
+            ["--run", "--output", "x", "--baseline", "a", "--tarball", "b"],
+            ["--check", "--run"], ["--check", "--output", "x"], ["--check", "--round", "1"],
+            ["--ru", "--output", "x"],
+        ]
+        for argv in invalid:
+            with self.subTest(argv=argv), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as caught:
+                repeat.parse_args(argv)
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_would_not_overwrite_existing_or_linked_output(self):
+        link = self.root / "dangling"
+        link.symlink_to(self.root / "elsewhere")
+        for path in (self.root, link):
+            with self.assertRaisesRegex(repeat.RepeatError, "fresh output"):
+                repeat.fresh_output(path)
+        self.assertFalse((self.root / "elsewhere").exists())
+        repeat.archive_root(self.root / "new").mkdir()
+        with self.assertRaisesRegex(repeat.RepeatError, "retry archive"):
+            repeat.fresh_output(self.root / "new")
+
+    def test_local_checks_do_not_fetch_the_baseline_or_invoke_models(self):
+        args = repeat.parse_args(["--check"])
+        message = StringIO()
+        with (
+            patch.object(repeat.sandbox, "check_kit", lambda path: path),
+            patch.object(repeat.sandbox, "executable", return_value="npm"),
+            patch.object(repeat, "check_client") as probe,
+            patch.object(repeat, "baseline_modules") as modules,
+            patch.object(repeat.run, "kit_info", return_value=NEW_KIT),
+            patch.object(repeat.sp, "run", side_effect=AssertionError("unexpected command")),
+            redirect_stdout(message),
+        ):
+            self.assertEqual(repeat.check_local(args), 0)
+        modules.assert_called_once()
+        probe.assert_called_once_with(targets.CLIENT_VERSION)
+        self.assertIn("1.5.0", message.getvalue())
+
+    def test_assess_rejects_an_unpinned_baseline_even_with_the_right_version(self):
+        main = self.root / "altered"
+        sample(main)
+        file = main / "design.json"
+        design = json.loads(file.read_text())
+        design["kits"]["A"]["pack_sha256"] = "b" * 64
+        file.write_text(json.dumps(design))
+        with self.assertRaisesRegex(repeat.RepeatError, "pinned"):
+            repeat.assess_saved(main)
+
+    def test_isolated_pack_uses_distinct_npm_config_files_and_no_user_credentials(self):
+        with (
+            patch.dict(os.environ, {"NODE_AUTH_TOKEN": "private", "NPM_CONFIG_USERCONFIG": "outside"}),
+            patch.object(repeat.sp, "run", return_value=repeat.sp.CompletedProcess([], 0)) as command,
+        ):
+            repeat.npm_pack(self.root)
+        env = command.call_args.kwargs["env"]
+        self.assertNotIn("NODE_AUTH_TOKEN", env)
+        self.assertIn("--ignore-scripts", command.call_args.args[0])
+        self.assertNotEqual(env["NPM_CONFIG_USERCONFIG"], env["NPM_CONFIG_GLOBALCONFIG"])
+        for key in ["NPM_CONFIG_USERCONFIG", "NPM_CONFIG_GLOBALCONFIG"]:
+            self.assertEqual(Path(env[key]).parent, self.root / "npm-home")
+
+    def test_digest_precedes_extraction(self):
+        invalid = self.root / "invalid.tgz"
+        invalid.write_bytes(b"synthetic mismatching content")
+        with self.assertRaisesRegex(repeat.RepeatError, "pinned 1.4.0 SHA-256"):
+            repeat.verified_archive(invalid)
+
+    def test_archive_rejects_traversal_and_nonregular_members(self):
+        for i, (name, kind) in enumerate((
+                ("package/../../escaped", tarfile.REGTYPE),
+                ("/package/outside", tarfile.REGTYPE),
+                ("package/unsafe", tarfile.SYMTYPE),
+                ("package/linked", tarfile.LNKTYPE),
+                ("package/device", tarfile.CHRTYPE),
+                ("package/a\\evil.txt", tarfile.REGTYPE),
+        )):
+            with self.subTest(name=name, kind=kind):
+                encoded = BytesIO()
+                with tarfile.open(fileobj=encoded, mode="w:gz") as archive:
+                    info = tarfile.TarInfo(name)
+                    info.type = kind
+                    info.linkname = "../outside"
+                    archive.addfile(info)
+                with self.assertRaisesRegex(repeat.RepeatError, "unsafe"):
+                    repeat.unpack(encoded.getvalue(), self.root / f"fixture-{i}")
+        self.assertFalse((self.root / "escaped").exists())
+
+    @unittest.skipUnless(os.environ.get("DPEK_REPEAT_TEST_TARBALL"), "optional local release artifact")
+    def test_real_baseline_archive_and_installed_lock(self):
+        local = Path(os.environ["DPEK_REPEAT_TEST_TARBALL"])
+        with patch.object(repeat, "npm_pack", side_effect=AssertionError("unexpected npm")):
+            with repeat.baseline(None, local) as baseline:
+                self.assertEqual(repeat.run.kit_info(baseline), repeat.BASE_KIT)
+                self.assertEqual((baseline / "node_modules").resolve(), (repeat.CLI / "node_modules").resolve())
+
+    def retry_args(self, directory):
+        return repeat.parse_args(["--run", "--retry", str(directory), *map(str, BLOCK)])
+
+    def test_quota_and_unstarted_block_refuse_retry_without_opening_client(self):
+        for i, (failure, message) in enumerate((("quota", "hit quota"), (None, "observed infrastructure failure"))):
+            run = self.root / f"original-{i}"
+            sample(run, failure=failure)
+            with (
+                patch.object(repeat, "check_client", side_effect=AssertionError("unexpected client")),
+                patch.object(repeat, "launch_round", side_effect=AssertionError("unexpected provider")),
+                self.assertRaisesRegex(repeat.RepeatError, message),
+            ):
+                repeat.launch(self.retry_args(run))
+            self.assertFalse(repeat.archive_root(run).exists())
+
+    def test_one_reserved_retry_has_four_arms_and_assess_auto_detects_it(self):
+        main = self.root / "original"
+        sample(main)
+        older, candidate = self.root / "old-kit", self.root / "new-kit"
+        args = self.retry_args(main)
+        args.kit = candidate
+        expected = repeat.archive_root(main) / repeat.block_name(BLOCK)
+
+        def fake_run(number, current, previous, output, block):
+            self.assertEqual((number, current, previous, output, block),
+                             (1, candidate, older, expected / "results", BLOCK))
+            self.assertFalse(output.exists())
+            sample(output, block, failure=None)
+            saved = json.loads((output / "design.json").read_text())
+            self.assertEqual({job["arm"] for job in saved["jobs"]}, set(targets.ARMS))
+            return 0
+
+        with (
+            patch.object(repeat.sandbox, "check_kit", lambda path: path),
+            patch.object(repeat, "baseline", return_value=nullcontext(older)),
+            patch.object(repeat.run, "kit_info", side_effect=lambda path: repeat.BASE_KIT if path == older else NEW_KIT),
+            patch.object(repeat, "check_client", return_value=None),
+            patch.object(repeat, "launch_round", side_effect=fake_run) as called,
+            patch.object(repeat, "assess_saved", return_value=2),
+        ):
+            self.assertEqual(repeat.launch(args), 2)
+            called.assert_called_once()
+            with self.assertRaisesRegex(repeat.RepeatError, "reserved retry"):
+                repeat.launch(args)
+
+        runner = repeat.sp.run
+        observed = []
+
+        def observe(command, **kwargs):
+            if command[2].endswith("targets.py"):
+                observed.extend(command)
+                return repeat.sp.CompletedProcess(command, 2)
+            self.assertTrue(command[2].endswith("run.py") and "--plan" in command)
+            return runner(command, **kwargs)
+
+        with patch.object(repeat.sp, "run", side_effect=observe):
+            self.assertEqual(repeat.assess_saved(main), 2)
+        self.assertIn("--retry", observed)
+        self.assertIn(str(expected / "results"), observed)
+
+    def test_changed_candidate_refuses_before_reserving_retry(self):
+        main = self.root / "original"
+        sample(main)
+        with (
+            patch.object(repeat.sandbox, "check_kit", lambda path: path),
+            patch.object(repeat, "baseline", return_value=nullcontext(self.root / "older")),
+            patch.object(repeat, "check_client", return_value=None),
+            patch.object(repeat.run, "kit_info", return_value=repeat.BASE_KIT),
+            patch.object(repeat, "launch_round", side_effect=AssertionError("unexpected provider")),
+        ):
+            with self.assertRaisesRegex(repeat.RepeatError, "exact two kits"):
+                repeat.launch(self.retry_args(main))
+        self.assertFalse(repeat.archive_root(main).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

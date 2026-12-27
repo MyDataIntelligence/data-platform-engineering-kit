@@ -19,6 +19,7 @@
     "prepack": "npm run build",
     "bench": "node scripts/bench-offline/run.mjs",
     "bench:agents": "python3 -B scripts/bench-agents/run.py",
+    "bench:repeat": "python3 -B scripts/bench-agents/repeat.py",
     "bench:summary": "python3 -B scripts/bench-agents/summarize.py",
     "test": "vitest run --reporter=default --reporter=json --outputFile.json=node_modules/.dpek/test-report.json",
     "posttest": "node scripts/check-all-ran.mjs",
