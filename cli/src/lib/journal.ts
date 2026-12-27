@@ -26,6 +26,8 @@ export function isJournaled(name: string, args: string[]): boolean {
   if (args.includes("--help") || args.includes("--dry-run")) return false;
   if (READ_ONLY.has(name) || (name === "commit" && args.includes("--preview"))) return false;
   const sub = args[0];
+  // Client callbacks can run between any two commands. Recording their own context would hide the last work step.
+  if (name === "hook") return false;
   if (name === "note") return sub === "add";
   if (name === "session") return sub !== "status";
   if (name === "jobs") return !["list", "card"].includes(sub ?? "");
