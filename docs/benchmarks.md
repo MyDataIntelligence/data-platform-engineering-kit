@@ -41,6 +41,7 @@ npm run build
 | Deterministic release checks including scoring tests on Linux | `node scripts/release-check.mjs` |
 | Print the registered agent plan as JSON | `npm run --silent bench:repeat` |
 | Show all groups and outcomes from a completed comparison | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --markdown` |
+| Check chart averages in a spreadsheet | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --csv > chart-values.csv` |
 | Regenerate the grouped time chart | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --svg` |
 | Regenerate a compact chart with an overall mean and both workflows | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --average time` (also `messages`, `tokens`, `tools`, `input` or `requests`) |
 | Check the installed runtime and local candidate | `npm run bench:repeat -- --check` |

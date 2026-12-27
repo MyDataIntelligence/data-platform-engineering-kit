@@ -1,5 +1,8 @@
 """Read-only views of complete registered conversations. Never start a model."""
+import csv
+from decimal import Decimal
 from html import escape
+from io import StringIO
 from math import ceil
 import sys
 
@@ -21,7 +24,7 @@ STATUS = {"met": "Targets met", "not_met": "One or more targets missed",
           "insufficient": "Insufficient evidence for all targets"}
 AVERAGES = {
     "time": ("seconds", "Agent time"),
-    "messages": ("user_messages", "Messages from you"),
+    "messages": ("user_messages", "User messages"),
     "tokens": ("total", "Tokens incl. reused input"),
     "tools": ("tool_calls", "Tool calls"),
     "input": ("uncached", "Fresh input tokens"),
@@ -73,13 +76,47 @@ def both(values):
     return " → ".join(number(value) for value in values)
 
 
-def success(blocks, arm):
+def counts(blocks, arm):
     rows = [block[arm] for block in blocks.values()]
     passes = sum(targets.summary.status(row) == "PASS" for row in rows)
     technical = [targets.summary.delivery(row)["technical_delivery"] for row in rows]
-    unknown = technical.count(None)
+    return passes, technical.count(True), technical.count(None)
+
+
+def success(blocks, arm):
+    passes, technical, unknown = counts(blocks, arm)
     extra = f" ({unknown} unknown)" if unknown else ""
-    return f"{passes}/{len(rows)}", f"{technical.count(True)}/{len(rows)}{extra}"
+    return f"{passes}/{len(blocks)}", f"{technical}/{len(blocks)}{extra}"
+
+
+def chart_totals(report, blocks):
+    """Keep the spreadsheet additive. Only export counts, known labels and assessment flags."""
+    out = StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    costs = [(key, field) for key, (field, _) in AVERAGES.items()] + [("reminders_and_explanations", "corrections")]
+    names = {"time": "time_ms", "input": "fresh_input", "requests": "service_requests"}
+    columns = ["tech", "full", *(names.get(key, key) for key, _ in costs)]
+    writer.writerow(["workflow", "model", "assessed", "paired",
+                     *(f"{arm}_{key}" for key in columns for arm in ("ordinary", "dpek")),
+                     "target_status", "publication_status", "investigate_actions"])
+    for case in CASES:
+        for model, label in MODELS.items():
+            subset = {k: v for k, v in blocks.items() if k[:2] == (case, model)}
+            data = measures(subset)
+            scores = [counts(subset, arm) for arm in ("U", "P")]
+            row = [case, label, len(subset), data["pairs"],
+                   *(None if unknown else tech for _, tech, unknown in scores),
+                   *(full for full, _, _ in scores)]
+            for _, field in costs:
+                metric = data["metrics"][field]
+                for side in ("left_total", "candidate_total"):
+                    value = metric[side]
+                    if field == "seconds" and value is not None:
+                        value = format((Decimal(str(value)) * 1000).normalize(), "f")
+                    row.append(value)
+            writer.writerow([*row, report["status"], report["goals"]["publication_permission"]["status"],
+                             int(report["candidate_turn_permissions"]["publication_hold_for_investigation"])])
+    return out.getvalue()
 
 
 def markdown(report, blocks):
@@ -308,8 +345,12 @@ def average(report, blocks, view):
         out.append(f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="{size}" '
                    f'fill="{color}" font-weight="{weight}">{escape(value)}</text>')
 
-    text(18, 30, title, 22, weight=700)
-    text(18, 51, "Average where both passed the technical checks", 14, muted)
+    if field == "user_messages":
+        text(18, 30, "User messages per workflow", 22, weight=700)
+        text(18, 51, "First request and every follow-up on technical pairs", 14, muted)
+    else:
+        text(18, 30, title, 22, weight=700)
+        text(18, 51, "Average where both passed the technical checks", 14, muted)
     for i, (group, a, b, delta) in enumerate(rows):
         y = 81 + i * 80
         out.append(f'<path d="M18 {y - 19}h388" stroke="#d7e1eb"/>')
@@ -340,6 +381,7 @@ def render(plan, primary, retries, view):
         return 2
     selected, _ = targets.retry_blocks(primary, retries, plan)
     blocks, _, _, _ = targets.verify_blocks(primary, selected, targets.CLIENT_VERSION)
-    output = average(result, blocks, view) if view in AVERAGES else {"markdown": markdown, "svg": svg}[view](result, blocks)
+    views = {"markdown": markdown, "svg": svg, "csv": chart_totals}
+    output = average(result, blocks, view) if view in AVERAGES else views[view](result, blocks)
     sys.stdout.buffer.write(output.encode("utf-8"))
     return {"met": 0, "not_met": 1, "insufficient": 2}[result["status"]]

@@ -1,5 +1,6 @@
 """Synthetic inputs. No model or installed package needed to render scored results."""
 from contextlib import redirect_stderr, redirect_stdout
+import csv
 from io import BytesIO, StringIO, TextIOWrapper
 import json
 from pathlib import Path
@@ -102,6 +103,40 @@ class PublicViews(unittest.TestCase):
                     row["client_version"] = "1.2.3"
                 self.assertEqual(self.capture(), (2, ""))
                 self.assertEqual(self.capture("messages"), (2, ""))
+                self.assertEqual(self.capture("csv"), (2, ""))
+
+    def test_chart_totals_keep_scores_separate_from_matched_usage(self):
+        slow = self.primary.unique((*self.block, "P"))
+        slow["seconds"] = 4.895
+        slow["error"] = "=PRIVATE()"
+        fail(self.primary.unique(("K01", targets.MODELS[0], 152, "U")), "functional_hidden")
+        code, result = self.capture("csv")
+        self.assertEqual(code, 0)
+        self.assertNotIn("PRIVATE", result)
+        rows = list(csv.DictReader(StringIO(result)))
+        self.assertEqual([(r["workflow"], r["model"]) for r in rows],
+                         [(case, model) for case in present.CASES for model in present.MODELS.values()])
+        first = rows[0]
+        self.assertEqual((first["assessed"], first["paired"], first["ordinary_tech"], first["dpek_full"]),
+                         ("4", "3", "3", "4"))
+        self.assertEqual((first["ordinary_time_ms"], first["dpek_time_ms"]), ("300000", "124895"))
+        self.assertEqual((first["ordinary_messages"], first["dpek_messages"]), ("18", "9"))
+        self.assertEqual((first["ordinary_service_requests"], first["dpek_service_requests"]), ("30", "36"))
+        self.assertEqual({r["target_status"] for r in rows}, {"met"})
+        self.assertEqual(sum(int(r["paired"]) for r in rows), 31)
+
+    def test_chart_totals_leave_unavailable_or_unpaired_usage_empty(self):
+        for (case, model, _, arm), rows in self.primary.records.items():
+            if case == "K01" and model == targets.MODELS[0] and arm == "P":
+                fail(rows[0], "functional_hidden")
+        self.primary.unique(("K01", targets.MODELS[1], 151, "U"))["model_audit"]["token_status"] = "mismatch"
+        code, result = self.capture("csv")
+        self.assertNotEqual(code, 0)
+        one, two, *others = list(csv.DictReader(StringIO(result)))
+        self.assertEqual((one["paired"], one["dpek_full"], one["ordinary_time_ms"], one["dpek_messages"]),
+                         ("0", "0", "", ""))
+        self.assertEqual((two["paired"], two["ordinary_tokens"], two["dpek_tokens"]), ("4", "", ""))
+        self.assertTrue(all(r["ordinary_tokens"] and r["dpek_tokens"] for r in others))
 
     def test_average_charts_reuse_the_recorded_values_and_keep_losses(self):
         examples = {"time": ("100.0 s", "60.0 s"), "messages": ("6.0", "3.0"),
@@ -121,6 +156,9 @@ class PublicViews(unittest.TestCase):
                 self.assertEqual(len(tree.findall("{*}g/{*}rect")), 6)
                 if view == "requests":
                     self.assertEqual(labels.count("20.0% more"), 3)
+                if view == "messages":
+                    self.assertIn("User messages per workflow", labels)
+                    self.assertIn("First request and every follow-up on technical pairs", labels)
 
     def test_overall_mean_uses_the_pairs_not_the_mean_of_two_workflows(self):
         for (case, model, _, arm), rows in self.primary.records.items():
@@ -152,6 +190,9 @@ class PublicViews(unittest.TestCase):
         self.assertEqual(len(tree.findall("{*}g/{*}rect")), 2)
         labels = [e.text for e in tree.findall("{*}g/{*}text")]
         self.assertEqual(labels.count("Average unavailable"), 2)
+        csv_code, totals = self.capture("csv")
+        self.assertEqual(csv_code, code)
+        self.assertEqual({r["publication_status"] for r in csv.DictReader(StringIO(totals))}, {"not_met"})
         self.assertIn("Early publication", labels)
 
     def test_a_faster_chart_keeps_missed_targets_and_early_publication_visible(self):
@@ -186,6 +227,11 @@ class PublicViews(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Check early CI or review actions", result)
         self.assertIn("Overall · 32 pairs. Without DPEK 100.0 s, with DPEK 60.0 s", result)
+        code, result = self.capture("csv", retries)
+        rows = list(csv.DictReader(StringIO(result)))
+        self.assertEqual(code, 0)
+        self.assertEqual({r["investigate_actions"] for r in rows}, {"1"})
+        self.assertEqual({r["dpek_time_ms"] for r in rows}, {"240000"})
 
     def test_saved_views_are_offline_and_do_not_mutate_results(self):
         with tempfile.TemporaryDirectory() as work:
@@ -209,9 +255,11 @@ class PublicViews(unittest.TestCase):
                 repeat.assess_saved(folder, view="svg")
 
     def test_views_are_mutually_exclusive_and_require_assessment(self):
-        for options in (["--svg"], ["--run", "--output", "fresh", "--markdown"], ["--average", "time"],
+        for options in (["--svg"], ["--csv"], ["--assess", "x", "--csv", "--json"],
+                        ["--run", "--output", "fresh", "--markdown"], ["--average", "time"],
                         ["--assess", "x", "--average", "time", "--svg"], ["--assess", "x", "--average", "price"],
                         ["--assess", "x", "--markdown", "--json"], ["--assess", "x", "--svg", "--markdown"]):
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 repeat.parse_args(options)
         self.assertEqual(repeat.parse_args(["--assess", "main", "--svg"]).view, "svg")
+        self.assertEqual(repeat.parse_args(["--assess", "main", "--csv"]).view, "csv")
