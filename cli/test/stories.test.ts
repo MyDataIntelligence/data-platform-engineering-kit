@@ -255,7 +255,8 @@ describe("story browser edits", () => {
     expect(await routeJson<Awaited<ReturnType<typeof storyTask>>>(t, ["stories", "task", "--id", "202", "--done"])).toMatchObject({ status: "saved", state: "Closed" });
     expect(t.items[202].fields["System.State"]).toBe("Closed");
     expect(await routeJson<Awaited<ReturnType<typeof storyTask>>>(t, ["stories", "task", "--id", "201", "--rev", "2", "--undone"])).toMatchObject({ status: "saved", state: "New" });
-    expect(await storyTask(t.s(), { id: 201, done: false, rev: 1 })).toMatchObject({ status: "saved", changed: [] });
+    expect(await storyTask(t.s(), { id: 201, done: false, rev: 3 })).toMatchObject({ status: "saved", rev: 3, changed: [] });
+    expect(await storyTask(t.s(), { id: 201, done: false, rev: 1 })).toMatchObject({ status: "conflict", yourRev: 1, rev: 3 });
   });
 
   it("a comment is posted as HTML", async () => {

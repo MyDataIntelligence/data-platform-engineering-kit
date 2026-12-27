@@ -194,8 +194,16 @@ export async function storyActivate(s: Stories, o: { id: number }): Promise<(Sav
 /** Tick a task: its state goes to the Completed state of its type; untick: back to the first Proposed one. */
 export async function storyTask(s: Stories, o: { id: number; done: boolean; rev?: number }): Promise<(Saved & { state: string }) | Conflict> {
   const w = await s.c.get<{ rev: number; fields: Record<string, any> }>(`wit/workitems/${o.id}`, { fields: `${F.type},${F.state},${F.rev}` });
-  const rev = o.rev ?? Number(w.rev);
-  const type = String(w.fields[F.type] ?? "Task");
+  const type = String(w.fields[F.type] ?? "");
+  if (!/^task$/i.test(type)) {
+    // Other display names are tasks only when the project's process puts them in the task category.
+    const types = type ? (await s.c.get<{ workItemTypes?: { name?: string }[] }>("wit/workitemtypecategories/Microsoft.TaskCategory")).workItemTypes : undefined;
+    if (!types?.some((t) => t.name?.toLowerCase() === type.toLowerCase()))
+      throw new BrowseError("badInput", `work item ${o.id} is not a task${type ? ` (${type})` : ""}; for other work items use dpek stories move`);
+  }
+  const currentRev = Number(w.rev);
+  const rev = o.rev ?? currentRev;
+  if (rev !== currentRev) return conflictOf(s, o.id, rev);
   const states = await statesOf(s, type);
   const want = o.done ? states.find((x) => x.category === "Completed") : states.find((x) => x.category === "Proposed") ?? states.find((x) => x.category === "InProgress");
   if (!want) throw new BrowseError("failed", `${type} has no ${o.done ? "Completed" : "Proposed"} state`);
