@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import components
 import repeat
 import targets
 
@@ -229,6 +230,202 @@ class Repeat(unittest.TestCase):
             with self.assertRaisesRegex(repeat.RepeatError, "exact two kits"):
                 repeat.launch(self.retry_args(main))
         self.assertFalse(repeat.archive_root(main).exists())
+
+
+class Components(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.old = self.root / "previous"
+        self.new = self.root / "candidate"
+        for directory, version in ((self.old, "1.4.0"), (self.new, "1.5.0")):
+            for name in ("dist", "node_modules", "pack/agents", "pack/skills", "pack/extras"):
+                (directory / name).mkdir(parents=True)
+            for name in ("dist/cli.js", "dist/run.js", "pack/agents/main", "pack/skills/code", "pack/CHANGELOG.md"):
+                (directory / name).write_text(version)
+            (directory / "pack/extras/rules").write_text("unchanged")
+            (directory / "package.json").write_text(json.dumps({"version": version}))
+
+    def test_exact_diagnostic_plans_without_client_or_baseline(self):
+        for kind, seed, rep in (("cli", 150342, 241), ("agent", 150343, 242)):
+            args = repeat.parse_args(["--component", kind])
+            with patch.object(repeat, "check_client", side_effect=AssertionError), \
+                    patch.object(repeat, "baseline", side_effect=AssertionError), \
+                    patch.object(repeat.sys, "stdout") as out:
+                self.assertEqual(repeat.component_trial(args), 0)
+                plan = json.loads(out.buffer.write.call_args.args[0])
+            self.assertEqual((plan["seed"], plan["reps"]), (seed, [rep]))
+            self.assertEqual(plan["arms"], "A,P")
+            self.assertEqual(len(targets.plan_keys(plan)), 16)
+            self.assertTrue(plan["dialogue"] and plan["cli_output"] and plan["example_observation"])
+            with self.assertRaises(ValueError):
+                targets.primary_plan(plan)
+        for args in (["--round", "1"], ["--status", "a"], ["--assess", "a", "--svg"], ["--output", "a"]):
+            with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                repeat.parse_args(["--component", "cli", *args])
+
+    def test_saved_directories_reject_links_before_looking_up_retry_archives(self):
+        link = self.root / "other"
+        link.symlink_to(self.old, target_is_directory=True)
+        for component in ([], ["--component", "agent"]):
+            for mode in (["--assess", str(link)], ["--run", "--retry", str(link), "K01", targets.MODELS[0], "242"]):
+                with self.subTest(component=component, mode=mode), patch.object(
+                        repeat.sys, "argv", ["repeat.py", *component, *mode]), redirect_stderr(StringIO()) as err:
+                    self.assertEqual(repeat.main(), 2)
+                    self.assertIn("symbolic link", err.getvalue())
+
+    def test_both_legs_share_the_same_temporary_middle_kit(self):
+        info = repeat.run.kit_info
+        before = info(self.old), info(self.new)
+        with components.pair("cli", self.old, self.new) as (a, b, manifest):
+            self.assertEqual(a, self.old)
+            mixed = info(b)
+            self.assertEqual(mixed["dist_sha256"], before[1]["dist_sha256"])
+            for item in ("agents/main", "skills/code"):
+                self.assertEqual((b / "pack" / item).read_text(), "1.4.0")
+            self.assertEqual((b / "pack/CHANGELOG.md").read_text(), "1.5.0")
+        self.assertFalse(b.exists())
+        with components.pair("agent", self.old, self.new) as (b, p, inputs):
+            self.assertEqual(inputs, manifest)
+            self.assertEqual((info(b), p), (mixed, self.new))
+        self.assertFalse(b.exists())
+        self.assertEqual(before, (info(self.old), info(self.new)))
+
+    def test_refuses_unrelated_or_unchanged_inputs_and_links(self):
+        for kind in components.SETTINGS:
+            with self.assertRaises(ValueError), components.pair(kind, self.new, self.new):
+                self.fail("no component changed")
+        file = self.old / "pack/extras/rules"
+        file.write_text("changed")
+        with self.assertRaises(ValueError), components.pair("agent", self.old, self.new):
+            self.fail("uncontrolled difference in pack")
+        file.unlink()
+        file.symlink_to(self.new / "pack/extras/rules")
+        with self.assertRaises(ValueError), components.pair("cli", self.old, self.new):
+            self.fail("linked pack file")
+
+    def test_local_probe_never_fetches_and_no_run_can_replace_an_output(self):
+        options = ["--component", "agent", "--kit", str(self.new)]
+        with patch.object(repeat, "npm_pack", side_effect=AssertionError), \
+                patch.object(repeat, "check_client"), patch.object(repeat, "BASE_KIT", repeat.run.kit_info(self.old)):
+            with self.assertRaises(repeat.RepeatError):
+                repeat.component_trial(repeat.parse_args([*options, "--check"]))
+            with redirect_stdout(StringIO()) as out:
+                repeat.component_trial(repeat.parse_args([*options, "--check", "--baseline", str(self.old)]))
+            self.assertEqual(json.loads(out.getvalue())["kits"]["P"], repeat.run.kit_info(self.new))
+            with self.assertRaises(repeat.RepeatError):
+                repeat.component_trial(repeat.parse_args([*options, "--run", "--output", str(self.root)]))
+
+    def test_retry_reserves_only_the_two_original_arms_after_infrastructure_failure(self):
+        directory = self.root / "original"
+        directory.mkdir()
+        design = json.loads(repeat.render_plan(components.flags("agent")))
+        with components.pair("agent", self.old, self.new) as (a, p, manifest):
+            kits = {"A": repeat.run.kit_info(a), "P": repeat.run.kit_info(p)}
+        components.save_manifest(directory, manifest)
+        (directory / "design.json").write_text(json.dumps(dict(
+            design, kits=kits, client="OpenCode", client_version=targets.CLIENT_VERSION)))
+        for job in design["jobs"]:
+            folder = directory / targets.result_name(targets.summary.job_key(job))
+            folder.mkdir()
+            (folder / "result.json").write_text(json.dumps(dict(job, status="FAIL")))
+        job = design["jobs"][0]
+        key = targets.summary.job_key(job)
+        result = directory / targets.result_name(key) / "result.json"
+        args = repeat.parse_args(["--component", "agent", "--run", "--retry", str(directory), *map(str, key[:3]),
+                                  "--kit", str(self.new), "--baseline", str(self.old)])
+        with patch.object(repeat, "check_client"), patch.object(repeat, "BASE_KIT", repeat.run.kit_info(self.old)), \
+                patch.object(repeat, "render_plan", return_value=json.dumps(design)), patch.object(repeat.sp, "run") as call:
+            for state in (dict(status="FAIL"), dict(status="INFRA", infra="quota")):
+                result.write_text(json.dumps(dict(job, **state)))
+                with self.assertRaises(repeat.RepeatError):
+                    repeat.component_trial(args)
+            result.write_text(json.dumps(dict(job, status="INFRA", infra="timeout")))
+            source = self.new / "dist/cli.js"
+            source.write_text("changed")
+            with self.assertRaises(repeat.RepeatError):
+                repeat.component_trial(args)
+            source.write_text("1.5.0")
+            call.assert_not_called()
+            self.assertFalse(repeat.archive_root(directory).exists())
+            call.return_value.returncode = 0
+            self.assertEqual(repeat.component_trial(args), 2)  # No design was produced by the stub.
+            command = call.call_args.args[0]
+            for option, value in (("--arms", "A,P"), ("--cases", key[0]), ("--models", key[1]), ("--reps", "242")):
+                self.assertEqual(command[command.index(option) + 1], value)
+            with self.assertRaises(ValueError):
+                repeat.component_trial(args)
+            call.assert_called_once()
+
+    def test_scoring_uses_only_complete_matching_pairs_and_preserves_every_attempt(self):
+        from test_targets import fail, infra, prepared, write_batch
+
+        for kind in components.SETTINGS:
+            path = self.root / kind
+            registration = json.loads(repeat.render_plan(components.flags(kind)))
+            original = prepared(registration)
+            kits = original.design["kits"]
+            pinned = repeat.run.kit_info(self.old)
+            with components.pair(kind, self.old, self.new) as (a, p, manifest):
+                kits["A"].update(repeat.run.kit_info(a))
+                kits["P"].update(repeat.run.kit_info(p))
+            missing = "MONITOR", targets.MODELS[0], registration["reps"][0]
+            infra(original.unique((*missing, "P")))
+            fail(original.unique((*missing, "A")))
+            lost = "K01", targets.MODELS[1], registration["reps"][0], "P"
+            fail(original.unique(lost))
+            write_batch(path, original)
+            components.save_manifest(path, manifest)
+            saved = components.collection(path, registration, pinned)
+            result = components.report(kind, saved, {}, pinned)
+            self.assertEqual((result["verified_pairs"], len(result["excluded"])), (7, 1))
+            self.assertEqual(result["comparisons"]["technical"]["pairs"], 7)
+            self.assertEqual(result["comparisons"]["full"]["pairs"], 6)
+            fix = prepared(json.loads(repeat.render_plan(components.flags(kind, missing))))
+            fix.design["kits"]["A"].update(kits["A"])
+            fix.design["kits"]["P"].update(kits["P"])
+            folder = repeat.archive_root(path) / repeat.block_name(missing)
+            folder.mkdir(parents=True)
+            write_batch(folder / "results", fix)
+            components.save_manifest(folder / "results", manifest)
+            args = repeat.parse_args(["--component", kind, "--assess", str(path), "--json"])
+            with redirect_stdout(StringIO()) as out, patch.object(repeat, "check_client", side_effect=AssertionError), \
+                    patch.object(repeat, "BASE_KIT", pinned):
+                self.assertEqual(repeat.component_trial(args), 0)
+            report = json.loads(out.getvalue())
+            self.assertEqual(report["arms"]["P"]["attempts"], 9)
+            self.assertEqual(report["arms"]["P"]["infra"], 1)
+            self.assertEqual(report["arms"]["A"]["failures_in_all_attempts"], 1)
+            self.assertEqual(report["arms"]["A"]["full"], 8)
+            self.assertEqual(report["arms"]["P"]["full"], 7)
+            self.assertEqual(report["comparisons"]["technical"]["pairs"], 8)
+            self.assertEqual(report["comparisons"]["technical"]["metrics"]["seconds"]["reduction"], 0.4)
+            self.assertEqual(report["comparisons"]["full"]["pairs"], 7)
+            self.assertEqual(len(report["replacements"]), 1)
+            self.assertFalse(report["excluded"])
+            saved.unique((*missing, "P"))["infra"] = "quota"
+            with self.assertRaisesRegex(ValueError, "quota"):
+                components.report(kind, saved, {missing: fix}, pinned)
+            changed = json.loads((path / "components.json").read_text())
+            changed["previous"]["agents/main"] = "c" * 64
+            (path / "components.json").write_text(json.dumps(changed))
+            with self.assertRaisesRegex(ValueError, "identities"):
+                components.collection(path, registration, pinned)
+
+    def test_mismatched_tasks_and_builds_cannot_supply_a_control_result(self):
+        from test_targets import prepared
+
+        primary = prepared(json.loads(repeat.render_plan(components.flags("cli"))))
+        with self.assertRaises(ValueError):
+            components.report("cli", primary, {}, repeat.BASE_KIT)
+        with self.assertRaises(ValueError):
+            components.report("agent", primary, {}, repeat.BASE_KIT)
+        primary.design["kits"]["A"].update(repeat.BASE_KIT)
+        primary.unique(("MONITOR", targets.MODELS[0], 241, "P"))["functional_digest"] = "0" * 64
+        report = components.report("cli", primary, {}, repeat.BASE_KIT)
+        self.assertEqual(report["issues"], {"functional_digest_mismatch": 1})
+        self.assertEqual(report["verified_pairs"], 7)
 
 
 if __name__ == "__main__":

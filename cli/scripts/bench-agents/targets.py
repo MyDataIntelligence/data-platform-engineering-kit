@@ -287,6 +287,10 @@ def retry_blocks(primary, retries, registered):
 
 
 def verify_blocks(primary, replacements, client_version):
+    return verify_arms(primary, replacements, client_version, ARMS)
+
+
+def verify_arms(primary, replacements, client_version, arms):
     verified, missing = {}, []
     issues = Counter()
     details = []
@@ -294,13 +298,13 @@ def verify_blocks(primary, replacements, client_version):
     kits = kits if isinstance(kits, dict) else {}
     for block in sorted({key[:3] for key in primary.keys}):
         batch = replacements.get(block, primary)
-        rows = {arm: batch.unique((*block, arm)) for arm in ARMS}
+        rows = {arm: batch.unique((*block, arm)) for arm in arms}
         statuses = {arm: summary.status(row) if row is not None else "MISSING" for arm, row in rows.items()}
         if batch is not primary:
             details.append({
                 **summary.block_dict(block),
                 "original": {arm: summary.status(row) if (row := primary.unique((*block, arm))) is not None else "MISSING"
-                             for arm in ARMS}, "replacement": statuses,
+                             for arm in arms}, "replacement": statuses,
             })
         if any(state in ("INFRA", "UNKNOWN", "MISSING") for state in statuses.values()):
             missing.append({**summary.block_dict(block), "outcomes": statuses})
@@ -308,7 +312,7 @@ def verify_blocks(primary, replacements, client_version):
         failures = [issue for arm, row in rows.items() for issue in selected_issues(row, kits.get(arm), client_version)]
         digests = {row.get("functional_digest") for row in rows.values() if sha256(row.get("functional_digest"))}
         if batch is not primary:
-            digests.update(older["functional_digest"] for arm in ARMS
+            digests.update(older["functional_digest"] for arm in arms
                            if (older := primary.unique((*block, arm))) and sha256(older.get("functional_digest")))
         if len(digests) != 1:
             failures.append("functional_digest_mismatch")
