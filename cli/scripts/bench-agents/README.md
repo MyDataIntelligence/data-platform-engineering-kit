@@ -52,6 +52,7 @@ After all 32 blocks have been verified, print any view from those same files. In
 
 ```sh
 npm run --silent bench:repeat -- --assess ./results/main-1 --markdown > comparison.md
+npm run --silent bench:repeat -- --assess ./results/main-1 --csv > chart-values.csv
 npm run --silent bench:repeat -- --assess ./results/main-1 --svg > comparison.svg
 npm run --silent bench:repeat -- --assess ./results/main-1 --average time > time.svg
 npm run --silent bench:repeat -- --assess ./results/main-1 --average messages > messages.svg
@@ -64,6 +65,12 @@ Each command returns the assessment status. A missed target (1) still produces a
 The table includes all four setups and the outcomes for each workflow and model. Each chart uses the same zero-based scale for both workflows. It compares means only where both agents delivered technically. The overall mean counts every eligible pair once. The full success counts include the failures. All views keep regressions and missing measurements visible. Investigate any permission warning before publication even if the numeric targets pass.
 
 The compact `--average` charts show agent seconds, the messages sent by the scripted user, tokens including reused input, or tool calls. Use `--average input` for fresh input tokens and `--average requests` for requests to the simulated service. A single tool can make several service requests. The token total measures activity and does not give a subscription price.
+
+The CSV gives one row per workflow and model. The `ordinary` columns refer to U, the `dpek` columns to P. The `tech` and `full` counts cover all `assessed` blocks. Usage totals cover only the `paired` blocks in which both agents delivered working changes. If a cost is missing on either side, both totals for that cost are blank. A blank is also used when there are no pairs or a technical count is uncertain.
+
+To check a chart, filter rows as needed and divide each usage column sum by the sum of `paired`. Check for blanks in rows with pairs before adding up a column. Divide milliseconds by 1,000 for seconds. Compute the reduction as `1 − DPEK total / ordinary total` before rounding when the ordinary total is positive. The final three columns repeat the assessment for the entire round. Always check `publication_status` and investigate any `investigate_actions` value of 1, even if `target_status` is `met`.
+
+One user message is one turn from the scripted user. Count the initial request, follow-up tasks, approvals, clarifications, reminders and explanations. Agent replies, tool calls and model steps do not count as user messages. The `reminders_and_explanations` columns isolate the prompts used to repeat instructions or supply missing details.
 
 ### Retry an infrastructure failure
 

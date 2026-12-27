@@ -394,6 +394,8 @@ def parse_args(argv=None):
     output.add_argument("--json", action="store_true", help="Print the saved assessment as JSON")
     output.add_argument("--markdown", dest="view", action="store_const", const="markdown",
                         help="Print comparison tables for a completed assessment")
+    output.add_argument("--csv", dest="view", action="store_const", const="csv",
+                        help="Export scores and matched chart totals by workflow and model")
     output.add_argument("--svg", dest="view", action="store_const", const="svg",
                         help="Print a bar chart for a completed assessment")
     output.add_argument("--average", dest="view", choices=present.AVERAGES,
@@ -410,7 +412,7 @@ def parse_args(argv=None):
     if args.json and not args.assess:
         parser.error("--json requires --assess")
     if args.view and not args.assess:
-        parser.error("--markdown, --svg and --average require --assess")
+        parser.error("--markdown, --csv, --svg and --average require --assess")
     if args.round is not None and args.round < 1:
         parser.error("--round must be positive")
     if args.run:
