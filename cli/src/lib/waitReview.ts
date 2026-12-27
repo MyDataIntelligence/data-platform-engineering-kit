@@ -76,5 +76,7 @@ export function reviewText(r: NonNullable<ReturnType<typeof reviewSummary>>): st
   else if (r.failedLog?.unavailable) lines.push(`Failed log unavailable: ${r.failedLog.unavailable}`);
   if (r.status === "active" && (r.pipeline === "failed" || r.open))
     lines.push("Monitoring is read-only. Report findings unless the user requested action." + (r.open ? " A build repair does not authorize review changes or replies." : ""));
+  if (r.status === "active" && r.open && !r.more && r.open === r.threads.length && r.threads.every(t => t.replyRef))
+    lines.push("For an authorized review fix, reuse the reply references shown. Run tests and show exact example inputs and results in one call. Publish separately.");
   return lines.join("\n");
 }
