@@ -40,6 +40,8 @@ npm run build
 | Compare the same matrix against another built checkout | `npm run --silent bench -- --matrix --baseline ../../previous/cli --json` |
 | Deterministic release checks including scoring tests on Linux | `node scripts/release-check.mjs` |
 | Print the registered agent plan as JSON | `npm run --silent bench:repeat` |
+| Show all groups and outcomes from a completed comparison | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --markdown` |
+| Regenerate the grouped time chart | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --svg` |
 | Check the installed runtime and local candidate | `npm run bench:repeat -- --check` |
 | Inspect which conversations have finished, without spending provider quota | `npm run --silent bench:repeat -- --status ./bench-results/main-1` |
 | Score a saved registered run and its retries | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --json` |
