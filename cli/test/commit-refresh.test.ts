@@ -54,9 +54,9 @@ describe("commit --pr verifies the story after pushing the prepared commit", () 
   it("publishes when no new criterion or access problem appears", async () => {
     const actual = await remoteMode("unchanged")();
     expect(actual, actual.errors).toMatchObject({
-      exit: 0, readyCreates: 1, pushedLocalCommit: true, mainUnchanged: true,
+      exit: 0, workItemReads: ["before-push", "after-push"], readyCreates: 1,
+      pushedLocalCommit: true, mainUnchanged: true,
     });
-    expect(actual.workItemReads[0]).toBe("before-push");
   });
 
   it.each([

@@ -827,6 +827,9 @@ async function checkPrBeforeCommit(ctx: Ctx, root: string, team: ReturnType<type
     (c) => c && c.status.proven < c.status.total ? notProvenError(c.status, story, c.lang, "push") : undefined,
     (e: Error) => e,
   );
+  // Tests, hooks and the push can outlive this snapshot. Let PR creation read
+  // current criteria once, even when it uses this same pinned client.
+  (await import("./ado.js")).forgetWorkItem(client, story);
   if (!blocked) return;
   // A retry can leave a draft open without publishing it, even when --draft was omitted.
   if (o.draft === undefined && (await beforeCommitPr(ctx, root, branch, reuse))?.isDraft) return;
