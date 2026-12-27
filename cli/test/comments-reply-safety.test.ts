@@ -1,0 +1,188 @@
+import { describe, expect, it } from "vitest";
+import { main } from "../src/router.js";
+import { ctxFor, fakeFetch, makeRepo } from "./helpers.js";
+
+const ORG = "/ferron-org/test-project/_apis/git/repositories/test-repo/pullrequests/42";
+const text = "The exported row now preserves both fields.";
+const me = { id: "synthetic-author" };
+const reviewer = { id: "synthetic-reviewer" };
+const root = { id: 1, content: "Check the exported row.", author: reviewer };
+type Comment = {
+  id: number;
+  content: string;
+  author?: { id: string };
+  parentCommentId?: number;
+  commentType?: string;
+  isDeleted?: boolean;
+};
+
+function world(options: {
+  comments?: Comment[];
+  receipt?: "empty" | "stale-id" | "wrong-content" | "wrong-parent" | "system" | "lost" | "id-only";
+  save?: boolean;
+  continuation?: "repeat" | "bad-page" | "duplicate" | "complete";
+  newestReviewer?: boolean;
+  statusResponse?: "different" | "other-thread" | "deleted";
+} = {}) {
+  const thread = { id: 7, status: "active", comments: options.comments ? [...options.comments] : [root] };
+  const sibling = { id: 9, status: "active", comments: [root] };
+  let lose = options.receipt === "lost";
+  const f = fakeFetch([
+    { match: new RegExp(ORG + "\\?"), respond: () => ({ body: {
+      pullRequestId: 42, status: "active", sourceRefName: "refs/heads/topic", targetRefName: "refs/heads/main",
+    } }) },
+    { match: new RegExp(ORG + "/threads\\?"), respond: c => {
+      const page = new URL(c.url).searchParams.get("continuationToken");
+      if (options.continuation === "repeat")
+        return { body: { value: page ? [] : [thread] }, headers: { "x-ms-continuationtoken": "next" } };
+      if (options.continuation === "bad-page" || options.continuation === "duplicate" || options.continuation === "complete") {
+        if (!page) return { body: { value: [thread] }, headers: { "x-ms-continuationtoken": "next" } };
+        return { body: options.continuation === "bad-page" ? {} : { value: [options.continuation === "duplicate" ? thread : sibling] } };
+      }
+      return { body: { value: [thread, sibling] } };
+    } },
+    { match: /_apis\/connectionData\?/, respond: () => ({ body: { authenticatedUser: me } }) },
+    { method: "POST", match: new RegExp(ORG + "/threads/7/comments\\?"), respond: c => {
+      const reply = { id: Math.max(...thread.comments.map(comment => comment.id)) + 1,
+        content: c.body.content, author: me, parentCommentId: 1, commentType: "text" };
+      if (options.save !== false) thread.comments.push(reply);
+      if (options.newestReviewer) thread.comments.push({ id: reply.id + 1, content: "Please also verify the header.", author: reviewer });
+      if (lose) {
+        lose = false;
+        return { status: 504, body: { message: "Synthetic lost reply" } };
+      }
+      if (options.receipt === "empty") return { body: {} };
+      if (options.receipt === "stale-id") return { body: { id: 1 } };
+      if (options.receipt === "wrong-content") return { body: { ...reply, content: "Different answer." } };
+      if (options.receipt === "wrong-parent") return { body: { ...reply, parentCommentId: 9 } };
+      if (options.receipt === "system") return { body: { ...reply, commentType: "system" } };
+      if (options.receipt === "id-only") return { body: { id: reply.id } };
+      return { body: { ...reply, _links: { self: { href: "https://example.invalid/synthetic-metadata" } } } };
+    } },
+    { method: "PATCH", match: new RegExp(ORG + "/threads/7\\?"), respond: c => {
+      if (options.statusResponse === "different") return { body: thread };
+      if (options.statusResponse === "other-thread") return { body: { ...sibling, status: c.body.status } };
+      if (options.statusResponse === "deleted") return { body: { ...thread, status: c.body.status, isDeleted: true } };
+      thread.status = c.body.status;
+      return { body: thread };
+    } },
+  ]);
+  const { ctx, errs } = ctxFor(makeRepo().dir, f.fn);
+  const run = (answer = text, status = "fixed") => main(["comments", "reply", "--pr", "42",
+    "--reply", `7:${status}:${answer}`], ctx);
+  return { thread, errs, run, calls: f.calls, methods: () => f.calls.map(c => c.method),
+    writes: () => f.calls.filter(c => c.method !== "GET").map(c => c.method) };
+}
+
+describe("verified replies on the existing comments command", () => {
+  it("does not mistake the actor's identical root comment for a reply", async () => {
+    const w = world({ comments: [{ id: 1, content: text, author: me }] });
+    expect(await w.run()).toBe(0);
+    expect(w.thread.comments).toHaveLength(2);
+    expect(w.methods()).toEqual(["GET", "GET", "POST", "PATCH"]);
+  });
+
+  it.each(["different", "other-thread", "deleted"] as const)("does not announce success on a contradictory status receipt (%s)", async statusResponse => {
+    const w = world({ statusResponse });
+    expect(await w.run()).not.toBe(0);
+    expect(w.thread.status).toBe("active");
+    expect(w.methods()).toEqual(["GET", "GET", "POST", "PATCH"]);
+    expect(w.errs.join("\n")).toContain("unexpected status response");
+  });
+
+  it.each([false, true])("distinguishes chronological repetition from an older reply presented as latest (shuffled=%s)", async shuffled => {
+    const own = { id: 2, content: text, author: me };
+    const recent = { id: 3, content: "Please also verify the header.", author: reviewer };
+    const w = world({ comments: shuffled ? [root, recent, own] : [root, own, recent] });
+    expect(await w.run()).toBe(shuffled ? 1 : 0);
+    expect(w.writes()).toEqual(shuffled ? [] : ["POST", "PATCH"]);
+  });
+
+  it.each([false, true])("rejects a repeated latest ID that obscures a reviewer reply (reversed=%s)", async reverse => {
+    const replies = [{ id: 2, content: text, author: me }, { id: 2, content: "Check another case.", author: reviewer }];
+    const w = world({ comments: [root, ...(reverse ? replies.reverse() : replies)] });
+    expect(await w.run()).not.toBe(0);
+    expect(w.writes()).toEqual([]);
+  });
+
+  it("still answers a reviewer whose reply has the same wording", async () => {
+    const w = world({ comments: [root, { id: 2, content: text, author: reviewer }] });
+    expect(await w.run()).toBe(0);
+    expect(w.writes()).toEqual(["POST", "PATCH"]);
+    expect(w.thread.comments.at(-1)?.author).toEqual(me);
+  });
+
+  it("orders visible replies by ID, preserves a prior reply with signature text and ignores deleted/system comments", async () => {
+    const own = { id: 2, content: text + "\r\n\r\n*Written by AI*", author: me };
+    const w = world({ comments: [
+      { id: 3, content: "A status event", commentType: "system" }, own,
+      { id: 4, content: "Deleted content", isDeleted: true, author: reviewer }, root,
+    ] });
+    expect(await w.run()).toBe(0);
+    expect(w.writes()).toEqual(["PATCH"]);
+  });
+
+  it("uses the exact text of a stored Markdown link and ignores optional receipt link metadata", async () => {
+    const answer = "See [the checked export](https://example.invalid/export?kind=proof).";
+    const w = world();
+    expect(await w.run(answer)).toBe(0);
+    expect(await w.run(answer + "\n\nWritten by AI")).toBe(0);
+    expect(w.thread.comments).toHaveLength(2);
+    expect(w.thread.comments[1].content).toBe(answer);
+    expect(w.writes()).toEqual(["POST", "PATCH"]);
+  });
+
+  it.each(["wrong-content", "wrong-parent", "system", "stale-id"] as const)(
+    "reports uncertainty and leaves the status alone on a contradictory %s receipt", async receipt => {
+      const w = world({ receipt, save: false });
+      expect(await w.run()).not.toBe(0);
+      expect(w.thread.status).toBe("active");
+      expect(w.methods()).toEqual(["GET", "GET", "POST"]);
+    },
+  );
+
+  it("keeps the normal route fast when a new ID alone acknowledges the reply", async () => {
+    const w = world({ receipt: "id-only" });
+    expect(await w.run()).toBe(0);
+    expect(w.methods()).toEqual(["GET", "GET", "POST", "PATCH"]);
+  });
+
+  it("confirms a reply with a blank receipt only from a new latest answer by the actor", async () => {
+    const w = world({ receipt: "empty" });
+    expect(await w.run()).toBe(0);
+    expect(w.methods()).toEqual(["GET", "GET", "POST", "GET", "GET", "PATCH"]);
+    expect(w.thread.comments).toHaveLength(2);
+  });
+
+  it.each([{ save: false }, { newestReviewer: true }])(
+    "leaves the status alone when a blank receipt cannot be confirmed (%j)", async options => {
+      const w = world({ receipt: "empty", ...options });
+      expect(await w.run()).not.toBe(0);
+      expect(w.thread.status).toBe("active");
+      expect(w.writes()).toEqual(["POST"]);
+    },
+  );
+
+  it("recovers a lost reply on the next explicit attempt without another POST", async () => {
+    const w = world({ receipt: "lost" });
+    expect(await w.run()).not.toBe(0);
+    expect(w.thread.status).toBe("active");
+    expect(await w.run()).toBe(0);
+    expect(w.writes()).toEqual(["POST", "PATCH"]);
+  });
+
+  it.each(["repeat", "bad-page", "duplicate"] as const)(
+    "refuses any mutation for an incomplete or ambiguous list (%s)", async continuation => {
+      const w = world({ continuation });
+      expect(await w.run()).not.toBe(0);
+      expect(w.writes()).toEqual([]);
+      expect(w.calls).toHaveLength(3);
+    },
+  );
+
+  it("accepts a complete page sequence with distinct thread IDs", async () => {
+    const w = world({ continuation: "complete" });
+    expect(await w.run()).toBe(0);
+    expect(w.methods()).toEqual(["GET", "GET", "GET", "POST", "PATCH"]);
+  });
+});
