@@ -461,7 +461,7 @@ describe("dpek crossrepo status and link-prs", () => {
     const out = lines.join("\n");
     expect(out).toContain("story 7: 2 pull request(s) in 2 repo(s)");
     expect(out).toContain("test-project: feature/7-x -> main  ahead 3 behind 1  PR !11 active  tp-ci failed");
-    expect(out).toContain("test-developers: feature/7-x -> main  branch gone  PR !12 completed  no pipeline run");
+    expect(out).toContain("test-developers: feature/7-x -> main  branch not found  PR !12 completed  no pipeline run");
     expect(out).toContain("/_git/test-developers/pullrequest/12");
   });
 
