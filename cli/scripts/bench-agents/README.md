@@ -46,18 +46,24 @@ npm run --silent bench:repeat -- --assess ./results/main-1 --json
 
 Assessment reads saved results and regenerates the same registered plan using the original runner. It does not start OpenCode, npm or any provider request. Incomplete results remain visible and cannot confirm the targets.
 
-### Regenerate the tables and chart
+### Regenerate the tables and charts
 
-After all 32 blocks have been verified, print either view from those same files. In a UTF-8 shell, choose fresh output names outside the results directory.
+After all 32 blocks have been verified, print any view from those same files. In a UTF-8 shell, choose fresh output names outside the results directory.
 
 ```sh
 npm run --silent bench:repeat -- --assess ./results/main-1 --markdown > comparison.md
 npm run --silent bench:repeat -- --assess ./results/main-1 --svg > comparison.svg
+npm run --silent bench:repeat -- --assess ./results/main-1 --average time > time.svg
+npm run --silent bench:repeat -- --assess ./results/main-1 --average messages > messages.svg
+npm run --silent bench:repeat -- --assess ./results/main-1 --average tokens > tokens.svg
+npm run --silent bench:repeat -- --assess ./results/main-1 --average tools > tools.svg
 ```
 
-Each command returns the assessment status. A missed target (1) still produces a report. Insufficient evidence (2) can include fewer than 20 technical pairs. An unverified or incomplete block prevents both views. Run `--assess` without a view to diagnose collection issues. Shell redirection can still create an empty file on failure.
+Each command returns the assessment status. A missed target (1) still produces a report. Insufficient evidence (2) can include fewer than 20 technical pairs. An unverified or incomplete block prevents all views. Run `--assess` without a view to diagnose collection issues. Shell redirection can still create an empty file on failure.
 
-The table includes all four setups and the outcomes for each workflow and model. The chart uses the same zero-based scale for both workflows. It compares elapsed agent time only where both agents delivered technically. Both views keep regressions and missing measurements visible. Investigate any permission warning before publication even if the numeric targets pass.
+The table includes all four setups and the outcomes for each workflow and model. Each chart uses the same zero-based scale for both workflows. It compares means only where both agents delivered technically. The overall mean counts every eligible pair once. The full success counts include the failures. All views keep regressions and missing measurements visible. Investigate any permission warning before publication even if the numeric targets pass.
+
+The compact `--average` charts show agent seconds, the messages sent by the scripted user, tokens including reused input, or tool calls. Use `--average input` for fresh input tokens and `--average requests` for requests to the simulated service. A single tool can make several service requests. The token total measures activity and does not give a subscription price.
 
 ### Retry an infrastructure failure
 
