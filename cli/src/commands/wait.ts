@@ -581,8 +581,9 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   // a PR without any pipeline run and without a build policy: nothing will run, so nothing to wait for (at once)
   const policy = await import("../lib/policy.js");
   let initial: import("../lib/watch.js").Snapshot | undefined;
+  const deferDoneFailedDetails = !!(pr && o.review && o.failedLog && o.until === "done");
   if (pr && o.until === "done") {
-    initial = await watch.takeSnapshot(client, root, { pr }, o.reads);
+    initial = await watch.takeSnapshot(client, root, { pr }, o.reads, { deferFailedDetails: deferDoneFailedDetails });
     if (initial.prStatus && initial.prStatus !== "active")
       return { what, reason: "done", message: `${what} is ${initial.prStatus}`, failed: false };
     if (!linked && !o.review) await tldrFresh(ctx, t, pr, undefined, true, o.reads?.pr);
@@ -606,7 +607,7 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   const w = await watch.runWatch(pollCtx, { ...base, timeoutMs: left(o), pr, branch, until: o.until }, {
     earlyRecheck: o.quickReview && !!initial?.head && initial.builds.length > 0 && initial.builds.every(b => b.freshness === "earlier"),
     record: false, noChecksAfterMs: 60_000, waitPending: o.background, automaticBranch: o.automaticBranch,
-    explicitBranch, onFirstSnapshot, client, initial, reads: o.reads, stop: o.stop,
+    explicitBranch, onFirstSnapshot, client, initial, reads: o.reads, stop: o.stop, deferDoneFailedDetails,
   });
   const { sha7 } = await import("../lib/pipeline.js");
   // the newest run is of an earlier commit than the one that was pushed: its outcome is not the answer, the line names both
