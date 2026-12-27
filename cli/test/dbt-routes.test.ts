@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { fakeDbt, makeProject, manifestJson, PROJECT_FILES, put, runResults } from "./dbt-helpers.js";
-import { makeRepo, sh, write } from "./helpers.js";
+import { fakeFetch, makeRepo, sh, write } from "./helpers.js";
 
 const VERSION = "Core:\n  - installed: 1.12.7\nPlugins:\n  - duckdb: 1.10.0\n";
 const FAILURE = {
@@ -112,6 +112,33 @@ describe("dbt through the public CLI router", () => {
     expect(JSON.parse(dbt.lines.join("\n"))).toMatchObject({
       changedFiles: ["models/staging/stg_orders.sql"], changed: [expect.objectContaining({ name: "stg_orders" })], written: false,
     });
+    expect(dbt.calls).toEqual([]);
+
+    write(dir, ".agents/skills/_shared/references/team.yaml", "language: en\npullRequest:\n  tldr: false\n");
+    const pr = { pullRequestId: 7, title: "Synthetic", status: "active", sourceRefName: "refs/heads/feature/7-db",
+      targetRefName: "refs/heads/main", description: "## Summary\n\nKeep this text.\n" };
+    const f = fakeFetch([
+      { match: /pullrequests\/7\?/i, respond: () => ({ body: pr }) },
+      { method: "PATCH", match: /pullrequests\/7\?/i, respond: ({ body }) => {
+        Object.assign(pr, body);
+        return { body: pr };
+      } },
+    ]);
+    dbt.ctx.fetch = f.fn;
+    const publish = ["dbt", "impact", "--base", "fixture-base", "--pr", "7", "--write"];
+    const publishJson = async () => {
+      dbt.lines.length = 0;
+      expect(await main([...publish, "--json"], dbt.ctx)).toBe(0);
+      return JSON.parse(dbt.lines.join("\n"));
+    };
+    expect(await publishJson()).toMatchObject({ pr: 7, written: true });
+    expect(pr.description).toContain("## Summary\n\nKeep this text.");
+    expect(pr.description).toContain("stg_orders");
+    expect(await publishJson()).toMatchObject({ pr: 7, written: false });
+    dbt.lines.length = 0;
+    expect(await main(publish, dbt.ctx)).toBe(0);
+    expect(dbt.lines.join("\n")).not.toContain("written to the");
+    expect(f.calls.filter(c => c.method === "PATCH")).toHaveLength(1);
     expect(dbt.calls).toEqual([]);
   });
 });

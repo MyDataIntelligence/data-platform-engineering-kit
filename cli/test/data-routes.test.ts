@@ -147,6 +147,13 @@ dataChecks:
     expect(f.calls.filter(c => c.method === "PATCH")).toHaveLength(1);
     expect(pr.description).toContain("## Summary\n\nKeep this text.");
     expect(pr.description).toContain("| gold.orders | count | 10 | 14 | +4 (+40%) |");
+    lines.length = 0;
+    expect(await main(["pr", "data-diff", "--pr", "7", "--write", "--json"], ctx)).toBe(0);
+    expect(JSON.parse(lines[0])).toMatchObject({ pr: 7, written: false });
+    lines.length = 0;
+    expect(await main(["pr", "data-diff", "--pr", "7", "--write"], ctx)).toBe(0);
+    expect(lines.join("\n")).not.toContain("written to the");
+    expect(f.calls.filter(c => c.method === "PATCH")).toHaveLength(1);
   });
 
   it("turns a staged Sonar finding into exit 51 and keeps the masked value out of JSON and text", async () => {
