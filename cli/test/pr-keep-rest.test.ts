@@ -11,7 +11,9 @@ const prefix = "\uFEFF## Samenvatting   ##\r\n\r\nBehoud   deze regel.\r\n\r\n\r
 const suffix = "## Commits\r\n\r\n  - 0a2e3bf  \r\n\r\n## Links ##\r\n\r\nn.v.t.";
 const old = prefix + "\r\nEerste proef geslaagd.\r\n\r\n" + suffix;
 
-async function update(description: string, args: string[], status = "active") {
+async function update(description: string, args: string[], status = "active", duringPolicy?: (pr: {
+  description: string; sourceRefName: string; status: string;
+}) => void) {
   const dir = tmp();
   sh(dir, ["init", "-b", "main"]);
   sh(dir, ["config", "remote.origin.url", "https://dev.azure.com/ferron-org/test-project/_git/test-repo"]);
@@ -21,7 +23,10 @@ async function update(description: string, args: string[], status = "active") {
   const http = fakeFetch([
     { match: /pullrequests\/42\?/i, respond: () => ({ body: pr }) },
     { method: "PATCH", match: /pullrequests\/42\?/i, respond: () => ({ body: {} }) },
-    { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
+    { match: /policy\/evaluations/, respond: () => {
+      duringPolicy?.(pr);
+      return { body: { value: [] } };
+    } },
     { match: /pullrequests\/42\/threads/i, respond: () => ({ body: { value: [] } }) },
   ]);
   const { ctx, errs, lines } = ctxFor(dir, http.fn);
@@ -35,7 +40,7 @@ describe("pr update --keep-rest", () => {
     expect(rc, errs.join("\n")).toBe(0);
     expect(writes).toHaveLength(1);
     expect(writes[0].body).toEqual({ description: prefix + "\r\nEerste proef geslaagd.\r\n\r\nEen tweede proef is geslaagd.\r\n\r\n" + suffix });
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(5);
     expect(calls.some((c) => c.url.includes("/policy/evaluations"))).toBe(true);
     expect(calls.some((c) => c.url.includes("/threads"))).toBe(true);
     expect(calls.some((c) => /\/commits|\/properties|\/workitems/.test(c.url))).toBe(false);
@@ -90,7 +95,38 @@ describe("pr update --keep-rest", () => {
     expect(await main(argv, ctx), errs.join("\n")).toBe(0);
     expect(pr.description).toBe(liveAfter);
     expect(f.calls.filter(c => c.method === "PATCH").map(c => c.body)).toEqual([{ description: liveAfter }]);
-    expect(f.calls.filter(c => c.method === "GET" && /pullrequests\/42\?/.test(c.url))).toHaveLength(3);
+    expect(f.calls.filter(c => c.method === "GET" && /pullrequests\/42\?/.test(c.url))).toHaveLength(4);
+  });
+
+  it("rebases a scoped append when only a different section changed during policy reads", async () => {
+    const colleague = "Een opmerking van een collega.";
+    const liveBefore = old.replace("Behoud   deze regel.", colleague);
+    const { rc, writes, errs } = await update(old, ["--keep-rest", "--append-file", "note.md"], "active",
+      pr => { pr.description = liveBefore; });
+    expect(rc, errs.join("\n")).toBe(0);
+    expect(writes.map(w => w.body)).toEqual([{
+      description: liveBefore.replace("Eerste proef geslaagd.", "Eerste proef geslaagd.\r\n\r\nEen tweede proef is geslaagd."),
+    }]);
+  });
+
+  it.each(["section", "branch", "status"] as const)("stops a scoped write when the %s changed after it was prepared", async changed => {
+    const { rc, writes, errs } = await update(old, ["--keep-rest", "--replace-file", "note.md"], "active",
+      pr => {
+        if (changed === "section") pr.description = old.replace("Eerste proef geslaagd.", "Nieuw bewijs van een collega.");
+        if (changed === "branch") pr.sourceRefName = "refs/heads/another";
+        if (changed === "status") pr.status = "completed";
+      });
+    expect(rc).not.toBe(0);
+    expect(writes).toEqual([]);
+    expect(errs.join("\n")).toContain("Nothing written");
+  });
+
+  it("stops a regular description update when a colleague edited it after the first read", async () => {
+    const { rc, writes, errs } = await update(old, ["--replace-file", "note.md"], "active",
+      pr => { pr.description = old.replace("Behoud   deze regel.", "Een opmerking van een collega."); });
+    expect(rc).not.toBe(0);
+    expect(writes).toEqual([]);
+    expect(errs.join("\n")).toContain("the description changed");
   });
 
   it("preserves previous-name markers literally with --keep-rest, and still migrates on a normal update", async () => {

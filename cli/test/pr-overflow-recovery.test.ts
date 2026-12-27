@@ -121,6 +121,25 @@ describe("uncertain overflow or PR description mutation", () => {
     }
   });
 
+  it.each(["pr", "comment"] as const)("reports a partial guarded update if the %s changes between separate writes", async change => {
+    const t = fixture();
+    t.w.fail = (c) => {
+      if (!commentPatch(c)) return;
+      if (change === "pr") t.pr().description = "Someone else's description";
+      t.root().content = change === "comment" ? "**Full description**\n\nSomeone else's evidence" : NEXT;
+      return { status: 200, message: "recorded" };
+    };
+    await expect(writeDescription(t.client, ID, fit, "en", {}, {
+      prepare(current) {
+        if (current.description !== "Old short text") throw Error("changed");
+      },
+    })).rejects.toThrow("the description was not updated");
+    expect(t.pr().description).toBe(change === "pr" ? "Someone else's description" : "Old short text");
+    expect(t.root().content).toBe(change === "pr" ? NEXT : "**Full description**\n\nSomeone else's evidence");
+    expect(t.mutations().filter(commentPatch)).toHaveLength(1);
+    expect(t.mutations().filter(prPatch)).toHaveLength(0);
+  });
+
   it("reports uncertainty when the description applied but another edit made the comment unverifiable", async () => {
     const t = fixture();
     t.w.fail = (c) => {

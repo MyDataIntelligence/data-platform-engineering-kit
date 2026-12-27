@@ -633,13 +633,27 @@ export function sectionInput(text: string, requested: string, actual: string): s
 
 /** Preserve every character outside one existing, unambiguous heading. Refuse an
  * overflow or broken fence instead of accidentally hiding or moving a later section. */
-export function editSectionInPlace(description: string, heading: string, change: { append?: string; replace?: string }): string {
+function inPlaceSection(description: string, heading: string) {
   const lines = description.split("\n");
   const { headings, fence } = sectionLines(lines.map((line, i) => (i ? line : line.replace(/^\uFEFF/, "")).replace(/\r$/, "")));
   const matches = headings.filter((h) => h.heading === heading);
   if (matches.length !== 1) throw new DpekError(`--keep-rest needs one existing section named "${heading}": nothing written`);
   const from = matches[0].line + 1;
   const until = headings[headings.indexOf(matches[0]) + 1]?.line ?? lines.length;
+  return { lines, from, until, fence };
+}
+
+/** Compare the exact target section before rebasing a scoped edit onto a newer description. */
+export function sameSectionInPlace(before: string, current: string, heading: string): boolean {
+  const section = (text: string) => {
+    const { lines, from, until } = inPlaceSection(text, heading);
+    return lines.slice(from - 1, until).join("\n");
+  };
+  return section(before) === section(current);
+}
+
+export function editSectionInPlace(description: string, heading: string, change: { append?: string; replace?: string }): string {
+  const { lines, from, until, fence } = inPlaceSection(description, heading);
   const original = lines.slice(from, until).join("\n");
   const text = (change.replace ?? change.append ?? "").trim();
   if (fence || sectionLines(text.split(/\r?\n/)).fence) throw new DpekError("--keep-rest needs closed code fences and comments: nothing written");

@@ -1,8 +1,9 @@
 import { dpekMarks } from "./aihubMarks.js";
-import { AdoWriteUncertain, type AdoClient } from "./ado.js";
+import { AdoWriteUncertain, type AdoClient, type PullRequest } from "./ado.js";
 import { readLiveState } from "./adoCache.js";
 import { isDeepStrictEqual } from "node:util";
 import { DpekError } from "./errors.js";
+import { trace } from "./trace.js";
 import { hasOverflowPointer, overflowTitle, rehydrate, splitOverflow } from "./templates.js";
 import { stripSignature } from "./noSignature.js";
 
@@ -52,12 +53,16 @@ export async function fullDescription(client: AdoClient, prId: number, descripti
   } catch (e) {
     throw new DpekError(`the rest of the description of PR !${prId} is in a PR comment, and that could not be read (${(e as Error).message.split("\n")[0]}): nothing written${AGAIN}`);
   }
-  const content = dpekMarks(overflowThread(threads)?.comments?.[0]?.content ?? "");
   const lost: string[] = [];
-  const whole = rehydrate(text, content.replace(/^\*\*[^*\n]*\*\*/, ""), lost);
+  const whole = rehydrateDescription(text, overflowThread(threads), lost);
   if (cut) cut.push(...lost);
   else if (lost.length) throw new DpekError(`PR !${prId}: ${lostRestLine(lost[0], prId)}; nothing written`);
   return whole;
+}
+
+function rehydrateDescription(text: string, thread: Thread | undefined, lost: string[]): string {
+  const content = dpekMarks(thread?.comments?.[0]?.content ?? "");
+  return rehydrate(text, content.replace(/^\*\*[^*\n]*\*\*/, ""), lost);
 }
 
 /** For the answer: a section that ends with the pointer while no comment holds its rest (a comment call that failed), and the way out. */
@@ -143,6 +148,7 @@ async function restoreOverflow(client: AdoClient, prId: number, written: Thread,
 }
 
 interface OverflowWrite {
+  changed: boolean;
   url: string;
   undo: () => Promise<void>;
   verify: () => Promise<boolean>;
@@ -163,6 +169,7 @@ async function putOverflow(client: AdoClient, prId: number, overflow: string, la
     const root = old.comments![0];
     if (!validId(root.id)) throw new DpekError("the overflow comment has no readable identity; nothing written");
     if (oldContent === content) return {
+      changed: false,
       url: threadUrl(client.prUrl(prId), old.id),
       undo: async () => {},
       verify: () => verify(old),
@@ -189,6 +196,7 @@ async function putOverflow(client: AdoClient, prId: number, overflow: string, la
     }
   }
   return {
+    changed: true,
     url: threadUrl(client.prUrl(prId), written.id),
     undo: () => restoreOverflow(client, prId, written, content, oldContent),
     verify: () => verify(written),
@@ -200,25 +208,52 @@ export async function postOverflow(client: AdoClient, prId: number, overflow: st
   return (await putOverflow(client, prId, overflow, lang, await readThreads(client, prId))).url;
 }
 
+interface DescriptionGuard {
+  /** Check the late PR snapshot. A scoped edit may return an independently rebased description. */
+  prepare: (current: PullRequest) => string | undefined;
+  /** A description that was assembled with its original overflow comment. */
+  previousWhole?: string;
+}
+
 /**
  * Write the overflow first, then the description. If the second response is uncertain, read back its complete effect.
  * Restore the comment only on a definite rejection and unchanged description. A stale read after
  * a timeout cannot rule out a delayed write that still needs the new evidence.
  */
-export async function writeDescription(client: AdoClient, prId: number, fitIn: { description: string; overflow?: string }, lang?: string, fields: Record<string, unknown> = {}): Promise<string | undefined> {
+export async function writeDescription(client: AdoClient, prId: number, fitIn: { description: string; overflow?: string }, lang?: string, fields: Record<string, unknown> = {}, guard?: DescriptionGuard): Promise<string | undefined> {
   // no "written by AI" line under the text (the user's rule; noSignature.ts)
   const fit = { description: stripSignature(fitIn.description), ...(fitIn.overflow ? { overflow: stripSignature(fitIn.overflow) } : {}) };
   const path = `${client.repoPath()}/pullrequests/${prId}`;
-  const read = async (): Promise<Record<string, unknown> & { description: string }> => {
+  const read = async (): Promise<PullRequest & Record<string, unknown> & { description: string }> => {
     readLiveState();
-    const pr = await client.get<Record<string, unknown>>(path);
+    const pr = await client.get<PullRequest & Record<string, unknown>>(path);
     if (!pr || pr.pullRequestId !== prId || (pr.description !== undefined && typeof pr.description !== "string")) throw new DpekError("the PR description could not be read back");
     return { ...pr, description: typeof pr.description === "string" ? pr.description : "" };
   };
-  const patch = { ...fields, description: fit.description };
-  // Only an overflowing update needs the old description to decide whether rollback is safe.
-  const before = fit.overflow ? await read() : undefined;
-  const put = fit.overflow ? await putOverflow(client, prId, fit.overflow, lang, await readThreads(client, prId)) : undefined;
+  // Only a guarded edit or overflow rollback needs a pre-write snapshot.
+  // Read the overflow first so the PR detail is the last read before the first write.
+  const guarded = trace.dryRun ? undefined : guard;
+  const threads = guarded && (fit.overflow || guarded.previousWhole !== undefined) ? await readThreads(client, prId) : undefined;
+  const before = fit.overflow || guarded ? await read().catch(e => {
+    if (!guarded) throw e;
+    throw new DpekError(`PR !${prId}: the current description could not be verified. Inspect the PR before retrying. Nothing written.`);
+  }) : undefined;
+  const replacement = before && guarded?.prepare(before);
+  if (guarded?.previousWhole !== undefined &&
+      rehydrateDescription(dpekMarks(before!.description), uniqueOverflow(threads!), []) !== guarded.previousWhole)
+    throw new DpekError(`PR !${prId}: the overflow text changed while preparing this update. Inspect the current PR and its overflow comment before retrying. Nothing written.`);
+  const patch = { ...fields, description: replacement ?? fit.description };
+  const put = fit.overflow ? await putOverflow(client, prId, fit.overflow, lang, threads ?? await readThreads(client, prId)) : undefined;
+  if (guarded && put?.changed) {
+    // Separate mutations cannot be atomic. Never overwrite a description or
+    // comment that visibly changed between these two writes.
+    try {
+      if (!await put.verify()) throw new DpekError("the overflow comment could not be verified");
+      guarded.prepare(await read());
+    } catch {
+      throw new DpekError(`PR !${prId}: the description was not updated. The overflow comment was left as found after its update step. Inspect both before retrying; do not reappend already saved text.`);
+    }
+  }
   try {
     await client.patch(path, patch);
   } catch (e) {
@@ -229,7 +264,7 @@ export async function writeDescription(client: AdoClient, prId: number, fitIn: {
       throw new DpekError(`PR !${prId}: the requested description was read back, but its overflow comment could not be verified. The comment was left intact. Inspect the PR before retrying.`);
     }
     if (uncertain || (put && (!current || current.description !== before?.description)))
-      throw new DpekError(`PR !${prId}: the description write could not be verified (${(e as Error).message}). ${put ? "The overflow comment was left intact. " : ""}Inspect the PR before retrying.`);
+      throw new DpekError(`PR !${prId}: the description write could not be verified (${(e as Error).message}). ${put ? "The overflow comment was left intact. " : ""}Inspect the PR before retrying. Check for the requested text before repeating an append.`);
     try {
       await put?.undo();
     } catch (undo) {
