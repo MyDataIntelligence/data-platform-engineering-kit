@@ -77,6 +77,7 @@ function fakeAdo(o: { createdBy?: string; description?: string; type?: string } 
     comments: [] as { id: number; text: string; createdBy?: { id: string; uniqueName?: string } }[],
   };
   let next = 900;
+  let rev = 3;
   let att = 0;
   const routes: Route[] = [
     { match: /connectionData/, respond: () => ({ body: { authenticatedUser: { id: "me-id", properties: { Account: { $value: "me@example.test" } } } } }) },
@@ -96,14 +97,17 @@ function fakeAdo(o: { createdBy?: string; description?: string; type?: string } 
       method: "PATCH",
       match: /wit\/workitems\/55\?/i,
       respond: (c) => {
-        for (const op of c.body as { path: string; value: any }[]) {
+        const ops = c.body as { op: string; path: string; value: any }[];
+        if (ops.some((op) => op.op === "test" && op.path === "/rev" && op.value !== rev))
+          return { status: 412, body: { message: "Revision changed" } };
+        for (const op of ops) {
           if (op.path.startsWith("/fields/")) store.fields[op.path.slice(8)] = op.value;
           if (op.path === "/relations/-") store.relations.push(op.value);
         }
-        return { body: { id: 55, fields: store.fields } };
+        return { body: { id: 55, rev: ++rev, fields: store.fields } };
       },
     },
-    { match: /wit\/workitems\/55\?/i, respond: () => ({ body: { id: 55, rev: 3, fields: store.fields, relations: store.relations } }) },
+    { match: /wit\/workitems\/55\?/i, respond: () => ({ body: { id: 55, rev, fields: store.fields, relations: store.relations } }) },
   ];
   return { store, routes };
 }

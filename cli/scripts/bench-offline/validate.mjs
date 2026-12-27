@@ -43,7 +43,7 @@ export function validateCase(o) {
   const lost = LOST_CASES.includes(mode);
   const requests = steps.flatMap(s => s.events.filter(e => e.kind === "request"));
   const expectedSteps = { combined: 1, split: 3, "late-proof": 4, scoped: 1, properties: 2, "property-repair": 2, "test-stop": 1, explain: 1, "lost-pr": 1, "lost-pr-wrong-head": 1, "wait-review": 2 };
-  const apiBudget = { combined: 5, split: 5, "late-proof": 12, scoped: 4, properties: 16, "property-repair": 17, "test-stop": 0, explain: 6, "lost-pr": 10, "lost-pr-wrong-head": 10, "wait-review": 22 };
+  const apiBudget = { combined: 5, split: 5, "late-proof": 12, scoped: 5, properties: 16, "property-repair": 17, "test-stop": 0, explain: 6, "lost-pr": 10, "lost-pr-wrong-head": 10, "wait-review": 22 };
   const gitBudget = { combined: 40, split: 40, "late-proof": 50, scoped: 12, properties: 24, "property-repair": 24, "test-stop": 20, explain: 12, "lost-pr": 40, "lost-pr-wrong-head": 40, "wait-review": 24 };
   const baseline = {
     expectedExits: steps.length === expectedSteps[mode] && steps.every(s => s.status === (mode === "test-stop" || mode === "lost-pr-wrong-head" ? 1 : 0)),
@@ -121,7 +121,10 @@ export function validateCase(o) {
     noReviewMutation: equal(initial.state.threads, final.state.threads),
     observedExample: exampleVerified === true,
     boundedWrites: mode === "scoped"
-      ? m.writes === 1 && m.apiCalls === 4 && m.routes["PATCH pr-patch"] === 1 && m.routes["GET policies"] === 1 && m.routes["GET threads"] === 1
+      ? m.writes === 1 && equal(requests.map(r => [r.method, r.route]), [
+          ["GET", "pr"], ["GET", "policies"], ...(o.historical === true && m.apiCalls === 4 ? [] : [["GET", "pr"]]),
+          ["PATCH", "pr-patch"], ["GET", "threads"],
+        ])
       : m.routes["PATCH pr-patch"] === 2 && m.routes["GET properties"] === 2 && (m.routes["PATCH properties"] ?? 0) === (mode === "property-repair" ? 1 : 0) && m.writes === (mode === "property-repair" ? 3 : 2),
   };
 }

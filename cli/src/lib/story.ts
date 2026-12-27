@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { refinementPath } from "./storyNoRepo.js";
-import type { AdoClient } from "./ado.js";
+import { AdoHttpError, AdoWriteUncertain, type AdoClient } from "./ado.js";
+import { trace } from "./trace.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { packRoot } from "./pack.js";
@@ -631,6 +632,7 @@ export const isGap = (body: string, empty: string): boolean => isEmptyText(body,
 
 export interface Story {
   id: number;
+  rev?: number;
   type: string;
   state: string;
   title: string;
@@ -640,15 +642,16 @@ export interface Story {
 }
 
 export async function getStory(client: AdoClient, id: number): Promise<Story> {
-  return storyOf(client, id, await client.get<{ id: number; fields: Record<string, any>; relations?: { rel: string; url: string }[] }>(`wit/workitems/${id}`, { $expand: "relations" }));
+  return storyOf(client, id, await client.get<{ id: number; rev?: number; fields: Record<string, any>; relations?: { rel: string; url: string }[] }>(`wit/workitems/${id}`, { $expand: "relations" }));
 }
 
 /** The story from a work item read with its relations (`wit/workitems/<id>?$expand=relations`). */
-export function storyOf(client: AdoClient, id: number, r: { id?: number; fields: Record<string, any>; relations?: { rel: string; url: string }[] }): Story {
+export function storyOf(client: AdoClient, id: number, r: { id?: number; rev?: number; fields: Record<string, any>; relations?: { rel: string; url: string }[] }): Story {
   const parentRel = (r.relations ?? []).find((x) => x.rel === "System.LinkTypes.Hierarchy-Reverse");
   const parent = parentRel ? Number(/(\d+)$/.exec(parentRel.url)?.[1]) : undefined;
   return {
     id: r.id ?? id,
+    ...(typeof r.rev === "number" && Number.isSafeInteger(r.rev) && r.rev > 0 ? { rev: r.rev } : {}),
     type: r.fields["System.WorkItemType"] ?? "",
     state: r.fields["System.State"] ?? "",
     title: r.fields["System.Title"] ?? "",
@@ -791,6 +794,7 @@ export async function storyRefine(ctx: Ctx, o: { id: number; bodyFile?: string; 
       : `${label} ${s.id} '${s.title}': no gaps; all template sections are filled; template: ${found.source}`;
   }
 
+  if (s.id !== o.id) throw new DpekError(`Azure DevOps returned a different story for item ${o.id}. Check the story before retrying. Nothing written.`);
   const read = parseSections(readUtf8(o.bodyFile));
   // the build-up's Dutch headings: the description and the criteria field, whatever language the body is in
   const patch = found.buildUp ? { ...read, sections: read.sections.map((x) => ({ ...x, heading: canonicalHeading(x.heading) })) } : read;
@@ -798,10 +802,42 @@ export async function storyRefine(ctx: Ctx, o: { id: number; bodyFile?: string; 
   // only the sections of the body file are written; the other sections and fields stay as they are stored, empty ones too
   const { fields, changed, notes } = sectionWrites(team, s.fields, heads, layout, patch.sections, empty);
   const written = Object.entries(fields).filter(([f, v]) => v !== String(s.fields[f] ?? "") && v !== "");
-  const ops: unknown[] = written.map(([f, v]) => ({ op: "add", path: `/fields/${f}`, value: v }));
-  ops.push({ op: "add", path: "/fields/System.History", value: `Refined: ${changed.join(", ")}` });
-  await client.jsonPatch("PATCH", `wit/workitems/${o.id}`, ops);
+  let outcome = `refined: ${s.url} (${changed.join(", ")})`;
+  if (written.length) {
+    const ops: unknown[] = s.rev === undefined ? [] : [{ op: "test", path: "/rev", value: s.rev }];
+    ops.push(...written.map(([f, v]) => ({ op: "add", path: `/fields/${f}`, value: v })));
+    ops.push({ op: "add", path: "/fields/System.History", value: `Refined: ${changed.join(", ")}` });
+    const path = `wit/workitems/${o.id}`;
+    const inspect = `Read the current story and check its history or comments before retrying: ${s.url}`;
+    type Receipt = { id?: number; rev?: number; fields?: Record<string, unknown> };
+    let receipt: Receipt | undefined;
+    let uncertain = "Azure DevOps did not confirm the refinement";
+    try {
+      receipt = await client.jsonPatch<Receipt>("PATCH", path, ops);
+    } catch (e) {
+      if (e instanceof AdoHttpError && [409, 412].includes(e.status))
+        throw new DpekError(`${e.message}. The refinement was not accepted. ${inspect}`);
+      if (!(e instanceof AdoWriteUncertain)) throw e;
+      uncertain = e.message;
+    }
+    if (!trace.dryRun && typeof receipt?.id === "number" && receipt.id !== o.id)
+      throw new DpekError(`Azure DevOps answered for a different story. The refinement is uncertain. ${inspect}`);
+    const matches = (item: Receipt | undefined) => item?.id === o.id
+      && written.every(([field, value]) => item.fields?.[field] === value)
+      && (s.rev === undefined || (typeof item.rev === "number" && Number.isSafeInteger(item.rev) && item.rev > s.rev));
+    // Older servers can acknowledge the item without revision metadata. A
+    // missing identity still needs verification, even on that legacy path.
+    const acknowledged = receipt?.id === o.id && (matches(receipt)
+      || (s.rev === undefined && receipt.fields === undefined));
+    if (!trace.dryRun && !acknowledged) {
+      const current = await client.get<Receipt>(path).catch(() => undefined);
+      if (!matches(current)) throw new DpekError(`${uncertain}. The requested values could not be verified. ${inspect}`);
+      notes.push("requested values verified by reading the story after an uncertain update");
+    }
+  } else {
+    outcome = "already up to date (nothing written)";
+  }
   return o.json
-    ? JSON.stringify({ id: o.id, type: s.type, url: s.url, changed, fields: written.map(([f]) => f), ...(notes.length ? { notes } : {}), template: found.source })
-    : `${label} ${o.id} refined: ${s.url} (${changed.join(", ")})${notes.map((n) => `; ${n}`).join("")}; template: ${found.source}`;
+    ? JSON.stringify({ id: o.id, type: s.type, url: s.url, changed: written.length ? changed : [], fields: written.map(([f]) => f), ...(notes.length ? { notes } : {}), template: found.source })
+    : `${label} ${o.id} ${outcome}${notes.map((n) => `; ${n}`).join("")}; template: ${found.source}`;
 }

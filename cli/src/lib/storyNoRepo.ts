@@ -138,11 +138,11 @@ interface TemplateOpts {
 }
 
 /** One read returns the headings and optionally the path for the draft. Existing text is never overwritten. */
-export function templateView(ctx: Ctx, t: { source: string; kind: string; text: string }, o: TemplateOpts): string {
+export function templateView(ctx: Ctx, t: { source: string; kind: string; text: string; warning?: string }, o: TemplateOpts): string {
   const language = o.language ? `\nWrite the title and content in ${o.language}. Keep these headings unchanged.` : "";
   const path = o.draft ? draftFile(ctx, o.name ?? "story.md", !o.name) : undefined;
-  if (o.json) return JSON.stringify({ template: t.source, kind: t.kind, text: t.text, draftFile: path });
-  return `template: ${t.source}${language}${path ? `\ndraft file: ${path}` : ""}\n\n${t.text.trimEnd()}`;
+  if (o.json) return JSON.stringify({ template: t.source, kind: t.kind, text: t.text, draftFile: path, warning: t.warning });
+  return `template: ${t.source}${t.warning ? `\nwarning: ${t.warning}` : ""}${language}${path ? `\ndraft file: ${path}` : ""}\n\n${t.text.trimEnd()}`;
 }
 
 export async function storyTemplateNoRepo(ctx: Ctx, o: NoRepoOpts & TemplateOpts): Promise<string> {

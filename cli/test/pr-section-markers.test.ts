@@ -28,7 +28,7 @@ describe("pr update --section --replace-* keeps the team's markers", () => {
     const existing = { pullRequestId: 42, title: "t", status: "active", description, sourceRefName: "refs/heads/feature/1234-export", targetRefName: "refs/heads/main" };
     const { fn, calls } = fakeFetch([
       { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing }) },
-      { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: {} }) },
+      { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
     ]);
     const { ctx } = ctxFor(dir, fn);
     expect(await main(["pr", "update", "--pr", "42", "--section", "Samenvatting", "--replace-text", "De export slaat lege dagen niet meer over."], ctx)).toBe(0);

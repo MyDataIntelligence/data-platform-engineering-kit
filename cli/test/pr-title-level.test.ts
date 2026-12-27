@@ -99,7 +99,7 @@ function setup(team = TEAM) {
 const EMPTY = `## Samenvatting\n\nDe export maakt nu een bestand per dag.\n\n## Tests\n\nNog niet uitgevoerd.\n\n## ${BLOCK}\n\n- Change type: <feature | bugfix | hotfix | config>\n- Release summary: <one sentence>\n- Required user actions: None|<...>\n`;
 const routes = (patched: any[], title = "Export per dag", description = EMPTY, [source, target] = ["staging", "main"]): Route[] => [
   { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: { pullRequestId: 42, title, status: "active", description, sourceRefName: `refs/heads/${source}`, targetRefName: `refs/heads/${target}` } }) },
-  { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: {} }) },
+  { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: { pullRequestId: 42, ...c.body } }) },
   { match: /repositories\/test-repo\?/, respond: () => ({ body: { id: "repo-1", project: { id: "proj-1" } } }) },
   { match: /policy\/evaluations\?/, respond: () => ({ body: { value: [] } }) },
 ];

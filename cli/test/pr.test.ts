@@ -134,7 +134,7 @@ describe("dpek pr create", () => {
     const { dir } = setup();
     const { fn, calls } = fakeFetch(
       adoRoutes(
-        [{ method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: {} }) }],
+        [{ method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) }],
         { existing: { pullRequestId: 42, status: "active", sourceRefName: "refs/heads/feature/1234-zoekfunctie", targetRefName: "refs/heads/main" } },
       ),
     );
@@ -259,7 +259,7 @@ describe("dpek pr update", () => {
     writeFileSync(f, "Extra uitleg met é.", "utf8");
     const { fn, calls } = fakeFetch([
       { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing }) },
-      { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: {} }) },
+      { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
     ]);
     const { ctx, lines } = ctxFor(dir, fn);
     expect(await main(["pr", "update", "--pr", "https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/42", "--section", "Beschrijving", "--append-file", f, "--draft", "true"], ctx)).toBe(0);
@@ -273,12 +273,19 @@ describe("dpek pr update", () => {
     const { dir } = setup();
     const long = Array.from({ length: 120 }, (_, i) => `- Stap ${i}: de selector kiest model ${i} en de run is groen.`).join("\n");
     let thread: any;
+    const pr = { ...existing };
     const { fn, calls } = fakeFetch([
       { match: /pullrequests\/42\/threads/, respond: () => ({ body: { value: thread ? [thread] : [] } }) },
       { method: "POST", match: /pullrequests\/42\/threads/, respond: (c) => ((thread = { id: 7, comments: [{ id: 1, content: c.body.comments[0].content }] }), { body: { id: 7 } }) },
-      { method: "PATCH", match: /pullrequests\/42\/threads\/7\/comments\/1/, respond: () => ({ body: {} }) },
-      { match: /pullrequests\/42/, respond: () => ({ body: existing }) },
-      { method: "PATCH", match: /pullrequests\/42\?/, respond: () => ({ body: {} }) },
+      { method: "PATCH", match: /pullrequests\/42\/threads\/7\/comments\/1/, respond: c => {
+        thread.comments[0].content = c.body.content;
+        return { body: {} };
+      } },
+      { match: /pullrequests\/42/, respond: () => ({ body: pr }) },
+      { method: "PATCH", match: /pullrequests\/42\?/, respond: c => {
+        Object.assign(pr, c.body);
+        return { body: {} };
+      } },
     ]);
     const { ctx, lines, errs } = ctxFor(dir, fn);
     expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--replace-text", long], ctx)).toBe(0);
@@ -296,6 +303,23 @@ describe("dpek pr update", () => {
     expect(await main(["pr", "update", "--pr", "42", "--section", "Tests", "--replace-text", long + "\n- Nog een stap."], ctx)).toBe(0);
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
     expect(calls.find((c) => /threads\/7\/comments\/1/.test(c.url))!.body.content).toContain("- Nog een stap.");
+  });
+
+  it.each(["normal", "lost", "not applied"] as const)("reads back a title-only PATCH only on an uncertain response (%s)", async mode => {
+    const { dir } = setup();
+    const pr = { ...existing };
+    const f = fakeFetch([
+      { match: /pullrequests\/42\?/, respond: () => ({ body: pr }) },
+      { method: "PATCH", match: /pullrequests\/42\?/, respond: c => {
+        if (mode !== "not applied") Object.assign(pr, c.body);
+        return mode === "normal" ? { body: pr } : { status: 504, body: { message: "Synthetic response loss" } };
+      } },
+    ]);
+    const { ctx, errs } = ctxFor(dir, f.fn);
+    expect(await main(["pr", "update", "--pr", "42", "--title", "Explicit title"], ctx)).toBe(mode === "not applied" ? 1 : 0);
+    expect(f.calls.filter(c => c.method === "GET" && /pullrequests\/42\?/.test(c.url))).toHaveLength(mode === "normal" ? 1 : 2);
+    expect(f.calls.filter(c => c.method === "PATCH").map(c => c.body)).toEqual([{ title: "Explicit title" }]);
+    if (mode === "not applied") expect(errs.join("\n")).toContain("Inspect the PR before retrying");
   });
 
   it("rejects an update without changes", async () => {
@@ -341,7 +365,7 @@ describe("dpek pr, one-call agent flows", () => {
     const existing = { pullRequestId: 42, title: "t", status: "active", description: "## Samenvatting\n\nEerste.\n\n## Testen\n\nUnit-test gedraaid.\n", sourceRefName: "refs/heads/x", targetRefName: "refs/heads/main" };
     const { fn, calls } = fakeFetch([
       { match: new RegExp(PR_BASE + "/42\?"), respond: () => ({ body: existing }) },
-      { method: "PATCH", match: new RegExp(PR_BASE + "/42\?"), respond: () => ({ body: {} }) },
+      { method: "PATCH", match: new RegExp(PR_BASE + "/42\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
     ]);
     const { ctx, lines } = ctxFor(dir, fn);
     const url = "https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/42";
@@ -358,7 +382,7 @@ describe("dpek pr, one-call agent flows", () => {
     const existing = { pullRequestId: 42, title: "t", status: "active", description: "## A\n\none\n\n## B\n\ntwo\n", sourceRefName: "refs/heads/x", targetRefName: "refs/heads/main" };
     const { fn, calls } = fakeFetch([
       { match: new RegExp(PR_BASE + "/42\?"), respond: () => ({ body: existing }) },
-      { method: "PATCH", match: new RegExp(PR_BASE + "/42\?"), respond: () => ({ body: {} }) },
+      { method: "PATCH", match: new RegExp(PR_BASE + "/42\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
     ]);
     const { ctx, errs } = ctxFor(dir, fn);
     expect(await main(["pr", "update", "--pr", "42", "--section", "B", "--replace-text", "nieuw"], ctx)).toBe(0);

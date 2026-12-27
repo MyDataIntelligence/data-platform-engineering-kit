@@ -189,7 +189,7 @@ describe("dpek pr create / template / fill", () => {
   const EMPTY = `## Samenvatting\n\nDe export maakt nu een bestand per dag.\n\n## Tests\n\nNog niet uitgevoerd.\n\n## ${BLOCK}\n\n- Change type: <feature | bugfix | hotfix | maintenance>\n- Release summary: <one sentence>\n- Impact: <what changes in behaviour>\n- Required user actions: None|<...>\n`;
   const prRoutes = (patched: any[], requeued: string[], evals: any[] = []): Route[] => [
     { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing(EMPTY) }) },
-    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: {} }) },
+    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: { pullRequestId: 42, ...c.body } }) },
     { match: /repositories\/test-repo\?/, respond: () => ({ body: { id: "repo-1", project: { id: "proj-1" } } }) },
     { match: /policy\/evaluations\?/, respond: () => ({ body: { value: evals } }) },
     { method: "PATCH", match: /policy\/evaluations\/ev-1/, respond: () => (requeued.push("ev-1"), { body: {} }) },
@@ -205,6 +205,26 @@ describe("dpek pr create / template / fill", () => {
     const f = j.sections[0].fields;
     expect(f[0]).toMatchObject({ name: "Change type", allowed: ["feature", "bugfix", "hotfix", "maintenance"], source: "template + build/validate-pr.ps1", now: "", suggested: { value: "feature" } });
     expect(f[3]).toMatchObject({ name: "Required user actions", suggested: { value: "None" } });
+  });
+
+  it("identifies local PR templates and reports that a configured default was not selected", async () => {
+    const dir = setup();
+    write(dir, ".agents/skills/_shared/references/team.yaml", "pullRequest:\n  template: docs/wanted.md\n");
+    const net = fakeFetch([{
+      match: new RegExp(PR_BASE + "/42\\?"),
+      respond: () => ({ body: { ...existing(EMPTY), targetRefName: "refs/heads/without-template-ref" } }),
+    }]);
+    const { ctx, lines, errs } = ctxFor(dir, net.fn);
+    expect(await main(["pr", "template", "--pr", "42", "--json"], ctx, commands)).toBe(0);
+    expect(JSON.parse(lines.join("\n"))).toMatchObject({
+      template: "pull_request_template.md", templateOrigin: "working tree",
+      warning: expect.stringContaining("Configured default PR template was not selected"),
+    });
+    expect(net.calls.map(c => c.method)).toEqual(["GET"]);
+    write(dir, "docs/wanted.md/member", "not a template");
+    expect(await main(["pr", "template", "--pr", "42", "--json"], ctx, commands)).toBe(1);
+    expect(errs.join("\n")).toContain("Could not read the selected PR template");
+    expect(net.calls.map(c => c.method)).toEqual(["GET", "GET"]);
   });
 
   it("pr fill: one call fills the block (before -> after), writes the PR and requeues the validation that failed", async () => {

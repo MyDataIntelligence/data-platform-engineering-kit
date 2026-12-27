@@ -36,7 +36,7 @@ function routes(o: { policy: boolean; stateFails?: boolean; existing?: boolean }
     { match: /_apis\/wit\/workitemtypes\/[^/]+\/states\?/, respond: () => ({ body: { value: [{ name: "Doing" }, { name: "Done" }] } }) },
     { match: new RegExp(REPO + "/pullrequests\\?.*searchCriteria"), respond: () => ({ body: { value: o.existing ? [pr9] : [] } }) },
     { method: "POST", match: new RegExp(REPO + "/pullrequests\\?"), respond: () => ({ body: pr9 }) },
-    { method: "PATCH", match: new RegExp(PR9 + "\\?"), respond: (c) => (seen.completePatch.push(c.body), { body: pr9 }) },
+    { method: "PATCH", match: new RegExp(PR9 + "\\?"), respond: (c) => (seen.completePatch.push(c.body), { body: { ...pr9, ...c.body } }) },
     { match: new RegExp(PR9 + "\\?"), respond: () => ({ body: pr9 }) },
     { match: new RegExp(REPO + "\\?"), respond: () => ({ body: { id: "repo-1", project: { id: "proj-1" } } }) },
     { match: /^https:\/\/dev\.azure\.com\/[^/]+\/_apis\/connectionData\?/, respond: () => ({ body: { authenticatedUser: { id: "me-guid" } } }) },

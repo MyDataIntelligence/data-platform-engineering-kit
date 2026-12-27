@@ -7,7 +7,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
-import type { AdoClient } from "./ado.js";
+import { AdoWriteUncertain, type AdoClient } from "./ado.js";
 import { DpekError } from "./errors.js";
 import { trace } from "./trace.js";
 import { asHtml, uploadAttachment } from "./workitemAdmin.js";
@@ -109,6 +109,22 @@ export async function refineWithExtras(c: AdoClient, id: number, x: RefineExtras
   }
   const existing = bu ? await commentsOf(c, id) : [];
   const L = bu ? LABELS[bu.lang] : LABELS.en;
+  const writeComment = async (html: string, existingId?: number): Promise<number | "?"> => {
+    const route = `wit/workItems/${id}/comments`;
+    const inspect = `Check the existing comments on ${itemUrl} before retrying. Earlier steps may already be saved.`;
+    try {
+      const receipt = existingId === undefined
+        ? await c.post<{ id?: number }>(route, { text: html }, COMMENTS)
+        : await c.patch<{ id?: number }>(`${route}/${existingId}`, { text: html }, COMMENTS);
+      if (trace.dryRun) return existingId ?? "?";
+      if (typeof receipt?.id === "number" && Number.isSafeInteger(receipt.id)
+          && receipt.id > 0 && (existingId === undefined || receipt.id === existingId)) return receipt.id;
+      throw new DpekError(`The comment update was not confirmed. ${inspect}`);
+    } catch (e) {
+      if (!(e instanceof AdoWriteUncertain)) throw e;
+      throw new DpekError(`${e.message}. ${inspect}`);
+    }
+  };
   /**
    * A comment by its name: updated in place when the signed-in user already wrote one with that heading, else posted. A
    * comment of that name by someone else is left as it is (only its author may edit it): a new one of the user's own.
@@ -119,11 +135,9 @@ export async function refineWithExtras(c: AdoClient, id: number, x: RefineExtras
     const have = same.find((e) => sameUser(e.by, me));
     const others = same.filter((e) => !sameUser(e.by, me)).length;
     if (have) {
-      await c.patch(`wit/workItems/${id}/comments/${have.id}`, { text: html }, COMMENTS);
-      return { id: have.id, updated: true, others };
+      return { id: await writeComment(html, have.id), updated: true, others };
     }
-    const r = await c.post<{ id?: number }>(`wit/workItems/${id}/comments`, { text: html }, COMMENTS);
-    return { id: r?.id ?? "?", updated: false, others };
+    return { id: await writeComment(html), updated: false, others };
   };
   const othersNote = (r: { others: number }) => (r.others ? `; ${r.others} comment(s) of that name by someone else left as they are` : "");
 
@@ -137,7 +151,7 @@ export async function refineWithExtras(c: AdoClient, id: number, x: RefineExtras
   if (bu && body !== undefined && theirs && bu.replace) {
     const old = String(stored?.fields?.["System.Description"] ?? "");
     const have = existing.find((e) => commentName(e.text).toLowerCase() === L.original.toLowerCase());
-    const kept = have ? { id: have.id } : old.trim() ? await c.post<{ id?: number }>(`wit/workItems/${id}/comments`, { text: `<h2>${L.original}</h2>${old}` }, COMMENTS) : undefined;
+    const kept = have ? { id: have.id } : old.trim() ? { id: await writeComment(`<h2>${L.original}</h2>${old}`) } : undefined;
     for (const k of ORIGINAL_KEYS) links.comments.set(k, itemUrl);
     if (kept) {
       if (!/\{\{\s*comment\s*:\s*(oorspronkelijke-tekst|original-text)\s*\}\}/i.test(body)) body = withDetailsLink(body, `[${L.original} (${bu.lang === "nl" ? "reactie" : "comment"})](${itemUrl})`, bu.lang);

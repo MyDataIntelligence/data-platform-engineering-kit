@@ -143,8 +143,12 @@ export async function prTemplateInfo(ctx: Ctx, o: TemplateOpts): Promise<string>
     const sug = now ? undefined : suggestLevel(rule, facts, changeTypeOf(description, specs, facts.emptyText), labelsOf(pr));
     rows.push({ section: "PR title", required: true, fields: [{ name: LEVEL_FIELD, allowed: rule.levels, free: false, hint: rule.format, source: rule.source ?? "team.yaml pullRequest.titleReleaseLevel", now, ...(sug ? { suggested: sug } : {}) }] });
   }
-  if (o.json) return JSON.stringify({ pr: pr.pullRequestId, target, template: tpl.source, sections: rows });
-  const L = [`PR !${pr.pullRequestId} -> ${target}, template ${tpl.source}`];
+  const templateOrigin = [...new Set(tpl.parts.map(p => p.from === "ref" ? "target ref" :
+    p.from === "local" ? "working tree" : "built-in"))].join(" + ");
+  if (o.json) return JSON.stringify({ pr: pr.pullRequestId, target, template: tpl.source,
+    templateOrigin, warning: tpl.warning, sections: rows });
+  const L = [`PR !${pr.pullRequestId} -> ${target}, template ${tpl.source} (${templateOrigin})`];
+  if (tpl.warning) L.push(`warning: ${tpl.warning}`);
   if (!rows.length) L.push("no section with fields (Key: value lines) in this template");
   for (const r of rows) {
     L.push(`## ${r.section}${r.required ? " [required]" : ""}`);

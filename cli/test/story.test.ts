@@ -80,7 +80,10 @@ describe("story create", () => {
   it("maps template sections to ADO fields, fills missing ones with emptySection, adds parent", async () => {
     const dir = setup();
     write(dir, "body.md", "## Description\nAls gebruiker wil ik CSV.\n\n## Acceptance criteria\n- [ ] Header aanwezig\n");
-    const f = fakeFetch([{ method: "POST", match: /workitems\/\$User%20Story\?/, respond: () => ({ body: { id: 501 } }) }]);
+    const f = fakeFetch([
+      { match: /\/wit\/templates\?/, respond: () => ({ body: { value: [] } }) },
+      { method: "POST", match: /workitems\/\$User%20Story\?/, respond: () => ({ body: { id: 501 } }) },
+    ]);
     const { ctx, lines } = ctxFor(dir, f.fn);
     const code = await main(["story", "create", "--title", "CSV-export", "--body-file", `${dir}/body.md`, "--parent", "90"], ctx, commands);
     expect(code).toBe(0);

@@ -36,7 +36,7 @@ function setup(rows: (read: number) => unknown[], split = false, push = true, de
         : { body: { value: second ? items.slice(1) : items } };
     } },
     { match: /pullrequests\/\d+\?/, respond: ({ url }) => ({ body: detail ?? (url.includes("/42?") ? b : a) }) },
-    { method: "PATCH", match: /pullrequests\/\d+\?/, respond: () => ({ body: {} }) },
+    { method: "PATCH", match: /pullrequests\/\d+\?/, respond: c => ({ body: { pullRequestId: Number(/pullrequests\/(\d+)/i.exec(c.url)![1]), ...c.body } }) },
     { method: "POST", match: /pullrequests\?/, respond: () => denied ? { status: 403 } : { body: { pullRequestId: 99 } } },
   ]);
   const t = ctxFor(dir, f.fn);

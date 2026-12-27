@@ -171,7 +171,7 @@ function prRoutes(pr: ReturnType<typeof prOf>, patched: any[], props: any[], sto
   return [
     { match: new RegExp(PR_BASE + "\\?.*searchCriteria"), respond: () => ({ body: { value: [pr] } }) },
     { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: pr }) },
-    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: {} }) },
+    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: { pullRequestId: 42, ...c.body } }) },
     { match: /pullRequests\/42\/properties/, respond: () => ({ body: { value: Object.fromEntries(Object.entries(stored).map(([k, v]) => [k, { $value: v }])) } }) },
     { method: "PATCH", match: /pullRequests\/42\/properties/, respond: (c) => (props.push(c.body), { body: {} }) },
     { match: /repositories\/test-repo\?/, respond: () => ({ body: { id: "repo-1", project: { id: "proj-1" } } }) },

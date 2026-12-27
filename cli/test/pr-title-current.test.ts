@@ -61,7 +61,7 @@ function setup() {
 const OLD = "## Samenvatting\n\nDe export maakt nu een bestand per dag.\n\n## Tests\n\nNog niet uitgevoerd.\n";
 const routes = (title: string, stored: string | undefined, patched: any[], props: any[]): Route[] => [
   { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: { pullRequestId: 42, title, status: "active", description: OLD, sourceRefName: "refs/heads/feature/export", targetRefName: "refs/heads/main" } }) },
-  { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: {} }) },
+  { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: { pullRequestId: 42, ...c.body } }) },
   { match: /pullRequests\/42\/properties/, respond: () => ({ body: { count: 1, value: stored ? { "dpek.title": { $type: "System.String", $value: stored } } : {} } }) },
   { method: "PATCH", match: /pullRequests\/\d+\/properties/, respond: (c) => (props.push(c.body), { body: {} }) },
   { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },

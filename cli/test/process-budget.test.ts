@@ -431,7 +431,7 @@ describe("round trips per command (Azure DevOps requests one after the other)", 
     { match: new RegExp(PRS + "\\?"), respond: () => ({ body: { value: [] } }) },
     { method: "POST", match: new RegExp(PRS + "\\?"), respond: () => ({ body: pr }) },
     { match: new RegExp(PRS + "/42\\?"), respond: () => ({ body: pr }) },
-    { method: "PATCH", match: new RegExp(PRS + "/42\\?"), respond: () => ({ body: pr }) },
+    { method: "PATCH", match: new RegExp(PRS + "/42\\?"), respond: c => ({ body: { ...pr, ...c.body } }) },
     { match: new RegExp(PRS + "/42/workitems"), respond: () => ({ body: { value: [{ id: "77" }] } }) },
     { match: new RegExp(PRS + "/42/properties"), respond: () => ({ body: { value: {} } }) },
     { method: "PATCH", match: new RegExp(PRS + "/42/properties"), respond: () => ({ body: {} }) },
@@ -472,8 +472,12 @@ describe("round trips per command (Azure DevOps requests one after the other)", 
     const r = await rest(dir, ["pr", "update", "--pr", "42", "--section", "Tests", "--append-file", join(dir, "add.md")]);
     expect(r.code, r.err).toBe(0);
     expect(one(r.calls, /git\/repositories\/test-repo\?/)).toEqual([]);
-    expect(r.calls.length, r.calls.join("\n")).toBeLessThanOrEqual(8);
-    expect(r.rounds, r.calls.join("\n")).toBeLessThanOrEqual(4); // the PR; commits, story, stored title; the write; the rest
+    const update = r.calls.findIndex(c => /^PATCH .*\/pullrequests\/42\?/i.test(c));
+    expect(one(r.calls, /^GET .*\/pullrequests\/42\?/i)).toHaveLength(2);
+    expect(r.calls[update - 1]).toMatch(/^GET .*\/pullrequests\/42\?/i);
+    // The ninth request checks for concurrent edits after preparation, immediately before the PATCH.
+    expect(r.calls.length, r.calls.join("\n")).toBeLessThanOrEqual(9);
+    expect(r.rounds, r.calls.join("\n")).toBeLessThanOrEqual(5); // PR, parallel reads, fresh PR, write, remainder
   });
 
   it("pr create: the story and the open PR side by side, the link check and the stored title side by side; no git for HEAD or the upstream", async () => {

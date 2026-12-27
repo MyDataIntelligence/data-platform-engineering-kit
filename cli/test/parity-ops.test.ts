@@ -323,7 +323,7 @@ describe("dpek evidence add", () => {
     const uploads: string[] = [];
     const routes: Route[] = [
       { method: "POST", match: /pullrequests\/5\/attachments\/shot\.png\?/, respond: (c) => (uploads.push(c.headers["Content-Type"]), { body: { url: "https://example.invalid/att/shot.png" } }) },
-      { method: "PATCH", match: /pullrequests\/5\?/, respond: (c) => (patched.push(c.body), { body: {} }) },
+      { method: "PATCH", match: /pullrequests\/5\?/, respond: (c) => (patched.push(c.body), { body: { pullRequestId: 5, ...c.body } }) },
       ...prRoutes(5),
     ];
     const img = file("shot.png", Buffer.from([0x89, 0x50, 0x4e, 0x47]));

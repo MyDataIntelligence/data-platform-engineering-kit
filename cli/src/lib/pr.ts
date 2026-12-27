@@ -29,7 +29,7 @@ import {
   canReuseGitObjects,
 } from "./git.js";
 import { refTemplateSource, resolvePrTemplate, type RefTemplateMemo } from "./prTemplate.js";
-import { compose, DEFAULT_EMPTY, emptyFor, codeKindOf, LAST_MARK, LOOSE_TEXT, looseText, splitOverflow, editSection, editSectionInPlace, appendEvidenceInPlace, sectionInput, hasOverflowPointer, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, removeSection, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
+import { compose, DEFAULT_EMPTY, emptyFor, codeKindOf, LAST_MARK, LOOSE_TEXT, looseText, splitOverflow, editSection, editSectionInPlace, sameSectionInPlace, appendEvidenceInPlace, sectionInput, hasOverflowPointer, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, removeSection, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
 import { CRITERIA_PROPERTY, TITLE_NOTE_PROPERTY, TITLE_PROPERTY } from "./prTitleCurrent.js";
 import { notesHeading, notesText, readNotes, unwovenNotes, weaveNotes, type Note } from "./notes.js";
 import { isProtected, loadTeam, protectedRefusal, readUtf8, teamOrStop } from "./team.js";
@@ -711,14 +711,16 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
       throw new DpekError("--keep-rest needs --section with one append or replace option and no other PR changes");
   }
   const { root, client } = repoClient(ctx);
-  const pr = await resolvePrForWrite(ctx, client, root, o.pr, !!o.keepRest);
+  const pr = await resolvePrForWrite(ctx, client, root, o.pr, true);
   const closed = closedPrLine(pr.pullRequestId, pr.status);
   if (closed) throw new DpekError(`PR !${pr.pullRequestId} is ${closed}`);
   // the whole text: what an earlier write moved to the overflow comment is put back before anything changes
   const noRest: string[] = [];
-  if (o.keepRest && hasOverflowPointer(pr.description ?? "")) throw new DpekError("--keep-rest cannot change a description split over a PR comment: nothing written");
-  const before = o.keepRest ? pr.description ?? "" : await fullDescription(client, pr.pullRequestId, pr.description, noRest);
+  const original = pr.description ?? "";
+  if (o.keepRest && hasOverflowPointer(original)) throw new DpekError("--keep-rest cannot change a description split over a PR comment: nothing written");
+  const before = o.keepRest ? original : await fullDescription(client, pr.pullRequestId, original, noRest);
   let description = before;
+  let scopedEdit: ((current: string) => string) | undefined;
   const changed: string[] = [];
   // the headings the team template of the target has, plus those the PR already has: nothing else is added (no own headings)
   const tplOfTarget = resolvePrTemplate(shortBranch(pr.targetRefName), refTemplateSource(root), loadTeam(root));
@@ -815,10 +817,16 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
     const input = replaceText ?? appendText!;
     const content = o.asIs ? input : sectionInput(input, o.section, updatedSection);
     const change = replaceText !== undefined ? { replace: content.trim() ? content : emptyFor(loadTeam(root)) } : { append: content };
-    description = o.keepRest
-      ? editSectionInPlace(description, updatedSection, change)
-      : editSection(description, updatedSection, { ...change, exactHeading: exactTestHeading });
-    if (o.keepRest && stripSignature(description) !== description) throw new DpekError("--keep-rest cannot remove an author signature: nothing written");
+    if (o.keepRest) {
+      scopedEdit = current => {
+        const next = editSectionInPlace(current, heading!, change);
+        if (stripSignature(next) !== next) throw new DpekError("--keep-rest cannot remove an author signature: nothing written");
+        return next;
+      };
+      description = scopedEdit(description);
+    } else {
+      description = editSection(description, updatedSection, { ...change, exactHeading: exactTestHeading });
+    }
     changed.push(`section ${updatedSection}`);
   } else if (appendText !== undefined || replaceText !== undefined) {
     throw new DpekError("--append-*/--replace-* need --section <heading>");
@@ -939,8 +947,38 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   const policiesBeforeWrite = shortened !== undefined ? await (policiesP ?? tl.policiesQuietly(client, pr)) : undefined;
   let overflow: string | undefined;
   if (!unchangedSection) {
-    if (shortened === undefined) await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch);
-    else overflow = await writeDescription(client, pr.pullRequestId, { description: shortened, overflow: fit.overflow }, lang, fields);
+    if (shortened === undefined) {
+      try {
+        await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch);
+      } catch (e) {
+        if (!(e instanceof AdoWriteUncertain)) throw e;
+        const current = await withLiveReads(() => getRequestedPr(client, pr.pullRequestId, true)).catch(() => undefined);
+        if (!current || !matchesPrRepository(client, current) ||
+            !Object.entries(fields).every(([key, value]) => current[key as keyof PullRequest] === value))
+          throw new DpekError(`PR !${pr.pullRequestId}: the requested fields could not be verified. Inspect the PR before retrying.`);
+      }
+    } else {
+      overflow = await writeDescription(client, pr.pullRequestId, { description: shortened, overflow: fit.overflow }, lang, fields, {
+        ...(hasOverflowPointer(original) ? { previousWhole: before } : {}),
+        prepare: current => {
+          const conflict = (part: string) => new DpekError(`PR !${pr.pullRequestId}: ${part} changed while preparing this update. Inspect the current PR before retrying. Nothing written.`);
+          if (!matchesPrRepository(client, current) || current.status !== pr.status ||
+              current.sourceRefName !== pr.sourceRefName || current.targetRefName !== pr.targetRefName ||
+              current.lastMergeSourceCommit?.commitId !== pr.lastMergeSourceCommit?.commitId ||
+              current.repository?.id !== pr.repository?.id || current.repository?.project?.id !== pr.repository?.project?.id)
+            throw conflict("its identity, state or revision");
+          if (!scopedEdit && (current.title !== pr.title || current.isDraft !== pr.isDraft))
+            throw conflict("its title or draft state");
+          const latest = current.description ?? "";
+          if (latest === original) return undefined;
+          if (!scopedEdit || hasOverflowPointer(latest)) throw conflict("the description");
+          try {
+            if (sameSectionInPlace(original, latest, updatedSection!)) return String(patch.description = scopedEdit(latest));
+          } catch { /* a changed or malformed section cannot be rebased */ }
+          throw conflict("the requested section");
+        },
+      });
+    }
   } else {
     changed.length = 0;
     said.push(`section ${updatedSection} already up to date`);

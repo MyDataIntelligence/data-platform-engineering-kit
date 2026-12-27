@@ -58,7 +58,7 @@ export async function matrix(options, entry, runSuite) {
     const entries = [["candidate", entry], ...(baseline ? [["baseline", baseline]] : [])];
     if (measurements.length % 2 === 1) entries.reverse();
     const results = {};
-    for (const [role, cli] of entries) results[role] = await runSuite(options, delayMs, cli, true);
+    for (const [role, cli] of entries) results[role] = await runSuite(options, delayMs, cli, true, role === "baseline");
     const { candidate, baseline: other } = results;
     const comparison = other ? pairedRuns(candidate.runs, other.runs) : undefined;
     measurements.push({ delayMs, candidate, ...(other ? { baseline: other, comparison } : {}),

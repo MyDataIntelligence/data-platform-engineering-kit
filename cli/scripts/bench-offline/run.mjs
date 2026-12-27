@@ -21,7 +21,7 @@ export const CASES = ["combined", "split", "late-proof", "scoped", "properties",
 
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-export async function benchmarkCase(mode, delayMs = 0, entry = cli) {
+export async function benchmarkCase(mode, delayMs = 0, entry = cli, historical = false) {
   assert.ok(CASES.includes(mode), "Unknown case");
   assert.ok(Number.isInteger(delayMs) && delayMs >= 0 && delayMs <= 1000, "Invalid delay");
   assert.ok(existsSync(entry), "Build the CLI first (npm run build in cli/)");
@@ -90,7 +90,7 @@ export async function benchmarkCase(mode, delayMs = 0, entry = cli) {
     }
     const final = world.snapshot();
     const observation = { mode, exampleVerified, initial: world.initial, final, steps, explain, recovered, recoveryError, stale, waited };
-    const checks = validateCase(observation);
+    const checks = validateCase({ ...observation, historical });
     // Outcome digest intentionally excludes wall time, process IDs and transient test timestamps.
     const functional = {
       head: final.head, tree: final.tree, branch: final.branch, status: final.status,
@@ -173,7 +173,7 @@ export async function main(argv = process.argv.slice(2)) {
   return result.ok ? 0 : 1;
 }
 
-async function runSuite(o, delayMs, entry, safeErrors) {
+async function runSuite(o, delayMs, entry, safeErrors, historical = false) {
   const runs = [];
   const comparisons = [];
   for (let repeat = 0; repeat < o.repeat; repeat++) {
@@ -182,7 +182,7 @@ async function runSuite(o, delayMs, entry, safeErrors) {
     const ordered = [...o.cases.slice(repeat % o.cases.length), ...o.cases.slice(0, repeat % o.cases.length)];
     for (const mode of ordered) {
       try {
-        const result = await benchmarkCase(mode, delayMs, entry);
+        const result = await benchmarkCase(mode, delayMs, entry, historical);
         block.push(result);
         runs.push({ repeat: repeat + 1, ...result });
       } catch (e) {

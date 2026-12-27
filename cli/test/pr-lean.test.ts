@@ -119,7 +119,7 @@ describe("pr update keeps to the headings of the PR and the template", () => {
   };
   const upd = (patched: any[]): Route[] => [
     { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing }) },
-    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: {} }) },
+    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: { pullRequestId: 42, ...c.body } }) },
   ];
   const repo = () => {
     const dir = tmp();
@@ -177,7 +177,7 @@ describe("pr update preserves the existing Tests/Testen heading", () => {
     const existing = { pullRequestId: 42, title: "Export invoices", status: "active", description, sourceRefName: "refs/heads/feature/export", targetRefName: "refs/heads/main", workItemRefs: [{ id: "7" }] };
     const f = fakeFetch([
       { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing }) },
-      { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body as Record<string, unknown>), { body: {} }) },
+      { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body as Record<string, unknown>), { body: { pullRequestId: 42, ...c.body } }) },
     ]);
     return { ...ctxFor(dir, f.fn), patched, f };
   };

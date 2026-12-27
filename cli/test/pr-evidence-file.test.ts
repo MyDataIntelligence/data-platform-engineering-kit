@@ -87,7 +87,7 @@ describe("PR local functional evidence file", () => {
     expect(await b.run([], true),b.errs.join("\n")).toBe(0);
     expect(a.pr.description).toBe(b.pr.description);
     expect(a.calls).toHaveLength(2);
-    expect(b.calls).toHaveLength(4);
+    expect(b.calls).toHaveLength(5);
     expect(a.writes()).toHaveLength(1);
     expect(b.writes()).toHaveLength(1);
   });
