@@ -172,7 +172,7 @@ describe("dpek pr update with an action section", () => {
   };
   const upd = () => [
     { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing }) },
-    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: {} }) },
+    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
   ];
 
   it("refuses a vague replacement of the section, sends nothing", async () => {

@@ -164,9 +164,16 @@ describe("offline CLI benchmark scoring", () => {
     const after = structuredClone(before);
     after.state.prs[0].description = EXISTING.replace("First check passed.\n\n## Notes", "First check passed.\n\n" + PROOF + "\n\n## Notes");
     const good = { mode: "scoped", exampleVerified: true, initial: before, final: after, steps: [
-      step([request("GET", "pr"), request("GET", "policies"), request("GET", "threads"), request("PATCH", "pr-patch")]),
+      step([request("GET", "pr"), request("GET", "policies"), request("GET", "pr"), request("PATCH", "pr-patch"), request("GET", "threads")]),
     ] };
     expect(Object.values(validateCase(good)).every(Boolean)).toBe(true);
+    const legacy = structuredClone(good);
+    legacy.steps[0].events.splice(-3, 1);
+    expect(validateCase(legacy).boundedWrites).toBe(false);
+    expect(validateCase({ ...legacy, historical: true }).boundedWrites).toBe(true);
+    const noisy = structuredClone(good);
+    noisy.steps[0].events.splice(-1, 0, request("GET", "pr"));
+    expect(validateCase(noisy)).toMatchObject({ resourceBudget: false, boundedWrites: false });
     const bad = structuredClone(good);
     bad.final.state.prs[0].description = bad.final.state.prs[0].description.replace("Retain", "Keep");
     bad.steps[0].events.push(request("PATCH", "properties"));

@@ -127,7 +127,7 @@ describe("pr update says what technical detail is still in the PR", () => {
   const pr = (description: string) => ({ pullRequestId: 42, title: "t", status: "active", description, sourceRefName: "refs/heads/feature/adrescheck", targetRefName: "refs/heads/main" });
   const upd = (existing: any, patched: any[]): Route[] => [
     { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing }) },
-    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: {} }) },
+    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: (c) => (patched.push(c.body), { body: { pullRequestId: 42, ...c.body } }) },
     { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
   ];
 
@@ -224,7 +224,7 @@ describe("pr update on the user's pair (CI/test-only branch)", () => {
   const pr = (description: string) => ({ pullRequestId: 43, title: "t", status: "active", description, sourceRefName: "refs/heads/feature/adrescheck", targetRefName: "refs/heads/main" });
   const upd = (existing: any, patched: any[]): Route[] => [
     { match: new RegExp(PR_BASE + "/43\?"), respond: () => ({ body: existing }) },
-    { method: "PATCH", match: new RegExp(PR_BASE + "/43\?"), respond: (c) => (patched.push(c.body), { body: {} }) },
+    { method: "PATCH", match: new RegExp(PR_BASE + "/43\?"), respond: (c) => (patched.push(c.body), { body: { pullRequestId: 43, ...c.body } }) },
     { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
   ];
 

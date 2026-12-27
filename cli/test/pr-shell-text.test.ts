@@ -23,7 +23,7 @@ function world() {
   sh(dir, ["config", "remote.origin.url", "https://dev.azure.com/ferron-org/test-project/_git/test-repo"]);
   const { fn, calls } = fakeFetch([
     { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing }) },
-    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: {} }) },
+    { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
   ]);
   return { dir, fn, calls };
 }

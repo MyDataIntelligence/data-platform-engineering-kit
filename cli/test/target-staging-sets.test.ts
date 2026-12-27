@@ -173,7 +173,7 @@ describe("the target of the branch's open pull request", () => {
       { match: /_apis\/wit\/workitems\/82\?/, respond: () => ({ body: { fields: { "System.Title": "Open" }, relations: [] } }) },
       { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [pr] } }) },
       { match: /pullrequests\/43\?/, respond: () => ({ body: pr }) },
-      { method: "PATCH", match: /pullrequests\/43/, respond: (c) => (patched.push(c.body), { body: { pullRequestId: 43 } }) },
+      { method: "PATCH", match: /pullrequests\/43/, respond: (c) => (patched.push(c.body), { body: { pullRequestId: 43, ...c.body } }) },
       { match: /.*/, respond: () => ({ body: { value: [] } }) },
     ];
     const r = await run(a, ["pr", "create", "--anyway", "--json"], routes);

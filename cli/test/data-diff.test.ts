@@ -259,7 +259,7 @@ describe("dpek pr data-diff", () => {
     write(dir, ".agents/skills/_shared/references/team.yaml", team);
     const patches: any[] = [];
     const routes: Route[] = [
-      { method: "PATCH", match: new RegExp(PR + "\\?"), respond: (c) => (patches.push(c.body), { body: pr }) },
+      { method: "PATCH", match: new RegExp(PR + "\\?"), respond: (c) => (patches.push(c.body), { body: { ...pr, ...c.body } }) },
       { match: new RegExp(PR + "\\?"), respond: () => ({ body: pr }) },
     ];
     const { ctx, lines, errs } = ctxFor(dir, fakeFetch(routes).fn);

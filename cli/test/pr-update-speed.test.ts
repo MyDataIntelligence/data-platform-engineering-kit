@@ -20,7 +20,7 @@ describe("dpek pr update is quick", () => {
     const existing = { pullRequestId: 42, title: "t", status: "active", description: "## Beschrijving\n\nEerste.\n\n## Tests\n\nn.v.t.\n", sourceRefName: "refs/heads/feature/1234-export", targetRefName: "refs/heads/main" };
     const { fn, calls } = fakeFetch([
       { match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: existing }) },
-      { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: () => ({ body: {} }) },
+      { method: "PATCH", match: new RegExp(PR_BASE + "/42\\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
     ]);
     const { ctx } = ctxFor(dir, fn);
     const log = mkdtempSync(join(tmpdir(), "dpek-perf-"));

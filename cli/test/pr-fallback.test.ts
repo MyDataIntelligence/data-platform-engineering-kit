@@ -122,7 +122,7 @@ describe("dpek pr create without Changes/Tests in the body", () => {
       { match: new RegExp(base + "\\?.*searchCriteria"), respond: () => ({ body: { value: [] } }) },
       { method: "POST", match: new RegExp(base + "\\?"), respond: (c: any) => ((description = c.body.description), { body: { pullRequestId: 42 } }) },
       { match: new RegExp(base + "/42\\?"), respond: () => ({ body: { pullRequestId: 42, title: "t", status: "active", description, sourceRefName: "refs/heads/feature/9-x", targetRefName: "refs/heads/main" } }) },
-      { method: "PATCH", match: new RegExp(base + "/42\\?"), respond: () => ({ body: {} }) },
+      { method: "PATCH", match: new RegExp(base + "/42\\?"), respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
       { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
       { match: /threads/, respond: () => ({ body: { value: [] } }) },
     ];

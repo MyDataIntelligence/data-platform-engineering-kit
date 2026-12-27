@@ -20,7 +20,7 @@ The default run exercises eleven scenarios. Each starts in a new temporary Git r
 | combined | One commit-to-draft command including observed functional evidence |
 | split | Explicit changed tests, commit and push, then draft creation including the same evidence |
 | late-proof | Separate tests, commit and push, draft creation and subsequent proof update |
-| scoped | Append to one existing section, preserve every other byte and PR metadata |
+| scoped | Append to one existing section, preserve every other byte and PR metadata. Require one final PR read immediately before the single PATCH (five requests in total). The historical comparison also accepts the four-request path without this safeguard. |
 | properties | Two genuine updates, correctly stored title, no duplicate property write |
 | property-repair | Missing title property is stored once and retained on the following update |
 | test-stop | Four actual tests, two fail for unquoted identifiers; no commit, push or PR |
