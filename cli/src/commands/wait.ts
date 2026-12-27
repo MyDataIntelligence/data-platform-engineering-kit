@@ -209,8 +209,12 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
     const next = list.some((r) => r.needsPr) ? "" : `; next: ${again}`;
     throw new DpekError(list.map((r) => r.message).join("; ") + next);
   };
+  const options: WaitOpts = {
+    maxMs, endsAt, intervalMs, until, review: v.review, failedLog: v["failed-log"], json: v.json, background: v.background,
+    quickReview: !!v.review && until === "done" && !v.background && v.interval === undefined && v.max === undefined,
+  };
   if (todo.length === 1) {
-    const r = await waitOne(ctx, todo[0], { automaticBranch: !!observeBranch, maxMs, endsAt, intervalMs, until, review: v.review, failedLog: v["failed-log"], json: v.json, background: v.background });
+    const r = await waitOne(ctx, todo[0], { ...options, automaticBranch: !!observeBranch });
     if (r.reason === "timeout") {
       stillRunning([r]);
       return void (await card());
@@ -265,7 +269,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
     todo.map(async (t) => {
       let r: Result;
       try {
-        r = await waitOne(wctx, t, { maxMs, endsAt, intervalMs, until, review: v.review, failedLog: v["failed-log"], json: v.json, background: v.background, stop: () => stopped });
+        r = await waitOne(wctx, t, { ...options, stop: () => stopped });
       } catch (e) {
         // one pull request this account cannot read (another project, no access) never stops the wait for the others
         if (t.kind === "pr" && !t.link && (await import("../lib/crossRepo.js")).cannotRead(e)) {
@@ -402,6 +406,7 @@ interface WaitOpts {
   intervalMs: number;
   until: "done" | "comment" | "vote";
   review?: boolean;
+  quickReview?: boolean;
   failedLog?: boolean;
   json?: boolean;
   background?: boolean;
@@ -599,6 +604,7 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
     if (selected) await tldrFresh(ctx, t, selected.pullRequestId, undefined, true, selected);
   } : undefined;
   const w = await watch.runWatch(pollCtx, { ...base, timeoutMs: left(o), pr, branch, until: o.until }, {
+    earlyRecheck: o.quickReview && !!initial?.head && initial.builds.length > 0 && initial.builds.every(b => b.freshness === "earlier"),
     record: false, noChecksAfterMs: 60_000, waitPending: o.background, automaticBranch: o.automaticBranch,
     explicitBranch, onFirstSnapshot, client, initial, reads: o.reads, stop: o.stop,
   });
