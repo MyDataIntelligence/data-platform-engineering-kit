@@ -69,5 +69,7 @@ export function reviewText(r: NonNullable<ReturnType<typeof reviewSummary>>): st
   if (r.more) lines.push(`Full discussion: ${r.more}`);
   if (r.failedLog?.text) lines.push(...untrustedBlock(`Failed log (run ${r.failedLog.run}, log ${r.failedLog.log})`, "pipeline", r.failedLog.text));
   else if (r.failedLog?.unavailable) lines.push(`Failed log unavailable: ${r.failedLog.unavailable}`);
+  if (r.status === "active" && (r.pipeline === "failed" || r.open))
+    lines.push("Monitoring is read-only. Report findings unless the user requested action." + (r.open ? " A build repair does not authorize review changes or replies." : ""));
   return lines.join("\n");
 }

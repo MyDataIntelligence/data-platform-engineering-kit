@@ -142,7 +142,7 @@ export const USAGES: Record<string, Load> = {
       "dpek story build-up [nu-straks|team] [--json]   (the nu-straks story build-up for the stories you refine on this PC; team: what team.yaml says)",
       "dpek story template [--draft-file [--name story.md]] [--json]   (headings and optionally the draft path in one call, never replaces an existing draft)",
       "dpek story draft-file [--name story.md]   (where to write the body file: dpek's stories folder, never the repository; --project P: the project of the stories, default team.yaml workItems.project or the repository's)",
-      "dpek story start --id <story> [--repos a,b] [--base <branch>] [--branch <name>] [--checkout | --no-checkout] [--no-state] [--dry-run] [--json] [--context]   (--context: also read implementation context, criteria and relevant files for this story)",
+      "dpek story start --id <story> [--repos a,b] [--base <branch>] [--branch <name>] [--checkout | --no-checkout] [--no-state] [--dry-run] [--json] [--context] [--work]   (--context: also read implementation context, criteria and relevant files for this story. --work: compact context with local test and PR guidance. Neither edits code nor publishes a change.)",
       "dpek story link --id <story> [--branch <name>] [--dry-run] [--json]   (the branch you are on, or --branch, and its open pull request)",
       "dpek story finish --id <story> [--repos a,b] [--no-state] [--dry-run] [--json]",
       "dpek story progress --id <story> [--step k --total n --label t] [--steps a|b|c] [--done] [--stop] [--waiting plan|input|approval [--plan-file f]] [--resume] [--json]",

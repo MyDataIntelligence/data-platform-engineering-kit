@@ -45,19 +45,21 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     "no-state": { type: "boolean" },
     json: { type: "boolean" },
     context: { type: "boolean" },
+    work: { type: "boolean" },
     "active-state": { type: "string" },
     paths: { type: "string" },
   });
   if (!STORY_FLOW_SUBS.includes(sub ?? "")) throw new DpekError("usage: dpek story start|link|finish --id <story> [flags]");
   // a flag the sub-command does not use is an error, never silently ignored
   const used: Record<string, string[]> = {
-    start: ["id", "repos", "base", "root", "branch", "checkout", "no-checkout", "dry-run", "no-state", "json", "active-state", "paths", "context"],
+    start: ["id", "repos", "base", "root", "branch", "checkout", "no-checkout", "dry-run", "no-state", "json", "active-state", "paths", "context", "work"],
     link: ["id", "branch", "dry-run", "json"],
     finish: ["id", "repos", "root", "dry-run", "no-state", "json"],
   };
   const unused = Object.keys(v).filter((k) => v[k] !== undefined && !used[sub!].includes(k));
   if (unused.length) throw new DpekError(`dpek story ${sub} does not use ${unused.sort((a, b) => a.localeCompare(b)).map((k) => `--${k}`).join(", ")}`);
   if (v.checkout && v["no-checkout"]) throw new DpekError("--checkout and --no-checkout cannot go together: pass one of them");
+  if (v.context && v.work) throw new DpekError("--context and --work cannot go together: --work already includes the story context");
   if (v["no-state"] && v["active-state"]) throw new DpekError("--no-state and --active-state cannot go together: pass one of them");
   const id = posInt(v.id, "--id");
   const json = !!v.json;
@@ -75,6 +77,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
           noCheckout: v["no-checkout"] as boolean | undefined,
           json,
           context: !!v.context,
+          work: !!v.work,
           activeState: v["active-state"] as string | undefined,
           noState: !!v["no-state"],
         }),

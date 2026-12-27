@@ -1,3 +1,5 @@
+import { renameSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { commands, main } from "../src/router.js";
 import * as storyContext from "../src/lib/storyContext.js";
@@ -56,6 +58,94 @@ function setup(options: { state?: string; project?: string; routes?: Route[]; te
 }
 
 describe("dpek story start --context", () => {
+  it("rejects two output modes before starting the story", async () => {
+    const t = setup();
+    expect(await t.run(["--work", "--context"])).not.toBe(0);
+    expect(t.errs.join("\n")).toContain("--work already includes the story context");
+    expect(t.storyReads()).toHaveLength(0);
+    expect(t.writes()).toHaveLength(0);
+    expect(sh(t.dir, ["branch", "--show-current"])).toBe("main");
+  });
+
+  it("skips tracked files under a directory replaced locally by a link, including nested files", async () => {
+    const t = setup();
+    const source = join(t.dir, "src");
+    const external = join(t.parent, "external");
+    renameSync(source, external);
+    symlinkSync(external, source, process.platform === "win32" ? "junction" : "dir");
+    expect(await t.run(["--work", "--no-checkout", "--json"])).toBe(0);
+    const paths = JSON.parse(t.lines[0]).context.files.map((file: { path: string }) => file.path);
+    expect(paths.join("\n")).not.toContain("src/");
+  });
+
+  it("--work supplies local testing and template facts without repeating lookups, starting tests or creating a PR", async () => {
+    const t = setup();
+    write(t.dir, ".agents/skills/_shared/references/team.yaml", "language: nl\nworkItems:\n  states:\n    active: Active\ntests:\n  command: 'python3 -m unittest -q {tests}'\n");
+    write(t.dir, ".azuredevops/pull_request_template.md", "## Wijzigingen\n\n## Functionele tests\n\n<!-- private text -->\n");
+    sh(t.dir, ["add", "."]);
+    sh(t.dir, ["commit", "-m", "test plan"]);
+    sh(t.dir, ["push", "origin", "main"]);
+    expect(await t.run(["--work"])).toBe(0);
+    const out = t.lines.join("\n");
+    expect(out).toContain("Behoud ook de laatste afspraak.");
+    expect(out).toContain("Toon de planning in volgorde.");
+    expect(out).toContain("src/planning/zoekresultaten.py");
+    expect(out).toContain("src/legacy.py");
+    expect(out).toContain("python3 -m unittest");
+    expect(out).toContain("## Functionele tests");
+    expect(out).toContain("dpek guidelines show");
+    expect(out).toContain("Only on request for a PR");
+    expect(out).toContain("Keep existing tests");
+    expect(out).toContain("observed inputs and outputs only");
+    expect(out).toContain("separate successful shell");
+    expect(out).not.toMatch(/private text|Keywords:|Done: story|tests passed|\{tests\}/);
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.prReads()).toHaveLength(3);
+    expect(t.writes()).toHaveLength(2);
+  });
+
+  it("does not copy arbitrary shell options, template prose or ambiguous headings into work guidance", async () => {
+    const t = setup();
+    write(t.dir, ".agents/skills/_shared/references/team.yaml", "language: nl\nworkItems:\n  states:\n    active: Active\ntests:\n  command: 'custom-task --key secret-string'\n");
+    write(t.dir, ".azuredevops/pull_request_template.md", "## Testen\n\nsecret-string\n\n## Tests (optional)\n");
+    sh(t.dir, ["add", "."]);
+    sh(t.dir, ["commit", "-m", "custom scripts"]);
+    sh(t.dir, ["push", "origin", "main"]);
+    expect(await t.run(["--work", "--json"])).toBe(0);
+    const j = JSON.parse(t.lines[0]);
+    expect(j.context.work).toEqual({ onStoryBranch: true });
+    expect(t.lines[0]).not.toMatch(/secret-string|custom-task/);
+    expect(j.context.description).toContain("Behoud het planning-contract.");
+    expect(j.context.acceptanceCriteria).toContain("Toon de planning in volgorde.");
+  });
+
+  it("keeps local credentials and configuration out of suggested code paths", async () => {
+    const t = setup();
+    write(t.dir, "src/planning/credentials.json", '{"topic":"zoekresultaten"}\n');
+    write(t.dir, "src/planning/.env.local", "TOPIC=zoekresultaten\n");
+    write(t.dir, "src/planning/team.yaml", "topic: zoekresultaten\n");
+    write(t.dir, "src/planning/.env.example", "TOPIC=zoekresultaten\n");
+    sh(t.dir, ["add", "."]);
+    sh(t.dir, ["commit", "-m", "synthetic path examples"]);
+    sh(t.dir, ["push", "origin", "main"]);
+    expect(await t.run(["--work", "--json"])).toBe(0);
+    const paths = JSON.parse(t.lines[0]).context.files.map((file: { path: string }) => file.path);
+    expect(paths).toContain("src/planning/.env.example");
+    expect(paths.join("\n")).not.toMatch(/credentials\.json|team\.yaml|\.env\.local/);
+  });
+
+  it("does not encourage edits on a different branch or in dry runs", async () => {
+    for (const flags of [["--dry-run"], ["--no-checkout"], []]) {
+      const t = setup();
+      if (!flags.length) write(t.dir, "src/legacy.py", "changed = True\n");
+      expect(await t.run(["--work", ...flags])).toBe(0);
+      expect(sh(t.dir, ["branch", "--show-current"])).toBe("main");
+      expect(t.lines.join("\n")).not.toMatch(/dpek commit|dpek guidelines show|Implement locally/);
+      if (flags.includes("--dry-run")) expect(t.writes()).toHaveLength(0);
+      else expect(t.lines.join("\n")).toContain("Verify the story branch before editing");
+    }
+  });
+
   it("starts and reads implementation context from one work item, with no duplicate PR calls or repeated heading", async () => {
     const t = setup();
     expect(await t.run(["--context"])).toBe(0);

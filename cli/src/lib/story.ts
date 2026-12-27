@@ -245,9 +245,10 @@ function tableToMd(inner: string): string {
   return `\n\n${[line(rows[0]), `|${" --- |".repeat(width)}`, ...rows.slice(1).map(line)].join("\n")}\n\n`;
 }
 
-/** Entities back to the characters they stand for (&amp; last, so "&amp;lt;" stays "&lt;"). */
-const unescape = (t: string) =>
-  t.replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+/** Decode one layer only. Editors also use decimal and hexadecimal quotes in examples. */
+const entity = /&(?:nbsp|lt|gt|amp|quot|apos|#(?:0*(?:34|39)|[xX]0*(?:22|27)));/g;
+const named: Record<string, string> = { "&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&apos;": "'" };
+const decodeEntity = (e: string) => named[e] ?? (/(?:34|22);$/.test(e) ? '"' : "'");
 
 /** A numbered list back to "1. " lines, so it stays numbered after a round trip. */
 const olToMd = (inner: string) => {
@@ -260,7 +261,7 @@ export function htmlToMd(html: string): string {
   const blocks: string[] = [];
   const kept = html.replace(/<pre\b[^>]*>\s*(?:<code\b([^>]*)>)?([\s\S]*?)(?:<\/code>)?\s*<\/pre>/gi, (_m, attrs: string | undefined, code: string) => {
     const lang = /language-([\w+-]+)/.exec(attrs ?? "")?.[1] ?? "";
-    blocks.push(`\n\n\`\`\`${lang}\n${unescape(code.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, ""))}\n\`\`\`\n\n`);
+    blocks.push(`\n\n\`\`\`${lang}\n${code.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").replace(entity, decodeEntity)}\n\`\`\`\n\n`);
     return `\uE000${blocks.length - 1}\uE000`;
   });
   return kept
@@ -289,7 +290,7 @@ export function htmlToMd(html: string): string {
     .replace(/<\/(p|div|table)>|<br\s*\/?>/gi, "\n")
     .replace(/<\/(blockquote)>|<hr\s*\/?>/gi, "\n\n")
     .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;|&lt;|&gt;|&quot;|&#39;|&amp;/g, (e) => unescape(e))
+    .replace(entity, decodeEntity)
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\uE000(\d+)\uE000/g, (_m, k: string) => blocks[Number(k)])
     .replace(/\n{3,}/g, "\n\n")

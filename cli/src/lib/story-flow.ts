@@ -147,6 +147,8 @@ export interface StartOpts {
   json?: boolean;
   /** Include implementation context from the same work item read. */
   context?: boolean;
+  /** Compact context with local hints when implementing the story. */
+  work?: boolean;
   /** the state the user picked for this start (the choice list after a needsSetting answer); must exist for the type */
   activeState?: string;
   /** the state of the work item is left as it is (a rule of the process refuses the change) */
@@ -197,7 +199,7 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
     p.catch(() => undefined); // awaited in the loop below, where a failure stops the command as before
     return p;
   });
-  const raw = o.context ? await readWorkItem(mainClient, o.id) : undefined;
+  const raw = o.context || o.work ? await readWorkItem(mainClient, o.id) : undefined;
   const wi = raw ? workItemOf(o.id, raw) : await getWorkItem(mainClient, o.id);
   // addArtifactLink updates the in-memory work item, including in a dry run.
   // Keep the original links for the read-only dry-run context.
@@ -270,20 +272,21 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
     if (!o.activeState && !(team.workItems as { states?: { active?: string } } | undefined)?.states?.active) stateText += ` (the active state of the process; to choose another: dpek team set workItems.states.active "<state>")`;
   }
   (moves ? act : (t: string) => lines.push(t))(`story ${o.id} '${wi.title}': ${stateText}`);
-  // Without --context, "start" is only the start: implementing is a separate request of the user.
-  if (!o.json && !dry) lines.push(o.context ? `Done: story ${o.id} is started.` : `Done: story ${o.id} is started. Implementing is a separate request (the user says "pak story ${o.id} op"); end the answer here, without a question.`);
+  // Without --context or --work a start stops at the branch, link and state.
+  if (!o.json && !dry && !o.work) lines.push(o.context ? `Done: story ${o.id} is started.` : `Done: story ${o.id} is started. Implementing is a separate request (the user says "pak story ${o.id} op"); end the answer here, without a question.`);
   let extra: Record<string, unknown> = {};
   if (raw) {
     // The branch, link and state operations have succeeded. Context is a read
     // of their result and must not turn a successful start into a failed one
     // (or make a caller retry its writes).
     try {
-      const { collectStoryContext, formatStoryContext } = await import("./storyContext.js");
+      const { collectStoryContext, formatStoryContext, localWorkHints } = await import("./storyContext.js");
       const details = await collectStoryContext(ctx, {
         ...raw,
         fields: { ...raw.fields, "System.State": !dry && moves && active ? active : wi.state },
         relations: dry ? originalRelations : wi.relations,
       }, { id: o.id, root, client: mainClient, storyClient: itemClient(mainClient, wi), team, dirs: repos });
+      if (o.work && !dry) details.context.work = localWorkHints(root, team, single ? results[0] : undefined);
       extra = { context: { ...details.context, description: details.description, prLanguage: details.language } };
       if (!o.json) lines.push("", dry ? "Current story context (read-only):" : "Implementation context:", formatStoryContext(details, { branches: dry ? [] : results.map((r) => String(r.branch)) }));
     } catch (e) {
