@@ -348,7 +348,7 @@ describe("pipeline browser: drafts", () => {
     { method: "DELETE", match: /build\/builds\/1\?/, respond: () => ({ body: {} }) },
     { match: /git\/repositories\/r1\?/, respond: () => ({ body: { defaultBranch: "refs/heads/main" } }) },
     { match: /git\/repositories\/r1\/refs\?/, respond: () => ({ body: { value: [{ name: "refs/heads/feature/draft-x", objectId: C2 }] } }) },
-    { method: "POST", match: /git\/repositories\/r1\/refs\?/, respond: () => ({ body: { value: [] } }) },
+    { method: "POST", match: /git\/repositories\/r1\/refs\?/, respond: () => ({ body: { value: [{ name: "refs/heads/feature/draft-x", success: true }] } }) },
   ];
 
   it("delete: only my draft-* in \\Drafts; the pipeline and its draft branch go", async () => {

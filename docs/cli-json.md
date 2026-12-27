@@ -484,11 +484,17 @@ remembered 5 minutes, nothing polls. Commands: `dpek.bar.browsePipelines` and th
 - `draft-create --project P --repo R --name N --branch feature/x (--from-pipeline ID | --empty)`: a new branch from the repository's
   default branch with `pipelines/draft-N.yml` (a copy of that pipeline's YAML, or one stage with one script step), then the pipeline
   `draft-N` in `\Drafts` that runs that file from that branch. main, master, staging, develop, release/* and an existing branch are
-  refused; when the pipeline cannot be made the branch is removed again. `{pipeline{id,name,folder},repo,branch,startedFrom,yamlPath,commit,webUrl}`.
+  refused. A confirmed refusal can roll the branch back only at the commit returned by its push; an unconfirmed ref update is reported as such.
+  An uncertain or incomplete creation response keeps the branch and reports the known commit and how to inspect `drafts --refresh`.
+  If the push itself could not be confirmed, check `browse branches`. The command does not retry an uncertain creation.
+  `{pipeline{id,name,folder},repo,branch,startedFrom,yamlPath,commit,webUrl}`.
 - `drafts --project P`: `drafts[] {id,name,repo,branch,yamlPath,runs,latestRun,branchAhead,createdAt,mine,webUrl}` (`createdAt`: when the pipeline's newest revision was saved; for a draft that was not edited, when it was made).
-- `draft-delete --project P --pipeline ID [--keep-branch]`: only a `draft-*` pipeline in `\Drafts` that you made (else `badInput` / `noAccess`, nothing
-  changes). The runs go first with their own retention lease (a run another lease keeps stays: `runsKept`), then the pipeline; its branch goes when its name holds `draft-` and it is not protected or the default branch
-  (else, or with `--keep-branch`, `branchKept` says why). `{deleted{pipeline{id,name},runs,branch,repo},runsKept,branchKept}`.
+- `draft-delete --project P --pipeline ID [--keep-branch | --commit SHA]`: only your own `draft-*` pipeline in `\Drafts` or its subfolders.
+  Pass the full `commit` returned by `draft-create` to require that exact branch tip before removing anything. A different or unreadable tip
+  stops the command before writes. An unknown lease also stops deletion; a verified external lease keeps its run. For an eligible,
+  unprotected draft branch, removal is conditional on the verified SHA and counted only when Azure DevOps confirms it.
+  `{deleted{pipeline{id,name},runs,branch,repo},runsKept,branchKept,dryRun?}`. A branch that is kept has a reason in `branchKept`;
+  a failed or uncertain run or pipeline deletion stops further writes and reports the confirmed progress.
 
 ## Search Everywhere: `dpek search all <text> [--kinds ...] [--top 5] [--project P] [--stream] --json`
 

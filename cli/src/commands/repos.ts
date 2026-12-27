@@ -44,7 +44,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const local = localRepos(ctx, { root: v.root });
     const a = await adoRepos(ctx, { refresh: v.refresh });
     const repos = joinAdoLocal(a.repos, local.repos, local.root);
-    if (v.json) return void ctx.out(JSON.stringify({ cached: a.cached, at: new Date(a.at).toISOString(), root: local.root, repos }));
+    if (v.json) return void ctx.out(JSON.stringify({ cached: a.cached, at: new Date(a.at).toISOString(), root: local.root, repos, unavailableProjects: a.unavailableProjects }));
+    for (const x of a.unavailableProjects ?? []) ctx.err(`repositories in ${x.project} could not be read: ${x.message}`);
     return void ctx.out(repos.map((x) => `${`${x.project}/${x.name}`.padEnd(44)} ${x.path ? `${x.branch || "(detached)"}  ${x.path}` : "not cloned"}`).join("\n") || "no repositories in Azure DevOps");
   }
   if (sub === "clone") {

@@ -1,6 +1,6 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { getPr, shortBranch, type AdoClient } from "./ado.js";
+import { AdoHttpError, getPr, shortBranch, type AdoClient } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { clientForRepo, crossRepoConfig, resolveRepo, storyPrs, type StoryPr } from "./crossRepo.js";
 import { DpekError } from "./errors.js";
@@ -25,6 +25,8 @@ export interface RepoStatus {
   prStatus: string;
   ahead?: number;
   behind?: number;
+  branchMissing?: true;
+  branchStatsError?: string;
   pipelines: { name: string; state: string }[];
   /** the runs could not be read (no access to that project's pipelines, ...): this row says so, the others still come */
   pipelinesError?: string;
@@ -43,14 +45,19 @@ export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean; 
     const repo = p.repository?.name ?? client.remote.repo;
     const c = clientForRepo(ctx, client.remote, repo);
     const branch = shortBranch(p.sourceRefName);
-    const statsP = c.get<{ aheadCount?: number; behindCount?: number }>(`${c.repoPath()}/stats/branches`, { name: branch }).catch(() => undefined); // branch gone (merged and deleted)
+    type BranchStats = Pick<RepoStatus, "ahead" | "behind" | "branchMissing" | "branchStatsError">;
+    const statsP = c.get<{ aheadCount?: number; behindCount?: number }>(`${c.repoPath()}/stats/branches`, { name: branch })
+      .then((s): BranchStats => Number.isSafeInteger(s.aheadCount) && Number.isSafeInteger(s.behindCount)
+        ? { ahead: s.aheadCount, behind: s.behindCount }
+        : { branchStatsError: "the branch statistics are incomplete" })
+      .catch((e: Error): BranchStats => e instanceof AdoHttpError && e.status === 404
+        ? { branchMissing: true }
+        : { branchStatsError: e.message });
     let pipelinesError: string | undefined;
     // one repository whose runs cannot be read must not hide the status of the others
     const buildsP = prBuilds(c, p)
       .catch((e: Error) => ((pipelinesError = e.message), { builds: [] as Build[], uncertain: false }));
     const [s, { builds, uncertain }] = await Promise.all([statsP, buildsP]);
-    const ahead = s?.aheadCount;
-    const behind = s?.behindCount;
     return {
       repo,
       pr: p.pullRequestId,
@@ -58,8 +65,7 @@ export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean; 
       branch,
       target: shortBranch(p.targetRefName),
       prStatus: prStatusOf(p),
-      ahead,
-      behind,
+      ...s,
       pipelines: latestPerDefinition(builds).map((b) => ({ name: b.definition?.name ?? "pipeline", state: b.status === "completed" ? (b.result ?? "completed") : (b.status ?? "unknown") })),
       ...(pipelinesError ? { pipelinesError } : {}),
       ...(uncertain ? { pipelineWarning: INCOMPLETE_BUILDS } : {}),
@@ -71,7 +77,9 @@ export async function crossStatus(ctx: Ctx, o: { story: number; json?: boolean; 
 export function formatStatus(story: number, rows: RepoStatus[]): string {
   const lines = [`story ${story}: ${rows.length} pull request(s) in ${new Set(rows.map((r) => r.repo)).size} repo(s)`];
   for (const r of rows) {
-    const ab = r.ahead === undefined ? "branch gone" : `ahead ${r.ahead} behind ${r.behind ?? 0}`;
+    const ab = r.branchMissing ? "branch not found"
+      : r.branchStatsError ? `branch statistics not readable: ${r.branchStatsError.split("\n")[0]}`
+      : r.ahead === undefined ? "branch statistics unknown" : `ahead ${r.ahead} behind ${r.behind}`;
     const pipes = r.pipelinesError ? `pipelines not readable: ${r.pipelinesError.split("\n")[0]}` : r.pipelines.length ? r.pipelines.map((p) => `${p.name} ${p.state}`).join(", ") : "no pipeline run";
     lines.push(`${r.repo}: ${r.branch} -> ${r.target}  ${ab}  PR !${r.pr} ${r.prStatus}  ${pipes}${r.pipelineWarning ? ` (${r.pipelineWarning})` : ""}`);
     lines.push(`  ${r.url}`);

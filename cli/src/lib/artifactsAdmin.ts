@@ -16,18 +16,42 @@ interface Feed {
 /** Feeds live on feeds.dev.azure.com; project feeds under the project, organisation feeds without it. */
 const host = (c: AdoClient) => c.forService("feeds");
 
-async function allFeeds(c: AdoClient): Promise<{ org: Feed[]; project: Feed[] }> {
-  const [org, project] = await Promise.all([
-    host(c).request<{ value?: Feed[] }>("GET", "packaging/feeds", { orgLevel: true }).then((r) => r.data.value ?? []),
-    host(c).list<Feed>("packaging/feeds").catch(() => [] as Feed[]),
-  ]);
-  return { org, project };
+interface FeedScope {
+  feeds: Feed[];
+  error?: string;
+}
+
+async function allFeeds(c: AdoClient): Promise<[FeedScope, FeedScope]> {
+  const client = host(c);
+  const scope = async (orgLevel: boolean): Promise<FeedScope> => {
+    const feeds: Feed[] = [];
+    const seen = new Set<string>();
+    let token: string | null = null;
+    try {
+      for (let page = 0; page < 100; page++) {
+        const { data, headers }: { data: { value?: Feed[] }; headers: Headers } = await client.request("GET", "packaging/feeds", {
+          orgLevel, query: token ? { continuationToken: token } : undefined,
+        });
+        if (!Array.isArray(data.value) || data.value.some((f) => typeof f?.id !== "string" || typeof f?.name !== "string"))
+          throw new DpekError("the feed list is incomplete");
+        feeds.push(...data.value);
+        token = headers.get("x-ms-continuationtoken");
+        if (!token) return { feeds };
+        if (seen.has(token)) break;
+        seen.add(token);
+      }
+      throw new DpekError("the feed list is incomplete");
+    } catch (e) {
+      return { feeds: [], error: `could not read ${orgLevel ? "organisation" : "project"} feeds: ${(e as Error).message}` };
+    }
+  };
+  return Promise.all([scope(true), scope(false)]);
 }
 
 export async function feeds(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
-  const { org, project } = await allFeeds(c);
+  const [org, project] = await allFeeds(c);
   const byId = new Map<string, Feed>();
-  [...org, ...project].forEach((f) => byId.set(f.id, f));
+  [...org.feeds, ...project.feeds].forEach((f) => byId.set(f.id, f));
   const f = typeof v.filter === "string" ? v.filter.toLowerCase() : "";
   const rows = [...byId.values()].filter((x) => !f || x.name.toLowerCase().includes(f)).slice(0, top(v, 50));
   emit(
@@ -36,6 +60,8 @@ export async function feeds(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
     rows.map((x) => ({ id: x.id, name: x.name, scope: x.project?.name ? "project" : "organisation", upstream: !!x.upstreamEnabled })),
     rows.length ? table([["feed", "scope", "upstream", "id"], ...rows.map((x) => [x.name, x.project?.name ? "project" : "organisation", x.upstreamEnabled ? "yes" : "", x.id])]) : "no feeds",
   );
+  const error = [org.error, project.error].filter(Boolean).join("; ");
+  if (error) throw new DpekError(error);
 }
 
 interface Pkg {
@@ -47,10 +73,24 @@ interface Pkg {
 
 async function feedRef(c: AdoClient, v: Flags): Promise<{ id: string; name: string; org: boolean }> {
   const ref = requireFlag(v, "feed", "feed name or id");
-  const { org, project } = await allFeeds(c);
-  const hit = [...project, ...org].find((f) => f.id === ref || f.name.toLowerCase() === ref.toLowerCase());
-  if (!hit) throw new DpekError(`feed '${ref}' not found (dpek artifacts feeds)`);
-  return { id: hit.id, name: hit.name, org: !project.some((p) => p.id === hit.id) };
+  const [org, project] = await allFeeds(c);
+  const exactId = (s: FeedScope) => s.feeds.find((f) => f.id.toLowerCase() === ref.toLowerCase());
+  const byName = (s: FeedScope) => s.feeds.find((f) => f.name.toLowerCase() === ref.toLowerCase());
+  const projectId = exactId(project);
+  if (projectId) return { id: projectId.id, name: projectId.name, org: false };
+  const orgId = exactId(org);
+  if (orgId) {
+    // The organisation listing can include a project-scoped feed. Never query it as an organisation feed.
+    if (!orgId.project?.name) return { id: orgId.id, name: orgId.name, org: true };
+  }
+  const projectError = project.error && `${project.error}; use a verified feed id or retry once access is restored`;
+  if (projectError) throw new DpekError(projectError);
+  const projectName = byName(project);
+  if (projectName) return { id: projectName.id, name: projectName.name, org: false };
+  if (org.error) throw new DpekError(org.error);
+  const orgName = byName(org);
+  if (orgName && !orgName.project?.name) return { id: orgName.id, name: orgName.name, org: true };
+  throw new DpekError(`feed '${ref}' not found (dpek artifacts feeds)`);
 }
 
 export async function packages(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {

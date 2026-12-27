@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { AdoClient } from "../ado.js";
+import { AdoHttpError, AdoWriteUncertain, type AdoClient } from "../ado.js";
 import { branchOf, checkSkips, mergeParameters, mergeVariables, planStages, readChanges, runState, seconds, variablesOf, yamlFacts, type PlanStage, type RawBuild, type RunState, type VarRow } from "../pipelineView.js";
 import { BrowseError, cached, guarded, meOf, normPath, parseRef, repoClientOf, TTL, versionQuery, type Browse, type ReadMeta } from "./core.js";
 import { NEVER_PUSH } from "./push.js";
-import { zipEntries, zipRead } from "./zip.js";
+import { UnsupportedZipError, zipEntries, zipRead } from "./zip.js";
 import { ADO_PARALLEL, pool } from "../pool.js";
+import { trace } from "../trace.js";
 
 /**
  * The pipeline browser: the pipelines of a project as a folder tree with their latest run, one pipeline with its latest
@@ -68,7 +69,11 @@ const folderOf = (p: string | undefined) => {
   const s = (p ?? "\\").replace(/\//g, "\\");
   return s.length > 1 ? s.replace(/\\+$/, "") : "\\";
 };
-export const isDraftDef = (d: { name: string; path?: string }) => d.name.toLowerCase().startsWith(DRAFT_PREFIX) && folderOf(d.path).toLowerCase().startsWith(DRAFT_FOLDER.toLowerCase());
+export function isDraftDef(d: { name: string; path?: string }): boolean {
+  if (typeof d.name !== "string" || !d.name.toLowerCase().startsWith(DRAFT_PREFIX) || typeof d.path !== "string") return false;
+  const [root, folder, ...children] = folderOf(d.path).toLowerCase().split("\\");
+  return root === "" && `\\${folder}` === DRAFT_FOLDER.toLowerCase() && children.every((part) => part !== "" && part !== "." && part !== "..");
+}
 
 const defUrl = (b: Browse, project: string, id: number) => `${b.client.remote.orgUrl}/${encodeURIComponent(project)}/_build?definitionId=${id}`;
 const buildUrl = (b: Browse, project: string, id: number) => `${b.client.remote.orgUrl}/${encodeURIComponent(project)}/_build/results?buildId=${id}`;
@@ -343,23 +348,31 @@ const safePart = (s: string) => (/^\.*$/.test(s) ? "_" : safe(s));
 export const artifactDir = (b: Browse, project: string, run: number, name: string) => join(tmpdir(), "dpek-artifacts", safe(`${b.org}-${project}-${run}-${name}`));
 
 /** The artifact as a zip in a temporary folder; a finished run's artifact does not change, so a zip already there is used again. */
-async function artifactZip(b: Browse, project: string, run: number, name: string): Promise<{ zip: string; buf: Buffer } | { tooLarge: number }> {
+async function artifactZip<T>(b: Browse, project: string, run: number, name: string, inspect: (buf: Buffer) => T): Promise<{ zip: string; result: T } | { tooLarge: number }> {
   const a = (await artifactList(b, project, run)).find((x) => x.name === name);
   if (!a) throw new BrowseError("notFound", `run ${run} has no artifact '${name}'`);
   const size = Number(a.resource?.properties?.artifactsize ?? 0);
   if (size > MAX_ARTIFACT_ZIP) return { tooLarge: size };
   const zip = join(artifactDir(b, project, run, name), `${safe(name)}.zip`);
-  if (existsSync(zip) && statSync(zip).size > 0) return { zip, buf: readFileSync(zip) };
+  if (!b.refresh && existsSync(zip) && statSync(zip).size > 0) {
+    try {
+      return { zip, result: inspect(readFileSync(zip)) };
+    } catch (e) {
+      if (e instanceof UnsupportedZipError) throw e;
+      // A damaged download from an older CLI does not make the artifact permanently unavailable.
+    }
+  }
   const url = a.resource?.downloadUrl;
   if (!url) throw new BrowseError("failed", `artifact '${name}' has no download address (type ${a.resource?.type ?? "unknown"})`);
   const zipUrl = /format=zip/i.test(url) ? url : `${url}${url.includes("?") ? "&" : "?"}%24format=zip`;
   const bytes = Buffer.from(await b.client.fetchBytes(zipUrl, MAX_ARTIFACT_ZIP));
+  const result = inspect(bytes);
   mkdirSync(dirname(zip), { recursive: true });
   // written aside and then renamed: a half-written zip (the CLI stopped) would otherwise be used again for good
   const part = `${zip}.${process.pid}.tmp`;
   writeFileSync(part, bytes);
   renameSync(part, zip);
-  return { zip, buf: bytes };
+  return { zip, result };
 }
 
 /** Paths inside the artifact, without the artifact's own top folder. */
@@ -367,9 +380,9 @@ const inside = (name: string, p: string) => (p.startsWith(`${name}/`) ? p.slice(
 
 export async function browseArtifactFiles(b: Browse, project: string, run: number, name: string): Promise<{ run: number; artifact: string; files: { path: string; bytes: number }[] | null; tooLarge: boolean }> {
   return guarded(b, project, async () => {
-    const z = await artifactZip(b, project, run, name);
+    const z = await artifactZip(b, project, run, name, zipEntries);
     if ("tooLarge" in z) return { run, artifact: name, files: null, tooLarge: true };
-    return { run, artifact: name, files: zipEntries(z.buf).map((e) => ({ path: inside(name, e.path), bytes: e.bytes })), tooLarge: false };
+    return { run, artifact: name, files: z.result.map((e) => ({ path: inside(name, e.path), bytes: e.bytes })), tooLarge: false };
   });
 }
 
@@ -394,13 +407,26 @@ export interface OpenResult {
 
 export async function browseArtifactOpen(b: Browse, project: string, run: number, name: string, path?: string, maxBytes = 2 * 1024 * 1024): Promise<OpenResult> {
   return guarded(b, project, async () => {
-    const z = await artifactZip(b, project, run, name);
+    const want = path?.replace(/^\/+/, "") ?? "";
+    if (!path) {
+      const z = await artifactZip(b, project, run, name, (buf) => {
+        try {
+          zipEntries(buf);
+        } catch (e) {
+          if (!(e instanceof UnsupportedZipError)) throw e; // zip64 is still downloadable as a raw archive
+        }
+        return buf.length;
+      });
+      if ("tooLarge" in z) throw new BrowseError("badInput", `artifact '${name}' is ${Math.round(z.tooLarge / 1048576)} MB; open it in the browser`);
+      return { run, artifact: name, path: null, file: z.zip, bytes: z.result, kind: "zip", content: null };
+    }
+    const z = await artifactZip(b, project, run, name, (buf) => {
+      const entry = zipEntries(buf).find((x) => inside(name, x.path) === want);
+      return entry ? zipRead(buf, entry) : undefined;
+    });
     if ("tooLarge" in z) throw new BrowseError("badInput", `artifact '${name}' is ${Math.round(z.tooLarge / 1048576)} MB; open it in the browser`);
-    if (!path) return { run, artifact: name, path: null, file: z.zip, bytes: z.buf.length, kind: "zip", content: null };
-    const want = path.replace(/^\/+/, "");
-    const e = zipEntries(z.buf).find((x) => inside(name, x.path) === want);
-    if (!e) throw new BrowseError("notFound", `artifact '${name}' has no file '${want}'`);
-    const data = zipRead(z.buf, e);
+    const data = z.result;
+    if (!data) throw new BrowseError("notFound", `artifact '${name}' has no file '${want}'`);
     const file = join(artifactDir(b, project, run, name), "files", ...want.split("/").map(safePart));
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, data);
@@ -441,6 +467,20 @@ const protectedBranch = (branch: string) => {
   const s = branch.replace(/^refs\/heads\//, "").toLowerCase();
   return NEVER_PUSH.includes(s) || s.startsWith("release/");
 };
+
+const fullCommit = (sha: unknown): sha is string =>
+  typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) && sha !== ZERO;
+
+async function deleteDraftRef(client: AdoClient, name: string, sha: string): Promise<void> {
+  const changed = await client.post<{ value?: { name?: string; success?: boolean; updateStatus?: string }[] }>(
+    `${client.repoPath()}/refs`, [{ name, oldObjectId: sha, newObjectId: ZERO }],
+  );
+  if (trace.dryRun) return;
+  const results = changed?.value;
+  const confirmation = Array.isArray(results) && results.length === 1 ? results[0] : undefined;
+  if (confirmation?.success !== true || (confirmation.name !== undefined && confirmation.name !== name))
+    throw new Error(`Azure DevOps did not confirm the ref update: ${confirmation?.updateStatus ?? "unknown"}`);
+}
 
 export interface DraftCreated {
   pipeline: { id: number; name: string; folder: string };
@@ -492,11 +532,27 @@ export async function browseDraftCreate(b: Browse, o: { project: string; repo: s
     }
     if (!queue?.id) queue = ((await c.get<{ value?: { id: number }[] }>("distributedtask/queues", { queueNames: "Azure Pipelines" })).value ?? [])[0];
     const yamlPath = `pipelines/${full}.yml`;
-    const push = await rc.post<{ commits?: { commitId: string }[] }>(`${rc.repoPath()}/pushes`, {
-      refUpdates: [{ name: `refs/heads/${branch}`, oldObjectId: ZERO }],
+    const ref = `refs/heads/${branch}`;
+    const inspectBranch = "Check dpek browse branches --project <project> --repo <repo> --filter <branch> --refresh before trying another write.";
+    const push = await rc.post<{
+      commits?: { commitId: string }[];
+      refUpdates?: { name?: string; newObjectId?: string }[];
+    }>(`${rc.repoPath()}/pushes`, {
+      refUpdates: [{ name: ref, oldObjectId: ZERO }],
       commits: [{ comment: `ci: draft pipeline ${full}`, parents: [baseRef.objectId], changes: [{ changeType: "add", item: { path: `/${yamlPath}` }, newContent: { content, contentType: "rawtext" } }] }],
+    }).catch((e: Error) => {
+      if (!(e instanceof AdoWriteUncertain)) throw e;
+      throw new Error(`the push of branch ${branch} could not be confirmed: ${e.message}. No pipeline or rollback was attempted. ${inspectBranch}`);
     });
-    const commit = push.commits?.[0]?.commitId ?? "";
+    const commit = Array.isArray(push?.commits) && push.commits.length === 1 ? push.commits[0]?.commitId ?? "" : "";
+    const updates = push?.refUpdates;
+    const updated = Array.isArray(updates) && updates.length === 1 ? updates[0] : undefined;
+    const matchesRef = updates === undefined || (updated?.name === ref && fullCommit(updated.newObjectId) && updated.newObjectId.toLowerCase() === commit.toLowerCase());
+    if (!trace.dryRun && (!fullCommit(commit) || !matchesRef))
+      throw new Error(`the commit on branch ${branch} could not be confirmed. No pipeline or rollback was attempted. ${inspectBranch}`);
+    const unknownCreation = (reason: string) => new Error(
+      `pipeline creation could not be confirmed for ${full}: ${reason}. Branch ${branch} at ${commit} was kept. Check dpek browse drafts --project <project> --refresh and inspect the branch before trying another write.`,
+    );
     let made: { id: number; name: string };
     try {
       made = await c.post<{ id: number; name: string }>("build/definitions", {
@@ -506,14 +562,23 @@ export async function browseDraftCreate(b: Browse, o: { project: string; repo: s
         quality: "definition",
         queueStatus: "enabled",
         process: { type: 2, yamlFilename: yamlPath },
-        repository: { id: repo.id, name: repo.name, type: "TfsGit", defaultBranch: `refs/heads/${branch}` },
+        repository: { id: repo.id, name: repo.name, type: "TfsGit", defaultBranch: ref },
         ...(queue?.id ? { queue: { id: queue.id } } : {}),
       });
     } catch (e) {
-      // no pipeline: the branch goes again, so nothing half-made stays behind
-      await rc.post(`${rc.repoPath()}/refs`, [{ name: `refs/heads/${branch}`, oldObjectId: commit, newObjectId: ZERO }]).catch(() => undefined);
-      throw e;
+      // A conflict may identify another definition. An uncertain reply may have created this one.
+      if (!(e instanceof AdoHttpError) || e.status < 400 || e.status >= 500 || e.status === 409)
+        throw unknownCreation((e as Error).message);
+      const refusal = `pipeline creation was refused for ${full}: ${e.message}`;
+      try {
+        await deleteDraftRef(rc, ref, commit);
+      } catch (rollback) {
+        throw new Error(`${refusal}. Rollback of branch ${branch} at ${commit} was not confirmed: ${(rollback as Error).message}. ${inspectBranch}`);
+      }
+      throw new Error(`${refusal}; branch rollback confirmed for ${branch}`);
     }
+    if (!trace.dryRun && (!Number.isSafeInteger(made?.id) || made.id <= 0 || made.name !== full))
+      throw unknownCreation("Azure DevOps did not return this pipeline's id and name");
     return { pipeline: { id: made.id, name: made.name, folder: DRAFT_FOLDER }, repo: repo.name, branch, startedFrom: base, yamlPath, commit, webUrl: defUrl(b, o.project, made.id) };
   });
 }
@@ -563,49 +628,133 @@ export async function browseDrafts(b: Browse, project: string): Promise<{ projec
   });
 }
 
-/** Removes a draft pipeline and its branch; only `draft-*` in `\Drafts`, made by the signed-in user, on a branch that is not protected. */
-export async function browseDraftDelete(b: Browse, project: string, id: number, o: { keepBranch?: boolean } = {}): Promise<{ deleted: { pipeline: { id: number; name: string }; runs: number; branch: string | null; repo: string | null }; runsKept: number; branchKept: string | null }> {
+export interface DraftDeleted {
+  deleted: { pipeline: { id: number; name: string }; runs: number; branch: string | null; repo: string | null };
+  runsKept: number;
+  branchKept: string | null;
+  dryRun?: true;
+}
+
+/** Removes an owned draft pipeline, its unretained runs, and its own unprotected branch. */
+export async function browseDraftDelete(b: Browse, project: string, id: number, o: { keepBranch?: boolean; commit?: string } = {}): Promise<DraftDeleted> {
+  const expected = o.commit;
+  if (expected !== undefined && (!fullCommit(expected) || o.keepBranch))
+    throw new BrowseError("badInput", "--commit needs a full 40-character branch commit and cannot be combined with --keep-branch");
   const me = await meOf(b);
   const c = b.client.forProject(project);
   return guarded(b, project, async () => {
     const d = await c.get<DefRaw>(`build/definitions/${id}`);
-    if (!isDraftDef(d)) throw new BrowseError("badInput", `${d.name} is not a draft (only pipelines named draft-... in ${DRAFT_FOLDER} are removed here)`);
+    if (d.id !== id) throw new BrowseError("failed", `the definition returned does not match pipeline ${id}; nothing was removed`);
+    if (!isDraftDef(d)) throw new BrowseError("badInput", `${d.name} is not a draft (only pipelines named draft-... in ${DRAFT_FOLDER} or its subfolders are removed here)`);
     if (!me.id || d.authoredBy?.id?.toLowerCase() !== me.id.toLowerCase()) throw new BrowseError("noAccess", `${d.name} was made by ${d.authoredBy?.displayName ?? "someone else"}; only the one who made a draft removes it here`);
     const branch = short(d.repository?.defaultBranch);
-    // the runs go first (Azure DevOps keeps the runs of a removed pipeline). A run holds the automatic retention leases of its own
-    // pipeline ("Pipeline:<id>", "Branch:<repo>:<ref>"): those go with it; a lease of something else (a release, a person) keeps the
-    // run, counted in runsKept
-    const ids = ((await c.get<{ value?: { id: number }[] }>("build/builds", { definitions: id, $top: 1000 })).value ?? []).map((x) => x.id);
-    // up to 1000 runs of two or three calls each: ADO_PARALLEL runs at a time, not one after the other
-    const gone = await pool(ids, ADO_PARALLEL, async (r) => {
+    const refName = branch ? `refs/heads/${branch}` : undefined;
+    const listed = await c.request<{ value?: { id: number; definition?: { id?: number } }[] }>(
+      "GET", "build/builds", { query: { definitions: id, $top: 1000 } },
+    );
+    if (!Array.isArray(listed.data.value) || listed.headers.has("x-ms-continuationtoken"))
+      throw new BrowseError("failed", `the run list is incomplete for pipeline ${id}; nothing was removed`);
+    const ids = [...new Set(listed.data.value.map((x) => {
+      if (!Number.isSafeInteger(x?.id) || x.id < 1 || (x.definition?.id !== undefined && x.definition.id !== id))
+        throw new BrowseError("failed", `the run list contains an unverified run for pipeline ${id}; nothing was removed`);
+      return x.id;
+    }))];
+    // Preflight every run before the first deletion. Only the exact pipeline and branch can own leases we may remove.
+    const expectedOwners = new Set([`pipeline:${id}`]);
+    if (d.repository?.id && refName) expectedOwners.add(`branch:${d.repository.id}:${refName}`.toLowerCase());
+    const plans = await pool(ids, ADO_PARALLEL, async (run) => {
       try {
-        const leases = (await c.get<{ value?: { leaseId: number; ownerId?: string; definitionId?: number }[] }>(`build/builds/${r}/leases`).catch(() => ({ value: [] }))).value ?? [];
-        const own = leases.filter((l) => /^(pipeline|branch):/i.test(l.ownerId ?? "") && (l.definitionId === undefined || l.definitionId === id) && (!/^pipeline:/i.test(l.ownerId ?? "") || (l.ownerId ?? "").toLowerCase() === `pipeline:${id}`));
-        if (own.length < leases.length) return false;
-        if (own.length) await c.del("build/retention/leases", { ids: own.map((l) => l.leaseId).join(",") });
-        await c.del(`build/builds/${r}`);
-        return true;
-      } catch {
-        return false; // kept: counted in runsKept
+        const response = await c.request<{ value?: { leaseId: number; ownerId?: string; definitionId?: number }[] }>("GET", `build/builds/${run}/leases`);
+        const leases = response.data.value;
+        if (!Array.isArray(leases) || response.headers.has("x-ms-continuationtoken") ||
+            leases.some((l) => !Number.isSafeInteger(l?.leaseId) || l.leaseId < 1 || typeof l.ownerId !== "string" || !l.ownerId))
+          throw new Error("the list is incomplete");
+        const own = leases.every((l) => expectedOwners.has(l.ownerId!.toLowerCase()) && (l.definitionId === undefined || l.definitionId === id));
+        return { run, leaseIds: own ? leases.map((l) => l.leaseId) : undefined };
+      } catch (e) {
+        return { run, error: (e as Error).message };
       }
     });
-    const runs = gone.filter(Boolean).length;
-    await c.del(`build/definitions/${id}`);
-    let branchGone: string | null = null;
+    const unknown = plans.find((plan) => plan.error !== undefined);
+    if (unknown) throw new Error(`retention leases could not be verified for run ${unknown.run}; nothing was removed: ${unknown.error}`);
+
+    let candidate: { client: AdoClient; name: string; sha: string } | undefined;
     let kept: string | null = null;
-    // only a branch made for the draft goes with it: its name holds "draft-" (New Draft Pipeline names it so)
+    const unconfirmed = (e: unknown) => `branch ${branch} was not removed or its removal could not be confirmed: ${(e as Error).message}`;
     if (branch && o.keepBranch) kept = `branch ${branch} is kept, as asked`;
-    else if (branch && !/draft-/i.test(branch)) kept = `branch ${branch} is kept: its name does not say it was made for the draft`;
+    else if (branch && !branch.split("/").at(-1)?.toLowerCase().startsWith(DRAFT_PREFIX))
+      kept = `branch ${branch} is kept: its name does not say it was made for the draft`;
     else if (branch && protectedBranch(branch)) kept = `branch ${branch} is protected and is kept`;
-    else if (branch && d.repository?.id) {
-      const rc = repoClientOf(b, project, d.repository.id);
-      const repo = await rc.get<{ defaultBranch?: string }>(rc.repoPath());
-      const ref = ((await rc.get<{ value?: { name: string; objectId: string }[] }>(`${rc.repoPath()}/refs`, { filter: `heads/${branch}` })).value ?? []).find((r) => r.name === `refs/heads/${branch}`);
-      if (ref && short(repo.defaultBranch) !== branch) {
-        await rc.post(`${rc.repoPath()}/refs`, [{ name: ref.name, oldObjectId: ref.objectId, newObjectId: ZERO }]);
-        branchGone = branch;
-      } else if (ref) kept = `branch ${branch} is the default branch of the repository and is kept`;
+    else if (branch && refName) {
+      try {
+        if (!d.repository?.id || !d.repository.defaultBranch?.startsWith("refs/heads/"))
+          throw new Error("the draft's repository or branch could not be verified");
+        const rc = repoClientOf(b, project, d.repository.id);
+        const repo = await rc.get<{ id?: string; defaultBranch?: string }>(rc.repoPath());
+        if (!repo.defaultBranch?.startsWith("refs/heads/") || (repo.id !== undefined && repo.id !== d.repository.id))
+          throw new Error("the repository's identity or default branch could not be verified");
+        if (repo.defaultBranch === refName) kept = `branch ${branch} is the default branch of the repository and is kept`;
+        else {
+          const refs = await rc.get<{ value?: { name: string; objectId: string }[] }>(`${rc.repoPath()}/refs`, { filter: `heads/${branch}` });
+          if (!Array.isArray(refs.value)) throw new Error("the branch list could not be verified");
+          const matching = refs.value.filter((r) => r?.name === refName);
+          if (!matching.length) kept = `branch ${branch} was already absent`;
+          else {
+            const [ref] = matching;
+            if (matching.length !== 1 || !fullCommit(ref.objectId))
+              throw new Error("the branch commit could not be verified");
+            candidate = { client: rc, name: ref.name, sha: ref.objectId };
+          }
+        }
+      } catch (e) {
+        kept = unconfirmed(e);
+      }
     }
-    return { deleted: { pipeline: { id: d.id, name: d.name }, runs, branch: branchGone, repo: d.repository?.name ?? null }, runsKept: ids.length - runs, branchKept: kept };
+
+    if (expected !== undefined && candidate?.sha.toLowerCase() !== expected.toLowerCase()) {
+      const current = candidate ? `the current tip of ${branch} is ${candidate.sha}` : kept ?? "the draft branch could not be verified";
+      throw new BrowseError("failed", `could not verify the expected branch commit ${expected}: ${current}; nothing was removed`);
+    }
+
+    // Start no further destructive action once an outcome is uncertain.
+    let runs = 0;
+    for (const { run, leaseIds } of plans) {
+      if (!leaseIds) continue; // a verified external lease intentionally keeps this run
+      if (leaseIds.length) {
+        try {
+          await c.del("build/retention/leases", { ids: leaseIds.join(",") });
+        } catch (e) {
+          throw new Error(`removal of retention leases for run ${run} was not confirmed after ${runs} run(s) removed; no further deletion was attempted: ${(e as Error).message}`);
+        }
+      }
+      try {
+        await c.del(`build/builds/${run}`);
+        runs++;
+      } catch (e) {
+        throw new Error(`run ${run} removal was not confirmed${leaseIds.length ? " after removing its leases" : ""}; ${runs} earlier run(s) removed; no further deletion was attempted: ${(e as Error).message}`);
+      }
+    }
+    const runsKept = ids.length - runs;
+    try {
+      await c.del(`build/definitions/${id}`);
+    } catch (e) {
+      throw new Error(`draft pipeline ${id} removal was not confirmed: ${runs} run(s) removed, ${runsKept} kept; the branch was not changed: ${(e as Error).message}`);
+    }
+
+    let branchGone: string | null = null;
+    if (candidate) {
+      const { client: rc, name, sha } = candidate;
+      try {
+        // Compare and swap the tip read before the first mutation. A newer push must keep the branch.
+        await deleteDraftRef(rc, name, sha);
+        branchGone = branch ?? null;
+      } catch (e) {
+        kept = unconfirmed(e);
+      }
+    }
+    return {
+      deleted: { pipeline: { id: d.id, name: d.name }, runs, branch: branchGone, repo: d.repository?.name ?? null },
+      runsKept, branchKept: kept, ...(trace.dryRun ? { dryRun: true } : {}),
+    };
   });
 }

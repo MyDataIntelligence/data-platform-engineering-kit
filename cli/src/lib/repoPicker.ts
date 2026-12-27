@@ -255,13 +255,26 @@ export const ADO_CACHE_HOURS = 4;
 const cacheFile = (env: NodeJS.ProcessEnv) => join(configHome(env), "cache", "ado-repos.json");
 
 interface Cache {
+  complete: true;
   at: number;
   org: string;
   repos: Omit<AdoRepo, "path" | "branch">[];
 }
 
+interface UnavailableProject {
+  project: string;
+  message: string;
+}
+
+interface AdoInventory {
+  cached: boolean;
+  at: number;
+  repos: Cache["repos"];
+  unavailableProjects?: UnavailableProject[];
+}
+
 /** Every repository of the projects in team.yaml (`projects`), else of every project you can see; cached for a few hours. */
-export async function adoRepos(ctx: Ctx, o: { refresh?: boolean; now?: number } = {}): Promise<{ cached: boolean; at: number; repos: Omit<AdoRepo, "path" | "branch">[] }> {
+export async function adoRepos(ctx: Ctx, o: { refresh?: boolean; now?: number } = {}): Promise<AdoInventory> {
   const { root, client } = repoClient(ctx);
   const org = client.remote.org;
   const now = o.now ?? Date.now();
@@ -269,7 +282,7 @@ export async function adoRepos(ctx: Ctx, o: { refresh?: boolean; now?: number } 
   if (!o.refresh) {
     try {
       const c = JSON.parse(readFileSync(file, "utf8")) as Cache;
-      if (c.org === org && now - c.at < ADO_CACHE_HOURS * 3_600_000) return { cached: true, at: c.at, repos: c.repos };
+      if (c.complete === true && c.org === org && Array.isArray(c.repos) && now - c.at < ADO_CACHE_HOURS * 3_600_000) return { cached: true, at: c.at, repos: c.repos };
     } catch {
       /* no cache yet */
     }
@@ -282,15 +295,27 @@ export async function adoRepos(ctx: Ctx, o: { refresh?: boolean; now?: number } 
     const remoteUrl = (r.remoteUrl ?? "").replace(/^(https?:\/\/)[^@/]+@/, "$1");
     repos.push({ project, name: r.name, id: r.id, remoteUrl, defaultBranch: (r.defaultBranch ?? "").replace(/^refs\/heads\//, ""), key: adoKey(remoteUrl) ?? `${org}/${project}/${r.name}`.toLowerCase() });
   };
-  // without a project list: one call for every repository of the organisation you can see
   const projects = team.projects?.length ? team.projects : [];
-  if (!projects.length) for (const r of (await client.getOrg<{ value?: Raw[] }>("git/repositories")).value ?? []) add(r.project?.name ?? "", r);
-  // every project at the same time; a project you cannot read is left out, the others still show
-  const lists = await pool(projects, ADO_PARALLEL, (project) => client.forProject(project).get<{ value?: Raw[] }>("git/repositories").then((x) => x.value ?? [], () => [] as Raw[]));
-  projects.forEach((project, i) => lists[i].forEach((r) => add(project, r)));
+  const read = async (project?: string) => {
+    const { data, headers } = await (project ? client.forProject(project) : client).request<{ value?: Raw[] }>("GET", "git/repositories", { orgLevel: !project });
+    if (!Array.isArray(data.value) || headers.has("x-ms-continuationtoken"))
+      throw new DpekError("the repository list is incomplete");
+    for (const r of data.value) add(project ?? r.project?.name ?? "", r);
+  };
+  const unavailableProjects = (await pool(projects, ADO_PARALLEL, async (project): Promise<UnavailableProject | undefined> => {
+    try {
+      await read(project);
+    } catch (e) {
+      return { project, message: (e as Error).message };
+    }
+    return undefined;
+  })).filter((x): x is UnavailableProject => x !== undefined);
+  // Without a project list, the whole organisation is one request: propagate its failure.
+  if (!projects.length) await read();
   repos.sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
+  if (unavailableProjects.length) return { cached: false, at: now, repos, unavailableProjects };
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ at: now, org, repos } satisfies Cache), "utf8");
+  writeFileSync(file, JSON.stringify({ complete: true, at: now, org, repos } satisfies Cache), "utf8");
   return { cached: false, at: now, repos };
 }
 
@@ -332,12 +357,18 @@ export async function cloneRepos(ctx: Ctx, specs: string[], o: { root?: string }
   if (!specs.length) throw new DpekError("dpek repos clone needs --repos <project/name>[,<project/name>]");
   const root = reposRootOf(ctx.cwd, o.root);
   if (!root) throw new DpekError("no repos root: pass --root <folder>, set reposRoot in team.yaml, or run this inside a clone");
-  const { repos } = await adoRepos(ctx);
+  const { repos, unavailableProjects } = await adoRepos(ctx);
   const headerFor = cloneSignIn(ctx);
   const out: CloneResult[] = [];
   const jobs: { at: number; job: CloneJob }[] = [];
   for (const s of specs) {
     const [p, n] = s.includes("/") ? [s.slice(0, s.lastIndexOf("/")), s.slice(s.lastIndexOf("/") + 1)] : ["", s];
+    const unavailable = p ? unavailableProjects?.filter((x) => x.project.toLowerCase() === p.toLowerCase()) : unavailableProjects;
+    if (unavailable?.length) {
+      const error = `could not verify the repository because these projects could not be read: ${unavailable.map((x) => x.project).join(", ")}`;
+      out.push({ repo: n, project: p, path: "", status: "failed", error });
+      continue;
+    }
     const r = repos.find((x) => x.name.toLowerCase() === n.toLowerCase() && (!p || x.project.toLowerCase() === p.toLowerCase()));
     if (!r) {
       out.push({ repo: n, project: p, path: "", status: "failed", error: `not found in Azure DevOps${p ? ` project ${p}` : ""}` });
