@@ -61,8 +61,20 @@ async function repositoryMatches(client: AdoClient, detail: FullPr): Promise<boo
   return same(found.id, wanted?.id) && same(found.project.id, wanted?.project?.id);
 }
 
-function recoveryFailure(client: AdoClient, source: string, reason: string, status?: number, id?: number): DpekError {
-  const inspect = id ? `PR !${id}: ${client.prUrl(id)}; inspect with dpek pr show --pr ${id} --json` : `inspect the active PRs with dpek pr list --status active --json (source ${source})`;
+function inspectActive(client: AdoClient, expected: PrCreateRequest): string {
+  const { repo } = client.remote;
+  const { sourceRefName, targetRefName } = expected;
+  // Unknown branch text must not become executable shell syntax. Give a
+  // manual inspection route when a value cannot be copied across shells.
+  const simple = (value: string) => /^[\p{L}\p{N}._][\p{L}\p{N}._/@+ #()-]*$/u.test(value);
+  const lookup = [repo, sourceRefName, targetRefName].every(simple)
+    ? `In the original checkout inspect dpek pr list --status active --repo "${repo}" --branch "${sourceRefName}" --fresh --json and check the target ${targetRefName}`
+    : "In Azure DevOps inspect the original repository, source and target branches";
+  return lookup + ". An empty list does not prove that the create failed";
+}
+
+function recoveryFailure(client: AdoClient, expected: PrCreateRequest, reason: string, status?: number, id?: number): DpekError {
+  const inspect = id ? `PR !${id}: ${client.prUrl(id)}; inspect with dpek pr show --pr ${id} --json --fresh` : inspectActive(client, expected);
   return new DpekError(`PR create response was uncertain${status ? ` (HTTP ${status})` : ""}; ${reason}. ${inspect}. No further create request was sent after the uncertain response. Check the existing server state before repeating a creation or changing anything.`);
 }
 
@@ -79,11 +91,11 @@ export async function recoverCreatedPr(client: AdoClient, error: AdoWriteUncerta
   let ids: number[];
   try { ids = await activeIds(client, expected); }
   catch {
-    throw recoveryFailure(client, expected.sourceRefName, "the active pull requests could not be verified", error.status);
+    throw recoveryFailure(client, expected, "the active pull requests could not be verified", error.status);
   }
-  if (ids.length !== 1) throw recoveryFailure(client, expected.sourceRefName, ids.length ? "more than one active pull request has the requested source and target" : "no matching active pull request is visible yet", error.status);
+  if (ids.length !== 1) throw recoveryFailure(client, expected, ids.length ? "more than one active pull request has the requested source and target" : "no matching active pull request is visible yet", error.status);
   const id = ids[0];
-  const fail = (reason: string): never => { throw recoveryFailure(client, expected.sourceRefName, reason, error.status, id); };
+  const fail = (reason: string): never => { throw recoveryFailure(client, expected, reason, error.status, id); };
   let detail: FullPr;
   try { detail = await client.get<FullPr>(`${client.repoPath()}/pullrequests/${id}`); }
   catch { return fail("the pull request detail could not be read"); }
@@ -116,5 +128,5 @@ export async function recoverCreatedPr(client: AdoClient, error: AdoWriteUncerta
 
 /** State the verified PR and what cannot have been completed, without turning a partial effect into success. */
 export function incompleteRecoveredPr(client: AdoClient, id: number, pending: string[]): DpekError {
-  return new DpekError(`PR !${id} exists with the requested fields and commit: ${client.prUrl(id)}. Still open: ${pending.join("; ")}. No additional write was sent after the uncertain create response. Inspect dpek pr show --pr ${id} --json and finish only the missing steps.`);
+  return new DpekError(`PR !${id} exists with the requested fields and commit: ${client.prUrl(id)}. Still open: ${pending.join("; ")}. No additional write was sent after the uncertain create response. Inspect dpek pr show --pr ${id} --json --fresh and finish only the missing steps.`);
 }

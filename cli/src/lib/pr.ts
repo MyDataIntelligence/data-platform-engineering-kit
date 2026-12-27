@@ -438,7 +438,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
     const verified = await recovery.recoverCreatedPr(client, e, request, head);
     const pending = [
       ...(fit.overflow ? ["the remainder of the description must still be added as a PR comment (inspect and use the original text to update the PR sections)"] : []),
-      ...(team.pullRequest?.afterCreate?.storyState && wi ? [`the configured story state for AB#${wi} must still be checked (dpek workitem state --id ${wi} --to <state>)`] : []),
+      ...(team.pullRequest?.afterCreate?.storyState && wi ? [`check the configured story state for AB#${wi} with dpek workitem get --id ${wi} --fresh --json. Only if required and authorized use dpek workitem state --id ${wi} --to <state>`] : []),
       ...(team.pullRequest?.afterCreate?.autoComplete ? [`configured auto-completion has not been requested (dpek pr checks --pr ${verified.pullRequestId} first)`] : []),
     ];
     try {
