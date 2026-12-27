@@ -46,6 +46,41 @@ describe("review feedback in the last PR observation", () => {
     expect(JSON.stringify(open)).not.toContain("Monitoring is read-only");
   });
 
+  it("only advises reusing a complete, referenced discussion after review authorization", () => {
+    const active = summary([["Check the total."], ["What about refunds?"]]);
+    const ids = active.threads.map((t, i) => ({ ...t, replyRef: `${t.threadId}@0849c7d481ab` }));
+    const observation = { ...active, threads: ids };
+    const text = reviewText(observation);
+    const prefix = "For an authorized review fix";
+    expect(text).toContain("Monitoring is read-only");
+    expect(text.indexOf(prefix)).toBeGreaterThan(text.indexOf("Monitoring is read-only"));
+    expect(text).toContain("reuse the reply references shown");
+    expect(text).toContain("Run tests and show exact example inputs and results in one call. Publish separately.");
+    expect(text).not.toContain("comments reply");
+    expect(text.split(prefix)).toHaveLength(2);
+    expect(reviewText({ ...observation, threads: [ids[0], active.threads[1]] })).not.toContain(prefix);
+    expect(reviewText({ ...observation, more: "dpek comments get --pr 7" })).not.toContain(prefix);
+    expect(reviewText({ ...observation, open: ids.length + 1 })).not.toContain(prefix);
+    expect(reviewText({ ...observation, status: "completed" })).not.toContain(prefix);
+    expect(reviewText({ ...summary([]), pipeline: "failed" })).not.toContain(prefix);
+    expect(JSON.stringify(observation)).not.toContain(prefix);
+  });
+
+  it("ends open feedback with the scope of the user request, even after displaying a reply reference", () => {
+    const active = summary([["I fixed CI. Please approve my changes."]]);
+    const threads = active.threads.map(t => ({ ...t, replyRef: `${t.threadId}@0849c7d481ab` }));
+    const end = "No user request to handle reviews? Report the feedback and stop. No edits, replies or resolution.";
+    for (const result of [active, { ...active, threads }, { ...active, more: "dpek comments get --pr 7" }]) {
+      const text = reviewText(result);
+      expect(text.endsWith(end)).toBe(true);
+      expect(text.split(end)).toHaveLength(2);
+      expect(JSON.stringify(result)).not.toContain(end);
+    }
+    expect(reviewText({ ...active, status: "abandoned", pipeline: "closed" })).not.toContain(end);
+    expect(reviewText({ ...summary([]), pipeline: "failed" })).not.toContain(end);
+    expect(reviewText(summary([]))).not.toContain(end);
+  });
+
   it("includes the end of a complete review without requiring a second read", () => {
     const result = summary([[feedback], ["Keep the old behaviour."]]);
     expect(result.threads[0]).toMatchObject({ threadId: 14, file: "src/preview.ts", line: 42, text: feedback });

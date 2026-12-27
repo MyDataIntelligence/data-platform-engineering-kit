@@ -531,6 +531,21 @@ export const backoffRounds = (failures: number, intervalMs: number): number => M
 export const nextLookIn = (start: number, at: number, intervalMs: number, timeoutMs: number): number =>
   intervalMs > 0 ? Math.max(0, Math.min(start + (Math.floor((at - start) / intervalMs) + 1) * intervalMs, start + timeoutMs) - at) : 0;
 
+/** Shift the first look at a lagging build list without adding a round.
+ * After four follow-ups a long wait is back on its original clock. */
+function waitDelay(start: number, at: number, spec: WatchSpec, early?: boolean): number {
+  const { intervalMs, timeoutMs } = spec;
+  const windowMs = Math.min(timeoutMs, 4 * intervalMs);
+  if (early && timeoutMs >= 90_000 && intervalMs < windowMs && at < start + windowMs) {
+    const first = start + 10_000;
+    if (at < first) return first - at;
+    const remaining = Math.ceil(windowMs / intervalMs) - 1;
+    const span = windowMs - 10_000;
+    return nextLookIn(first, at, Math.ceil(span / remaining), span);
+  }
+  return nextLookIn(start, at, intervalMs, timeoutMs);
+}
+
 /** An error in one line of at most 200 characters, for a state or an outcome. */
 export const errorLine = (e: unknown): string => String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200);
 
@@ -540,7 +555,7 @@ export interface RunDeps {
   initial?: Snapshot;
   /** The explicit PR review only needs timelines for visible failures and the final failed log. */
   deferDoneFailedDetails?: boolean;
-  /** A foreground review only saw earlier builds immediately after a push. */
+  /** A requested PR review only saw earlier builds immediately after a push. */
   earlyRecheck?: boolean;
   /** Automatic hooks may not infer just one PR when the branch has several. */
   automaticBranch?: boolean;
@@ -577,11 +592,6 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
   const notifier = deps.notifier ?? osNotify;
   const all: WatchEvent[] = [];
   const start = now();
-  // When the build list lags behind the ref, take the second look after ten
-  // seconds. Spread the other three over the time left in the default slice.
-  const early = deps.record === false && deps.earlyRecheck && spec.timeoutMs >= 90_000;
-  const anchor = early ? start + 10_000 : start;
-  const interval = early ? Math.ceil((spec.timeoutMs - 10_000) / 3) : spec.intervalMs;
   let prev: Snapshot | undefined;
   let first = deps.initial;
   let failures = 0;
@@ -743,8 +753,7 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
     }
     // `dpek wait`: the job of the subagent that waits stays fresh on the board (see watchRun.ts)
     if (deps.record === false) heartbeat(ctx, `waiting for ${spec.pr ? `PR !${spec.pr}` : `branch ${spec.branch ?? "current"}`}`);
-    await sleep(deps.record !== false ? spec.intervalMs : at < anchor ? anchor - at :
-      nextLookIn(anchor, at, interval, start + spec.timeoutMs - anchor));
+    await sleep(deps.record !== false ? spec.intervalMs : waitDelay(start, at, spec, deps.earlyRecheck));
     if (deps.stop?.()) return { reason: "stopped", events: all };
   }
 }

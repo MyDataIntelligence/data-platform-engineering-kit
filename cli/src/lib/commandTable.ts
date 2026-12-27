@@ -191,10 +191,11 @@ export const USAGES: Record<string, Load> = {
   wait: async () =>
     join(
       "dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n|link> | --branch <b> | --id <story> | --board <name>   (each may repeat)",
-      "  [--first | --all] [--until done|comment|vote] [--max 90m] [--background] [--tests] [--review [--failed-log]] [--json]",
+      "  [--first | --all] [--until done|comment|vote] [--max 90m] [--background] [--tests] [--review [--failed-log] | --after-push] [--json]",
       "    One call waits at most 100 s: 'still running' (exit 0) means run that command again; --background waits the whole --max.",
       "    --review: read-only latest pipeline result and open review threads. JSON: review.pipeline, review.head, review.open. Future comments: --until comment.",
       "    --failed-log: with --review for PRs, include one compact redacted passage from a verified current failed run (JSON: review.failedLog).",
+      "    --after-push reads the same PR review and failure log. If only older builds appear, check again after 10 s even in the background (at least 90 s left, no --interval).",
       "    Waits in the foreground and prints one line per outcome; several things side by side: --all (default) waits for every one, --first for the first; --id: every open PR of the story and every open job on its board; --pr: says why no build runs (a draft, queued, expired, no build policy) with the next command.",
     ),
   chat: async () => (await import("../commands/chat.js")).USAGE,

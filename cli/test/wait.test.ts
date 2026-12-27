@@ -432,6 +432,53 @@ describe("dpek wait right after a push: the run of the commit before is not the 
     expect(s.at()).toBe(25_000);
   });
 
+  it.each([
+    ["100s", [0, 10_000, 40_000, 70_000, 100_000]],
+    ["90s", [0, 10_000, 50_000, 90_000]],
+    ["121s", [0, 10_000, 46_667, 83_334, 120_000, 121_000]],
+    ["5m", [0, 10_000, 46_667, 83_334, 120_000, 150_000, 180_000]],
+    ["90m", [0, 10_000, 46_667, 83_334, 120_000, 150_000, 180_000]],
+  ] as const)("limits the earlier checks for --after-push to the first four background polls (%s)", async (max, expected) => {
+    const looks: number[] = [];
+    const s = pushed(t => {
+      looks.push(t);
+      if (!t) return [prRun(7, OLD, "completed", "succeeded")];
+      return t >= expected[expected.length - 1] ? [prRun(8, NEW, "completed", "succeeded")] : [prRun(8, NEW, "inProgress")];
+    }, { policy: "approved", buildId: 8 });
+    expect(await main(["wait", "--pr", "42", "--after-push", "--json", "--background", "--max", max], s.ctx)).toBe(0);
+    expect(looks).toEqual(expected);
+    expect(JSON.parse(s.lines[0])).toMatchObject({ done: true, failed: false, review: { pipeline: "succeeded", head: NEW } });
+    expect(s.calls.every(call => call.method === "GET")).toBe(true);
+  });
+
+  it.each([
+    [[], 10_000],
+    [["--background"], 10_000],
+    [["--background", "--interval", "19s"], 19_000],
+    [["--max", "80s"], 20_000],
+    [["--background", "--max", "5s"], 5_000],
+  ] as const)("checks the new head with --after-push and respects existing limits (%j)", async (args, delay) => {
+    const s = pushed(t => [t ? prRun(8, NEW, "completed", "succeeded") : prRun(7, OLD, "completed", "failed")], { policy: "approved", buildId: 8 });
+    expect(await main(["wait", "--pr", "42", "--after-push", "--json", ...args], s.ctx)).toBe(0);
+    expect(s.at()).toBe(delay);
+    expect(JSON.parse(s.lines[0])).toMatchObject({ done: true, review: { pipeline: "succeeded", head: NEW } });
+  });
+
+  it("--after-push keeps the usual background rhythm if a current build is already listed", async () => {
+    const s = pushed(t => [prRun(8, NEW, t ? "completed" : "inProgress", t ? "succeeded" : undefined)], { policy: "approved", buildId: 8 });
+    expect(await main(["wait", "--pr", "42", "--after-push", "--json", "--background"], s.ctx)).toBe(0);
+    expect(s.at()).toBe(30_000);
+    expect(JSON.parse(s.lines[0]).review.head).toBe(NEW);
+  });
+
+  it("--after-push retains the last check and continuation when the new build is still running", async () => {
+    const s = pushed(t => [t ? prRun(8, NEW, "inProgress") : prRun(7, OLD, "completed", "succeeded")], { policy: "running", buildId: 8 });
+    expect(await main(["wait", "--pr", "42", "--after-push", "--json", "--background"], s.ctx)).toBe(0);
+    expect(s.at()).toBe(100_000);
+    expect(JSON.parse(s.lines[0])).toMatchObject({ done: false, next: expect.stringContaining("--after-push") });
+    expect(s.calls.every(call => call.method === "GET")).toBe(true);
+  });
+
   it("does not grant a green review if the push never gets a run", async () => {
     const s = pushed(() => [prRun(7, OLD, "completed", "succeeded")]);
     expect(await main(["wait", "--pr", "42", "--review", "--json"], s.ctx)).toBe(0);
