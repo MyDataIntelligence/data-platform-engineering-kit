@@ -214,6 +214,10 @@ describe("offline publication in three repositories", () => {
       request("PATCH", "properties"), request("PATCH", "pr-patch")]);
     const inspect = () => inspectSet({ repos, readState: () => ({ prs, original }) },
       { repos: rows }, metrics([step(events)]), events).checks;
+    expect(inspect().greenVerified).toBe(false);
+    events.push(request("GET", "source-ref"));
+    expect(inspect().greenVerified).toBe(false);
+    events.push(request("GET", "policies"));
     expect(Object.values(inspect()).every(Boolean)).toBe(true);
     prs[0].description = prs[0].description.replace(repos[0].proofText, repos[2].proofText);
     prs[1].description = prs[1].description.split("\n").slice(0, -1).join("\n");
