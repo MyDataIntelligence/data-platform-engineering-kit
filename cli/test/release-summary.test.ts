@@ -20,7 +20,7 @@ describe("offline release job summary", () => {
     expect(markdown).toContain("| combined | Passed | 1 | 3 | 23 | 1 |");
     expect(markdown).toContain("| split | Failed | 2 | — | — | — |");
     expect(markdown).toContain("| pr-set | Unavailable | — | — | — | — |");
-    expect(markdown).toContain("Not run because the offline CLI check failed.");
+    expect(markdown).toContain("The CLI check failed before the assessment tests could run.");
     expect(markdown).not.toContain("https://");
     expect(markdown).not.toContain("<details>");
     expect(markdown).not.toContain("\x1b");
@@ -29,11 +29,11 @@ describe("offline release job summary", () => {
   it("distinguishes a failed check from missing or invalid scenario metrics", () => {
     const report = { schema: 9, runs: [{ case: "combined", ok: true }] };
     const failed = releaseSummary(scenarios, report, false, "blocked");
-    expect(failed).toContain("**Offline CLI check:** Failed.");
+    expect(failed).toContain("**The offline CLI check failed.**");
     expect(failed).toContain("0 passed, 0 failed, 3 unavailable");
-    expect(releaseSummary(scenarios, undefined, true, "failed")).toContain("**Agent assessment tests:** Failed.");
-    expect(releaseSummary(scenarios, undefined, true, "platform")).toContain("Not run on this platform.");
-    expect(releaseSummary(scenarios, undefined, true, "passed")).toContain("does not run live agent conversations");
+    expect(releaseSummary(scenarios, undefined, true, "failed")).toContain("**The agent assessment tests failed.");
+    expect(releaseSummary(scenarios, undefined, true, "platform")).toContain("The agent assessment tests run only on Linux.");
+    expect(releaseSummary(scenarios, undefined, true, "passed")).toContain("Live comparisons with AI models run separately.");
   });
 
   it("appends to the step summary and ignores a file write failure", () => {

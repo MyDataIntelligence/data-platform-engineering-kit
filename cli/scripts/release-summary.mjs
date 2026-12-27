@@ -34,10 +34,10 @@ const limitedCount = value => Number.isSafeInteger(value) && value >= 0 && value
 
 export function releaseSummary(scenarios, report, cliPassed, scorer) {
   const scorerText = {
-    passed: "Passed.",
-    failed: "Failed. See the check log.",
-    platform: "Not run on this platform. The assessment tests run on Linux.",
-    blocked: "Not run because the offline CLI check failed.",
+    passed: "The agent assessment tests passed.",
+    failed: "The agent assessment tests failed. See the check log.",
+    platform: "The agent assessment tests run only on Linux.",
+    blocked: "The CLI check failed before the assessment tests could run.",
   };
   const expected = new Set(scenarios);
   const runs = new Map();
@@ -61,15 +61,15 @@ export function releaseSummary(scenarios, report, cliPassed, scorer) {
   return [
     "## Offline release checks",
     "",
-    `**Offline CLI check:** ${cliPassed ? "Passed." : "Failed. See the check log."} ${passed} passed, ${failed} failed, ${scenarios.length - passed - failed} unavailable.`,
+    `**The offline CLI check ${cliPassed ? "passed" : "failed"}.** ${passed} passed, ${failed} failed, ${scenarios.length - passed - failed} unavailable.`,
     "",
     "| CLI scenario | Result | CLI invocations | API requests | Git invocations | Test invocations |",
     "| --- | --- | ---: | ---: | ---: | ---: |",
     ...rows,
     "",
-    `**Agent assessment tests:** ${scorerText[scorer]}`,
+    `**${scorerText[scorer]}**`,
     "",
-    "These checks use local fixtures and simulate API requests. This step does not run live agent conversations or call a model provider.",
+    "These checks use local projects and simulated services. Live comparisons with AI models run separately.",
     "",
   ].join("\n");
 }
