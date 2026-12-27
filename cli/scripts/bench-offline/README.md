@@ -91,3 +91,13 @@ Each JSON row separates CLI starts, API traffic, write requests and applied muta
 The report includes bundle hashes, optional delay per response (0–1,000 ms), elapsed CLI time and output sizes. With two builds the order alternates. A failed check in either build gives exit code 1 and stays visible in the report. Compare times for matching successful cases and list all failures separately. Synthetic delay cannot predict live Spark duration or production costs.
 
 After a build, `npm test` runs each case once and checks ceilings on requests as well as exact mutation counts in `test/bench-offline-fabric.test.ts`. Both release and pull request workflows build first. A local test run without a bundle skips those eleven cases.
+
+## Which CLI paths do the tests exercise?
+
+Run `npm run build` first, then `npm run bench -- --routes`. For data suitable for a separate report, use `npm run --silent bench -- --routes --json > routes.json`. This mode runs the full Vitest suite once. It refuses to summarize a failed run or a green report that contains pending or missing results.
+
+The test-only counter uses the CLI command table and the first Fabric dispatch level. It records the registered name, the first registered subcommand when present, the handler outcome and elapsed time. It discards help requests and custom registries. It never writes argument values, command output or error text to the counter files. The temporary counters are removed when the run finishes.
+
+Read `returned` as a handler that returned normally. An expected failure can be caught and returned by a command, so the count alone cannot establish functional success. `threw` counts handlers that raised an error and reached the router's error path. Dry runs count separately. A direct helper test, a CLI child process, or an early rejection before dispatch does not increase these counters.
+
+The JSON field `returnedMs` describes successful returns in these tests. It includes local Git, mocks, retries and scheduling inside the router. It excludes process startup and real service latency. It shows a median and maximum, with a 95th percentile from 20 observations. Use it to find a command to investigate. For speed comparisons, run matching cases with `--matrix` or the separate Fabric replay.

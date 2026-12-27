@@ -81,6 +81,8 @@ tests passed, the actual error, a maximum of four simultaneous requests and one 
 After a simulated 403 the second comparison must retry the missing list. The two POSTs per step look up PRs.
 They count as API requests and leave the remote state unchanged. Review the overlap and time for each step.
 
+To see which commands the tests actually reach, run `npm run bench -- --routes` after building the CLI. This [test inventory](../cli/scripts/bench-offline/README.md#which-cli-paths-do-the-tests-exercise) separates normal returns, errors and dry runs. It also shows how long those handlers took inside the test environment. It does not claim that every workflow or real cloud service was tested.
+
 Repeat the offline run with a fixed delay per synthetic API response to separate request counts from local timing noise.
 
 ```sh
