@@ -171,6 +171,21 @@ export function shellSafeText(text: string, verb: "created" | "updated", asIs = 
   return fixed;
 }
 
+/** Evidence is already a file. Do not repair shell escapes in observed output or suggest an unsupported --as-is retry. */
+export function checkEvidenceText(text: string, verb: "created" | "updated"): string {
+  const value = text.replace(/\r\n?/g, "\n");
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value))
+    throw new DpekError(`PR not ${verb}. Remove control characters from --evidence-file.`);
+  if (looseBacktickLine(value))
+    throw new DpekError(`PR not ${verb}. Close the code formatting in --evidence-file.`);
+  const bad = noisyLines(value);
+  if (bad.length) throw new NoisyTextError(
+    `PR not ${verb}. Use only the observed inputs and outputs in --evidence-file. Remove ${bad.length} line(s) of process noise such as test counts or tool logs.`,
+    bad,
+  );
+  return value;
+}
+
 /** Throws a NoisyTextError (short) when the text holds unit-test counts, environment problems or internal coordination. */
 export function checkNoise(text: string, verb: "created" | "updated"): void {
   const bad = noisyLines(text);

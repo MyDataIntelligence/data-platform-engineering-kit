@@ -4,6 +4,7 @@ import { DpekError } from "./errors.js";
 import { repoNameOf } from "./target.js";
 import { checkPrText } from "./prOpen.js";
 import { shellSafeText } from "./prNoise.js";
+import { decodePrText } from "./prTextFile.js";
 import { teamOrStop } from "./team.js";
 
 /** Consume only the directory of a set publication. Pass all other flags through unchanged. */
@@ -59,10 +60,7 @@ export function setPrBodies(folder: string, repos: { name: string; dir: string }
       if (!entries.has(filename)) throw new Error();
       const stat = lstatSync(file);
       if (!stat.isFile() || stat.nlink > 1) throw new Error();
-      const bytes = readFileSync(file);
-      const bom = bytes.subarray(0, 2).toString("hex");
-      const encoding = bom === "fffe" ? "utf-16le" : bom === "feff" ? "utf-16be" : "utf-8";
-      text = new TextDecoder(encoding, { fatal: true }).decode(bytes).replace(/\r\n/g, "\n");
+      text = decodePrText(readFileSync(file));
       if (!text.trim() || text.includes("\0")) throw new Error();
     } catch {
       throw new DpekError("--body-dir requires a readable, non-empty file named " + filename + " (UTF-8 or UTF-16 with BOM, exact case, no links)");

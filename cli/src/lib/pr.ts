@@ -32,7 +32,8 @@ import { notesHeading, notesText, readNotes, unwovenNotes, weaveNotes, type Note
 import { isProtected, loadTeam, protectedRefusal, readUtf8, teamOrStop } from "./team.js";
 import { prTitle } from "./prTitle.js";
 import { checkActionSections } from "./prActions.js";
-import { checkNoise, FROM_COMMITS_MARK, isNoisyLine, noisyLines, shellSafeText } from "./prNoise.js";
+import { checkEvidenceText, checkNoise, FROM_COMMITS_MARK, isNoisyLine, noisyLines, shellSafeText } from "./prNoise.js";
+import { readEvidenceText } from "./prTextFile.js";
 import { notRunLine, pendingFunctionalTest, pendingHint } from "./prPendingTest.js";
 import { devOnlyUserActions } from "./prUserActions.js";
 import { describePr, prBodyWithSummary } from "./prDescription.js";
@@ -652,8 +653,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   if (o.evidenceFile !== undefined) {
     if (!o.evidenceFile.trim() || [o.section, o.bodyFile, o.appendFile, o.appendText, o.replaceFile, o.replaceText, o.title, o.draft, o.target, o.removeSection].some((v) => v !== undefined) || o.keepRest || o.asIs || o.noCriteria || o.criteria || o.noNotes)
       throw new DpekError("--evidence-file needs a file and cannot be combined with other update options; pass --pr and optionally --json");
-    const text = shellSafeText(readUtf8(o.evidenceFile).replace(/\r/g, "\n"), "updated");
-    checkNoise(text, "updated");
+    const text = checkEvidenceText(readEvidenceText(o.evidenceFile), "updated");
     const { root, client } = repoClient(ctx);
     const source = o.verifyHead ? freshBranchRef(root) : undefined;
     const head = o.verifyHead ? freshRefSha(root, "HEAD") : undefined;
