@@ -128,6 +128,7 @@ describe("dpek story start --context", () => {
     expect(await t.run(["--work"])).toBe(0);
     const out = t.lines.join("\n");
     expect(out).toContain("dpek test changed --run");
+    expect(out).toContain("dpek test changed --run --brief");
     expect(out).toContain("runner: npm test");
     expect(out).not.toMatch(/Run tests \(npm test\)|--workspace|private-workspace|\{tests\}/);
     expect(t.storyReads()).toHaveLength(1);
