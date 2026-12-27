@@ -10,6 +10,48 @@ python3 scripts/bench-agents/run.py --plan
 python3 scripts/bench-agents/run.py --plan --cases K01,MONITOR --arms U,P --models openai/gpt-6-luna --reps 1 2 --seed 321
 ```
 
+
+## Repeat the registered main comparison
+
+From `cli/`, the default prints the registered round-one plan and makes no service calls.
+
+```sh
+npm run --silent bench:repeat
+npm run --silent bench:repeat -- --round 2
+```
+
+The plan fixes K01 and MONITOR, all four arms, four models on low effort, 375 seconds per turn, four workers and CLI output measurement. Round one uses repetitions 151–154. Use a new round only for a changed candidate. Round two uses repetitions 155–158 and the next seed.
+
+Build the candidate first and keep its files fixed through collection and assessment. The Linux runner requires OpenCode 2.6.1 and the usual local prerequisites below. Running all 128 conversations requires explicit provider opt-in and a fresh output directory.
+
+```sh
+npm run bench:repeat -- --run --output ./results/main-1
+npm run bench:repeat -- --run --output ./results/main-2 --round 2 --kit /path/to/built/cli
+```
+
+With `--run`, the entry point obtains the public 1.4.0 npm baseline with scripts disabled, checks its pinned SHA-256, and safely extracts it into a disposable directory. Use `--tarball /path/to/1.4.0.tgz` to skip the download. The extracted baseline reuses the checkout's existing dependencies when its lock matches 1.4.0. Alternatively, pass `--baseline /path/to/baseline/cli` with that exact kit and its own dependencies. The benchmark uses the existing runner and the registered checker.
+
+```sh
+npm run bench:repeat -- --assess ./results/main-1
+npm run --silent bench:repeat -- --assess ./results/main-1 --json
+```
+
+Assessment reads saved results and regenerates the same registered plan using the original runner. It does not start OpenCode, npm or any provider request. Incomplete results remain visible and cannot confirm the targets.
+
+If an original block has a recorded infrastructure failure, assessment lists its safe retry identifier. Retry that entire case, model and repetition with one explicit operation. For example, with an eligible block:
+
+```sh
+npm run bench:repeat -- --run --retry ./results/main-1 K01 'openai/gpt-6-luna#low' 151
+```
+
+Supply the same `--kit` and baseline source when needed. The retry verifies the recorded kit and client identities and reserves a new sibling location under `main-1.retries/`. All four arms run in one attempt. The original results stay intact. Subsequent `--assess ./results/main-1` discovers those retries automatically. A reserved retry cannot be launched again, including after an interruption. A missing result or a functional failure alone does not authorize a retry. If collection recorded a quota stop, the shortcut starts no more attempts.
+
+The local tests can run without OpenCode. Add `DPEK_REPEAT_TEST_TARBALL=/path/to/1.4.0.tgz` to exercise the exact release bytes via the installed checkout dependencies.
+
+```sh
+python3 -B -m unittest discover -s scripts/bench-agents -p test_repeat.py
+```
+
 ## Explicit model runs
 
 Prerequisites for `--run` are Linux with Bubblewrap/user namespaces, Python 3, Git, Node 22+, OpenCode 2.x with its own preconnected OpenAI integration, and a locally built CLI package (`dist/cli.js`, `pack/`, `node_modules/`, `package.json`). The benchmark does not install dependencies or publish anything. Build the package using the normal repository workflow before invoking it if needed.
