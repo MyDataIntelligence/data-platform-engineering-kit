@@ -63,7 +63,7 @@ describe("the Node that package.json promises", () => {
     const ci = workflow("ci.yml");
     const tarball = workflow("tarball.yml");
     expect([ci.jobs.test, ci.jobs.windows, tarball.jobs.pack, tarball.jobs.install].map(nodeOf)).toEqual([lowest, lowest, lowest, lowest]);
-    expect(runs(tarball.jobs.install)).toContain('npm install -g --engine-strict --ignore-scripts "./$tgz"');
+    expect(runs(tarball.jobs.install)).toContain('npm install -g --prefix "$prefix" --engine-strict --ignore-scripts --no-audit --no-fund "./$tgz"');
   });
 });
 
@@ -80,7 +80,7 @@ describe("the ci workflow (.github/workflows/ci.yml)", () => {
     expect(install.needs).toBe("pack");
     expect(install.strategy?.matrix.os).toEqual(["ubuntu-latest", "windows-latest"]);
     expect(install["runs-on"]).toBe("${{ matrix.os }}");
-    expect(runs(install)).toContain('npm install -g --engine-strict --ignore-scripts "./$tgz"');
+    expect(runs(install)).toContain('npm install -g --prefix "$prefix" --engine-strict --ignore-scripts --no-audit --no-fund "./$tgz"');
     expect(runs(install)).toContain("said=$(dpek --version)");
     expect(runs(install)).toContain("dpek doctor --json --offline");
     // Windows: also through the files npm makes for PowerShell and cmd, the way a user starts dpek
@@ -146,6 +146,12 @@ describe("the release workflow (.github/workflows/release.yml)", () => {
     expect(before.map((s) => s.uses)).toEqual(["actions/checkout@v4", "actions/setup-node@v4"]);
   });
 
+  it("uses the same model-free release check in PR CI and before publication", () => {
+    expect(runs(workflow("ci.yml").jobs.test)).toContain("node scripts/release-check.mjs");
+    expect(at("node scripts/release-check.mjs")).toBeGreaterThan(at("npm run build"));
+    expect(at("node scripts/release-check.mjs")).toBeLessThan(at("npm publish"));
+  });
+
   it("only a version tag starts it, and a version that is on npm already is not published again", () => {
     // no gate on a run against Azure DevOps: the tests, the skill lint and the packed package decide (the live smoke test is gone)
     expect(publish.steps.some((s) => /smoke/i.test(`${s.name ?? ""} ${s.run ?? ""}`))).toBe(false);
@@ -168,23 +174,26 @@ describe("the release workflow (.github/workflows/release.yml)", () => {
     expect(release.jobs.tarball.with).toBeUndefined();
     expect(publish.needs).toBe("tarball");
     // afterwards: the version on npm, as a user installs it
-    expect(release.jobs.published).toMatchObject({ needs: "publish", uses: "./.github/workflows/tarball.yml", with: { version: "${{ needs.publish.outputs.version }}" } });
-    expect(publish.outputs).toEqual({ version: "${{ steps.published.outputs.version }}" });
+    expect(release.jobs.published).toMatchObject({ needs: "publish", uses: "./.github/workflows/tarball.yml", with: { version: "${{ needs.publish.outputs.version }}", sha256: "${{ needs.publish.outputs.sha256 }}" } });
+    expect(publish.outputs).toEqual({ version: "${{ steps.published.outputs.version }}", sha256: "${{ steps.publish.outputs.sha256 }}" });
     const step = (name: string) => publish.steps.findIndex((s) => s.name === name);
     const [latest, version] = [step("Publish latest (version tag)"), publish.steps.findIndex((s) => s.id === "published")];
     expect(latest, "the publish step was not found by its name").toBeGreaterThanOrEqual(0);
     expect(version).toBeGreaterThan(latest);
     const tarball = workflow("tarball.yml");
-    expect(tarball.jobs.pack.if).toBe("inputs.version == ''");
-    // the file npm serves for exactly that version, installed as the packed one is
-    expect(runs(tarball.jobs.install)).toContain('npm pack "data-platform-engineering-kit@$PUBLISHED"');
+    expect(publish.steps.find((s) => s.uses === "actions/download-artifact@v4")?.with).toMatchObject({ name: "dpek-tarball" });
+    const publication = publish.steps[latest].run ?? "";
+    expect(publication.indexOf("sha256sum --strict -c")).toBeLessThan(publication.indexOf("npm publish"));
+    expect(publication).toContain('npm publish --access public --ignore-scripts --registry https://registry.npmjs.org/ "$archive"');
+    expect(runs(tarball.jobs.pack)).toContain('node scripts/release-registry.mjs download "$PUBLISHED" . "$EXPECTED_SHA256"');
+    expect(runs(tarball.jobs.install)).toContain("archive missing or differs from the packed SHA256");
     expect(runs(tarball.jobs.install)).not.toMatch(/npm (install|i) [^\n]*data-platform-engineering-kit@/);
   });
 
   it("publishes with one exact npm version, so a new npm release never changes a publish unseen", () => {
-    const npm = publish.steps.map((s) => s.run ?? "").filter((run) => /^npm (install|i) -g\b.*\bnpm@/.test(run));
+    const npm = publish.steps.map((s) => s.run ?? "").filter((run) => /^npm install --prefix\b.*\bnpm@/.test(run));
     expect(npm).toHaveLength(1);
-    expect(npm[0]).toMatch(/^npm install -g --ignore-scripts npm@\d+\.\d+\.\d+$/);
+    expect(npm[0]).toMatch(/^npm install --prefix "\$RUNNER_TEMP\/dpek-npm" --ignore-scripts --no-fund --no-audit npm@\d+\.\d+\.\d+\n/);
   });
 
   it("installs npm and the CLI's packages without install scripts, as ci.yml does", () => {
