@@ -64,8 +64,15 @@ export async function dashboards(c: AdoClient, ctx: Ctx, v: Flags): Promise<void
 }
 
 export async function subscriptions(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
-  const me = (await c.getOrg<{ authenticatedUser?: { id?: string } }>("connectionData")).authenticatedUser?.id;
-  const all = await orgList<{ id: string; description?: string; status?: string; subscriber?: { displayName?: string }; channel?: { type?: string } }>(c, "notification/subscriptions", { ...(me && !v.all ? { targetId: me } : {}), $top: top(v, 100) });
+  let targetId: string | undefined;
+  if (!v.all) {
+    const identity = await c.getOrg<{ authenticatedUser?: { id?: unknown } }>("connectionData");
+    const id = identity?.authenticatedUser?.id;
+    if (typeof id !== "string" || !id.trim())
+      throw new DpekError("could not identify the signed-in user for notification subscriptions. Use --all only to list all subscriptions you can read.");
+    targetId = id;
+  }
+  const all = await orgList<{ id: string; description?: string; status?: string; subscriber?: { displayName?: string }; channel?: { type?: string } }>(c, "notification/subscriptions", { ...(targetId ? { targetId } : {}), $top: top(v, 100) });
   const rows = all.map((s) => ({ id: s.id, description: s.description, status: s.status, channel: s.channel?.type, subscriber: s.subscriber?.displayName }));
   emit(ctx, v, rows, rows.length ? table([["description", "status", "channel", "subscriber"], ...rows.map((s) => [cut(s.description, 60), s.status ?? "", s.channel ?? "", s.subscriber ?? ""])]) : "no notification subscriptions");
 }
