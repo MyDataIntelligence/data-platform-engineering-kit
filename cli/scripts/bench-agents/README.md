@@ -113,7 +113,14 @@ These smaller comparisons help explain a release result. Each uses eight pairs o
 
 Use the same built candidate and the same pinned 1.4.0 input in both comparisons. The command builds a temporary kit from the candidate and substitutes just the earlier `pack/agents` and `pack/skills` trees. By default, all other pack files must match except the release notes. The temporary kit carries the candidate release notes.
 
-The 1.5.0 installer also updates `plugins/opencode/dpek-run-state.js` and `plugins/opencode2/dpek-run-state.js`. Use `--include-run-state` with `--check` and `--run` for both comparisons when these files change. This counts both plugins with the CLI. Keep the same option on retries. Both files must exist on both sides. All other differences outside the text trees and release notes still fail. The saved comparison records each plugin's earlier and current SHA-256. Offline assessment checks those values automatically.
+When the candidate changes bundled files, select the relevant options with `--check` and `--run` for both comparisons. Use the same options on retries.
+
+| Option | Files included with the candidate CLI |
+| --- | --- |
+| `--include-run-state` | `plugins/opencode/dpek-run-state.js` and `plugins/opencode2/dpek-run-state.js` |
+| `--include-story-pr` | Dutch `prompts/story-pr.md` and English `prompts/en/story-pr.md` |
+
+Use either option alone or both together. Each requires both listed files in both builds. Any other difference outside the agent, skills and release notes still fails. The CLI comparison measures the combined change. It cannot isolate the effect of a plugin or template. The agent comparison keeps the candidate CLI and the selected files identical on both sides.
 
 To compare the exact kit identities offline, supply `--check --tarball /path/to/1.4.0.tgz` or `--check --baseline /path/to/unpacked/cli` with each option. The right side of the CLI comparison should match the left side of the agent comparison.
 
@@ -127,9 +134,9 @@ npm run --silent bench:repeat -- --component agent
 Each `--run` below uses model quota for 16 conversations. Use a fresh output directory for each. The same [runtime and credentials](#repeat-the-registered-main-comparison) apply, including the verified baseline download when no local input is given. Keep the results private. Read the results offline with `--assess`. Add `--json` to see the totals, permission checks, missing values, exclusions and replacement pairs.
 
 ```sh
-npm run bench:repeat -- --component cli --include-run-state --run --output ./results/cli
+npm run bench:repeat -- --component cli --include-run-state --include-story-pr --run --output ./results/cli
 npm run bench:repeat -- --component cli --assess ./results/cli
-npm run bench:repeat -- --component agent --include-run-state --run --output ./results/agent
+npm run bench:repeat -- --component agent --include-run-state --include-story-pr --run --output ./results/agent
 npm run bench:repeat -- --component agent --assess ./results/agent
 ```
 
@@ -137,7 +144,9 @@ If a complete collection records an infrastructure failure, the [retry syntax](#
 
 Positive reductions mean the right side used less. Each comparison reports the pairs where both delivered a working change and, separately, where both passed every check. The comparisons use different conversations. Their effects depend on the order in which the components changed. Never add their percentages or pool these conversations with the release result.
 
-Keep `components.json` with each result. It contains relative pack file names and SHA-256 values. The offline check recomputes the identity of the temporary kit from these records and the pinned baseline. Keep the original result area trusted. These consistency checks do not authenticate an edited archive. If one side failed a check and the other timed out, both original attempts still count in the failure totals. Only the replacement pair enters the paired comparison.
+Keep `components.json` with each result. It contains relative pack file names and SHA-256 values. For each selected file, `--check` and `--assess --json` show both the previous and current SHA-256 under `run_state` or `story_pr`. Offline assessment detects the selections from the manifest, verifies the digests and recomputes the identity of the temporary kit against the pinned baseline. Each retry must match the entire original manifest.
+
+Keep the original result area trusted. These consistency checks do not authenticate an edited archive. If one side failed a check and the other timed out, both original attempts still count in the failure totals. Only the replacement pair enters the paired comparison.
 
 ## Explicit model runs
 
