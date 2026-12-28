@@ -27,6 +27,7 @@ import { parseRunAddress } from "./pipeline.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
 import { NOT_SIGNED_IN_PREFIX } from "./auth.js";
 import { heartbeat } from "./jobs.js";
+import { agentOf } from "./trace.js";
 
 export interface WatchSpec {
   /** `watch --run|--robot|--fabric-job`: one long run to follow, not a PR or branch. */
@@ -41,6 +42,8 @@ export interface WatchSpec {
   mine?: boolean;
   /** `--mine` only: report what already exists on the first look instead of just recording it. */
   includeExisting?: boolean;
+  /** An agent requested this PR or branch watch. Its detached process may lack the same environment markers. */
+  skipTldr?: boolean;
   notify: boolean;
   timeoutMs: number;
   intervalMs: number;
@@ -908,12 +911,18 @@ export function startWatch(
   const dup = cloneWatches(ctx.env, root, client.remote).map((w) => w.spec).find((s) => isLive(s, now, alive) && !s.mine && s.pr === pr && s.branch === branch && s.until === until);
   const target = pr ? `PR !${pr}` : `branch ${branch}`;
   const times = watchTimes(o, { timeoutMs: 2 * 3_600_000, intervalMs: 30_000, floorMs: 10_000 });
-  if (dup) return o.json ? JSON.stringify({ id: dup.id, existing: true }) : `already watching ${target} (watch ${dup.id}); stop it with: dpek watch stop --id ${dup.id}`;
+  // An explicit --client selects an agent. The inferred notification client can also be a developer's VS Code terminal.
+  const skipTldr = !!(o.client || agentOf(ctx.env));
+  if (dup) {
+    const note = skipTldr && !dup.skipTldr ? "the existing watch may update the PR description when it ends" : undefined;
+    return withNote(`already watching ${target} (watch ${dup.id}); stop it with: dpek watch stop --id ${dup.id}`, o.json ? { id: dup.id, existing: true } : undefined, note);
+  }
   if (o.notify) register(); // dpek:// link for the notification's Open button (per user, no admin)
   const spec = createSpec(root, {
     pr,
     branch,
     until,
+    ...(skipTldr ? { skipTldr } : {}),
     notify: !!o.notify,
     timeoutMs: times.timeoutMs,
     intervalMs: times.intervalMs,
@@ -1049,7 +1058,11 @@ export async function runDetached(ctx: Ctx, id: string): Promise<void> {
   const beat = () => beatSpec(root, id, (ctx.now ?? Date.now)());
   try {
     if (spec.target) await (await import("./watchRun.js")).runTargetWatch(ctx, spec, { beat });
-    else await tldrAfter(ctx, await runWatch(ctx, spec, { beat }));
+    else {
+      const skipTldr = spec.skipTldr || !!agentOf(ctx.env);
+      const result = await runWatch(ctx, spec, { beat });
+      if (!skipTldr) await tldrAfter(ctx, result);
+    }
   } finally {
     removeOwnSpec(root, id);
   }
