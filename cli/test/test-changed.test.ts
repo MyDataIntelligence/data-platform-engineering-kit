@@ -184,6 +184,8 @@ describe("dpek test changed", () => {
     expect(r.out).not.toContain("test_other.py");
     expect(r.out).toContain("command: python -m pytest tests/unit/test_discount.py");
     expect(r.out).toContain("no test found for: src/orders/brand_new.py");
+    expect(r.out).toContain("Run a focused example");
+    expect(r.out).not.toContain("run no tests now");
   });
 
   it("without a target in team.yaml the base is the branch point (staging), not main: only this branch's own change", async () => {
@@ -263,7 +265,59 @@ describe("dpek test changed", () => {
     expect(lines.join("\n")).not.toContain("test_discount.py");
   });
 
-  it("nothing mapped: prints that nothing runs locally and --run runs nothing", async () => {
+  it.each([
+    ["src/orders/new_item.py", ["changed"]],
+    ["src/orders/new_item.ts", ["changed", "--run"]],
+    ["src/orders/new_item.py", ["changed", "--run", "--brief"]],
+  ] as const)("suggests a focused check for unmapped code in %s with %j", async (file, args) => {
+    const dir = repo();
+    write(dir, file, "x = 1\n");
+    const r = await run(dir, [...args]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`no test found for: ${file}`);
+    expect(r.out).toContain("Run a focused example");
+    expect(r.out).not.toMatch(/run no tests now|changed tests passed|running: /);
+    expect(r.out).not.toContain("team.yaml");
+  });
+
+  it("stops a dependent step on unmapped code even when a separate example is possible", async () => {
+    const dir = repo();
+    write(dir, "src/orders/discounts.py", "def price(): return 10\n");
+    const args = ["changed", "--run", "--require-pass"];
+    const r = await run(dir, args);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("Run a focused example");
+    expect(r.out).not.toMatch(/run no tests now|running: /);
+    expect(r.errs.join("\n")).toContain("No tests selected.");
+    const j = await run(dir, [...args, "--json"]);
+    expect(j.code).toBe(1);
+    expect(JSON.parse(j.out)).toMatchObject({
+      ran: false, failed: true, runs: [], tests: [], commands: [], unmapped: ["src/orders/discounts.py"],
+    });
+  });
+
+  it("keeps unmapped files machine-readable without running a fallback", async () => {
+    const dir = repo();
+    write(dir, "src/orders/totals.py", "def total(): return 0\n");
+    const r = await run(dir, ["changed", "--run", "--json"]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toMatchObject({ ran: false, tests: [], commands: [], unmapped: ["src/orders/totals.py"] });
+    expect(r.out).not.toContain("Run a focused example");
+  });
+
+  it("distinguishes tests skipped here from unmapped code", async () => {
+    const dir = repo();
+    write(dir, "src/orders/discount.py", "def d(): return 2\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["test", "skip-here", "add", "tests/unit/test_discount.py", "--reason", "runner unavailable"], ctx)).toBe(0);
+    lines.length = 0;
+    expect(await main(["test", "changed", "--run", "--require-pass"], ctx)).toBe(1);
+    const text = lines.join("\n");
+    expect(text).toContain("skipped on this PC");
+    expect(text).not.toMatch(/no test belongs|Run a focused example|running: /);
+  });
+
+  it("documentation only: prints that nothing runs locally and --run runs nothing", async () => {
     const dir = repo();
     write(dir, "README.md", "# docs\n");
     const r = await run(dir, ["changed", "--run"]);

@@ -683,14 +683,18 @@ function selectAndRun(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: s
       const candidates = skipRules.length ? [] : all.filter(isTest);
       const files = candidates.length && candidates.length <= 3 ? ` Test files: ${candidates.join(", ")}.` : "";
       lines.push(`No tests selected by this diff. To investigate an existing failure, run the affected test directly.${files}`);
-    } else if (!dbt.length) lines.push(`no test belongs to these ${changed.length} changed file(s): run no tests now, and never the whole suite (the pipeline runs it)`);
+    } else if (!dbt.length && !plan.unmapped.length && !plan.wide.length && !skipLine) {
+      lines.push(`no test belongs to these ${changed.length} changed file(s): run no tests now, and never the whole suite (the pipeline runs it)`);
+    }
     for (const d of dbt) {
       lines.push(d.notTested ? `dbt project ${d.project}: not tested: ${d.notTested}` : `dbt project ${d.project} (${d.route === "other" ? "local adapter" : `Fabric ${d.route}`}): ${d.changed.length} changed node(s), ${d.downstream} downstream model(s)`);
       if (d.command) lines.push(`command: ${d.command}`);
       lines.push(...d.notes.map((n) => `  note: ${n}`));
     }
     for (const w of plan.wide) lines.push(`not chosen: ${w.file} is named by ${w.tests} test files (more than ${MAX_CONFIG_TESTS}: a shared file); the pipeline runs them`);
-    if (plan.unmapped.length) lines.push(`no test found for: ${plan.unmapped.join(", ")} (add tests.map in team.yaml, or write the test)`);
+    if (plan.unmapped.length) {
+      lines.push(`no test found for: ${plan.unmapped.join(", ")}`, "Run a focused example if allowed. Show the result or report what remains untested.");
+    }
   }
   // more than half of the suite is the pipeline's job, not a local check; only when the user asks (--all)
   const suite = all.filter(isTest).length;
@@ -721,7 +725,7 @@ function selectAndRun(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: s
     if (plan.wide.length) stop("Tests for shared configuration were deferred. Run them in CI before continuing.");
     if (skipLine) stop("The local selection is incomplete. Check dpek test skip-here list and run on a machine that supports every selected test.");
     if (notRunHere.length || dbt.some((d) => !d.command && (d.changed.length || d.selector.length))) stop("A dbt change cannot run locally. Check the project and run the selection in its target environment.");
-    if (!runnable.length && !whole) stop("No tests selected. Check --base and the tests.map rules in team.yaml or add a test for this change.");
+    if (!runnable.length && !whole) stop("No tests selected. Check --base and tests.map or add a relevant test before retrying.");
   }
   // A fixed team command need not include {tests}. Match the actual selection and checkout too.
   const selection = o.run && (whole || runnable.length) ? createHash("sha256").update(JSON.stringify([root, plan.tests, plan.commands, dbt.map((d) => [d.project, d.selector, d.command])])).digest("hex") : "";
