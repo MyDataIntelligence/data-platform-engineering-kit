@@ -98,6 +98,37 @@ reuse it on the identical tree and rerun after another change.
 Compare Git process starts and elapsed milliseconds separately. Timings include process startup, sandbox
 and Git event tracing. The Linux release check exercises the scoring logic. The real shell comparison runs on demand.
 
+## Can three review replies share a command?
+
+Run this comparison from a built `cli/` on Linux with the [offline prerequisites](recovery/README.md).
+
+```sh
+npm run bench -- --replies --repeat 5
+npm run --silent bench -- --replies --repeat 5 --delay 25 --json
+```
+
+The two modes use the same local build. Use `--kit DIR` for an unpacked installation with dependencies.
+Each run gets a fresh repository and a simulated PR with three authorized replies. Both modes first
+use `comments get --json` to obtain the current discussion references. One sends three separate
+`comments reply` commands and stops on error. The other passes three `--reply` arguments to one command.
+Both use the same text and request the same status on each discussion.
+
+The stable case alternates the order of the two modes across repetitions. `reply_ms` starts after
+the initial read. `total_ms` includes that read. Both include process and sandbox startup.
+`--delay` adds 0 to 250 milliseconds per simulated request. The JSON separates the initial reads,
+later reads, write attempts and stored changes. The times measure these CLI calls in isolation.
+
+Five additional pairs run once per invocation. New feedback arrives on the second thread before
+the first reply, between threads, after posting or as the status changes. The last case loses
+the response after storing an answer. The check compares the actual comments, status, write order
+and CLI notices. An expected failure of the CLI must still pass these checks. If any case misses
+its expected result, the benchmark exits unsuccessfully and omits the averages.
+
+A batch checks all references up front. It can stop before sending anything if a reference is stale.
+Later failures can leave a partial result. Feedback arriving during the final status update can
+leave a closed thread. Read the discussions again before deciding what still needs a reply.
+The [Linux release check](../release-check.mjs) tests the scoring rules. The timing comparison runs on demand.
+
 ## Fabric
 
 Build once in `cli/` and run the complete replay or select cases. For a comparison, use a second trusted CLI directory containing the unpacked package.
