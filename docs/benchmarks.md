@@ -36,6 +36,7 @@ npm run build
 | Run without a model | Command |
 | --- | --- |
 | Quick checks in fresh repositories | `npm run bench` |
+| [Three guarded review replies](../cli/scripts/bench-offline/README.md#can-three-review-replies-share-a-command) in one command or three on Linux | `npm run bench -- --replies --repeat 5 --delay 25` |
 | All 14 CLI scenarios with 0, 25 and 75 ms of simulated API delay | `npm run bench -- --matrix` |
 | Compare the same matrix against another built checkout | `npm run --silent bench -- --matrix --baseline ../../previous/cli --json` |
 | [First and repeated CLI starts](../cli/scripts/bench-offline/recovery/README.md#first-and-repeated-starts) on Linux with a local 1.4.0 archive | `npm run --silent bench -- --recovery --group startup --tarball data-platform-engineering-kit-1.4.0.tgz --repeat 8` |
