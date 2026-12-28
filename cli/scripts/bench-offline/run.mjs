@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -137,13 +138,19 @@ export function options(argv) {
 }
 
 export async function main(argv = process.argv.slice(2)) {
+  if (argv[0] === "--recovery") {
+    const result = spawnSync("python3", ["-E", "-s", "-B", join(here, "recovery/recovery.py"), ...argv.slice(1)],
+      { stdio: "inherit" });
+    if (result.error) console.error("Could not start the offline comparison. Check Python 3 and Bubblewrap on Linux.");
+    return result.status ?? 2;
+  }
   if (argv.includes("--routes")) {
     const { runRoutes } = await import("./routes.mjs");
     return runRoutes(resolve(here, "../.."), argv);
   }
   const o = options(argv);
   if (o.help) {
-    console.log("Usage: node scripts/bench-offline/run.mjs [--json] [--case " + CASES.join(",") + "] [--repeat 1..20] [--delay 0..1000 | --matrix] [--baseline <built-cli-directory>]\n       node scripts/bench-offline/run.mjs --routes [--json]  (run Vitest with command counters)\nRequires the built local CLI, Node 22 and Git. No network or real credentials.");
+    console.log("Usage: node scripts/bench-offline/run.mjs [--json] [--case " + CASES.join(",") + "] [--repeat 1..20] [--delay 0..1000 | --matrix] [--baseline <built-cli-directory>]\n       node scripts/bench-offline/run.mjs --routes [--json]  (run Vitest with command counters)\n       node scripts/bench-offline/run.mjs --recovery --help  (offline comparisons on Linux)\nRequires the built local CLI, Node 22 and Git. No network or real credentials.");
     return 0;
   }
   if (o.matrix || o.baseline !== undefined) {

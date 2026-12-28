@@ -22,6 +22,9 @@ if (status === 0 && process.platform === "linux") {
   status = check("python3", ["-B", "-m", "unittest", "test_dialogue", "test_summarize", "test_example_summary",
     "test_provenance", "test_targets", "test_repeat", "test_repeat_status", "test_present"],
     fileURLToPath(new URL("./bench-agents/", import.meta.url)));
+  if (status === 0) {
+    status = check("python3", ["-B", "-m", "unittest", "discover", "-s", "scripts/bench-offline/recovery"]);
+  }
   scorer = status === 0 ? "passed" : "failed";
 } else if (status === 0) {
   console.log("The agent dialogue and scorer checks run on Linux. The CLI workflow checks ran on this platform.");
