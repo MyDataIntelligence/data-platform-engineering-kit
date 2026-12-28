@@ -1,4 +1,4 @@
-import type { AdoClient } from "./ado.js";
+import { matchesAddress, type AdoClient } from "./ado.js";
 import { DpekError } from "./errors.js";
 import { slugify } from "./slug.js";
 import { globMatch, isProtected, type TeamConfig } from "./team.js";
@@ -77,9 +77,11 @@ export interface RepoInfo {
   projectId: string;
 }
 
-export async function repoInfo(c: AdoClient): Promise<RepoInfo> {
-  const r = await c.get<{ id: string; project?: { id: string } }>(c.repoPath());
+export async function repoInfo(c: AdoClient, verifyAddress = false): Promise<RepoInfo> {
+  const r = await c.get<{ id: string; name?: string; project?: { id: string; name?: string } }>(c.repoPath());
   if (!r.id || !r.project?.id) throw new DpekError("Azure DevOps did not return the repository id");
+  if (verifyAddress && (!matchesAddress(c.remote.repo, r.id, r.name) || !matchesAddress(c.remote.project, r.project.id, r.project.name)))
+    throw new DpekError("cannot verify the repository and project for the policy check");
   return { id: r.id, projectId: r.project.id };
 }
 

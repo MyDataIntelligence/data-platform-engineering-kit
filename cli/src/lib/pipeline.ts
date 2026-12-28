@@ -7,7 +7,7 @@ import { clampLines, errorExcerpt, WINDOW_BYTES } from "./fabric-digest.js";
 import { redact } from "./fabric-redact.js";
 import { cleanUntrusted } from "./untrusted.js";
 import { parse } from "yaml";
-import { branchRef, findActivePr, getPr, shortBranch, type AdoClient, type PullRequest } from "./ado.js";
+import { branchRef, findActivePr, getPr, matchesAddress, shortBranch, validAzureId, type AdoClient, type PullRequest } from "./ado.js";
 import { withLiveReads } from "./adoCache.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError, WaitAgain } from "./errors.js";
@@ -17,6 +17,7 @@ import { readUtf8, refuseNeverTouchPipelineAt } from "./team.js";
 import { trace } from "./trace.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
 import type { RunPlace } from "./pipelineView.js";
+import { repoInfo, type RepoInfo } from "./workitems.js";
 
 export interface Build {
   id: number;
@@ -253,8 +254,7 @@ export async function headCommit(client: AdoClient, sel: Pick<Selection, "source
     const fork = sel.pr?.forkSource as { name?: unknown; repository?: { id?: unknown } };
     const id = fork?.repository?.id;
     const source = sel.pr?.sourceRefName;
-    if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id) ||
-      /^0{8}-(?:0{4}-){3}0{12}$/.test(id) || typeof source !== "string" ||
+    if (!validAzureId(id) || typeof source !== "string" ||
       !source.startsWith("refs/heads/") || fork.name !== source ||
       identity(id) === identity(sel.pr?.repository?.id)) return undefined;
     return refCommit(client, source, id);
@@ -299,6 +299,8 @@ export interface BuildPolicyState {
 }
 export interface CurrentSelection {
   head?: string;
+  /** From this selection's repository lookup only. Never carried into the next poll. */
+  policyProjectId?: string;
   /** Current target ref when a PR merge supplied a target commit to verify. */
   target?: string;
   runs: CurrentRun[];
@@ -309,11 +311,13 @@ const equalSha = (a: string | undefined, b: string | undefined): boolean => vali
 
 /** Policy states are read only when a caller could otherwise conclude that the current runs are finished. A policy which
  * still names the very run already observed finished may be a little behind that run; a different or unnamed run is not. */
-export async function currentBuildPolicy(client: AdoClient, sel: { prId?: number; pr?: Pick<PipelinePr, "isDraft" | "targetRefName" | "repository"> }, runs: CurrentRun[]): Promise<BuildPolicyState> {
+export async function currentBuildPolicy(client: AdoClient, sel: { prId?: number; pr?: Pick<PipelinePr, "isDraft" | "targetRefName" | "repository"> }, runs: CurrentRun[], fallbackProjectId?: string): Promise<BuildPolicyState> {
   if (!sel.prId) return { state: "ready" };
   try {
     const { evaluations, noBuildReason } = await import("./policy.js");
-    const policies = await evaluations(client, sel.prId, sel.pr?.repository?.project?.id);
+    const project = sel.pr?.repository?.project?.id ?? fallbackProjectId ?? (await repoInfo(client, true)).projectId;
+    if (!matchesAddress(client.remote.project, project)) throw new DpekError("cannot verify the project for the build policy check");
+    const policies = await evaluations(client, sel.prId, project);
     const builds = policies.filter((p) => p.kind === "build");
     const finished = new Set(runs.filter((r) => r.freshness === "current" && r.build.status === "completed").map((r) => r.build.id));
     const pending = builds.filter((p) => !p.expired && (p.status === "running" || (p.status === "queued" && (!!p.buildId || !p.manual && !sel.pr?.isDraft))) && (!p.buildId || !finished.has(p.buildId)));
@@ -336,7 +340,7 @@ export async function currentBuildPolicy(client: AdoClient, sel: { prId?: number
 }
 
 /** Share the repository lookup across every definition in this one response. */
-function repositoryMatcher(client: AdoClient, sel: Pick<Selection, "pr" | "queriedBranch" | "prId">) {
+function repositoryMatcher(client: AdoClient, sel: Pick<Selection, "pr" | "queriedBranch" | "prId">, observed?: Partial<RepoInfo>) {
   const fork = hasFork(sel.pr);
   const ownName = client.remote.repo.toLowerCase();
   const ownId = identity(sel.pr?.repository?.id);
@@ -360,7 +364,16 @@ function repositoryMatcher(client: AdoClient, sel: Pick<Selection, "pr" | "queri
       if (name || (sel.prId && b.sourceBranch === `refs/pull/${sel.prId}/merge`)) return true;
       return undefined;
     }
-    resolvedId ??= client.get<{ id?: string }>(client.repoPath()).then((r) => identity(r?.id), () => undefined);
+    resolvedId ??= client.get<PullRequest["repository"]>(client.repoPath()).then((r) => {
+      // An id alone can still prove ownership. Only a complete, consistent pair can also address a policy.
+      if (observed && sel.prId && sel.pr?.pullRequestId === sel.prId && validAzureId(r?.id) && validAzureId(r.project?.id) &&
+        matchesAddress(client.remote.repo, r.id, r.name, sel.pr.repository?.name) &&
+        matchesAddress(client.remote.project, r.project.id, r.project.name, sel.pr.repository?.project?.name)) {
+        observed.id = identity(r.id);
+        observed.projectId = r.project.id;
+      }
+      return identity(r?.id);
+    }, () => undefined);
     const actual = await resolvedId;
     return actual ? id === actual : undefined;
   };
@@ -459,7 +472,7 @@ export async function prBuilds(client: AdoClient, pr: PipelinePr) {
  * not make an older merge against a different target current. A newest unknown run must remain unknown until verified. */
 export async function currentBuildSelection(
   client: AdoClient, sel: Selection, o: { explicitRun?: boolean; checkPolicy?: boolean; summary?: boolean } = {},
-  belongs = repositoryMatcher(client, sel),
+  belongs?: ReturnType<typeof repositoryMatcher>,
 ): Promise<CurrentSelection> {
   if (o.explicitRun) return { runs: sel.builds.map((build) => ({ build, freshness: "current", commit: commitOf(build) })) };
   const expectedTarget = sel.pr?.lastMergeTargetCommit?.commitId;
@@ -476,10 +489,12 @@ export async function currentBuildSelection(
     return { head, runs: sel.builds.map(build => ({ build, freshness: "unknown" })) };
   const target = head && verifyTarget && sel.pr?.targetRefName ? await refCommit(client, sel.pr.targetRefName) : undefined;
   if (!sel.builds.length) return { head, runs: [], ...(o.checkPolicy ? { policy: await currentBuildPolicy(client, sel, []) } : {}) };
+  const observed: Partial<RepoInfo> = {};
+  const matches = belongs ?? repositoryMatcher(client, sel, observed);
   const classify = async (row: Build): Promise<CurrentRun> => {
     // The branch filter itself identifies the response when an abbreviated build omits sourceBranch.
     const build = row.sourceBranch === undefined && sel.queriedBranch ? { ...row, sourceBranch: sel.queriedBranch } : row;
-    const own = await belongs(build);
+    const own = await matches(build);
     if (own === false) return { build, freshness: "foreign" };
     if (own === undefined) return { build, freshness: "unknown", commit: commitOf(build) };
     const mergeRun = mergeRef(build.sourceBranch);
@@ -543,7 +558,9 @@ export async function currentBuildSelection(
     return firstForeign!;
   });
   const result: CurrentSelection = { head, ...(verifyTarget ? { target } : {}), runs: picked };
-  if (o.checkPolicy) result.policy = await currentBuildPolicy(client, sel, picked);
+  if (observed.projectId && picked.some(r => r.freshness === "current" && identity(r.build.repository?.id) === observed.id))
+    result.policyProjectId = observed.projectId;
+  if (o.checkPolicy) result.policy = await currentBuildPolicy(client, sel, picked, result.policyProjectId);
   return result;
 }
 

@@ -226,7 +226,11 @@ describe("dpek wait with several things: side by side, one line per outcome", ()
       { match: /git\/pullrequests\/6\?/, respond: () => ({ body: pr(6, "active", "other-repo") }) },
       { match: /git\/pullrequests\/7\?/, respond: () => ({ body: pr(7, "completed", "test-repo") }) },
       { match: /pullrequests\/\d+\/threads/, respond: () => ({ body: { value: [] } }) },
-      { match: /repositories\/([^/?]+)\/pullrequests\/(\d+)\?/, respond: (c) => (asked.push(c.url), { body: pr(Number(/pullrequests\/(\d+)/.exec(c.url)![1]), "active", "x") }) },
+      { match: /repositories\/([^/?]+)\/pullrequests\/(\d+)\?/, respond: (c) => {
+        asked.push(c.url);
+        const id = Number(/pullrequests\/(\d+)/.exec(c.url)![1]);
+        return { body: pr(id, "active", id === 5 ? "test-repo" : "other-repo") };
+      } },
       { match: /build\/builds\?/, respond: () => ({ body: { value: [] } }) },
       { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
       { match: /git\/repositories\/[^/?]+\?/, respond: () => ({ body: { id: "r1", project: { id: "p1" } } }) },
@@ -249,6 +253,8 @@ describe("dpek wait with several things: side by side, one line per outcome", ()
     expect(card).toContain("✓ T1 build repo-a — pushed");
     // the completed PR 7 is not followed; PR 6 is read in its own repository
     expect(s.lines.join("\n")).not.toContain("!7");
+    expect(asked.some(url => url.includes("/test-repo/pullrequests/5?"))).toBe(true);
+    expect(asked.some(url => url.includes("/other-repo/pullrequests/6?"))).toBe(true);
   });
 
   it("--id: a linked pull request this account cannot read (another project) is a warning; the wait goes on for the rest", async () => {

@@ -431,6 +431,7 @@ async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
     await tldrFresh(ctx, t, t.pr, undefined, true);
   const reads: SnapshotReads | undefined = t.kind === "pr" || (t.kind === "branch" && !o.automaticBranch)
     ? o.failedLog ? { wantFailedLog: true } : {} : undefined;
+  if (reads && o.review && !o.background && !o.failedLog && o.until === "done") reads.detailedFailures = new Map();
   let r = await waitOnce(ctx, t, { ...o, reads });
   if (t.kind === "pr" && t.link?.foreign) {
     // Policy messages often contain local-repo "next:" commands. Never suggest applying one to the wrong PR.
@@ -588,7 +589,13 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   let initial: import("../lib/watch.js").Snapshot | undefined;
   const deferDoneFailedDetails = !!(pr && o.review && o.failedLog && o.until === "done");
   if (pr && o.until === "done") {
-    initial = await watch.takeSnapshot(client, root, { pr }, o.reads, { deferFailedDetails: deferDoneFailedDetails });
+    try {
+      initial = await watch.takeSnapshot(client, root, { pr }, o.reads, { deferFailedDetails: deferDoneFailedDetails });
+    } catch (e) {
+      // The first observation precedes runWatch. Use the same error result for JSON and multi-PR waits.
+      if (e instanceof PrSelectionError) return { what, reason: "error", message: `could not read ${what} (${e.problem})`, failed: false };
+      throw e;
+    }
     if (initial.prStatus && initial.prStatus !== "active")
       return { what, reason: "done", message: `${what} is ${initial.prStatus}`, failed: false };
     if (!linked && !o.review) await tldrFresh(ctx, t, pr, undefined, true, o.reads?.pr);

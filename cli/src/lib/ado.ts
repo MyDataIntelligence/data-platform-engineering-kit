@@ -17,6 +17,18 @@ export interface AdoRemote {
   host?: string;
 }
 
+export const uuidAddress = (s: string): boolean => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(s);
+export const validAzureId = (id: unknown): id is string =>
+  typeof id === "string" && uuidAddress(id) && id !== "00000000-0000-0000-0000-000000000000";
+
+/** Project-scoped reads may omit names. Never interpret a mismatched UUID as a display name. */
+export function matchesAddress(address: string, id: string, ...names: (string | undefined)[]): boolean {
+  if (typeof id !== "string" || !id || id !== id.trim() || !address || address !== address.trim()) return false;
+  if (uuidAddress(id) && !validAzureId(id)) return false;
+  if (uuidAddress(address)) return id.toLowerCase() === address.toLowerCase();
+  return names.every(name => name === undefined || typeof name === "string" && name.toLowerCase() === address.toLowerCase());
+}
+
 export function parseRemote(url: string): AdoRemote {
   const u = url.trim();
   const dec = (s: string) => decodeURIComponent(s);
