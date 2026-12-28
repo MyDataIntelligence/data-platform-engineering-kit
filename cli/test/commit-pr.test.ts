@@ -1,11 +1,12 @@
-import { chmodSync, readFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main, commands } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write, type Route } from "./helpers.js";
 import { linkPrsInDirs } from "../src/lib/crossRepoOps.js";
 import { localRuns, recordLocalRun } from "../src/lib/localTests.js";
-import { resumedPushTests } from "../src/lib/testChanged.js";
+import { pushTestsAlreadyGreen, resumedPushTests } from "../src/lib/testChanged.js";
+import { backgroundFile } from "../src/lib/testBackground.js";
 
 // the fast path "fix it quickly and make a PR": one dpek call from a fix on the target branch to a filled pull request
 const BLOCK = "Release metadata (required for feature/* -> staging)";
@@ -261,6 +262,31 @@ describe("dpek commit --pr: branches.targets", () => {
 });
 
 describe("continuing after a remote refusal", () => {
+  it("only acknowledges a background test after the job records its final result", () => {
+    const { dir } = setup();
+    const branch = "feature/receipts";
+    sh(dir, ["switch", "-c", branch]);
+    const head = sh(dir, ["rev-parse", "HEAD"]);
+    const tree = sh(dir, ["rev-parse", "HEAD^{tree}"]);
+    const startedAt = "2026-01-03T10:00:00Z", at = "2026-01-03T10:00:04Z", endedAt = "2026-01-03T10:00:05Z";
+    const command = "node run.js";
+    recordLocalRun(dir, { command, branch, head, tree, backgroundStartedAt: startedAt, at, exit: 0, passed: 1, durationMs: 4000, files: [] });
+    const job = { commands: [command], branch, head, tree, startedAt };
+    const completed = { ...job, state: "passed", exit: 0, endedAt };
+    for (const result of [completed, { ...job, state: "running", pid: 99999999 }, completed]) {
+      writeFileSync(backgroundFile(dir), JSON.stringify(result));
+      const skipped = pushTestsAlreadyGreen(dir, branch);
+      const proof = resumedPushTests(dir, branch, head);
+      if (result.state === "passed") {
+        expect(skipped?.ids).toEqual(["unit-tests"]);
+        expect(proof).toContain("passed on this exact tree");
+      } else {
+        expect(skipped).toBeUndefined();
+        expect(proof).not.toContain("passed on this exact tree");
+      }
+    }
+  });
+
   it("reports only test records of this exact pushed tree, on the same clean branch, and keeps conflicting results visible", () => {
     const { dir } = setup();
     const branch = "feature/receipts";

@@ -319,7 +319,8 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
     L.push(`Story text: ${intro.length > 300 ? intro.slice(0, 299) + "…" : intro}`);
   }
   L.push(`PR language: ${language}`);
-  if (result.prevention) L.push("Before editing, check " + result.prevention.count + " local matches: dpek insights prevent " + result.prevention.matched.join(" "));
+  if (result.prevention && !result.work?.onStoryBranch)
+    L.push("Before editing, check " + result.prevention.count + " local matches: dpek insights prevent " + result.prevention.matched.join(" "));
   L.push("", "Acceptance criteria:", ac || "(none written)");
   if (prs.length) L.push("", "Linked PRs:", ...prs.map((p) => `- !${p.id} [${p.status}] ${p.title}`));
   const otherBranches = start ? result.branches.filter((b) => !start.branches.includes(b)) : result.branches;
@@ -329,9 +330,12 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
     const { onStoryBranch, runner, testHeading } = result.work;
     if (!onStoryBranch) L.push("Verify the story branch before editing in each repository.");
     else {
-      const tests = runner ? `dpek test changed --run --brief (configured runner: ${runner})` : "focused tests";
-      L.push("Implement locally. Read code and dpek guidelines show --paths <files> --prevent <topic> together.",
-        `Keep existing tests unchanged. Add compact boundary tests separately. Run ${tests} and print exact examples in a separate successful shell before publishing. Verify tests actually ran.`,
+      // Only chain on a known summary format. A wrapper such as npm test can run any test tool.
+      const strict = runner && /^(?:python3? -m (?:unittest|pytest)|pytest|node --test|vitest)$/.test(runner);
+      const tests = runner ? `dpek test changed --run --brief${strict ? " --require-pass" : ""} (configured runner: ${runner})` : "focused tests";
+      const topic = result.prevention ? `"${result.prevention.matched.join(" ")}"` : "<topic>";
+      L.push(`Implement locally. Read code and dpek guidelines show --paths <files> --prevent ${topic} together.`,
+        `Keep existing tests. Test boundary behavior separately. Run ${tests}. Verify tests ran, fix failures and retest. Print exact examples in a separate successful shell before publishing.`,
         'Only on request for a PR with local changes: dpek commit --pr --subject "<what>" --summary-text "<why>" --body-file <tmp>',
         `File outside repo: ${testHeading ? `start with "## ${testHeading}"` : "verify the test heading with the pr skill"}, then observed inputs and outputs only. Omit unit tests and logs. Separate comments need an explicit request.`);
     }

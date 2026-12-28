@@ -8,6 +8,8 @@ import type { Ctx } from "./context.js";
 import { workItemFromBranch } from "./git.js";
 import { addJob, boardFor, readJobs, setState, type Board } from "./jobs.js";
 import { allLocalRuns, completePass, countsOf, outcomeOf, recordLocalRuns, type LocalRun } from "./localTests.js";
+import { withProof } from "./testPass.js";
+import { sameTestTree } from "./testTree.js";
 import { firstErrorOf, parseLines } from "./pipelineLog.js";
 import { spawn, spawnSync } from "./proc.js";
 import { noteWorkErrorsNow } from "./workErrors.js";
@@ -30,6 +32,7 @@ export interface BackgroundRun {
   root: string;
   /** the commands as test changed chose them (recorded like this, so the tree check knows them) */
   commands: string[];
+  selection?: string;
   requiredSuite?: string;
   incomplete?: boolean;
   /** what really runs: the commands with their workers */
@@ -85,6 +88,20 @@ const alive = (pid: number | undefined): boolean => {
 
 /** Still running: the state says so and its process lives (a run whose process died has no outcome). */
 export const isRunning = (r: BackgroundRun | undefined): boolean => !!r && r.state === "running" && (r.pid === undefined || alive(r.pid));
+
+/** The journal is saved just before the detached job reports completion. A crash in between proves nothing. */
+export function reusableAfterJob(run: LocalRun, job?: BackgroundRun): boolean {
+  const started = run.backgroundStartedAt;
+  const end = Date.parse(job?.endedAt ?? "");
+  const finished = job?.state === "passed" && job.exit === 0 && !job.incomplete &&
+    end >= Date.parse(job.startedAt);
+  if (started !== undefined) return !!job && finished && job.startedAt === started && job.branch === run.branch &&
+    job.tree === run.tree && job.head === run.head && Array.isArray(job.commands) && job.commands.includes(run.command) &&
+    (!run.proof || job.selection === run.proof.selection) && Date.parse(started) <= Date.parse(run.at) && Date.parse(run.at) <= end;
+  // An interrupted attempt invalidates an older pass. A fresh foreground run can still replace it.
+  return !job || finished || job.state === "failed" || job.branch !== run.branch || job.tree !== run.tree ||
+    (Array.isArray(job.commands) && !job.commands.includes(run.command)) || Date.parse(run.at) > Date.parse(job.startedAt);
+}
 
 /**
  * How long these commands take with one worker: the last run of the same command in this repository (any branch), else the
@@ -228,31 +245,38 @@ export function runBackground(ctx: Ctx, stateFile: string): void {
   // the project's own Python for every run (the same environment as a run in the foreground)
   const py = testEnv(r.root);
   const env = { ...process.env, ...(py?.env ?? {}) };
+  // The detached process can start after a checkout or edit. Still finish the run and keep its output.
+  const startedHere = !!r.branch && !r.incomplete && sameTestTree(r.root, r);
   const runs: LocalRun[] = [];
   let exit = 0;
   for (let i = 0; i < r.commands.length && exit === 0; i++) {
-    const from = existsSync(r.log) ? statSync(r.log).size : 0;
+    let from = existsSync(r.log) ? statSync(r.log).size : 0;
     const fd = openSync(r.log, "a");
     const started = Date.now();
     let code: number;
     try {
       // no virtual environment but uv.lock and uv: the Python tools go through `uv run`
       const exec = withTestEnv(r.run[i], py);
-      writeFileSync(fd, `${i === 0 && py?.note ? `${py.note}\n` : ""}running: ${exec}\n`);
+      const header = `${i === 0 && py?.note ? `${py.note}\n` : ""}running: ${exec}\n`;
+      writeFileSync(fd, header);
+      from += Buffer.byteLength(header);
       const p = spawnSync(exec, { cwd: r.root, shell: true, env, stdio: ["ignore", fd, fd], windowsHide: true });
       code = p.status ?? 1;
     } finally {
       closeSync(fd);
     }
-    const output = readFileSync(r.log, "utf8").slice(from);
+    // The offset is in bytes. Earlier commands may have printed non-ASCII text.
+    const output = readFileSync(r.log).subarray(from).toString("utf8");
     const run: LocalRun = { command: r.commands[i], exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head: r.head, branch: r.branch, files: r.files, ...(r.criterion ? { criterion: r.criterion } : {}), ...(r.tree ? { tree: r.tree } : {}), ...(r.workers ? { workers: r.workers } : {}) };
     if (r.commands[i] === r.requiredSuite && !code && !completePass(run)) code = 1;
-    runs.push(run);
+    run.backgroundStartedAt = r.startedAt;
+    runs.push(withProof(run, output, r.selection));
     exit = code;
     // the work error log: the first real error of the test output, as a foreground run keeps it
     const failure = code !== 0 ? firstErrorOf(parseLines(output.slice(-200_000))) : null;
     if (failure) noteWorkErrorsNow(ctx, [{ source: /pytest/.test(r.commands[i]) ? "pytest" : "test", message: failure.text, branch: r.branch || undefined, ref: `${r.head} ${r.commands[i]}` }]);
   }
+  if (!startedHere || !runs.length || !runs.every(completePass) || !sameTestTree(r.root, r)) r.incomplete = true;
   if (r.branch) recordLocalRuns(r.root, runs, r.incomplete);
   const took = runs.reduce((s, x) => s + x.durationMs, 0);
   const done: BackgroundRun = { ...r, state: exit === 0 ? "passed" : "failed", exit, endedAt: new Date((ctx.now ?? Date.now)()).toISOString(), outcome: `${runs.map((x) => outcomeOf(x, false)).join("; ")} in ${minutes(took)}` };

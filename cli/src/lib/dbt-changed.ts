@@ -149,7 +149,7 @@ const q = (s: string) => (/[\s"']/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
  * One plan per dbt project the branch touches. Never throws for a project dbt cannot parse: the plan carries the reason.
  * `removed`: the files removed since base, when the caller has them already (else one git diff here).
  */
-export function dbtPlans(ctx: Ctx, root: string, changed: string[], base: string, target: string, cfg: DbtTestsConfig, removed?: string[]): DbtPlan[] {
+export function dbtPlans(ctx: Ctx, root: string, changed: string[], base: string, target: string, cfg: DbtTestsConfig, removed?: string[], requirePass = false): DbtPlan[] {
   const out: DbtPlan[] = [];
   const all = findProjects(root);
   if (!all.length) return out;
@@ -184,7 +184,8 @@ export function dbtPlans(ctx: Ctx, root: string, changed: string[], base: string
         else command = `dpek dbt ${verb} --select ${q(select)}${stateFlags}${proj}`;
       }
       if (needsWorkspace && !cfg.command) notes.push(sel.name ? `the target is a Fabric ${sel.route}: the build needs its workspace (the developer's DEV or FEATURE workspace); --run does not run it` : `the profile has a Fabric ${sel.route} target and dpek cannot tell which target dbt will use, so --run does not run it. ${sel.unknown}`);
-      out.push({ project: info.path, route: sel.route, changed: names, downstream: impact.downstream.length, selector: words, command, needsWorkspace: needsWorkspace && !cfg.command, notes });
+      const deferred = requirePass && impact.projectWide.length ? { notTested: `project-wide change (${impact.projectWide.join(", ")}). Run the project in CI.` } : {};
+      out.push({ project: info.path, route: sel.route, changed: names, downstream: impact.downstream.length, selector: words, command, needsWorkspace: needsWorkspace && !cfg.command, notes, ...deferred });
     } catch (e) {
       out.push(notTested(info.path, sel.route, e));
     }

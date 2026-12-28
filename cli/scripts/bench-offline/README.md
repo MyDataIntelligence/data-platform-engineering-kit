@@ -78,6 +78,26 @@ The unit tests in `test/bench-offline.test.ts` exercise the transport and scorin
 
 The [offline recovery comparisons](recovery/README.md) run story edits, PR conflicts, template selection, local work and command help against 1.4.0 and a built candidate. Start with `npm run bench -- --recovery --help` on Linux. A missing or lost service response can have a different result from the CLI exit code.
 
+## Can the next command run?
+
+On Linux with the [offline prerequisites](recovery/README.md), run the following from the built `cli/` directory.
+
+```sh
+npm run bench -- --chain --repeat 5
+npm run --silent bench -- --chain --kit ../installed-package --json
+```
+
+The same package runs each scenario with and without `--require-pass`. The order alternates by repetition.
+In an isolated repository, `dpek test changed --run --base main --foreground --json` is followed by
+`&&` and a local marker. A separate file counts actual test runner starts. No PR or network service is involved.
+The ordinary command can exit successfully after an empty selection, all skips or an unrecognized result.
+Strict mode must stop in each case. Both modes must stop on a test failure, continue after a pass,
+reuse it on the identical tree and rerun after another change.
+
+`next` records whether the marker was created. `expected` checks the contract for the selected mode.
+Compare Git process starts and elapsed milliseconds separately. Timings include process startup, sandbox
+and Git event tracing. The Linux release check exercises the scoring logic. The real shell comparison runs on demand.
+
 ## Fabric
 
 Build once in `cli/` and run the complete replay or select cases. For a comparison, use a second trusted CLI directory containing the unpacked package.

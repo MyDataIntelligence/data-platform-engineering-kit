@@ -58,6 +58,19 @@ function setup(options: { state?: string; project?: string; routes?: Route[]; te
 }
 
 describe("dpek story start --context", () => {
+  it.each(["--work", "--context"])("suggests one prevention lookup for a known topic in %s", async flag => {
+    const t = setup();
+    write(t.ctx.env.DPEK_CONFIG_HOME!, "insights/private-notes/verified.md",
+      "Zoekresultaten\nFix: private repair description\nVerified: sample passed");
+    expect(await t.run([flag])).toBe(0);
+    const out = t.lines.join("\n");
+    expect(out).not.toContain("private repair description");
+    expect(out.match(/dpek (?:guidelines show .*--prevent|insights prevent)/g)).toHaveLength(1);
+    expect(out).toContain(flag === "--work" ? 'dpek guidelines show --paths <files> --prevent "zoekresultaten"' :
+      "dpek insights prevent zoekresultaten");
+    expect(t.storyReads()).toHaveLength(1);
+  });
+
   it("rejects two output modes before starting the story", async () => {
     const t = setup();
     expect(await t.run(["--work", "--context"])).not.toBe(0);
@@ -92,6 +105,8 @@ describe("dpek story start --context", () => {
     expect(out).toContain("src/planning/zoekresultaten.py");
     expect(out).toContain("src/legacy.py");
     expect(out).toContain("python3 -m unittest");
+    expect(out).toContain("dpek test changed --run --brief --require-pass");
+    expect(out).toContain("fix failures and retest");
     expect(out).toContain("## Functionele tests");
     expect(out).toContain("dpek guidelines show");
     expect(out).toContain("Only on request for a PR");
@@ -131,6 +146,7 @@ describe("dpek story start --context", () => {
     expect(out).toContain("dpek test changed --run");
     expect(out).toContain("dpek test changed --run --brief");
     expect(out).toContain("runner: npm test");
+    expect(out).not.toContain("--require-pass");
     expect(out).not.toMatch(/Run tests \(npm test\)|--workspace|private-workspace|\{tests\}/);
     expect(t.storyReads()).toHaveLength(1);
   });

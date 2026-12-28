@@ -1,16 +1,17 @@
 import { completePass as passed, countsOf, localRuns, outcomeOf, recordLocalRuns, type LocalRun } from "./localTests.js";
+import { provenRun, withProof } from "./testPass.js";
 import { readSkipHere, skipFor } from "./testSkipHere.js";
-import { switchedOffIn, switchedOffNote } from "./testGuard.js";
+import { switchedOffIn, switchedOffInDiff, switchedOffNote } from "./testGuard.js";
 import { spawnSync, withoutShell } from "./proc.js";
-import { copyFileSync, existsSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { basename, extname, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { currentBranch, git, mergeBase, repoRoot } from "./git.js";
-import { ARTIFACT_EXCLUDES, PLAIN_PATHS, tryGit } from "./gitx.js";
+import { currentBranch, freshRefSha, git, mergeBase, repoRoot } from "./git.js";
+import { diffWithStatus, PLAIN_PATHS, tryGit } from "./gitx.js";
+import { sameTestTree, withTestIndex, workTree } from "./testTree.js";
 import { targetFor } from "./baseBranch.js";
 import { repoNameOf } from "./branch.js";
 import { anyGlob } from "./glob.js";
@@ -19,7 +20,7 @@ import { loadTeam } from "./team.js";
 import { noVenvHint, testEnv, withTestEnv } from "./commit.js";
 import { firstErrorOf, parseLines } from "./pipelineLog.js";
 import { noteWorkErrorsNow } from "./workErrors.js";
-import { BACKGROUND_AFTER_MS, backgroundStatus, expectedMs, isRunning, parallelPlan, readBackground, startBackground } from "./testBackground.js";
+import { BACKGROUND_AFTER_MS, backgroundStatus, expectedMs, isRunning, parallelPlan, readBackground, reusableAfterJob, startBackground } from "./testBackground.js";
 import { fallbackTarget } from "./target.js";
 
 /**
@@ -177,12 +178,15 @@ function touchedNames(blocks: PyBlock[], changed: number[]): Set<string> | undef
  * The files changed since base and the new-side line numbers of each, from one `git diff -U0` (the same process the file names
  * came from before, so no extra process start). A file without line numbers (binary, only renamed) counts as changed as a whole.
  */
-export function diffOfWork(root: string, base: string): { names: string[]; lines: Map<string, number[]> } {
+const workDiff = (root: string, base: string) =>
+  diffWithStatus(root, ["--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base || "HEAD"]);
+
+export function diffOfWork(root: string, base: string, diff = workDiff(root, base)): { names: string[]; lines: Map<string, number[]> } {
   const lines = new Map<string, number[]>();
   const names = new Set<string>();
   if (!base) return { names: [], lines };
   let file = "";
-  for (const raw of git(root, [...PLAIN_PATHS, "diff", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base], { allowFail: true }).split("\n")) {
+  for (const raw of diff.patch.split("\n")) {
     const l = raw.replace(/\r$/, "");
     const head = /^diff --git a\/(.*) b\/(.*)$/.exec(l);
     if (head) {
@@ -402,6 +406,8 @@ export interface TestChangedOpts {
   branch?: boolean;
   /** whole test files instead of the test functions that touch the change */
   wide?: boolean;
+  /** A shell chain can continue only after a complete, verified branch selection on this tree. */
+  requirePass?: boolean;
 }
 
 /** The branch this work targets and its merge base: --base, the team's default target for the repository, origin's default branch. */
@@ -435,33 +441,7 @@ export function foreignBase(root: string, base: string, branch: string, target: 
   return { other, shared, note: `note: ${n} of the ${count} commits on this branch come from ${other}, not from this work; the base looks like ${name} instead of ${target}. Only this work: a new branch from ${target} (dpek worktree open --repos <repo> --branch <new branch> --from ${target}) and cherry-pick your own commits` };
 }
 
-/**
- * The git tree of the work as it is now (committed, staged, unstaged and new files; build output left out like dpek commit
- * does): a copy of the index takes the changes, so only changed files are hashed. Equal trees mean equal work. "" on error.
- */
-export function workTree(root: string): string {
-  // unique per call: test workers share one process id and can start in the same millisecond
-  const idx = join(tmpdir(), `dpek-tree-${process.pid}-${randomUUID()}.idx`);
-  try {
-    const real = resolve(root, git(root, ["rev-parse", "--git-path", "index"], { allowFail: true }).trim() || ".git/index");
-    if (existsSync(real)) {
-      copyFileSync(real, idx);
-      // keep the index time: git re-reads a file changed in the same second as the index only when it can compare the two
-      const st = statSync(real);
-      utimesSync(idx, st.atime, st.mtime);
-    }
-    const env = { ...process.env, GIT_INDEX_FILE: idx };
-    const g = (args: string[]) => spawnSync("git", args, { cwd: root, env, encoding: "utf8" });
-    if (!existsSync(idx) && g(["read-tree", "HEAD"]).status !== 0) return "";
-    if (g(["add", "-A", "--", ".", ...ARTIFACT_EXCLUDES]).status !== 0) return "";
-    const r = g(["write-tree"]);
-    return r.status === 0 ? r.stdout.trim() : "";
-  } catch {
-    return "";
-  } finally {
-    rmSync(idx, { force: true });
-  }
-}
+export { workTree };
 
 /** Hook ids (pre-commit framework, `.pre-commit-config.yaml`) that run tests on push. */
 export function testHooksOnPush(root: string): string[] {
@@ -493,18 +473,25 @@ export function testHooksOn(root: string, stage: "commit" | "push"): string[] {
 
 const OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
+/** Retain invalid entries so the last attempt still supersedes any older pass of the same command. */
+function testHistory(root: string, branch: string, checkJob = true) {
+  const job = checkJob ? readBackground(root) : undefined;
+  const runs = branch ? localRuns(root, branch).filter((r) => r.branch === branch) : [];
+  return { job, history: checkJob ? runs.map((r) => reusableAfterJob(r, job) ? r : { ...r, incomplete: true }) : runs };
+}
+
 /** Reporting only. A resumed push has no new commit step. Name recorded local results for
  * the exact pushed tree, without treating them as proof of a new run or a reason to skip a hook. */
 export function resumedPushTests(root: string, branch: string, head: string): string {
   const unknown = "push resumed, no verified local test result for this tree";
   try {
-    const records = localRuns(root, branch);
+    const records = testHistory(root, branch).history;
     if (!records.length || !OBJECT_ID.test(head)) return unknown;
     const [oid, name, ...changes] = git(root, ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"]).split("\n");
     if (oid !== `# branch.oid ${head}` || name !== `# branch.head ${branch}` || changes.some((l) => l && !l.startsWith("# "))) return unknown;
     const tree = git(root, ["rev-parse", `${head}^{tree}`]);
     if (!tree || tree.length !== head.length) return unknown;
-    const runs = records.filter((r) => r.branch === branch && r.tree === tree);
+    const runs = records.filter((r) => r.tree === tree);
     if (!runs.length) return unknown;
     if (!runs.every(passed)) return "push resumed, not all recorded local checks on this tree passed";
     return `push resumed, ${runs.length} recorded local test command(s) passed on this exact tree`;
@@ -522,7 +509,7 @@ export function pushTestsAlreadyGreen(root: string, branch: string): { ids: stri
   const ids = testHooksOnPush(root);
   if (!ids.length || !branch) return undefined;
   const tree = git(root, ["rev-parse", "HEAD^{tree}"], { allowFail: true }).trim();
-  const runs = tree ? localRuns(root, branch).filter((r) => r.tree === tree && r.branch === branch) : [];
+  const runs = tree ? testHistory(root, branch).history.filter((r) => r.tree === tree) : [];
   return runs.length && runs.every(passed) ? { ids, at: runs[runs.length - 1].at } : undefined;
 }
 
@@ -630,7 +617,15 @@ function onlyDocsSince(root: string, tested: LocalRun, tree: string, rules: Test
   return diff.ok && files.length && files.every(docs) ? files : undefined;
 }
 
-export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => number | { code: number; output: string } = defaultRunner): string {
+type RunnerResult = { code: number; output: string; stderr?: string };
+
+export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => number | RunnerResult = defaultRunner): string {
+  if (!o.run) return selectAndRun(ctx, o, runner);
+  return withTestIndex(index => selectAndRun(ctx, o, runner, index));
+}
+
+function selectAndRun(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: string, env?: NodeJS.ProcessEnv) => number | RunnerResult, index?: string): string {
+  if (o.requirePass && !o.run) throw new DpekError("--require-pass requires --run");
   const root = repoRoot(ctx.cwd);
   const { target, base: mergeBaseSha, team, note: targetNote } = resolveBase(ctx, root, o.base);
   const cfg = ((team as { tests?: TestsConfig }).tests ?? {}) as TestsConfig;
@@ -639,9 +634,9 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const foreign = foreignBase(root, mergeBaseSha, branch, target);
   const branchBase = foreign && !o.base ? foreign.shared : mergeBaseSha;
   // Only advance the base to a commit whose contents actually passed. The run can include local edits.
-  const history = branch ? localRuns(root, branch).filter((r) => r.branch === branch) : [];
+  const { job, history } = testHistory(root, branch, !!o.run);
   const last = history[history.length - 1];
-  const lastGreen = !o.base && !o.branch && last?.tree && OBJECT_ID.test(last.head) && history.every((r) => r.tree !== last.tree || passed(r))
+  const lastGreen = !o.base && !o.branch && !o.requirePass && last?.tree && OBJECT_ID.test(last.head) && history.every((r) => r.tree !== last.tree || passed(r))
     && git(root, ["rev-parse", "--verify", `${last.head}^{tree}`], { allowFail: true }).trim() === last.tree ? last : undefined;
   const base = lastGreen?.head ?? branchBase;
   // tracked and new files in one list: `-t` marks the new ones with "?" (the changed files need those)
@@ -650,7 +645,9 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     .filter((l) => l.length > 2)
     .map((l) => ({ isNew: l.startsWith("? "), file: l.slice(2).replace(/\\/g, "/") }));
   // one git diff -U0: the changed files and their changed lines (a pytest run then takes only the test functions that touch the change)
-  const diff = diffOfWork(root, base);
+  const source = workDiff(root, base);
+  const diff = diffOfWork(root, base, source);
+  let refreshDiff = false;
   const changed = changedFiles(root, base, listed.filter((l) => l.isNew).map((l) => l.file), diff.names);
   const all = listed.map((l) => l.file);
   const planned = planTests(root, changed, all, cfg, undefined, o.wide ? undefined : diff.lines);
@@ -665,7 +662,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     : planned;
   const skipLine = skippedHere.length ? `skipped on this PC (dpek test skip-here; the pipeline runs them): ${skippedHere.map((x) => `${x.file} (${x.rule.reason || x.rule.pattern})`).join(", ")}` : "";
   // the removed files are in the diff read above: no second git diff for them
-  const dbt = dbtPlans(ctx, root, changed, base, target, cfg.dbt ?? {}, diff.names.filter((f) => !existsSync(join(root, f))));
+  const dbt = dbtPlans(ctx, root, changed, base, target, cfg.dbt ?? {}, diff.names.filter((f) => !existsSync(join(root, f))), o.requirePass);
   const result: TestPlan = { base: base.slice(0, 7), baseRef: target, changed, ...plan, dbt };
 
   const lines: string[] = [];
@@ -700,17 +697,41 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   const tooBroad = suite >= 20 && plan.tests.length * 2 > suite && !o.all;
   if (tooBroad && !o.json) lines.push(`not run: ${plan.tests.length} of the ${suite} test files (more than half of the suite) belong to these changes; the pipeline runs them. Only when the user asks: --all`);
   const runnable = [...(tooBroad ? [] : plan.commands), ...dbt.filter((d) => d.command && !d.needsWorkspace).map((d) => d.command!)];
+  const runs: LocalRun[] = [];
+  const notRunHere: string[] = [
+    ...(skipLine ? [skipLine] : []),
+    ...dbt.filter((d) => d.notTested).map((d) => `dbt project ${d.project}: not tested: ${d.notTested}`),
+    ...dbt.filter((d) => d.needsWorkspace && d.command).map((d) => `dbt project ${d.project}: not run here (a Fabric ${d.route} target needs its workspace): ${d.command}`),
+  ];
+  const stop = (reason: string, extra = {}): never => {
+    if (!o.json) for (const l of lines) ctx.out(l);
+    throw new TestsFailed(reason, JSON.stringify({ ...result, ran: !!runs.length, failed: true, reason, runs, notRunHere, ...(tooBroad ? { tooBroad } : {}), ...extra }));
+  };
   // a dbt project that does not parse has no plan: with --run that is a failure, never "nothing to test"
   const broken = o.run ? dbt.find((d) => d.broken) : undefined;
   if (broken) {
+    if (o.requirePass) stop(`tests failed: fix the dbt parse error in ${broken.project} and retry. ${broken.notTested}`);
     if (!o.json) for (const l of lines) ctx.out(l);
     throw new DpekError(`tests failed: dbt project ${broken.project} does not parse, so its change is not tested: ${broken.notTested}`);
   }
   // the whole suite only where team.yaml asks for it (tests.wholeSuite.beforePrTo), once per commit
   const whole = cfg.wholeSuite?.command && (cfg.wholeSuite.beforePrTo ?? []).some((b) => b.toLowerCase() === target.toLowerCase()) ? cfg.wholeSuite.command : undefined;
-  const latest = new Map(history.map((r) => [r.command, r]));
-  const tree = o.run && (whole || runnable.length) ? workTree(root) : "";
-  const wholeHead = whole && tree ? git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim() : "";
+  if (o.requirePass) {
+    if (tooBroad) stop("The selection covers more than half the suite. Run it in CI or use --all only if the user requested it.");
+    if (plan.wide.length) stop("Tests for shared configuration were deferred. Run them in CI before continuing.");
+    if (skipLine) stop("The local selection is incomplete. Check dpek test skip-here list and run on a machine that supports every selected test.");
+    if (notRunHere.length || dbt.some((d) => !d.command && (d.changed.length || d.selector.length))) stop("A dbt change cannot run locally. Check the project and run the selection in its target environment.");
+    if (!runnable.length && !whole) stop("No tests selected. Check --base and the tests.map rules in team.yaml or add a test for this change.");
+  }
+  // A fixed team command need not include {tests}. Match the actual selection and checkout too.
+  const selection = o.run && (whole || runnable.length) ? createHash("sha256").update(JSON.stringify([root, plan.tests, plan.commands, dbt.map((d) => [d.project, d.selector, d.command])])).digest("hex") : "";
+  // Keep failed or unverified entries in order so an older pass cannot override them.
+  const prior = o.requirePass ? history.map((r) => provenRun(r, selection) ?? { ...r, incomplete: true }) : history;
+  const latest = new Map(prior.map((r) => [r.command, r]));
+  const tree = o.run && (whole || runnable.length) ? workTree(root, index) : "";
+  const checkHead = o.requirePass ? freshRefSha(root, "HEAD") : undefined;
+  if (o.requirePass && (!OBJECT_ID.test(tree) || !checkHead)) stop("Cannot verify the working tree. Check git status and retry with a readable index.");
+  const wholeHead = checkHead ?? (whole && tree ? git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim() : "");
   let runWhole = false;
   if (whole) {
     const previous = latest.get(whole);
@@ -719,25 +740,24 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     runWhole = !done;
     if (runWhole && !runnable.includes(whole)) runnable.push(whole);
   }
-  const hook = testsInCommitHook(root);
+  const hook = o.json ? undefined : testsInCommitHook(root);
   if (hook && !o.json) lines.push(`note: the repository's pre-commit hook runs tests itself (${hook}); dpek commit starts it, so do not run them again by hand`);
-  const runs: LocalRun[] = [];
-  const notRunHere: string[] = [
-    ...(skipLine ? [skipLine] : []),
-    ...dbt.filter((d) => d.notTested).map((d) => `dbt project ${d.project}: not tested: ${d.notTested}`),
-    ...dbt.filter((d) => d.needsWorkspace && d.command).map((d) => `dbt project ${d.project}: not run here (a Fabric ${d.route} target needs its workspace): ${d.command}`),
-  ];
+  const selected = o.requirePass && whole && !runnable.includes(whole) ? [...runnable, whole] : runnable;
+  if (o.requirePass && job && isRunning(job)) stop("Tests are running in the background. Use dpek wait --tests and retry this check.", { background: { state: "running", sameWork: job.tree === tree, log: job.log } });
+  const failedJob = o.requirePass && job?.state === "failed" && (!job.branch || job.branch === branch) && job.tree === tree && (!whole || job.head === wholeHead) &&
+    (!job.selection || job.selection === selection) && selected.every((c) => job.commands.includes(c)) ? job : undefined;
   // Check exact equality first. Only compare documentation if every selected command last passed on one tree.
-  if (tree && runnable.length && !runWhole && !notRunHere.length) {
-    const recent = history.filter((r) => runnable.includes(r.command) && latest.get(r.command) === r);
+  if (tree && selected.length && !runWhole && !notRunHere.length) {
+    const recent = prior.filter((r) => selected.includes(r.command) && latest.get(r.command) === r);
     const tested = recent[recent.length - 1];
-    if (tested?.tree && tested.head && runnable.every((c) => latest.has(c)) && recent.every((r) => passed(r) && r.tree === tested.tree)) {
-      if (tested.tree === tree) {
-        if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "nothing changed since the tests passed" });
-        lines.push(`not run again: nothing changed since these tests passed (${tested.at.slice(11, 16)} UTC)`);
+    if (tested?.tree && tested.head && selected.every((c) => latest.has(c)) && recent.every((r) => passed(r) && r.tree === tested.tree)) {
+      // A newer foreground result supersedes a failed job only if every selected command was verified after it.
+      if (tested.tree === tree && (!failedJob || recent.every((r) => Date.parse(r.at) > Date.parse(failedJob.endedAt ?? "")))) {
+        if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "nothing changed since the tests passed", ...(o.requirePass ? { runs: recent } : {}) });
+        lines.push(`not run again: nothing changed since these tests passed (${tested.at.slice(11, 16)} UTC)` + (o.requirePass ? ` (${recent.map((r) => outcomeOf(r, false)).join("; ")})` : ""));
         return lines.join("\n");
       }
-      const since = onlyDocsSince(root, tested, tree, cfg.map);
+      const since = !o.requirePass && onlyDocsSince(root, tested, tree, cfg.map);
       if (since) {
         if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "only docs changed since the tests passed", since });
         lines.push(`not run again: since these tests passed (${tested.head.slice(0, 7)}) only docs changed (${since.slice(0, 5).join(", ")}${since.length > 5 ? ", ..." : ""})`);
@@ -745,8 +765,9 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       }
     }
   }
+  if (failedJob) stop("These tests failed in the background. Check dpek test status, fix the failure and retry.", { background: { state: "failed", log: failedJob.log } });
   // one run in the background at a time per folder: a running one is followed, not started again; a failure on this same work is shown
-  const bg = o.run && runnable.length && o.background ? readBackground(root) : undefined;
+  const bg = runnable.length && o.background && !o.requirePass ? job : undefined;
   if (bg && isRunning(bg)) {
     const st = backgroundStatus(root, (ctx.now ?? Date.now)())!;
     const line = bg.tree === tree ? `not started again: these tests already run in the background for this work. ${st.text}` : `not started: the tests of an earlier state of the work still run in the background (one run at a time). ${st.text}; then dpek test changed --run again`;
@@ -754,7 +775,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     lines.push(line);
     return lines.join("\n");
   }
-  if (bg && bg.state === "failed" && tree && bg.tree === tree && runnable.every((c) => bg.commands.includes(c))) {
+  if (bg && bg.state === "failed" && bg.branch === branch && tree && bg.tree === tree && runnable.every((c) => bg.commands.includes(c))) {
     const st = backgroundStatus(root, (ctx.now ?? Date.now)())!;
     if (o.json) return JSON.stringify({ ...result, ran: false, skipped: "these tests failed on this same work", background: { state: "failed", log: bg.log } });
     lines.push(`not run again: nothing changed since these tests failed. ${st.text}`);
@@ -767,8 +788,8 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
   if (o.run && runnable.length) {
     // each outcome is kept on this PC (lib/localTests.ts) for dpek itself (tests.wholeSuite once per commit); never in the PR
     const head = wholeHead || git(root, ["rev-parse", "HEAD"], { allowFail: true }).trim();
-    if (o.background && expected > BACKGROUND_AFTER_MS) {
-      const line = startBackground(ctx, { root, commands: runnable, ...(runWhole ? { requiredSuite: whole } : {}), ...(notRunHere.length ? { incomplete: true } : {}), run: parallel.run, ...(parallel.workers ? { workers: parallel.workers } : {}), ...(parallel.venv ? { venv: true } : {}), startedAt: new Date((ctx.now ?? Date.now)()).toISOString(), expectedMs: expected, tree, head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}) });
+    if (o.background && !o.requirePass && expected > BACKGROUND_AFTER_MS) {
+      const line = startBackground(ctx, { root, commands: runnable, selection, ...(runWhole ? { requiredSuite: whole } : {}), ...(notRunHere.length ? { incomplete: true } : {}), run: parallel.run, ...(parallel.workers ? { workers: parallel.workers } : {}), ...(parallel.venv ? { venv: true } : {}), startedAt: new Date((ctx.now ?? Date.now)()).toISOString(), expectedMs: expected, tree, head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}) });
       if (o.json) return JSON.stringify({ ...result, ran: false, background: { state: "running", expectedMs: expected, run: parallel.run } });
       // the same Python as a run in the foreground (testBackground.runBackground), said in the same line
       const bgPy = testEnv(root);
@@ -782,6 +803,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     const py = testEnv(root);
     const env = py ? { ...process.env, ...py.env } : undefined;
     if (py?.note && !o.json) ctx.out(py.note);
+    const recorded: LocalRun[] = [];
     for (const [i, c] of runnable.entries()) {
       const exec = withTestEnv(parallel.run[i] ?? c, py);
       // said before the run: the runner's output follows it
@@ -792,7 +814,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       let output = typeof r === "number" ? "" : r.output;
       let incomplete = false;
       // a test file that imports a package this PC does not have (fabric_cicd): left out, the rest runs, one line says why
-      if (code !== 0 && /pytest/.test(exec) && missingModuleErrors(output)) {
+      if (!o.requirePass && code !== 0 && /pytest/.test(exec) && missingModuleErrors(output)) {
         const again = `${exec} --continue-on-collection-errors`;
         const r2 = env ? runner(again, root, env) : runner(again, root);
         const out2 = typeof r2 === "number" ? "" : r2.output;
@@ -807,21 +829,29 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
       }
       const run: LocalRun = { command: c, exit: code, ...countsOf(output), durationMs: Date.now() - started, at: new Date((ctx.now ?? Date.now)()).toISOString(), head, branch, files: changed, ...(o.criterion ? { criterion: o.criterion } : {}), ...(tree ? { tree } : {}), ...(parallel.workers ? { workers: parallel.workers } : {}) };
       if (incomplete) run.incomplete = true;
-      const requiredIncomplete = c === whole && code === 0 && !passed(run);
-      runs.push(run);
-      if (branch && (code !== 0 || requiredIncomplete || i === runnable.length - 1)) recordLocalRuns(root, runs, !!notRunHere.length || (tooBroad && !runWhole));
-      if (requiredIncomplete) {
-        if (!o.json) for (const l of lines) ctx.out(l);
-        const reason = "tests failed: the required whole suite did not run completely";
-        throw new TestsFailed(reason, JSON.stringify({ ...result, ran: true, failed: true, reason, runs, notRunHere }));
-      }
+      const saved = withProof(run, output, selection, typeof r === "number" ? undefined : r.stderr);
+      recorded.push(saved);
+      const current = o.requirePass && code === 0 ? provenRun(saved, selection) : run;
+      const lastCommand = i === runnable.length - 1;
+      let reason = c === whole && code === 0 && !passed(run) ? "tests failed: the required whole suite did not run completely" : "";
+      if (!current) reason = `No verified pass for ${c}. Check failures and skips and enable a supported test summary before retrying.`;
+      const partial = !!notRunHere.length || (tooBroad && !runWhole);
+      const stale = lastCommand && !reason && !partial && (!!branch || o.requirePass) &&
+        recorded.every(passed) && !sameTestTree(root, { head, branch, tree }, index);
+      if (lastCommand) refreshDiff = stale || partial || !branch || !recorded.every(passed);
+      if (o.requirePass && stale)
+        reason = "The working tree changed during testing. Review git status and rerun the tests on the final changes.";
+      runs.push(stale || (reason && o.requirePass) ? { ...run, incomplete: true } : current ?? run);
+      if (branch && (code !== 0 || reason || lastCommand)) recordLocalRuns(root, recorded, !!reason || partial || stale);
+      if (reason) stop(reason);
       if (code !== 0) {
         if (!o.json) for (const l of lines) ctx.out(l);
         // the work error log: the first real error of the test output; seen before? its known cause and fix
         const failure = firstErrorOf(parseLines(output.slice(-200_000)));
         const known = failure ? noteWorkErrorsNow(ctx, [{ source: /\bdbt\b/.test(c) ? "dbt" : /pytest/.test(c) ? "pytest" : /robot/.test(c) ? "robot" : "test", message: failure.text, branch: branch || undefined, ref: `${head} ${c}` }]) : [];
         if (!o.json) for (const l of known) ctx.out(l);
-        throw new TestsFailed(`tests failed (exit ${code}): ${c}`, JSON.stringify({ ...result, ran: true, failed: true, runs, ...failedTestsOf(output), ...(notRunHere.length ? { notRunHere } : {}) }));
+        const reason = `tests failed (exit ${code}): ${c}` + (o.requirePass ? ". Fix the failure and rerun this check." : "");
+        throw new TestsFailed(reason, JSON.stringify({ ...result, ran: true, failed: true, runs, ...failedTestsOf(output), ...(notRunHere.length ? { notRunHere } : {}) }));
       }
     }
     if (!o.json) {
@@ -831,7 +861,7 @@ export function testChanged(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, 
     }
   }
   // a test switched off to get green is a fact the agent and the user see (it stops nothing)
-  const off = switchedOffIn(root, { base });
+  const off = refreshDiff ? switchedOffIn(root, { base }) : switchedOffInDiff(source);
   const offNote = switchedOffNote(off);
   if (offNote && !o.json) lines.push(offNote);
   return o.json ? JSON.stringify({ ...result, ...(tooBroad ? { tooBroad: true } : {}), ran: !!o.run && runnable.length > 0, ...(runs.length ? { runs } : {}), ...(notRunHere.length ? { notRunHere } : {}), ...(off.length ? { switchedOff: off } : {}) }) : lines.join("\n");
@@ -910,7 +940,7 @@ export function briefRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv): 
 }
 
 /** Runs a command with its output shown as it comes and kept for the counts (pytest, vitest, dbt). */
-function defaultRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv, echo: boolean | "brief" = true): { code: number; output: string } {
+function defaultRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv, echo: boolean | "brief" = true): RunnerResult {
   const opts = { cwd, ...(env ? { env } : {}), encoding: "utf8" as const, maxBuffer: 64 * 1024 * 1024, stdio: ["inherit", "pipe", "pipe"] as ["inherit", "pipe", "pipe"] };
   // `python -m pytest a.py` needs no shell: one process start less. The program is looked up on the PATH the run gets (the
   // project's .venv first), as the shell would
@@ -920,5 +950,5 @@ function defaultRunner(cmd: string, cwd: string, env?: NodeJS.ProcessEnv, echo: 
   const brief = echo === "brief" && r.status === 0 && !countsOf(output).failed;
   if (echo && r.stdout) process.stdout.write(brief ? briefProgress(r.stdout) : r.stdout);
   if (echo && r.stderr) process.stderr.write(brief ? briefProgress(r.stderr) : r.stderr);
-  return { code: r.status ?? 1, output };
+  return { code: r.status ?? 1, output, ...(r.stderr ? { stderr: r.stderr } : {}) };
 }

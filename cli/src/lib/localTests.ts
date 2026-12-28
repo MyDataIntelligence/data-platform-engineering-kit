@@ -17,6 +17,10 @@ export interface LocalRun {
   skipped?: number;
   /** Part of the selected work could not run here. Never reuse this as a complete pass. */
   incomplete?: boolean;
+  /** A recognized runner summary and the selection it covered. Older display counts alone cannot prove a pass. */
+  proof?: { selection: string; passed: number; skipped: number };
+  /** Match detached results to the job that completed them before reusing them. */
+  backgroundStartedAt?: string;
   durationMs: number;
   /** ISO time the run ended */
   at: string;
@@ -88,7 +92,7 @@ export function recordLocalRuns(root: string, runs: LocalRun[], incomplete = fal
   const partial = incomplete || runs.some((run) => !completePass(run));
   for (const run of runs) {
     const list = (s.branches[run.branch] ?? []).filter((r) => r.command !== run.command || r.criterion !== run.criterion);
-    s.branches[run.branch] = [...list, partial ? { ...run, incomplete: true } : run].slice(-20);
+    s.branches[run.branch] = [...list, partial ? { ...run, incomplete: true, proof: undefined } : run].slice(-20);
   }
   ensureDir(dpekDir(root));
   const tmp = `${file(root)}.${process.pid}.tmp`;
