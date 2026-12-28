@@ -21,6 +21,7 @@ import help_cases
 import local_cases
 import pr_cases
 import story_cases
+import startup
 import template_cases
 
 GROUPS = {
@@ -34,7 +35,7 @@ GROUPS = {
 
 def arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--group", choices=[*GROUPS, "help"], required=True)
+    parser.add_argument("--group", choices=[*GROUPS, "help", "startup"], required=True)
     parser.add_argument("--case", help="Run one named scenario outside the help inventory")
     parser.add_argument("--repeat", type=int, default=1, help="1 to 15 runs per case or top-level help command")
     parser.add_argument("--kit", type=Path, default=CLI, help="Built candidate CLI or installed package")
@@ -48,8 +49,12 @@ def arguments(argv):
         parser.error("--repeat must be in the range 1 to 15")
     if (args.group == "help") != bool(args.routes):
         parser.error("--routes is required for help and only valid for help")
-    if args.case is not None and (args.group == "help" or args.case not in GROUPS[args.group][0]):
-        parser.error("Choose an existing scenario in the selected group")
+    if args.case is not None:
+        if args.group == "help":
+            parser.error("The help inventory does not select individual cases")
+        cases = startup.COMMANDS if args.group == "startup" else GROUPS[args.group][0]
+        if args.case not in cases:
+            parser.error("Choose an existing scenario in the selected group")
     return args
 
 
@@ -82,6 +87,10 @@ def compare(args):
         if args.group == "help":
             catalog = help_cases.catalog(targets.read_object(args.routes))
             data = help_cases.run(kits, catalog, args.repeat)
+        elif args.group == "startup":
+            cases = [args.case] if args.case else list(startup.COMMANDS)
+            data = startup.run(kits, identities, cases, args.repeat, schedule(args.group, cases, args.repeat))
+            data["shared_modules"] = (kits["A"] / "node_modules").samefile(kits["P"] / "node_modules")
         else:
             data = scenarios(args.group, kits, args.repeat, args.case)
         if identities != {arm: run.kit_info(path) for arm, path in kits.items()}:
@@ -91,6 +100,8 @@ def compare(args):
 
 def display(result):
     print(result["group"], " | A 1.4.0 | P", result["kits"]["P"]["version"])
+    if result["group"] == "startup":
+        return startup.display(result)
     if result["group"] == "help":
         for arm in ("A", "P"):
             print(arm, json.dumps(result["classification_counts"][arm], sort_keys=True))
@@ -119,6 +130,8 @@ def main(argv=None):
         display(result)
     if args.group == "help":
         return 0  # Diagnostics only. A matching name does not establish that the advice is correct.
+    if args.group == "startup":
+        return int(any(not item["ok"] for item in result["summary"]))
     return int(any(not row["ok"] for row in result["rows"] if row["arm"] == "P"))
 
 

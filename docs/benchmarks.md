@@ -38,6 +38,7 @@ npm run build
 | Quick checks in fresh repositories | `npm run bench` |
 | All 14 CLI scenarios with 0, 25 and 75 ms of simulated API delay | `npm run bench -- --matrix` |
 | Compare the same matrix against another built checkout | `npm run --silent bench -- --matrix --baseline ../../previous/cli --json` |
+| [First and repeated CLI starts](../cli/scripts/bench-offline/recovery/README.md#first-and-repeated-starts) on Linux with a local 1.4.0 archive | `npm run --silent bench -- --recovery --group startup --tarball data-platform-engineering-kit-1.4.0.tgz --repeat 8` |
 | Deterministic release checks including scoring tests on Linux | `node scripts/release-check.mjs` |
 | Print the registered agent plan as JSON | `npm run --silent bench:repeat` |
 | Show all groups and outcomes from a completed comparison | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --markdown` |

@@ -55,6 +55,30 @@ For each topic compare the same case and repetition on A and P. Count requests a
 
 ## Measure startup and help
 
+### First and repeated starts
+
+Use the local archive from the setup above, a quiet Linux machine and a Node build with `module.enableCompileCache()`.
+
+```sh
+npm run --silent bench -- --recovery --group startup --tarball "$archive" --repeat 8
+```
+
+Add `--case version` for a quick check. Other choices are `pr-help`, `test-help`, `team`, `guidelines` and `test`. With no selection, eight repetitions measure 288 processes across six tasks, two packages and three settings. Each uses a fresh Git fixture, home and process. Both packages run first equally often.
+
+| Setting | What the check observes |
+| --- | --- |
+| `disabled` | The compile cache is off and the directory stays empty. |
+| `fresh` | The CLI starts with an empty directory and Node writes cache files. |
+| `warm` | A new process sees those same files. Their timestamps and contents stay unchanged. |
+
+Elapsed time includes starting Bubblewrap, Node and the command. Startup time is the CLI's own measurement before the command runs. The check also verifies the output, Git state, exit status, performance records and, for `test`, a receipt from the test itself. It exits with 1 and omits the affected timing averages if either package fails a check. An interrupted comparison exits with 2. CI checks the scoring logic. Run timing comparisons separately.
+
+A failed first start invalidates its repeated start even if Node wrote cache files. CLI timeouts remain in the report with exit code 124.
+
+Use `--json` to see package identities, Node version, individual rows and output hashes. The `shared_modules` flag indicates whether both packages use the same dependency directory. The output comparison ignores only timestamps and duration fields in test results. A different version string or help message can be correct. Inspect unexpected differences before interpreting a speedup. Unchanged cache files do not establish how much work Node reused. The OS file cache, CPU and background work can all affect timing. This measures CLI processes only. It tells you nothing about a model's token cache.
+
+### Help for every registered command
+
 Build the inventory from the [route counters](../README.md#which-cli-paths-do-the-tests-exercise). The help comparison reads only the command names from that report and launches a fresh process for each invocation with the Node compile cache disabled. It runs root help once per side, repeats each top-level command, and checks each registered first subcommand once. It uses a separate temporary home and work directory for each package.
 
 ```sh
