@@ -109,5 +109,6 @@ const READ_POSTS = /wiql|workitemsbatch|(^|\/)search\/|pullrequestquery|\/querie
 
 export function isRestWrite(method: string, path: string): boolean {
   if (method === "GET" || method === "HEAD") return false;
-  return !(method === "POST" && READ_POSTS.test(path));
+  // A repository called "search" or "queries" cannot turn a PR or thread POST into a read.
+  return !(method === "POST" && READ_POSTS.test(path.replace(/^git\/repositories\/[^/]+\//i, "")));
 }

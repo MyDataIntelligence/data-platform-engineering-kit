@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "../lib/args.js";
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { guidelinesCheck, guidelinesLint, guidelinesShow } from "../lib/guidelines.js";
 import { reportInit, runGuidelinesInit } from "../lib/init.js";
 
-export const USAGE = "usage: dpek guidelines show --paths <file>[,<file>...] [--prevent <topic>] [--full] [--json] | guidelines check [--base <branch>] [--full] [--json] | guidelines lint [--json] | guidelines init [--only python,logging,...] [--language nl|en] [--no-pr]\n" +
+export const USAGE = "usage: dpek guidelines show --paths <file>[,<file>...] [--prevent <topic>] [--full] [--json] | guidelines check [--base <branch>] [--full] [--json] | guidelines lint [--json] | guidelines init [--only python,logging,...] [--language nl|en] [--no-pr] [--yes-comment]\n" +
   "dpek guidelines keep '<one sentence>' --topic <architecture|python|...> [--applies-to <glob>] [--check 'forbid \"<regex>\" in <glob>'] [--answers <id>] [--separate] | keep '<new text>' --replaces <id|file:line>[,<id>...]   (a principle the user decided, into .github/guidelines/<topic>.md of this repository; at most 8 per topic, --replaces with several ids merges them; it goes with the next commit. --text-file <file> instead of the text)\n" +
   "dpek guidelines drop <id|file:line>   (a rule that no longer holds)\n" +
   "dpek guidelines review [--yes <id>,...] [--no <id>,...] [--json]   (what is worth a question: rules that no longer fit the code, corrections said in several chats; --yes writes the proposed text, --no never asks again)\n" +
@@ -24,7 +24,7 @@ class Violations extends DpekError {
  */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
-  const p = parse(rest, { prevent: { type: "string" }, paths: { type: "string", multiple: true }, base: { type: "string" }, json: { type: "boolean" }, full: { type: "boolean" }, only: { type: "string" }, language: { type: "string" }, "no-pr": { type: "boolean" }, repo: { type: "string" }, topic: { type: "string" }, "applies-to": { type: "string" }, replaces: { type: "string" }, check: { type: "string" }, answers: { type: "string" }, separate: { type: "boolean" }, "text-file": { type: "string" }, yes: { type: "string" }, no: { type: "string" }, line: { type: "boolean" } }, true);
+  const p = parse(rest, { prevent: { type: "string" }, paths: { type: "string", multiple: true }, base: { type: "string" }, json: { type: "boolean" }, full: { type: "boolean" }, only: { type: "string" }, language: { type: "string" }, "no-pr": { type: "boolean" }, "yes-comment": { type: "boolean" }, repo: { type: "string" }, topic: { type: "string" }, "applies-to": { type: "string" }, replaces: { type: "string" }, check: { type: "string" }, answers: { type: "string" }, separate: { type: "boolean" }, "text-file": { type: "string" }, yes: { type: "string" }, no: { type: "string" }, line: { type: "boolean" } }, true);
   const query = p.values.prevent;
   if (query !== undefined && sub !== "show") throw new DpekError("--prevent belongs to dpek guidelines show");
   if (sub === "show") {
@@ -51,7 +51,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   if (sub === "init") {
     const only = String(p.values.only ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-    const r = await runGuidelinesInit(ctx, { repo: p.values.repo as string | undefined, noPr: !!p.values["no-pr"], language: p.values.language as string | undefined, only: only.length ? only : undefined });
+    const r = await runGuidelinesInit(withCommentChoice(ctx, p.values), { repo: p.values.repo as string | undefined, noPr: !!p.values["no-pr"], language: p.values.language as string | undefined, only: only.length ? only : undefined });
     for (const l of reportInit(r)) ctx.out(l);
     return;
   }

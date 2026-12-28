@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { getWorkItemTitle } from "../ado.js";
 import { resolveTemplate, splitOverflow, templateCandidates } from "../templates.js";
-import { overflowNotVerified, postOverflow } from "../prWrite.js";
+import { overflowNotVerified, postOverflow, requireYesComment } from "../prWrite.js";
 import { describePr, notRunYet } from "../prDescription.js";
 import { noisyLines } from "../prNoise.js";
 import { prTitle } from "../prTitle.js";
@@ -329,6 +329,7 @@ export async function createRemotePr(
   // the TL;DR on top, as pr create writes it (prTldr.ts): the result in one sentence and what is proven now
   const tl = await import("../prTldr.js");
   const fit = splitOverflow(tl.withFreshTldr(d.description, await tl.newPrFacts(b.ctx.env, rc, o.team, { title, target: o.target, branch: o.branch, draft, files: [o.path.replace(/^\/+/, "")] })), lang);
+  if (fit.overflow) requireYesComment(b.ctx);
   const pr = await rc.post<{ pullRequestId: number; title: string }>(`${rc.repoPath()}/pullrequests`, {
     sourceRefName: `refs/heads/${o.branch}`,
     targetRefName: `refs/heads/${o.target}`,
@@ -338,7 +339,7 @@ export async function createRemotePr(
     ...(o.story ? { workItemRefs: [{ id: String(o.story) }] } : {}),
   });
   // a comment that fails never hides the new pull request: it is returned with what is missing
-  const restError = fit.overflow ? await postOverflow(rc, pr.pullRequestId, fit.overflow, lang).then(() => undefined, overflowNotVerified) : undefined;
+  const restError = fit.overflow ? await postOverflow(rc, pr.pullRequestId, fit.overflow, lang, b.ctx).then(() => undefined, overflowNotVerified) : undefined;
   return {
     ...(restError ? { restError } : {}),
     id: pr.pullRequestId,

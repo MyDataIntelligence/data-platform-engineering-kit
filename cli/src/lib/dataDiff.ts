@@ -357,7 +357,7 @@ export async function prDataDiff(ctx: Ctx, o: DataDiffOpts, run: DataRunner): Pr
   if (o.write) {
     const lang = (team as { language?: string }).language;
     const heading = sectionHeading(team, checks);
-    ({ written } = await changeWithTldr(ctx.env, client, team, pr, (d) => editSection(d, heading, { replace: renderMarkdown(diff, lang) }), root));
+    ({ written } = await changeWithTldr(ctx.env, client, team, pr, (d) => editSection(d, heading, { replace: renderMarkdown(diff, lang) }), root, ctx.yesComment));
   }
   if (o.json) return JSON.stringify({ pr: pr.pullRequestId, written, ...diff });
   return `${renderText(diff)}${written ? `\nwritten to the '${sectionHeading(team, checks)}' section of PR !${pr.pullRequestId}` : ""}`;

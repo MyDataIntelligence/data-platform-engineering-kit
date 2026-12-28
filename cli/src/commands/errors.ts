@@ -6,7 +6,7 @@ import { ERROR_SOURCES, allRows, damagedIndex, errorsDir, forget, keptLogs, lear
 export const ERRORS_USAGE = `dpek errors list [--source pipeline|fabric-job|notebook|robot|pytest|dbt|test] [--status new|draft|approved|team] [--top N] [--json]   (the errors of your work this PC saw, most seen first; never errors of dpek)
 dpek errors search "<error text or words>" [--json]
 dpek errors show <id> [--json]
-dpek errors learn <id> --cause "<why, one line>" --fix "<what to do, 1-3 lines>" [--when "<when it happens>"] [--title T] [--area fabric|cicd|dbt|tests|environment|<own>] [--link <story|PR|commit>]... | learn --error "<error line>" [--source S] --cause ... --fix ...   (shares a work fix through the branch PR, section "Fixed errors", in a repository; saved on this PC, after the merge on the wiki and in the team list when a team repository is set. For private verified notes use dpek insights remember. An error of this PC's setup, such as a missing module without a virtual environment, is area environment and stays in the local list only. Without an id: only when one error was logged in the last hour here, else it lists the last 3 and asks which, exit 3)
+dpek errors learn <id> --cause "<why, one line>" --fix "<what to do, 1-3 lines>" [--when "<when it happens>"] [--title T] [--area fabric|cicd|dbt|tests|environment|<own>] [--link <story|PR|commit>]... [--yes-comment] | learn --error "<error line>" [--source S] --cause ... --fix ... [--yes-comment]   (shares a work fix through the branch PR, section "Fixed errors", in a repository; saved on this PC, after the merge on the wiki and in the team list when a team repository is set. For private verified notes use dpek insights remember. An error of this PC's setup, such as a missing module without a virtual environment, is area environment and stays in the local list only. Without an id: only when one error was logged in the last hour here, else it lists the last 3 and asks which, exit 3)
 dpek errors publish [--team-repo <project>/<repo>] [--json]   (now instead of within the hour: the wiki pages per category. No team repository, the default: written from this PC's errors that have a cause and a fix, nothing is asked. With one: fixes of merged pull requests go to its list first)
 dpek errors status [--json]   (does it run: the mode (team repository or none), the wiki page, the last run and wiki update, what waits for a merge, the last failure)
 dpek errors wiki set <link of the page|"/Bekende fouten"|off|default> [--wiki-project P] [--wiki-name W] | wiki show [--json]   (the wiki page of the known errors on this PC; says whether the page exists; a page that is not there is made at the first publish)
@@ -69,6 +69,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       top: { type: "string" },
       json: { type: "boolean" },
       cause: { type: "string" },
+      "yes-comment": { type: "boolean" },
       fix: { type: "string" },
       when: { type: "string" },
       title: { type: "string" },
@@ -174,7 +175,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (damaged && !v.json) ctx.out(`the error log could not be read (damaged): kept as ${damaged.copy}, a new log was started with the errors and counts of this PC's monthly raw logs; the causes and fixes of the old one are in that file only`);
     let pr = "";
     if (branch) {
-      const { repoClient } = await import("../lib/context.js");
+      const { repoClient, withCommentChoice } = await import("../lib/context.js");
       const { loadTeam } = await import("../lib/team.js");
       const rc = (() => {
         try {
@@ -183,7 +184,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
           return undefined;
         }
       })();
-      if (rc) pr = await (await import("../lib/errorsWiki.js")).attachToPr(rc.client, ctx.env, branch, (await import("../lib/language.js")).prLanguage(loadTeam(rc.root)) === "nl", undefined, !!teamRepo);
+      if (rc) pr = await (await import("../lib/errorsWiki.js")).attachToPr(rc.client, ctx.env, branch, (await import("../lib/language.js")).prLanguage(loadTeam(rc.root)) === "nl", undefined, !!teamRepo, withCommentChoice(ctx, v).yesComment);
     }
     if (v.json) return void ctx.out(JSON.stringify({ ...e, ...(pr ? { pullRequest: pr } : {}) }));
     ctx.out(`fix saved for error ${e.id} (on this PC): ${clip(e.message, 100)}${id && !pos[0] ? `   (the only error logged in the last hour here; another one: dpek errors learn <id> ..., dpek errors list)` : ""}`);

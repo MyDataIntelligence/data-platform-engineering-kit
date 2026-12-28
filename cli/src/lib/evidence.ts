@@ -46,7 +46,7 @@ export async function addEvidence(ctx: Ctx, o: EvidenceOpts): Promise<string> {
   const line = `![${caption}](${up.url})`;
   const heading = o.section ?? evidenceHeading(pr.description ?? "") ?? "Evidence";
   try {
-    await changeWithTldr(ctx.env, client, loadTeam(root), pr, (d) => editSection(d, heading, { append: line }), root);
+    await changeWithTldr(ctx.env, client, loadTeam(root), pr, (d) => editSection(d, heading, { append: line }), root, ctx.yesComment);
   } catch (e) {
     // the image is uploaded: the answer names it and the one command that links it, so a second run does not upload it again
     ctx.out(o.json ? JSON.stringify({ pr: id, url: up.url }) : `PR !${id}: ${name} uploaded: ${up.url}`);

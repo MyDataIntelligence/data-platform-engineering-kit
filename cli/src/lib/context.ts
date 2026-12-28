@@ -30,6 +30,10 @@ export interface Ctx {
   perfFacts?: (repoRoots: string[]) => import("./perfAdvisor.js").Facts;
   /** story start ran in a worktree dpek chose (outside a repository, or in a bare clone): give the story its own worktree */
   storyWorktree?: boolean;
+  /** Only the parsed --yes-comment of the current command can authorize its separate PR comment. */
+  yesComment?: boolean;
+  /** Targets cannot start a nested batch. A retry cannot use the approval saved with the original command. */
+  batch?: "run" | "retry";
   /** One repository in --all-repos. The parent decides whether to cross-link after all children finish. */
   allRepos?: {
     prId?: number;
@@ -41,6 +45,11 @@ export interface Ctx {
   poll?: boolean;
   out: (line: string) => void;
   err: (line: string) => void;
+}
+
+/** Give this invocation its own choice, also when a caller runs several commands in one process. */
+export function withCommentChoice(ctx: Ctx, values: Readonly<Record<string, unknown>>): Ctx {
+  return { ...ctx, yesComment: values["yes-comment"] === true && ctx.batch !== "retry" };
 }
 
 export interface RepoClient {

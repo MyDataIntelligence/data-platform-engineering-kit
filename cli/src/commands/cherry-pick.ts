@@ -1,6 +1,6 @@
 import { parse } from "../lib/args.js";
 import { cherryPick } from "../lib/cherryPick.js";
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -9,6 +9,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     to: { type: "string", multiple: true },
     "to-group": { type: "string" },
     pr: { type: "boolean" },
+    "yes-comment": { type: "boolean" },
     "no-pr": { type: "boolean" },
     "summary-text": { type: "string" },
     direct: { type: "boolean" },
@@ -16,7 +17,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     json: { type: "boolean" },
   }).values;
   if (!v.from) throw new DpekError("dpek cherry-pick needs --from <pr N|url|commit sha,...|story id>");
-  await cherryPick(ctx, {
+  await cherryPick(withCommentChoice(ctx, v), {
     from: v.from,
     to: v.to ?? [],
     toGroup: v["to-group"],

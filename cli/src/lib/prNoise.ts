@@ -192,7 +192,7 @@ export function checkNoise(text: string, verb: "created" | "updated"): void {
   if (!bad.length) return;
   const shown = bad.slice(0, 3).map((l) => `"${l.length > 70 ? l.slice(0, 67) + "..." : l}"`);
   throw new NoisyTextError(
-    `PR not ${verb}: ${bad.length} line(s) are process noise: ${shown.join("; ")}. A reviewer needs what changes and why, and the functional tests that were really done with their result (or "not run yet"); leave out unit-test, lint and format counts (Ruff, guidelines), numbers of files, exit codes, pre-push or environment problems, tools that could not run, runs without an outcome and internal coordination; a detail a reviewer needs goes in a closed PR comment (dpek pr comment --closed). Only when the user says so: --as-is`,
+    `PR not ${verb}: ${bad.length} line(s) are process noise: ${shown.join("; ")}. A reviewer needs what changes and why, and the functional tests that were really done with their result (or "not run yet"); leave out unit-test, lint and format counts (Ruff, guidelines), numbers of files, exit codes, pre-push or environment problems, tools that could not run, runs without an outcome and internal coordination. Only when the user says so: --as-is`,
     bad,
   );
 }

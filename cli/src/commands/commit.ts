@@ -1,6 +1,6 @@
 import { parse } from "../lib/args.js";
 import { commitChanges, commitToPr } from "../lib/commit.js";
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { setHint } from "../lib/allRepos.js";
 import { otherChatsLine } from "../lib/otherChats.js";
@@ -8,7 +8,8 @@ import { otherChatsLine } from "../lib/otherChats.js";
 export const COMMIT_USAGE =
   "dpek commit --preview [--json]   local file and identifier changes against HEAD, for a specific commit subject. No stage, commit or push.\n" +
   'dpek commit --type <type> --subject "<what changed>" [--scope s] [--story id] [--push] [--all-repos] [--no-add] [--skip-hooks id,id] [--no-verify]\n' +
-  'dpek commit --pr --subject "<what changed>" [--summary-text "<1-2 sentences, functional>"] [--type t] [--target b] [--draft | --anyway] [--body-file <file> | --all-repos [--body-dir <folder>]]\n' +
+  'dpek commit --pr --subject "<what changed>" [--summary-text "<1-2 sentences, functional>"] [--type t] [--target b] [--draft | --anyway] [--body-file <file> | --all-repos [--body-dir <folder>]] [--yes-comment]\n' +
+  "    For an agent, --yes-comment conveys the user's explicit approval for a separate PR comment if the description exceeds 4000 characters.\n" +
   "    Save PR text outside all repositories. Use --body-file for one repo or --body-dir with one <repository>.md per changed repo, each with its own test evidence.\n" +
   "    Unproven acceptance criteria (exit 5): test first, or repeat with the user's explicit choice of --draft or --anyway. Neither option skips tests or hooks.\n" +
   "    The fast path from a fix to a PR in one call: on a target or protected branch it first makes feature/<subject>; Ruff and only the tests of the changed files before the commit; commit, push; creates the PR (or updates the open one) with the team template filled (and the release level in the title of a release PR); one line back: PR link, tested, not tested.\n" +
@@ -28,6 +29,7 @@ export function parseCommitArgs(argv: string[]) {
     pr: { type: "boolean" },
     draft: { type: "boolean" },
     anyway: { type: "boolean" },
+    "yes-comment": { type: "boolean" },
     "body-file": { type: "string" },
     "summary-text": { type: "string" },
     target: { type: "string" },
@@ -59,6 +61,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const skipHooks = v["skip-hooks"] ? String(v["skip-hooks"]).split(",").map((x) => x.trim()).filter(Boolean) : undefined;
   if (!v.pr && (v.draft || v.anyway || v["body-file"] !== undefined)) throw new DpekError("--draft, --anyway and --body-file belong to dpek commit --pr");
   if (v.draft && v.anyway) throw new DpekError("choose either --draft or --anyway");
+  if (v["yes-comment"] && !v.pr) throw new DpekError("--yes-comment belongs to dpek commit --pr");
+  ctx = withCommentChoice(ctx, v);
   if (v.pr) return void ctx.out(await commitToPr(ctx, { type: v.type, scope: v.scope, subject, story, noAdd: v["no-add"], noVerify: v["no-verify"], skipHooks, json: v.json, summaryText: v["summary-text"], target: v.target, draft: v.draft, anyway: v.anyway, bodyFile: v["body-file"] }));
   if (v["summary-text"] || v.target) throw new DpekError("--summary-text and --target belong to dpek commit --pr");
   const text = await commitChanges(ctx, { type: v.type, scope: v.scope, subject: v.subject, story, push: v.push, noAdd: v["no-add"], noVerify: v["no-verify"], skipHooks, json: v.json });

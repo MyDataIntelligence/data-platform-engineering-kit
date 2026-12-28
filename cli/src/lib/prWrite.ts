@@ -2,8 +2,10 @@ import { dpekMarks } from "./aihubMarks.js";
 import { AdoWriteUncertain, type AdoClient, type PullRequest } from "./ado.js";
 import { readLiveState } from "./adoCache.js";
 import { isDeepStrictEqual } from "node:util";
+import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { trace } from "./trace.js";
+import { MISSING_SETTING_EXIT } from "./team-guide.js";
+import { agentOf, trace } from "./trace.js";
 import { hasOverflowPointer, overflowTitle, rehydrate, splitOverflow } from "./templates.js";
 import { stripSignature } from "./noSignature.js";
 
@@ -15,6 +17,22 @@ import { stripSignature } from "./noSignature.js";
  * as it was when a definitive failure can be rolled back. Uncertain writes are checked by reading their effects.
  * `changeDescription` does all of it for one edit.
  */
+
+type CommentChoice = Pick<Ctx, "env" | "yesComment">;
+
+export class CommentNeedsYes extends DpekError {
+  readonly exitCode = MISSING_SETTING_EXIT;
+}
+
+/** A PR request alone never authorizes a separate comment. Check before writing even a pointer to it. */
+export function requireYesComment(choice?: CommentChoice, kind: "overflow" | "detail" = "overflow"): void {
+  // Parallel batch commands have their own environments even when another command has reset the trace.
+  const agent = trace.agent ?? (choice && agentOf(choice.env));
+  if (!agent || trace.dryRun || choice?.yesComment === true) return;
+  throw new CommentNeedsYes(kind === "overflow"
+    ? "Over 4000 characters. Shorten the text or get user approval for a separate PR comment (--yes-comment)."
+    : "If the user requested a separate PR comment, add --yes-comment. Otherwise ask first.");
+}
 
 interface Thread {
   id: number;
@@ -216,7 +234,8 @@ async function putOverflow(client: AdoClient, prId: number, overflow: string, la
 }
 
 /** What did not fit in the description of a new pull request (templates.ts splitOverflow) as one closed PR comment. */
-export async function postOverflow(client: AdoClient, prId: number, overflow: string, lang?: string): Promise<string> {
+export async function postOverflow(client: AdoClient, prId: number, overflow: string, lang?: string, choice?: CommentChoice): Promise<string> {
+  requireYesComment(choice);
   return (await putOverflow(client, prId, overflow, lang, await readThreads(client, prId))).url;
 }
 
@@ -232,7 +251,8 @@ interface DescriptionGuard {
  * Restore the comment only when the PR PATCH was never sent or explicitly rejected, and the original
  * raw description and exact comment still belong to this operation. There is no server-side CAS.
  */
-export async function writeDescription(client: AdoClient, prId: number, fitIn: { description: string; overflow?: string }, lang?: string, fields: Record<string, unknown> = {}, guard?: DescriptionGuard): Promise<string | undefined> {
+export async function writeDescription(client: AdoClient, prId: number, fitIn: { description: string; overflow?: string; comment?: CommentChoice }, lang?: string, fields: Record<string, unknown> = {}, guard?: DescriptionGuard): Promise<string | undefined> {
+  if (fitIn.overflow) requireYesComment(fitIn.comment);
   // no "written by AI" line under the text (the user's rule; noSignature.ts)
   const fit = { description: stripSignature(fitIn.description), ...(fitIn.overflow ? { overflow: stripSignature(fitIn.overflow) } : {}) };
   const path = `${client.repoPath()}/pullrequests/${prId}`;
@@ -312,9 +332,9 @@ export async function writeDescription(client: AdoClient, prId: number, fitIn: {
  * One edit of the description of a pull request that exists (a link, an image, a section of facts): `edit` gets the whole
  * text, the result is split again and written with `writeDescription`. Nothing is written when `edit` changes nothing.
  */
-export async function changeDescription(client: AdoClient, prId: number, description: string | undefined, edit: (whole: string) => string, lang?: string): Promise<{ written: boolean; overflow?: string }> {
+export async function changeDescription(client: AdoClient, prId: number, description: string | undefined, edit: (whole: string) => string, lang?: string, comment?: CommentChoice): Promise<{ written: boolean; overflow?: string }> {
   const whole = await fullDescription(client, prId, description);
   const next = edit(whole);
   if (next.trim() === whole.trim()) return { written: false };
-  return { written: true, overflow: await writeDescription(client, prId, splitOverflow(next, lang), lang) };
+  return { written: true, overflow: await writeDescription(client, prId, { ...splitOverflow(next, lang), comment }, lang) };
 }

@@ -18,8 +18,9 @@ Create or update the pull request for story #{{story.id}} {{story.title}} from {
 4. Put every result into the PR through dpek, not only into the chat. Per test WHAT you checked and the REAL outcome
    (rows before/after, checked columns and values, deviations, which criterion) — "passed + link" alone is not enough:
    `dpek pr tests add --from-fabric-job <ws>/<item>/<job> --checked "<what>" --expected "<expected>" --actual "<actual>"
-   --criterion <n> --details-file q.md` (or `--from-run <id>`, `--link <url> --name <test>`); `q.md` holds the query and
-   its outcome and becomes a closed, linked comment. `fabric run --wait` gives the facts (rows, duration). Data
+   --criterion <n>` (or `--from-run <id>`, `--link <url> --name <test>`).
+   Only if I explicitly request a separate comment, add `--details-file q.md --yes-comment` to post the query and
+   its outcome as a closed comment linked from the PR. `fabric run --wait` gives the facts (rows, duration). Data
    before/after with `dpek pr data-diff --write`. A branch template's block
    (e.g. "Release metadata") stays last; dpek keeps it there.
 5. Report the PR link and how many criteria are proven.

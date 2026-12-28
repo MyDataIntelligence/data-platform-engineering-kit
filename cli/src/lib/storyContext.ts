@@ -333,7 +333,7 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
       L.push("Implement locally. Read code and dpek guidelines show --paths <files> --prevent <topic> together.",
         `Keep existing tests unchanged. Add compact boundary tests separately. Run ${tests} and print exact examples in a separate successful shell before publishing. Verify tests actually ran.`,
         'Only on request for a PR with local changes: dpek commit --pr --subject "<what>" --summary-text "<why>" --body-file <tmp>',
-        `File outside repo: ${testHeading ? `start with "## ${testHeading}"` : "verify the test heading with the pr skill"}, then observed inputs and outputs only. Omit unit tests and logs.`);
+        `File outside repo: ${testHeading ? `start with "## ${testHeading}"` : "verify the test heading with the pr skill"}, then observed inputs and outputs only. Omit unit tests and logs. Separate comments need an explicit request.`);
     }
     return L.join("\n");
   }

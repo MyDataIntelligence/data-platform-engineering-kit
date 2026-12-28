@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync, utimesSync, writeFileSync } from "n
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { parse } from "../lib/args.js";
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { impact, yamlCmd } from "./dbt-more.js";
 import { NO_RUN, SHOW_TARGET, failureReport, renderFailures } from "../lib/dbt-failures.js";
@@ -23,7 +23,7 @@ export const DBT_USAGE =
   "    The last run's failed tests and models: message, compiled SQL, first failing rows (via dbt show).\n" +
   "dpek dbt lineage <model|source|exposure> [--up] [--down] [--depth <n>] [--json]\n" +
   "    Upstream and downstream from target/manifest.json (parsed with dbt parse when it is stale).\n" +
-  "dpek dbt impact [--base <branch>] [--state <dir>|auto] [--write [--pr <n>]] [--dry-run] [--project <dir>] [--json]\n" +
+  "dpek dbt impact [--base <branch>] [--state <dir>|auto] [--write [--pr <n>] [--yes-comment]] [--dry-run] [--project <dir>] [--json]\n" +
   "    What this branch changes: the changed nodes, downstream models, tests, exposures and the dbt selector; --write puts it in the pull request.\n" +
   "dpek dbt yaml check [--strict] [--project <dir>] [--json]\n" +
   "dpek dbt yaml scaffold <model> [--write] [--unit-test] [--columns a,b] [--dry-run] [--json]\n" +
@@ -59,6 +59,7 @@ const OPTS = {
   base: { type: "string" },
   write: { type: "boolean" },
   pr: { type: "string" },
+  "yes-comment": { type: "boolean" },
   "unit-test": { type: "boolean" },
   columns: { type: "string" },
   strict: { type: "boolean" },
@@ -85,7 +86,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "check") return check(ctx, v, emit);
   if (sub === "failures") return failures(ctx, v, emit);
   if (sub === "lineage") return lineage(ctx, v, positionals[0], emit);
-  if (sub === "impact") return impact(ctx, v, emit);
+  if (sub === "impact") return impact(withCommentChoice(ctx, v), v, emit);
   if (sub === "yaml") return yamlCmd(ctx, v, positionals, emit);
   if (sub === "run-operation") {
     if (!positionals[0]) throw new DpekError("usage: dpek dbt run-operation <macro> [--args <yaml>]");

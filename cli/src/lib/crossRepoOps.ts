@@ -147,7 +147,7 @@ export async function linkPrs(ctx: Ctx, o: { story: number; extra?: string[] }):
       .join("\n");
     const heading = parseSections(p.description ?? "").sections.find((s) => codeKindOf(s.heading) === "linked")?.heading ?? defaultHeading;
     try {
-      const { written } = await changeWithTldr(ctx.env, c, team, p, (d) => editSection(d, heading, { replace: list }));
+      const { written } = await changeWithTldr(ctx.env, c, team, p, (d) => editSection(d, heading, { replace: list }), undefined, ctx.yesComment);
       return { repo, pr: p.pullRequestId, updated: written };
     } catch (e) {
       // one pull request that cannot be written (no access, abandoned) must not hide which others were updated

@@ -10,7 +10,7 @@ import { checkNoise, NoisyTextError } from "./prNoise.js";
 import { notRunLine } from "./prPendingTest.js";
 import { refTemplateSource, resolvePrTemplate } from "./prTemplate.js";
 import { prTitle } from "./prTitle.js";
-import { overflowNotVerified, postOverflow } from "./prWrite.js";
+import { overflowNotVerified, postOverflow, requireYesComment } from "./prWrite.js";
 import type { TeamConfig } from "./team.js";
 import { codeKindOf, emptyFor, headingsMatch, LOOSE_TEXT, splitOverflow, type CodeValues } from "./templates.js";
 
@@ -140,6 +140,7 @@ export async function branchPr(i: BranchPrInput): Promise<BranchPr> {
   const tl = await import("./prTldr.js");
   description = tl.withFreshTldr(description, await tl.newPrFacts(i.ctx.env, client, team, { title, target: i.target, branch: i.branch, files: i.files, template: tpl?.content }));
   const fit = splitOverflow(description, lang);
+  if (fit.overflow) requireYesComment(i.ctx);
   description = (await import("./e2e/prSection.js")).withoutBrokenCriteria(fit.description);
   const created = await client.post<PullRequest>(`${client.repoPath()}/pullrequests`, {
     sourceRefName: branchRef(i.branch),
@@ -155,7 +156,7 @@ export async function branchPr(i: BranchPrInput): Promise<BranchPr> {
     // dpek's own title, so pr update and pr fill keep it in line later; a convenience that never fails the command
     rememberTitle(client, id, title).catch(() => undefined),
     fit.overflow
-      ? postOverflow(client, id, fit.overflow, lang).then(
+      ? postOverflow(client, id, fit.overflow, lang, i.ctx).then(
           (u) => `description over 4000 characters, the rest is in a PR comment: ${u}`,
           overflowNotVerified,
         )

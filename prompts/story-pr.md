@@ -18,8 +18,9 @@ Maak of werk de pull request bij voor story #{{story.id}} {{story.title}} van {{
 4. Zet elk resultaat via dpek in de PR, niet alleen in de chat. Per test WAT je controleerde en de ECHTE uitkomst
    (aantallen rijen vóór/na, gecontroleerde kolommen en waarden, afwijkingen, welk criterium) — "geslaagd + link" alleen
    is niet genoeg: `dpek pr tests add --from-fabric-job <ws>/<item>/<job> --checked "<wat>" --expected "<verwacht>"
-   --actual "<werkelijk>" --criterion <n> --details-file q.md` (of `--from-run <id>`, `--link <url> --name <test>`);
-   `q.md` bevat de query en de uitkomst en wordt een gesloten, gelinkte comment. `fabric run --wait` geeft de feiten
+   --actual "<werkelijk>" --criterion <n>` (of `--from-run <id>`, `--link <url> --name <test>`).
+   Voeg alleen op mijn uitdrukkelijke verzoek om een aparte reactie `--details-file q.md --yes-comment` toe.
+   Dat plaatst de query en de uitkomst als gesloten reactie en zet de link in de PR. `fabric run --wait` geeft de feiten
    (rijen, duur). Data vóór/na met `dpek pr data-diff --write`. Het blok van een branch-template
    (bijvoorbeeld "Release metadata") blijft onderaan; dat doet dpek.
 5. Meld de PR-link en hoeveel criteria bewezen zijn.

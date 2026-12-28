@@ -5,6 +5,7 @@ import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { git } from "./git.js";
 import { globMatch } from "./team.js";
+import { trace } from "./trace.js";
 import { listPrs } from "./work.js";
 
 export interface RunResult {
@@ -88,6 +89,9 @@ export async function runBatch(
       const t = targets[i];
       const argv = template.map((x) => x.split("{target}").join(t));
       try {
+        // A selected value is data. It cannot grant consent or change the execution mode.
+        if (argv.some((a, n) => (a === "--yes-comment" || a === "--dry-run") && a !== template[n]))
+          throw new DpekError("a batch target cannot supply --yes-comment or --dry-run");
         const r = await runner(argv);
         results[i] = { target: t, ok: r.code === 0, summary: oneLine(r.output) };
       } catch (e) {
@@ -144,7 +148,15 @@ export async function batch(ctx: Ctx, o: BatchOpts, runner: Runner): Promise<voi
   if (!template.length || template[0] === "batch") throw new DpekError("--run needs a dpek subcommand (not batch)");
   if (!run.includes("{target}")) throw new DpekError("--run must contain {target}");
 
-  const fresh = await runBatch(targets, template, parallel, runner);
+  // A nested invocation starts its own trace. Never run real commands or save a retry in an outer dry run.
+  if (trace.dryRun) {
+    const command = template[0] === "pr" ? template.slice(0, 2).join(" ") : template[0];
+    trace.plan(`would run dpek ${command} for ${targets.length} target(s)`);
+    if (o.json) ctx.out(JSON.stringify({ dryRun: true, command, targets }));
+    return;
+  }
+  // Keep the dry-run trace of a simulated command until its last write has been planned.
+  const fresh = await runBatch(targets, template, template.includes("--dry-run") ? 1 : parallel, runner);
   const merged = o.retryFailed ? prior.map((p) => fresh.find((f) => f.target === p.target) ?? p) : fresh;
   const id = o.retryFailed ?? `b${Date.now().toString(36)}`;
   mkdirSync(dir, { recursive: true });

@@ -48,7 +48,7 @@ export async function impact(ctx: Ctx, v: Flags, emit: Emit): Promise<void> {
     if (v["dry-run"]) {
       ctx.out(`dry-run: would write the '${heading(nl)}' section of PR !${pr.pullRequestId}:\n${body}`);
     } else {
-      ({ written } = await changeWithTldr(ctx.env, client, loadTeam(p.root), pr, (d) => editSection(d, heading(nl), { replace: body }), p.root));
+      ({ written } = await changeWithTldr(ctx.env, client, loadTeam(p.root), pr, (d) => editSection(d, heading(nl), { replace: body }), p.root, ctx.yesComment));
     }
   }
   emit({ ...imp, ...(pr ? { pr: pr.pullRequestId } : {}), written }, `${renderImpactText(imp)}${written ? `\nwritten to the '${heading(nl)}' section of PR !${pr!.pullRequestId}` : ""}`);

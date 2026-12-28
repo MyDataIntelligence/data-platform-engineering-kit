@@ -383,7 +383,7 @@ describe("dpek dbt <sub> --help", () => {
       expect(text, sub).not.toContain("no subcommand");
       expect(text, sub).toMatch(/^dpek dbt /);
     }
-    expect(await helpFor("dbt", "impact")).toContain("dpek dbt impact [--base <branch>] [--state <dir>|auto] [--write [--pr <n>]] [--dry-run]");
+    expect(await helpFor("dbt", "impact")).toContain("dpek dbt impact [--base <branch>] [--state <dir>|auto] [--write [--pr <n>] [--yes-comment]] [--dry-run]");
     expect(await helpFor("dbt", "yaml")).toContain("dpek dbt yaml check [--strict]");
     expect(await helpFor("dbt", "yaml")).toContain("dpek dbt yaml scaffold <model> [--write] [--unit-test] [--columns a,b]");
     expect(await helpFor("dbt", "build")).toContain("[--project <dir>] [--timeout <seconds>]");

@@ -205,7 +205,7 @@ const setupErrorsOnBranch = (env: NodeJS.ProcessEnv, branch: string): ErrorEntry
  * pull request. Returns one line for the answer; never throws (the fix is saved on this PC whatever happens here).
  * `teamList`: whether a team repository gets the fix after the merge (the caller knows; else: one is set on this PC).
  */
-export async function attachToPr(client: AdoClient, env: NodeJS.ProcessEnv, branch: string, nl: boolean, prId?: number, teamList: boolean = hasTeamSources(env)): Promise<string> {
+export async function attachToPr(client: AdoClient, env: NodeJS.ProcessEnv, branch: string, nl: boolean, prId?: number, teamList: boolean = hasTeamSources(env), yesComment?: boolean): Promise<string> {
   const after = teamList ? "the team list and the wiki" : "the wiki";
   try {
     const entries = fixedOnBranch(env, branch);
@@ -222,11 +222,11 @@ export async function attachToPr(client: AdoClient, env: NodeJS.ProcessEnv, bran
       });
     }
     if (!entries.length) {
-      if (!pr?.pullRequestId || !(await changeDescription(client, pr.pullRequestId, pr.description, (d) => (d.includes(SECTION_START) ? withSection(d, undefined) : d), lang)).written) return "";
+      if (!pr?.pullRequestId || !(await changeDescription(client, pr.pullRequestId, pr.description, (d) => (d.includes(SECTION_START) ? withSection(d, undefined) : d), lang, { env, yesComment })).written) return "";
       return `taken out of PR !${pr.pullRequestId}: ${setup.length} error(s) of this PC's setup (they stay in this PC's list; a pull request lists only the errors it fixes)`;
     }
     if (!pr?.pullRequestId) return `goes with the pull request of ${branch}: dpek pr create puts it in (section ${nl ? "Opgeloste fouten" : "Fixed errors"}); ${teamList ? "team list and wiki" : "on the wiki"} after the merge`;
-    await changeDescription(client, pr.pullRequestId, pr.description, (d) => withSection(d, renderSection(entries, nl, teamList)), lang);
+    await changeDescription(client, pr.pullRequestId, pr.description, (d) => withSection(d, renderSection(entries, nl, teamList)), lang, { env, yesComment });
     const r = client.remote;
     const url = `${r.orgUrl}/${encodeURIComponent(r.project)}/_git/${encodeURIComponent(r.repo)}/pullrequest/${pr.pullRequestId}`;
     const fixedIn: FixedIn = { org: r.org, project: r.project, repo: r.repo, pr: pr.pullRequestId, url };

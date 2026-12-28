@@ -95,6 +95,7 @@ describe("dpek story start --context", () => {
     expect(out).toContain("## Functionele tests");
     expect(out).toContain("dpek guidelines show");
     expect(out).toContain("Only on request for a PR");
+    expect(out).toContain("Separate comments need an explicit request");
     expect(out).toContain("Keep existing tests");
     expect(out).toContain("observed inputs and outputs only");
     expect(out).toContain("separate successful shell");
