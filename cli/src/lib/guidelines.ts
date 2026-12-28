@@ -690,7 +690,7 @@ export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; f
   const uniform = !o.full && r.sources.length > 0 && !r.more.length && r.sources.every(s => s.appliesTo.length === paths.length);
   const rendered = uniform ? text.replace(/^Guidelines for \d+ file\(s\); /, "") : text;
   if (shownBefore(ctx, root, "show", uniform ? [] : paths, rendered, !!o.full))
-    return `Same ${r.rules.length + personal.length} rule(s) as before for ${paths.join(", ")}: write by them (all again: dpek guidelines show --paths ${paths.join(",")} --full).`;
+    return `Same ${r.rules.length + personal.length} rule(s) as before for ${paths.join(", ")}. Apply them. To reread, use dpek guidelines show --paths <files> --full.`;
   return text;
 }
 

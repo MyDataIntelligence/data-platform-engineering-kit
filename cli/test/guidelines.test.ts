@@ -80,7 +80,16 @@ describe("dpek guidelines show: the rules for the files you are about to change"
     expect(full).toContain("use receipt_key");
     expect(full).toContain(await run("insights", "prevent", query));
     expect(await run(...show, "--prevent", "unrelated")).not.toContain("receipt_key");
-    expect(await run(...show, "--prevent", query)).toContain("receipt_key");
+    const compact = await run(...show, "--prevent", query);
+    expect(compact).toContain("receipt_key");
+    expect(compact).toContain(solutions.guidance);
+    expect(compact).toContain(solutions.entries[0].detail);
+    expect(compact).toContain("No secrets or raw logs.");
+    expect(compact).toContain("Keep temporary files outside the repo and remove them.");
+    expect(compact).toContain("Share only if asked.");
+    expect(compact).not.toContain(solutions.captureHelp);
+    expect(compact).toContain("--full");
+    expect(full).toContain(solutions.captureHelp);
     expect(await run(...show, "--full")).not.toContain("receipt_key");
   });
 

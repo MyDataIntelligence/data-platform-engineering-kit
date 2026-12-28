@@ -66,8 +66,8 @@ describe("dpek story start --context", () => {
     const out = t.lines.join("\n");
     expect(out).not.toContain("private repair description");
     expect(out.match(/dpek (?:guidelines show .*--prevent|insights prevent)/g)).toHaveLength(1);
-    expect(out).toContain(flag === "--work" ? 'dpek guidelines show --paths <files> --prevent "zoekresultaten"' :
-      "dpek insights prevent zoekresultaten");
+    expect(out).toContain('dpek guidelines show --paths <files> --prevent "zoekresultaten"');
+    if (flag === "--context") expect(out).toContain("1 local match");
     expect(t.storyReads()).toHaveLength(1);
   });
 

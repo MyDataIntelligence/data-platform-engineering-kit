@@ -80,6 +80,7 @@ describe("dpek story context", () => {
     expect(out).not.toContain("weather");
     expect(out).not.toContain("node_modules");
     expect(out).not.toContain("def build_csv");
+    expect(out).not.toContain("--prevent");
 
     lines.length = 0;
     expect(await main(["story", "context", "--id", "7", "--top", "2", "--json"], ctx)).toBe(0);
@@ -87,6 +88,23 @@ describe("dpek story context", () => {
     expect(j.files).toHaveLength(2);
     expect(j.prs).toEqual([{ id: 12, title: "First CSV try", status: "completed" }]);
     expect(j.keywords).toContain("export");
+  });
+
+  it("suggests one combined lookup for local work and keeps the private answers out of the story", async () => {
+    const { dir } = makeRepo();
+    const f = fakeFetch([{ match: /_apis\/wit\/workitems\/7\?/, respond: () => ({ body: { ...wiBody, relations: [] } }) }]);
+    const { ctx, lines } = ctxFor(dir, f.fn);
+    for (const name of ["first", "second"])
+      write(ctx.env.DPEK_CONFIG_HOME!, `insights/private-notes/${name}.md`, `Invoices ${name}\nFix: internal receipt ${name}\nVerified: sample passed`);
+    const args = ["story", "context", "--id", "7"];
+    expect(await main(args, ctx)).toBe(0);
+    expect(lines.join("\n")).toContain('2 local matches together with dpek guidelines show --paths <files> --prevent "invoices"');
+    expect(lines.join("\n")).not.toMatch(/internal receipt|insights prevent|Implement locally/);
+    lines.length = 0;
+    expect(await main([...args, "--json"], ctx)).toBe(0);
+    expect(JSON.parse(lines[0]).prevention).toEqual({ count: 2, matched: ["invoices"] });
+    expect(lines[0]).not.toContain("internal receipt");
+    expect(f.calls.every(c => c.method === "GET")).toBe(true);
   });
 
   it("the keywords are the story's own words: no template heading, empty-section text or template hint", async () => {
