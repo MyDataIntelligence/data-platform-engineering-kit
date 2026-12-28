@@ -1,5 +1,5 @@
 import { parse } from "../lib/args.js";
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { fabricRunner, prDataDiff } from "../lib/dataDiff.js";
 import { prComment, prCopy, prTestsAdd } from "../lib/prGold.js";
@@ -12,11 +12,13 @@ export const PR_LIST_SUBS = ["list", "show", "data-diff", "comment", "tests", "c
 export const PR_LIST_USAGE =
   "dpek pr list [--mine|--reviewer] [--branch <b>] [--status active|completed|abandoned|all] [--repo <r>] [--builds] [--json]\n" +
   "dpek pr show [--pr <n|url>] [--json]   (no --pr: the open PR of the current branch)\n" +
-  "dpek pr comment [--pr <n|url>] --title \"<what>\" (--text <markdown>|--body-file f) [--closed] [--link-section <section>] [--json]\n" +
-  "dpek pr tests add [--pr <n|url>] (--from-run <build> | --from-robot <build> | --from-fabric-job <ws>/<item>/<job> | --link <url> --name <test> [--result pass|fail|partial]) --checked \"<what>\" --actual \"<real outcome>\" [--expected \"<what should>\"] [--criterion <n>] [--details-file q.md] [--name <n>] [--as-is] [--unit] [--json]\n" +
-  "dpek pr copy --from <n|url> --to <n|url> [--json]   (e.g. dpek pr copy --from 41 --to 57: the description and every comment thread of PR 41 onto PR 57, as they are)\n" +
-  "dpek pr data-diff [--pr <n|url>] [--write] [--baseline <workspace>] [--feature <workspace>] [--json]\n" +
-  "    list: pull requests of the team.yaml repositories (or --repo); show: title, description head, branches, reviewers with votes, policies, threads; comment: a detail comment (closed thread) linked from a section; tests add: a row in the test table with what was checked, expected, the real outcome and the evidence (details as a closed comment).";
+  "dpek pr comment [--pr <n|url>] --title \"<what>\" (--text <markdown>|--body-file f) [--closed] [--link-section <section>] [--yes-comment] [--json]\n" +
+  "    Posts a new thread, active by default or closed with --closed. An agent adds --yes-comment only when the user explicitly requested this separate comment.\n" +
+  "dpek pr tests add [--pr <n|url>] (--from-run <build> | --from-robot <build> | --from-fabric-job <ws>/<item>/<job> | --link <url> --name <test> [--result pass|fail|partial]) --checked \"<what>\" --actual \"<real outcome>\" [--expected \"<what should>\"] [--criterion <n>] [--details-file q.md] [--name <n>] [--as-is] [--unit] [--yes-comment] [--json]\n" +
+  "    Adds a test row. --details-file posts a separate closed comment. An agent adds --yes-comment only if the user explicitly requested that comment.\n" +
+  "dpek pr copy --from <n|url> --to <n|url> [--yes-comment] [--json]   (e.g. dpek pr copy --from 41 --to 57: the description and every comment thread of PR 41 onto PR 57, as they are)\n" +
+  "dpek pr data-diff [--pr <n|url>] [--write] [--baseline <workspace>] [--feature <workspace>] [--yes-comment] [--json]\n" +
+  "    list: pull requests of the team.yaml repositories (or --repo); show: title, description head, branches, reviewers with votes, policies, threads.";
 
 /** dpek pr list | pr show */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -48,6 +50,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     actual: { type: "string" },
     criterion: { type: "string" },
     "details-file": { type: "string" },
+    "yes-comment": { type: "boolean" },
     "as-is": { type: "boolean" },
     unit: { type: "boolean" },
     from: { type: "string" },
@@ -56,6 +59,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }, true).values;
   if (sub === "list") return void ctx.out(await prList(ctx, { mine: v.mine, reviewer: v.reviewer, branch: v.branch, status: v.status, repo: v.repo, json: v.json, builds: v.builds }));
   if (sub === "show") return void ctx.out(await prShow(ctx, { pr: await prRefOrBranch(ctx, v.pr), json: v.json }));
+  ctx = withCommentChoice(ctx, v);
   if (sub === "copy") {
     if (!v.from || !v.to) throw new DpekError("usage: dpek pr copy --from <n|url> --to <n|url> (e.g. --from 41 --to 57)");
     return void ctx.out(await prCopy(ctx, { from: v.from, to: v.to, json: v.json }));

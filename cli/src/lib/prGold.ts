@@ -1,18 +1,19 @@
-import { getPr, type AdoClient } from "./ado.js";
+import { AdoWriteUncertain, getPr, type AdoClient } from "./ado.js";
 import { prLanguage, teamLanguage } from "./language.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { editSection, evidenceMarkup, headingsMatch, isEmptyText, overflowTitle, parseSections, splitOverflow, tableStarts } from "./templates.js";
 import { atCommit, columnRole, testSectionOf, UNIT_OR_LINT, type Outcome, type Role } from "./prTestRows.js";
 import { resolvePr } from "./pr.js";
-import { fullDescription, linkNotAdded, postOverflow, threadUrl, writeDescription } from "./prWrite.js";
+import { fullDescription, linkNotAdded, postOverflow, requireYesComment, threadUrl, writeDescription } from "./prWrite.js";
 import { getThreads } from "./comments.js";
 import { shellSafeText } from "./prNoise.js";
 import { loadTeam, readUtf8 } from "./team.js";
 import { stripSignature } from "./noSignature.js";
+import { trace } from "./trace.js";
 
 /**
- * The "gold standard" PR helpers: a detail comment as a CLOSED thread linked from a section (`dpek pr comment`), and an honest
+ * The "gold standard" PR helpers: a requested detail comment optionally linked from a section (`dpek pr comment`), and an honest
  * row in the PR test table from a real run (`dpek pr tests add`).
  */
 
@@ -35,7 +36,7 @@ export async function prCopy(ctx: Ctx, o: { from: string; to: string; json?: boo
   const tl = await import("./prTldr.js");
   const whole = await fullDescription(client, from.pullRequestId, from.description);
   const text = tl.hasTldr(whole) ? tl.withFreshTldr(whole, await tl.descriptionFacts(ctx.env, client, loadTeam(root), to, { root })) : whole;
-  const overflow = await writeDescription(client, to.pullRequestId, splitOverflow(text, lang), lang);
+  const overflow = await writeDescription(client, to.pullRequestId, { ...splitOverflow(text, lang), comment: ctx }, lang);
   const path = (id: number) => `${client.repoPath()}/pullrequests/${id}/threads`;
   const have = new Set((await client.list<{ comments?: { content?: string }[] }>(path(to.pullRequestId)).catch(() => [])).map((t) => (t.comments?.[0]?.content ?? "").trim()));
   const own = ["nl", "en"].map((l) => `**${overflowTitle(l)}**`);
@@ -73,22 +74,42 @@ export interface CommentOpts {
 
 export { postOverflow, threadUrl };
 
+/** Only link a confirmed thread. A lost response can mean the comment is already there. */
+async function postDetail(client: AdoClient, id: number, content: string, status: "active" | "closed"): Promise<number | undefined> {
+  const path = `${client.repoPath()}/pullrequests/${id}/threads`;
+  try {
+    const thread = await client.post<{ id: number }>(path, { comments: [{ parentCommentId: 0, content, commentType: 1 }], status });
+    if (trace.dryRun) return undefined;
+    if (!Number.isSafeInteger(thread?.id) || thread.id <= 0)
+      throw new AdoWriteUncertain("Azure DevOps did not return the new thread id", "POST", path);
+    return thread.id;
+  } catch (e) {
+    if (e instanceof AdoWriteUncertain)
+      e.message = `PR !${id}: the comment may already be posted (${e.message}). Inspect the PR before retrying. No link was written.`;
+    throw e;
+  }
+}
+
 export async function prComment(ctx: Ctx, o: CommentOpts): Promise<string> {
   if (!o.title?.trim()) throw new DpekError('dpek pr comment needs --title "<what the detail is about>"');
   const body = o.bodyFile ? readUtf8(o.bodyFile) : (o.text ?? "");
   if (!body.trim()) throw new DpekError("dpek pr comment needs --text <markdown> or --body-file <file>");
+  requireYesComment(ctx, "detail");
   const { root, client } = repoClient(ctx);
   const pr = await resolvePr(ctx, client, root, o.pr);
   const id = pr.pullRequestId;
-  const thread = await client.post<{ id: number }>(`${client.repoPath()}/pullrequests/${id}/threads`, {
-    comments: [{ parentCommentId: 0, content: `**${o.title.trim()}**\n\n${stripSignature(body.trim())}`, commentType: 1 }],
-    status: o.closed ? "closed" : "active",
-  });
-  const url = threadUrl(client.prUrl(id), thread.id);
+  const status = o.closed ? "closed" : "active";
+  const threadId = await postDetail(client, id, `**${o.title.trim()}**\n\n${stripSignature(body.trim())}`, status);
+  if (threadId === undefined) {
+    if (o.linkSection) trace.plan(`would link the new PR comment from the '${o.linkSection}' section`);
+    return o.json ? JSON.stringify({ dryRun: true, pr: id, status, wouldComment: true, linkSection: o.linkSection })
+      : `PR !${id}: would post a separate PR comment (${status})`;
+  }
+  const url = threadUrl(client.prUrl(id), threadId);
   const answer = (linked?: string) =>
     o.json
-      ? JSON.stringify({ pr: id, threadId: thread.id, status: o.closed ? "closed" : "active", url, linkedSection: linked })
-      : `PR !${id}: ${o.closed ? "closed " : ""}thread ${thread.id} posted: ${url}${linked ? `\nlinked from the '${linked}' section` : ""}`;
+      ? JSON.stringify({ pr: id, threadId, status, url, linkedSection: linked })
+      : `PR !${id}: ${o.closed ? "closed " : ""}thread ${threadId} posted: ${url}${linked ? `\nlinked from the '${linked}' section` : ""}`;
   if (!o.linkSection) return answer();
   const link = `Details: [${o.title.trim()}](${url})`;
   try {
@@ -96,7 +117,12 @@ export async function prComment(ctx: Ctx, o: CommentOpts): Promise<string> {
   } catch (e) {
     // the thread is there: a second run would post it again, so the answer names it and the one command that adds the link
     ctx.out(answer());
-    throw new DpekError(linkNotAdded(id, o.linkSection, link, e, parseSections(pr.description ?? "").sections.some((s) => headingsMatch(s.heading, o.linkSection!))));
+    const message = linkNotAdded(id, o.linkSection, link, e, parseSections(pr.description ?? "").sections.some((s) => headingsMatch(s.heading, o.linkSection!)));
+    if (e instanceof DpekError) {
+      e.message = message;
+      throw e;
+    }
+    throw new DpekError(message);
   }
   return answer(o.linkSection);
 }
@@ -411,7 +437,7 @@ export interface TestsAddOpts {
 
 /** A test result needs what was checked and what really came out; a status and a link alone are not enough (PR gold standard). */
 export const NEEDS_FACTS =
-  'a test result says what was checked and what really came out: add --checked "<what>" --actual "<real numbers or values>" (and --expected "<what should>"; --details-file q.md for the query and its outcome). A status and a link alone are not a test result; --as-is only when the user wants that.';
+  'a test result says what was checked and what really came out: add --checked "<what>" --actual "<real numbers or values>" (and --expected "<what should>"). A status and a link alone are not a test result; --as-is only when the user wants that.';
 
 export { UNIT_OR_LINT };
 
@@ -425,6 +451,8 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
   if (given.length !== 1) throw new DpekError("pass exactly one of --from-run <build id>, --from-robot <build id>, --from-fabric-job <workspace>/<item>/<job> or --link <url> --name <test>");
   if (o.link && !o.name?.trim()) throw new DpekError("--link needs --name \"<test>\"");
   if (!o.asIs && !(o.checked?.trim() && o.actual?.trim())) throw new DpekError(NEEDS_FACTS);
+  const details = o.detailsFile ? readUtf8(o.detailsFile).trim() : "";
+  if (details) requireYesComment(ctx, "detail");
   // inline text through a PowerShell string: lost backticks are put back or refused before anything is written
   o = { ...o, ...Object.fromEntries((["checked", "expected", "actual"] as const).filter((k) => o[k]).map((k) => [k, shellSafeText(o[k]!, "updated", o.asIs)])) };
   const { root, client } = repoClient(ctx);
@@ -447,27 +475,30 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
   if (o.actual?.trim()) ev.actual = o.actual.trim();
   if (o.criterion?.trim()) ev.criterion = o.criterion.trim();
   // the detail (query and outcome) as a closed thread; the row links to it
-  if (o.detailsFile) {
-    const text = readUtf8(o.detailsFile).trim();
-    if (text) {
-      const thread = await client.post<{ id: number }>(`${client.repoPath()}/pullrequests/${pr.pullRequestId}/threads`, {
-        comments: [{ parentCommentId: 0, content: `**Test: ${ev.name}**\n\n${text}`, commentType: 1 }],
-        status: "closed",
-      });
-      ev.details = threadUrl(client.prUrl(pr.pullRequestId), thread.id);
-    }
+  if (details) {
+    const threadId = await postDetail(client, pr.pullRequestId, `**Test: ${ev.name}**\n\n${details}`, "closed");
+    if (threadId !== undefined) ev.details = threadUrl(client.prUrl(pr.pullRequestId), threadId);
   }
-  const lang = prLanguage(team);
-  // the PR as it is now (a detail comment was just posted): the TL;DR on top says what this row proves at once (prTldr.ts)
-  const now = await getPr(client, pr.pullRequestId);
-  const tl = await import("./prTldr.js");
-  // the commit this result is of: the run's own when it ran on this branch, else the one the pull request is at now. A push
-  // after it makes the row a result of an older commit, and the block on top says so
-  const head = now.lastMergeSourceCommit?.commitId;
-  if (!ev.commit && head) ev.commit = head;
-  const out = addTestRow(await fullDescription(client, pr.pullRequestId, now.description), ev, lang);
-  const overflow = await writeDescription(client, pr.pullRequestId, splitOverflow(tl.withFreshTldr(out.description, await tl.descriptionFacts(ctx.env, client, team, now, { root })), lang), lang);
-  return o.json
-    ? JSON.stringify({ pr: pr.pullRequestId, section: out.heading, replaced: out.replaced, evidence: ev, ...(overflow ? { overflow } : {}) })
-    : `PR !${pr.pullRequestId}: test row ${out.replaced ? "refreshed" : "added"} in '${out.heading}': ${ev.name}: ${ev.actual ? `${ev.checked} -> ${ev.actual}` : ev.result}${ev.detail ? ` (${ev.detail})` : ""}, ${duration(ev.durationMs)}, ${ev.link}${ev.details ? `; details: ${ev.details}` : ""}${overflow ? `; description over 4000 characters, the rest is in a PR comment: ${overflow}` : ""}`;
+  try {
+    const lang = prLanguage(team);
+    // the PR as it is now (a detail comment was just posted): the TL;DR on top says what this row proves at once (prTldr.ts)
+    const now = await getPr(client, pr.pullRequestId);
+    const tl = await import("./prTldr.js");
+    // the commit this result is of: the run's own when it ran on this branch, else the one the pull request is at now. A push
+    // after it makes the row a result of an older commit, and the block on top says so
+    const head = now.lastMergeSourceCommit?.commitId;
+    if (!ev.commit && head) ev.commit = head;
+    const out = addTestRow(await fullDescription(client, pr.pullRequestId, now.description), ev, lang);
+    const fit = splitOverflow(tl.withFreshTldr(out.description, await tl.descriptionFacts(ctx.env, client, team, now, { root })), lang);
+    // Permission for the detail does not extend to a second comment about the description.
+    const comment = o.detailsFile === undefined ? ctx : { env: ctx.env };
+    const overflow = await writeDescription(client, pr.pullRequestId, { ...fit, comment }, lang);
+    return o.json
+      ? JSON.stringify({ pr: pr.pullRequestId, section: out.heading, replaced: out.replaced, evidence: ev, ...(overflow ? { overflow } : {}) })
+      : `PR !${pr.pullRequestId}: test row ${out.replaced ? "refreshed" : "added"} in '${out.heading}': ${ev.name}: ${ev.actual ? `${ev.checked} -> ${ev.actual}` : ev.result}${ev.detail ? ` (${ev.detail})` : ""}, ${duration(ev.durationMs)}, ${ev.link}${ev.details ? `; details: ${ev.details}` : ""}${overflow ? `; description over 4000 characters, the rest is in a PR comment: ${overflow}` : ""}`;
+  } catch (e) {
+    if (ev.details && e instanceof Error)
+      e.message = `PR !${pr.pullRequestId}: details already posted at ${ev.details}. Check the row before retrying without --details-file. ${e.message}`;
+    throw e;
+  }
 }

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "../lib/args.js";
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { findSet } from "../lib/setInfo.js";
 import { repoRoot } from "../lib/git.js";
@@ -83,6 +83,7 @@ export async function editCmd(argv: string[], ctx: Ctx): Promise<void> {
     branch: { type: "string" },
     title: { type: "string" },
     "base-commit": { type: "string" },
+    "yes-comment": { type: "boolean" },
     story: { type: "string" },
     json: { type: "boolean" },
   });
@@ -95,7 +96,7 @@ export async function editCmd(argv: string[], ctx: Ctx): Promise<void> {
   }
   if (!p.values.branch) throw new DpekError(`--branch is needed: a new feature branch, for example ${t.suggestedBranch}`);
   const story = p.values.story ? Number(String(p.values.story).replace(/^AB#/i, "")) : undefined;
-  const r = await teamEditSave(ctx, t, { contentFile: p.values["content-file"], branch: p.values.branch, title: p.values.title, baseCommit: p.values["base-commit"], story: Number.isInteger(story) ? story : undefined });
+  const r = await teamEditSave(withCommentChoice(ctx, p.values), t, { contentFile: p.values["content-file"], branch: p.values.branch, title: p.values.title, baseCommit: p.values["base-commit"], story: Number.isInteger(story) ? story : undefined });
   if (p.values.json) return void ctx.out(JSON.stringify(r));
   ctx.out(savedLine(t, r.push as SavedPush));
 }
@@ -111,7 +112,7 @@ export function savedLine(t: { path: string; repo?: string }, push: SavedPush): 
 
 /** dpek team init --from-pack | --team-repo <x> */
 export async function initCmd(argv: string[], ctx: Ctx): Promise<void> {
-  const p = parse(argv, { "from-pack": { type: "boolean" }, "team-repo": { type: "string" }, everywhere: { type: "boolean" }, repo: { type: "string" }, language: { type: "string" }, json: { type: "boolean" } });
+  const p = parse(argv, { "from-pack": { type: "boolean" }, "yes-comment": { type: "boolean" }, "team-repo": { type: "string" }, everywhere: { type: "boolean" }, repo: { type: "string" }, language: { type: "string" }, json: { type: "boolean" } });
   const set = findSet(ctx.cwd);
   if (p.values["team-repo"]) {
     let r;
@@ -134,7 +135,7 @@ export async function initCmd(argv: string[], ctx: Ctx): Promise<void> {
     const dir = p.values.repo && set ? set.repos.find((x) => x.name.toLowerCase() === p.values.repo!.toLowerCase())?.path : undefined;
     if (p.values.repo && !dir) throw new DpekError(`'${p.values.repo}' is not in this set`);
     const { runInit, reportInit } = await import("../lib/init.js");
-    const r = await runInit({ ...ctx, cwd: dir ?? ctx.cwd }, { language: p.values.language });
+    const r = await runInit({ ...withCommentChoice(ctx, p.values), cwd: dir ?? ctx.cwd }, { language: p.values.language });
     return void (p.values.json ? ctx.out(JSON.stringify(r)) : reportInit(r).forEach((l) => ctx.out(l)));
   }
   throw new DpekError("usage: dpek team init --from-pack [--repo <name>] | --team-repo <project>/<repo>|<folder> [--everywhere]");

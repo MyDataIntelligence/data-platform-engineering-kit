@@ -640,9 +640,9 @@ export function descriptionFacts(env: NodeJS.ProcessEnv, client: AdoClient, team
 }
 
 /** `changeDescription` (prWrite.ts) with the block made fresh after the edit: one edit of a pull request that exists. */
-export async function changeWithTldr(env: NodeJS.ProcessEnv, client: AdoClient, team: TeamConfig, pr: PullRequest, edit: (whole: string) => string, root?: string): Promise<{ written: boolean; overflow?: string }> {
+export async function changeWithTldr(env: NodeJS.ProcessEnv, client: AdoClient, team: TeamConfig, pr: PullRequest, edit: (whole: string) => string, root?: string, yesComment?: boolean): Promise<{ written: boolean; overflow?: string }> {
   const facts = await descriptionFacts(env, client, team, pr, { root }).catch((): TldrFacts => ({ on: true, lang: prLanguage(team), frozen: true }));
-  return changeDescription(client, pr.pullRequestId, pr.description, thenTldr(edit, facts), prLanguage(team));
+  return changeDescription(client, pr.pullRequestId, pr.description, thenTldr(edit, facts), prLanguage(team), { env, yesComment });
 }
 
 /**
@@ -682,6 +682,7 @@ export async function refreshTldr(ctx: Ctx, client: AdoClient, prId: number, o: 
         return withFreshTldr(whole, facts);
       },
       facts.lang,
+      { env: ctx.env },
     );
     return written ? after : undefined;
   } catch {
@@ -738,6 +739,7 @@ export async function prTldr(ctx: Ctx, o: TldrOpts): Promise<string> {
       return withFreshTldr(whole, facts);
     },
     facts.lang,
+    ctx,
   );
   const url = client.prUrl(pr.pullRequestId);
   if (!after) throw new DpekError(`PR !${pr.pullRequestId} has no summary and no title to make the sentence from: pass --text "<one sentence>"`);

@@ -1,5 +1,5 @@
 import { num, parse } from "../lib/args.js";
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { crossImpact } from "../lib/crossImpact.js";
 import { crossStatus, formatStatus, linkPrs, testResources } from "../lib/crossRepoOps.js";
@@ -23,10 +23,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return;
   }
   if (sub === "link-prs") {
-    const v = parse(rest, { story: { type: "string" }, pr: { type: "string", multiple: true }, json: { type: "boolean" } }).values;
+    const v = parse(rest, { story: { type: "string" }, pr: { type: "string", multiple: true }, "yes-comment": { type: "boolean" }, json: { type: "boolean" } }).values;
     const story = num(v.story, "--story");
     if (!story) throw new DpekError("dpek crossrepo link-prs needs --story N");
-    const r = await linkPrs(ctx, { story, extra: v.pr });
+    const r = await linkPrs(withCommentChoice(ctx, v), { story, extra: v.pr });
     if (v.json) ctx.out(JSON.stringify(r));
     else {
       for (const x of r.results) ctx.out(`${x.repo} !${x.pr}: ${x.error ? `not updated: ${x.error.split("\n")[0]}` : x.updated ? "related PRs section updated" : "already up to date"}`);

@@ -255,7 +255,7 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   // the overflow comment first, then the PR: a comment that fails leaves the description as it was
   const newTitle = title?.changed ? { title: title.title } : {};
   const policiesBeforeWrite = await policiesP;
-  const overflow = writeDescription ? await writeToPr(client, pr.pullRequestId, { description, overflow: fit.overflow }, lang, newTitle) : (await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, newTitle), undefined);
+  const overflow = writeDescription ? await writeToPr(client, pr.pullRequestId, { description, overflow: fit.overflow, comment: ctx }, lang, newTitle) : (await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, newTitle), undefined);
   // after the write, side by side: the stored title and the checks
   const rememberP = rememberProps(client, pr.pullRequestId, { ...(title?.owned ? { [TITLE_PROPERTY]: title.title } : {}), ...noteSaid }, (await snapshot)?.stored);
   const { evaluations, prRequeue } = await import("./policy.js");

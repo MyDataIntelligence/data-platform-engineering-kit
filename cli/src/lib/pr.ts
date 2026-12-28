@@ -44,7 +44,7 @@ import { prLanguage, teamLanguage } from "./language.js";
 import { impactWarning } from "./prImpact.js";
 import { cutElsewhereNote, derivedNote, targetFor } from "./baseBranch.js";
 import { knownPrTarget, rememberPrTarget, sawActivePr } from "./prTarget.js";
-import { fullDescription, lostRestLine, overflowNotVerified, postOverflow, writeDescription } from "./prWrite.js";
+import { fullDescription, lostRestLine, overflowNotVerified, postOverflow, requireYesComment, writeDescription } from "./prWrite.js";
 import { PLAIN_PATHS } from "./gitx.js";
 import { spawnSync } from "./proc.js";
 
@@ -395,7 +395,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
 
   if (o.dryRun) {
     return o.json
-      ? JSON.stringify({ dryRun: true, title, target, source: branch, workItem: wi, workItemTitle: wiTitle, template: tpl?.path, templateSource: tpl?.source, description, filled, emptyText, requiredEmpty, commits: commits.length, ...(elsewhere ? { note: elsewhere } : {}) })
+      ? JSON.stringify({ dryRun: true, ...(fit.overflow ? { wouldComment: true } : {}), title, target, source: branch, workItem: wi, workItemTitle: wiTitle, template: tpl?.path, templateSource: tpl?.source, description, filled, emptyText, requiredEmpty, commits: commits.length, ...(elsewhere ? { note: elsewhere } : {}) })
       : `dry-run: '${title}' ${branch} -> ${target} (${summary})\n${description}`;
   }
 
@@ -404,7 +404,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
     const upd: Record<string, unknown> = {};
     if (o.title) upd.title = o.title;
     if (o.draft !== undefined) upd.isDraft = o.draft;
-    const rest = await writeDescription(client, existing.pullRequestId, { description, overflow: fit.overflow }, lang, upd);
+    const rest = await writeDescription(client, existing.pullRequestId, { description, overflow: fit.overflow, comment: ctx }, lang, upd);
     if (rest) summary = [summary, inComment(rest)].join("; ");
     // the fixes written down on this branch (dpek errors learn): their section again, the description was written anew
     const fixed = o.dryRun ? "" : await (await import("./errorsWiki.js")).attachToPr(client, ctx.env, branch, nlTeam, existing.pullRequestId);
@@ -416,6 +416,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   const head = trace.dryRun ? undefined : expectedHead;
   // The combined route already completed its push. Never push a different HEAD on the way to the POST.
   if (pushTargetError) throw pushTargetError;
+  if (fit.overflow) requireYesComment(ctx);
   const pushed = reuse?.source ? reuse.pushed : await pushIfNeededAsync(root, branch, false, head, pushTarget);
   checkPrSource(root, branch, expectedHead ?? "", pushed);
   const request = {
@@ -437,7 +438,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
     if (ctx.allRepos) ctx.allRepos.uncertainCreate = true;
     const verified = await recovery.recoverCreatedPr(client, e, request, head);
     const pending = [
-      ...(fit.overflow ? ["the remainder of the description must still be added as a PR comment (inspect and use the original text to update the PR sections)"] : []),
+      ...(fit.overflow ? ["inspect and restore the remainder of the description from the original text. Use --yes-comment only with the user's approval for a separate PR comment"] : []),
       ...(team.pullRequest?.afterCreate?.storyState && wi ? [`check the configured story state for AB#${wi} with dpek workitem get --id ${wi} --fresh --json. Only if required and authorized use dpek workitem state --id ${wi} --to <state>`] : []),
       ...(team.pullRequest?.afterCreate?.autoComplete ? [`configured auto-completion has not been requested (dpek pr checks --pr ${verified.pullRequestId} first)`] : []),
     ];
@@ -459,7 +460,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   const { rememberTitle } = await import("./prTitleCurrent.js");
   // a comment that fails never hides the new PR: the answer names it, says what is missing and ends as a failure
   let restFailed: string | undefined;
-  const postRest = fit.overflow ? postOverflow(client, created.pullRequestId, fit.overflow, lang).then(inComment, (e) => (restFailed = overflowNotVerified(e))) : undefined;
+  const postRest = fit.overflow ? postOverflow(client, created.pullRequestId, fit.overflow, lang, ctx).then(inComment, (e) => (restFailed = overflowNotVerified(e))) : undefined;
   const [linkNote, , rest] = await Promise.all([wi ? ensureStoryLink(client, created, wi, ctx.sleep) : undefined, o.title ? undefined : rememberTitle(client, created.pullRequestId, title), postRest]);
   // the fixed errors wait for that rerun: it writes them with the rest, on a description that is whole again
   const fixed = restFailed === undefined ? await (await import("./errorsWiki.js")).attachToPr(client, ctx.env, branch, nlTeam, created.pullRequestId) : "";
@@ -958,7 +959,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
           throw new DpekError(`PR !${pr.pullRequestId}: the requested fields could not be verified. Inspect the PR before retrying.`);
       }
     } else {
-      overflow = await writeDescription(client, pr.pullRequestId, { description: shortened, overflow: fit.overflow }, lang, fields, {
+      overflow = await writeDescription(client, pr.pullRequestId, { description: shortened, overflow: fit.overflow, comment: ctx }, lang, fields, {
         ...(hasOverflowPointer(original) ? { previousWhole: before } : {}),
         prepare: current => {
           const conflict = (part: string) => new DpekError(`PR !${pr.pullRequestId}: ${part} changed while preparing this update. Inspect the current PR before retrying. Nothing written.`);
@@ -1065,7 +1066,7 @@ export function noiseText(noise: { section: string; lines: string[] }[], pr: num
   const n = noise.reduce((a, s) => a + s.lines.length, 0);
   const cut = (l: string) => `"${l.length > 70 ? l.slice(0, 67) + "..." : l}"`;
   const per = noise.map((s) => `${s.section}: ${s.lines.slice(0, 2).map(cut).join("; ")}`).join(" | ");
-  return `technical detail still in the PR (${n} line(s); not for the reviewer): ${per}. Rewrite in plain language what changes for the user, before you give the link: dpek pr update --pr ${pr} --section "${noise[0].section}" --replace-file s.md (a detail a reviewer needs: dpek pr comment --closed)`;
+  return `technical detail still in the PR (${n} line(s); not for the reviewer): ${per}. Rewrite in plain language what changes for the user, before you give the link: dpek pr update --pr ${pr} --section "${noise[0].section}" --replace-file s.md`;
 }
 
 /** The test section holds nothing but the honest not-run line (or nothing): a functional test is still to be done. */

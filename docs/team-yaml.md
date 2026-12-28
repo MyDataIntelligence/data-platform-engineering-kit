@@ -277,6 +277,10 @@ merge the PR at once.
 
 ## PR helpers: detail comment and test evidence
 
+When dpek detects an agent, creating or updating a PR requires separate permission to post a comment. If the description would require a separate comment, shorten your new text and retry, keeping existing sections and proof. If the user already requested the extra comment, pass `--yes-comment` on that command. The same choice applies to `pr comment` and `pr tests add --details-file`. A normal test row needs no comment. Direct terminal use keeps its existing behavior. If a batch fails, inspect the affected PRs before retrying. A saved batch cannot reuse approval for a separate comment.
+
+This option records a decision for the command. It cannot verify who approved it. For a client without a known marker, set `DPEK_AGENT=<name>` in its agent terminal profile. See [agent detection and terminal approvals](agents.md). If a write already succeeded, check its link and resume at the failed step.
+
 - `dpek pr comment [--pr N] --title "<what>" (--text <markdown>|--body-file f) [--closed] [--link-section <section>]` posts a detail comment as a thread (`--closed`: already resolved) and adds
   `Details: [<title>](<PR url>?_a=overview&discussionId=<thread>)` to the section, so long output stays out of the description.
 - `dpek pr tests add [--pr N] --from-run <build> | --from-robot <build> | --from-fabric-job <workspace>/<item>/<job> [--name <n>]` adds one row to the test table of the PR from the REAL run: name, result

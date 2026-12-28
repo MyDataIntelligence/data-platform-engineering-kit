@@ -1,4 +1,4 @@
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { intList, list, parseFlags } from "../lib/cliargs.js";
 import { releasePlan, releaseRun } from "../lib/release.js";
@@ -20,6 +20,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     to: { type: "string" },
     "notes-out": { type: "string" },
     "plan-file": { type: "string" },
+    "yes-comment": { type: "boolean" },
     json: { type: "boolean" },
   });
   if (sub === "plan") {
@@ -42,6 +43,6 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     );
   } else if (sub === "run") {
     if (!v["plan-file"]) throw new DpekError("dpek release run needs --plan-file <file.yaml>");
-    ctx.out(await releaseRun(ctx, { planFile: v["plan-file"] as string, json: !!v.json }));
+    ctx.out(await releaseRun(withCommentChoice(ctx, v), { planFile: v["plan-file"] as string, json: !!v.json }));
   } else throw new DpekError("usage: dpek release plan --stories a,b|--prs a,b --target <branch> | release plan --from DEV --to ACC [--target <branch>] [--out plan.yaml] [--notes-out notes.md] | release run --plan-file <file>");
 }

@@ -54,5 +54,5 @@ export function devOnlyUserActions(description: string, files: string[], emptyTe
   if (!filled.length) return undefined;
   const f = filled[0];
   const shown = f.value.replace(/\s+/g, " ");
-  return `user actions filled for a change only developers notice (every changed file is CI, tests or tooling): ${f.key}: "${shown.length > 60 ? shown.slice(0, 57) + "..." : shown}". User actions are for the users of the product; write "None" (or the template's empty value) and put developer steps in the result or a closed comment (dpek pr comment --closed), before you give the link`;
+  return `user actions filled for a change only developers notice (every changed file is CI, tests or tooling): ${f.key}: "${shown.length > 60 ? shown.slice(0, 57) + "..." : shown}". User actions are for the users of the product; write "None" (or the template's empty value) and put developer steps in the result before you give the link`;
 }

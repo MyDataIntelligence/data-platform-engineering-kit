@@ -1,5 +1,5 @@
 import { num, parse } from "../lib/args.js";
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { browseOf, BrowseError, errorJson } from "../lib/browse/core.js";
 
@@ -17,15 +17,15 @@ export const BROWSE_USAGE = `usage: dpek browse <sub> [--org O] [--refresh]   (a
   search   --text <text> [--project P] [--repo R] [--scope P,P/R,...] [--branch B] [--path /p] [--ext py,sql] [--top 25] [--local]
            Code Search; without it (or --local) the clones on this PC (ripgrep, else git grep), nothing sent
   push     --project P --repo R --path /file --base-commit SHA --base-branch B --content-file F --branch feature/x --message-file M
-           [--pr [--target T] [--story N] [--pr-title t] [--draft | --anyway]] [--rebase]   one commit on a new branch, no clone
+           [--pr [--target T] [--story N] [--pr-title t] [--draft | --anyway] [--yes-comment]] [--rebase]   one commit on a new branch, no clone
   related  --project P --repo R --path /file [--top 10]   "+ related files": users (Code Search), tests and same-name files
-  pr       --project P --repo R --branch B [--target T] [--story N] [--pr-title t] [--draft | --anyway]   Create Pull Request after a push
+  pr       --project P --repo R --branch B [--target T] [--story N] [--pr-title t] [--draft | --anyway] [--yes-comment]   Create Pull Request after a push
   suggest-branch [--story N] --path /file [--title t]
   change start --project P --repo R [--ref B] [--branch feature/x] [--story N] [--paths /a,/b] [--selection /a:16-23] [--prompt-file F]
            Change with Agent without a clone; writes TASK.md for the agent (agentPrompt starts it)
   change read|write|rm --id ID --path /file [--content-file F] | change summary --id ID --file F | change diff --id ID
   change verify --id ID [--tests | --tests-only] [--progress]   lint (and test) the change in a temporary shallow copy, removed after
-  change push --id ID [--message-file M] [--branch B] [--pr [--target T] [--story N] [--pr-title t] [--draft | --anyway]] [--rebase]
+  change push --id ID [--message-file M] [--branch B] [--pr [--target T] [--story N] [--pr-title t] [--draft | --anyway] [--yes-comment]] [--rebase]
   change apply --id ID --dir <working copy> | change list | change discard --id ID
            never main/master/staging/develop, at most 20 files, no secrets, pipelines or variable groups; nothing is pushed before push
   ask start --scope P,P/R,... --prompt-file F [--story N] [--limit 200]   Ask Agent about Selected: read only, writes TASK.md
@@ -83,6 +83,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     draft: { type: "boolean" },
     rebase: { type: "boolean" },
     anyway: { type: "boolean" },
+    "yes-comment": { type: "boolean" },
     id: { type: "string" },
     paths: { type: "string" },
     "prompt-file": { type: "string" },
@@ -111,7 +112,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   try {
     if (v.draft && v.anyway && (sub === "pr" || (v.pr && (sub === "push" || sub === "change-push"))))
       throw new BrowseError("badInput", "choose either --draft or --anyway");
-    ctx.out(JSON.stringify(await answer(sub, v, ctx)));
+    ctx.out(JSON.stringify(await answer(sub, v, withCommentChoice(ctx, v))));
   } catch (e) {
     ctx.out(JSON.stringify(errorJson(e)));
     throw e instanceof DpekError ? e : new DpekError((e as Error).message);

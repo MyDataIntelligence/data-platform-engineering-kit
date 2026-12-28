@@ -1,5 +1,5 @@
 import { parse } from "../lib/args.js";
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { formatPort, port } from "../lib/port.js";
 
@@ -13,13 +13,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     map: { type: "string" },
     strict: { type: "boolean" },
     pr: { type: "boolean" },
+    "yes-comment": { type: "boolean" },
     "body-file": { type: "string" },
     json: { type: "boolean" },
   }).values;
   if (!v["from-repo"] || !v.from || !v["to-repo"]) {
     throw new DpekError("dpek port needs --from-repo <A> --from <pr N|commit sha,...|story id> --to-repo <B> [--to-branch T] [--path-map 'src=>dst' | --map <name>] [--pr --body-file F]");
   }
-  const r = await port(ctx, {
+  const r = await port(withCommentChoice(ctx, v), {
     fromRepo: v["from-repo"],
     from: v.from,
     toRepo: v["to-repo"],

@@ -1,6 +1,6 @@
 import { afterPrOffer } from "../lib/learnProfile.js";
 import { parseArgs } from "node:util";
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { setHint } from "../lib/allRepos.js";
 import { createPr, prSummaryAfterWrite, updatePr } from "../lib/pr.js";
@@ -23,7 +23,8 @@ export function withEmptyValues(argv: string[], flags: string[]): string[] {
   const out: string[] = [];
   argv.forEach((a, i) => {
     out.push(a);
-    if (flags.includes(a) && (i + 1 === argv.length || /^--[a-z]/.test(argv[i + 1]))) out.push("");
+    // Never turn an ambiguous value into permission to post a comment.
+    if (flags.includes(a) && argv[i + 1] !== "--yes-comment" && (i + 1 === argv.length || /^--[a-z]/.test(argv[i + 1]))) out.push("");
   });
   return out;
 }
@@ -36,7 +37,8 @@ function num(v: unknown, flag: string): number | undefined {
 }
 
 export const PR_USAGE = [
-  "dpek pr create [--summary-text \"<1-2 sentences>\"] [--body-file f.md] [--title t] [--target b] [--draft | --anyway] [--work-item n] [--dry-run] [--as-is] [--overwrite-sections] [--tldr \"<one sentence>\"]",
+  "dpek pr create [--summary-text \"<1-2 sentences>\"] [--body-file f.md] [--title t] [--target b] [--draft | --anyway] [--work-item n] [--dry-run] [--as-is] [--overwrite-sections] [--tldr \"<one sentence>\"] [--yes-comment]",
+  "    Over 4000 characters, shorten the description. An agent uses --yes-comment only when the user explicitly approved posting the rest as a separate PR comment.",
   "    For an already committed set use --all-repos --body-dir <folder> with a separate <repository>.md per ahead branch. Keep these files outside Git.",
   "    One call: pushes the branch, fills the team template (story link, commits, empty sections) and opens the PR.",
   "    The branch has a PR already: every section someone filled there stays, only empty ones (nothing, the empty-section text, a TODO, the template's own text) are filled; --overwrite-sections writes all sections anew.",
@@ -51,14 +53,15 @@ export const PR_USAGE = [
   "    --verify-head after a push requires --pr. It checks the live source branch and commit against this checkout and rereads the PR before appending.",
   "    One real observation goes in the sole existing test section of one PR. No other update options. Other text, title and state stay. Shared --all-repos updates cannot use --pr or --evidence-file.",
   "    --evidence-for \"AC-12\" appends one line of evidence to the line with a unique label (e.g. - AC-12: check order total). A full criterion must match the existing line exactly.",
-  "dpek pr update [--pr <url|N>] --remove-section \"<heading>\" [--remove-section ...] | --no-criteria | --criteria",
+  "dpek pr update [--pr <url|N>] --remove-section \"<heading>\"... | --no-criteria | --criteria",
   "    --remove-section does nothing if the section is absent. --no-criteria removes the table and count and keeps them out of this PR. --criteria allows them again. For all PRs: pullRequest.criteriaInDescription: false in team.yaml or settings.json.",
-  "dpek pr update [--pr <url|N>] [--body-file f.md] [--title t] [--draft true|false] [--target b]   (--body-file merges ## sections. A file without headings: use --section if the PR has author sections, else it replaces the text above the sections.)",
-  "dpek pr tldr [--pr <url|N>] [--text \"<one sentence>\"] [--json]",
+  "dpek pr update [--pr <url|N>] [--body-file f.md] [--title t] [--draft true|false] [--target b] [--yes-comment]   (--body-file merges ## sections. A file without headings: use --section if the PR has author sections, else it replaces the text above the sections.)",
+  "    An agent passes --yes-comment only with the user's explicit approval for a separate PR comment. --keep-rest and --evidence-file never move text into a comment.",
+  "dpek pr tldr [--pr <url|N>] [--text \"<one sentence>\"] [--yes-comment] [--json]",
   "    Adds or refreshes the TL;DR at the top of the description using the recorded integration test and criteria table. The live pipeline verdict stays in the CLI output. dpek pr update, pr fill, pr tests add, pr checks, pr requeue, dpek wait and dpek watch refresh the block automatically. Use --text to set your own sentence or --text \"\" to use the first sentence of the summary again.",
   "dpek pr template [--pr <url|N>] [--section \"<heading>\"] [--json]",
   "    The template of the PR's target: per field (Change type, Release summary, ...) the allowed values (template text, comments, option lists and the PR-validation script), the value now and a suggestion with why and the alternatives.",
-  "dpek pr fill [--pr <url|N>] [--section \"<heading>\"] [--set \"<field>=<value>\"]... [--overwrite] [--dry-run] [--no-requeue] [--json]",
+  "dpek pr fill [--pr <url|N>] [--section \"<heading>\"] [--set \"<field>=<value>\"]... [--overwrite] [--dry-run] [--no-requeue] [--yes-comment] [--json]",
   "    Fills the empty fields of the required template sections (the release metadata of a branch template) in one call, only with allowed values; shows before -> after, writes the PR and requeues a PR validation that failed on the old text.",
   "    Empty is also: a value that starts with TODO, or the template's own text. A field that has a value changes only when --set names it (--overwrite replaces no other field).",
   "dpek pr show|explain|checks|requeue|abandon|reactivate|publish|draft ... [--pr] <N | full link>   (pr status = pr explain)",
@@ -82,6 +85,7 @@ export function parseCreateArgs(rest: string[]) {
     "no-notes": { type: "boolean" },
     "as-is": { type: "boolean" },
     anyway: { type: "boolean" },
+    "yes-comment": { type: "boolean" },
     "overwrite-sections": { type: "boolean" },
     tldr: { type: "string" },
     json: { type: "boolean" },
@@ -99,6 +103,7 @@ function parseUpdateArgs(argv: string[]) {
     criteria: { type: "boolean" },
     section: { type: "string" },
     "keep-rest": { type: "boolean" },
+    "yes-comment": { type: "boolean" },
     "evidence-file": { type: "string" },
     "evidence-for": { type: "string", multiple: true },
     "verify-head": { type: "boolean" },
@@ -153,6 +158,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
           overwrite: { type: "boolean" },
           "dry-run": { type: "boolean" },
           "no-requeue": { type: "boolean" },
+          "yes-comment": { type: "boolean" },
           json: { type: "boolean" },
         },
       });
@@ -163,12 +169,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const run = await import("../lib/prFillRun.js");
     const pr = v.pr ?? parsed.positionals[0];
     if (sub === "template") return void ctx.out(await run.prTemplateInfo(ctx, { pr, section: v.section, json: v.json }));
-    ctx.out(await run.prFill(ctx, { pr, section: v.section, set: v.set, overwrite: v.overwrite, dryRun: v["dry-run"], noRequeue: v["no-requeue"], json: v.json }));
+    ctx.out(await run.prFill(withCommentChoice(ctx, v), { pr, section: v.section, set: v.set, overwrite: v.overwrite, dryRun: v["dry-run"], noRequeue: v["no-requeue"], json: v.json }));
     return;
   }
   if (sub === "tldr") {
-    const parsed = parse(withEmptyValues(rest, ["--text"]), { pr: { type: "string" }, text: { type: "string" }, json: { type: "boolean" } });
+    const parsed = parse(withEmptyValues(rest, ["--text"]), { pr: { type: "string" }, text: { type: "string" }, "yes-comment": { type: "boolean" }, json: { type: "boolean" } });
     const v = parsed.values;
+    ctx = withCommentChoice(ctx, v);
     ctx.out(await (await import("../lib/prTldr.js")).prTldr(ctx, { pr: (v.pr as string | undefined) ?? parsed.positionals[0], text: v.text as string | undefined, json: v.json as boolean | undefined }));
     return;
   }
@@ -180,7 +187,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "create") {
     const v = parseCreateArgs(rest);
     const notes: string[] = [];
-    const created = await createPr(ctx, {
+    const created = await createPr(withCommentChoice(ctx, v), {
         notes,
         summaryText: v["summary-text"] as string | undefined,
         tldr: v.tldr as string | undefined,
@@ -219,7 +226,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     }
     const given = (v.pr as string | undefined) ?? parsed.positionals[0];
     ctx.out(
-      await updatePr(ctx, {
+      await updatePr(withCommentChoice(ctx, v), {
         pr: given,
         bodyFile: v["body-file"] as string | undefined,
         section: v.section as string | undefined,

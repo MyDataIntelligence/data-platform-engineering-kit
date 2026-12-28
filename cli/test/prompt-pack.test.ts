@@ -21,6 +21,15 @@ describe("default prompts in the package", () => {
     }
   });
 
+  it("keeps a separate comment out of the default test result in both PR prompts", () => {
+    for (const language of ["", "en"]) {
+      const body = promptText(join(repo, "prompts", language, "story-pr.md"));
+      expect(body).toMatch(/dpek pr tests add [^`]*--actual [^`]*--criterion <n>`/);
+      expect(body).toMatch(/(uitdrukkelijke verzoek|explicitly request).*--details-file q.md --yes-comment/);
+      expect(body.match(/--details-file/g)).toHaveLength(1);
+    }
+  });
+
   it("the npm package ships prompts/ and prompts/en/ under pack/ (what `npm i -g` installs)", () => {
     const before = statSync(join(cli, "pack"), { throwIfNoEntry: false })?.birthtimeMs;
     // packed from a copy in a temp folder: the pack/ of this checkout stays as it is, in use while the tests run

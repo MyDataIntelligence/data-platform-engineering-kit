@@ -3,7 +3,7 @@ import { applyNeverTouchToOpencode } from "../lib/install.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "../lib/args.js";
-import type { Ctx } from "../lib/context.js";
+import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
 import { loadTeam, TEAM_FILE } from "../lib/team.js";
@@ -20,9 +20,9 @@ export const TEAM_USAGE = [
   "dpek team show [--missing] [--json [--no-detect]] [--repo <name>] [--refresh]   (effective values with their source; --json adds the Team settings page: which team.yaml applies, every key per repository, overrides, templates)",
   "dpek team validate [--file <team.yaml>] [--json] [--fix-typos]   (YAML errors, unknown keys and wrong values with line and fix; --fix-typos explicitly renames one unambiguous key in this repository's own file and validates again; --dry-run previews)",
   "dpek team preview --template pr|story|bug|commit [--repo <name>] [--json]   (the template filled with the data of this branch; nothing is created)",
-  "dpek team edit [--template pr|story|bug|commit] [--repo <name>] [--content-file f --branch <feature/...> [--title t] [--base-commit sha]] [--json]   (where the file lives; with --content-file: a new branch and a pull request in the team repository, never main)",
-  "dpek team init --from-pack [--repo <name>] | --team-repo <project>/<repo>|<folder> [--everywhere] [--json]   (create team.yaml from the team pack as a pull request, or point this set to the team repository)",
-  'dpek team learn "<one sentence rule>" [--rule-file <file>] [--json]   (adds it to the team guidelines through a pull request)',
+  "dpek team edit [--template pr|story|bug|commit] [--repo <name>] [--content-file f --branch <feature/...> [--title t] [--base-commit sha] [--yes-comment]] [--json]   (where the file lives; with --content-file: a new branch and a pull request in the team repository, never main)",
+  "dpek team init --from-pack [--repo <name>] [--yes-comment] | --team-repo <project>/<repo>|<folder> [--everywhere] [--json]   (create team.yaml from the team pack as a pull request, or point this set to the team repository)",
+  'dpek team learn "<one sentence rule>" [--rule-file <file>] [--yes-comment] [--json]   (adds it to the team guidelines through a pull request)',
 ].join("\n");
 
 const short = (v: unknown): string => {
@@ -58,9 +58,9 @@ export function formatQuestions(qs: Question[]): string[] {
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   if (sub === "learn") {
-    const p = parse(rest, { "rule-file": { type: "string" }, json: { type: "boolean" } }, true);
+    const p = parse(rest, { "rule-file": { type: "string" }, "yes-comment": { type: "boolean" }, json: { type: "boolean" } }, true);
     const rule = p.values["rule-file"] ? readFileSync(p.values["rule-file"], "utf8") : p.positionals.join(" ");
-    return void ctx.out(await teamLearn(ctx, { rule, json: p.values.json }));
+    return void ctx.out(await teamLearn(withCommentChoice(ctx, p.values), { rule, json: p.values.json }));
   }
   if (sub === "set") {
     const [key, ...value] = rest;
