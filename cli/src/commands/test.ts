@@ -6,11 +6,13 @@ import { gitFolders } from "../lib/dpekDir.js";
 import { briefRunner, quietRunner, testChanged, TestsFailed } from "../lib/testChanged.js";
 
 export const TEST_USAGE =
-  "dpek test changed [--base <branch>] [--branch] [--wide] [--run [--criterion <n>] [--all] [--foreground] [--brief]] [--json] | status [--json] | skip-here add <module|test path or glob> --reason \"<why>\" | skip-here list | skip-here remove <pattern>\n" +
+  "dpek test changed [--base <branch>] [--branch] [--wide] [--run [--criterion <n>] [--all] [--foreground] [--brief] [--require-pass]] [--json] | status [--json] | skip-here add <module|test path or glob> --reason \"<why>\" | skip-here list | skip-here remove <pattern>\n" +
   "    skip-here: tests that cannot run on this PC (a package that needs another Python version, e.g. fabric_cicd) are left out of dpek's local runs, with one line; the pipeline runs them. Only on this PC.\n" +
   "    Lists the tests that belong to the files this branch changed (vs the merge base with the target) and with --run runs only those. Python with pytest: only the test functions that touch the changed functions (file::test); a change at module level keeps the whole file. Only what changed since the last green run here; the whole branch: --branch. Whole test files: --wide. Ruff (check, format check) on the changed Python files where the repository uses Ruff.\n" +
   "    A branch with another feature's commits: only this work's own changes count. Not run: a selection of more than half of the suite (--all only when the user asks), or the same work that passed already.\n" +
   "    --brief shortens repeated passing lines from unittest, pytest, Vitest and Go in foreground text output. Failed commands retain their full output. JSON and background logs are unchanged.\n" +
+  "    --require-pass for a shell chain (&&) implies --foreground and --branch, respecting --base. Exit 0 requires a nonempty selection with a positive test summary for every command on this exact tree. Local exclusions, unknown results and active jobs stop the chain.\n" +
+  "    Use a standard summary from unittest, pytest, Vitest, Jest, node --test or dbt. Skipped tests are counted. Each command must report at least one pass.\n" +
   "    A run that took longer than 90 s here last time starts in the background (output in a file, a job on the board) and answers at once; the outcome: dpek wait --tests or dpek test status (on a failure only the failing tests and the end of the stack trace). --foreground waits for it. A long run uses the runner's own workers (pytest -n with pytest-xdist in the project's .venv, vitest/jest --maxWorkers), at most cores - 1, fewer on a busy machine.\n" +
   "    The team sets tests.command (for example \"pytest {tests}\") and optional tests.map in team.yaml; never run the whole suite locally, the pipeline does.";
 
@@ -47,14 +49,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return void ctx.out(st?.text ?? "no background test run in this folder (dpek test changed --run starts one when a run takes long)");
   }
   if (sub !== "changed") throw new DpekError(`usage: ${TEST_USAGE}`);
-  const v = parse(rest, { base: { type: "string" }, run: { type: "boolean" }, criterion: { type: "string" }, all: { type: "boolean" }, foreground: { type: "boolean" }, brief: { type: "boolean" }, json: { type: "boolean" }, branch: { type: "boolean" }, wide: { type: "boolean" } }).values;
+  const v = parse(rest, { base: { type: "string" }, run: { type: "boolean" }, criterion: { type: "string" }, all: { type: "boolean" }, foreground: { type: "boolean" }, brief: { type: "boolean" }, "require-pass": { type: "boolean" }, json: { type: "boolean" }, branch: { type: "boolean" }, wide: { type: "boolean" } }).values;
   if (v.brief && !v.run) throw new DpekError("--brief requires --run");
   const criterion = v.criterion ? Number(v.criterion) : undefined;
   if (criterion !== undefined && (!Number.isInteger(criterion) || criterion < 1)) throw new DpekError("--criterion is the number of the acceptance criterion (1, 2, ...)");
   let answer: string;
   try {
     // --json: the test output stays out of stdout, which holds only the object
-    answer = testChanged(ctx, { base: v.base, run: v.run, json: v.json, criterion, all: v.all, background: !v.foreground, branch: v.branch, wide: v.wide }, v.json ? quietRunner : v.brief ? briefRunner : undefined);
+    answer = testChanged(ctx, { base: v.base, run: v.run, json: v.json, criterion, all: v.all, background: !v.foreground, branch: v.branch, wide: v.wide, requirePass: v["require-pass"] }, v.json ? quietRunner : v.brief ? briefRunner : undefined);
   } catch (e) {
     if (v.json && e instanceof TestsFailed) ctx.out(e.json);
     throw e;

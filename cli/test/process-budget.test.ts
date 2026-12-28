@@ -103,6 +103,24 @@ describe("process budget per command (git processes started)", () => {
     expect(withoutShell('node "a b.js"', dir)).toBeUndefined();
   });
 
+  it("keeps verified foreground tests within the same process budget and reuses their exact result", async () => {
+    const dir = storyRepo();
+    write(dir, "ok.js", 'console.log("2 passed in 0.1s");\n');
+    write(dir, "src/orders/orders.py", "def total(): return 42\n");
+    const run = () => counted(dir, ["test", "changed", "--run", "--brief", "--require-pass"], d => ctxFor(d, fakeFetch([]).fn));
+    const first = await run();
+    expect(first.code, first.err).toBe(0);
+    expect(first.out).toContain("2 passed");
+    expect(first.gits.length, first.gits.join("\n")).toBeLessThanOrEqual(7);
+    expect(duplicates(first.gits)).toEqual([]);
+    expect(first.others).toHaveLength(1);
+    const again = await run();
+    expect(again.code, again.err).toBe(0);
+    expect(again.out).toContain("nothing changed since these tests passed");
+    expect(again.others).toHaveLength(0);
+    expect(again.gits.length, again.gits.join("\n")).toBeLessThanOrEqual(6);
+  });
+
   it("test changed --run --branch: reuse exact results without enumerating the files a second time", async () => {
     const dir = storyRepo();
     write(dir, "src/orders/orders.py", "def export(): return 1\n");

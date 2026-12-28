@@ -199,6 +199,14 @@ For shorter agent conversations, `dpek test changed --run --brief` replaces repe
 The selection, command, summary, skips and warnings stay visible. A failed command keeps its full output. The CLI uses the original
 output to record results. JSON and background logs are unchanged. Omit `--brief` for per-test progress.
 
+Use `dpek test changed --run --brief --require-pass` before a dependent local step with `&&`.
+It waits in the foreground and selects branch changes, respecting `--base`. Every selected command
+must finish successfully with a recognized summary and at least one passing test. A partial selection,
+an active background run or no verifiable result stops the chain. Check the message, resolve the issue
+and try again. A runner may report skipped tests alongside passing tests. Inspect those skips separately.
+An earlier complete pass can be reused for the same selection and working tree. A successful test
+does not authorize a commit, push or PR. Keep publication separate.
+
 Which Python a run uses (also a `tests.command` that starts with `python`, `pytest` or `ruff`, the background run and Ruff): the virtual
 environment `.venv` or `venv` of the folder itself, else of the main checkout of that worktree, else of the source clone the worktree set
 names for the repository (first on `PATH`, `VIRTUAL_ENV` set; a borrowed one gets the worktree's own code first on `PYTHONPATH`); without
