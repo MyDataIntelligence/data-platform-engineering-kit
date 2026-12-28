@@ -129,6 +129,36 @@ Later failures can leave a partial result. Feedback arriving during the final st
 leave a closed thread. Read the discussions again before deciding what still needs a reply.
 The [Linux release check](../release-check.mjs) tests the scoring rules. The timing comparison runs on demand.
 
+## Can a complete review save a second read?
+
+From a built `cli/` on Linux with the [offline prerequisites](recovery/README.md), run both delays.
+Use `--kit DIR` to select one trusted unpacked installation with dependencies for both routes.
+
+```sh
+npm run bench -- --review-read --repeat 5
+npm run --silent bench -- --review-read --repeat 5 --delay 25 --json
+```
+
+Each route starts with `dpek wait --pr 42 --review --json` on a simulated green build.
+The extra read uses `dpek comments get --pr 42 --json` and checks the same three texts, authors and
+reply references. Reuse takes those references directly from the complete review. Both send one
+`comments reply --replies-file` batch. The fixture authorizes these three simulated replies only.
+Real replies require an explicit request and verified results for the current change.
+
+The order alternates by pair and reverses at the second delay. Setup and version checks run outside
+the clock. JSON records the package version and hashes, each step's starts, requests, bytes and
+result digest, and the stored changes. The digest covers the structured review and completion flags.
+It excludes the separate human-readable `outcome` string. Group stable rows by `rep`. Keep pairs
+with two passes, the same head and matching first result digests. Average `total_ms` by `reuse`.
+Positive `delta_ms` means reuse took longer. A missing comparison gives `null`. Any unexpected
+outcome fails the command.
+
+Four untimed checks run once each. Read the full discussion after a second comment or a shortened
+preview. Stop if the discussion changed before replying or if no points are open. Check the latest
+messages and statuses before retrying. A final check and an external write cannot run atomically.
+The Linux release check runs the synthetic unit tests. The optional CLI comparison measures neither
+model time nor how often agents can reuse an observation.
+
 ## Fabric
 
 Build once in `cli/` and run the complete replay or select cases. For a comparison, use a second trusted CLI directory containing the unpacked package.
