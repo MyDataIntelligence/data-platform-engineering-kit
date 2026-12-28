@@ -327,9 +327,11 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
   // `--repos "Name With Spaces",other`: the quoted name stays one name (lib/repoArgs.ts); only looked at when a value has a space
   const reposAt = rest.findIndex((a) => a === "--repos" || a === "--repo");
   if (reposAt >= 0 && /\S\s+\S/.test(rest[reposAt + 1] ?? "")) rest.splice(0, rest.length, ...(await import("./lib/repoArgs.js")).keepRepoNames(rest, ctx.cwd, ctx.env));
-  ctx = setFolderCtx(name, rest, ctx);
+  // A file selection belongs to this checkout. Never discover, create or fall back to another one.
+  const selectedCommit = name === "commit" && rest.some(a => a === "--only" || a.startsWith("--only="));
+  if (!selectedCommit) ctx = setFolderCtx(name, rest, ctx);
   // a bare clone, or a story link outside any repository: dpek finds (or makes) the work tree itself
-  try {
+  if (!selectedCommit) try {
     const rh = await import("./lib/repoHere.js");
     ctx = rh.readOutsideRepo(name, rest, ctx);
     // a bare number and clones in several projects: dpek looks up where the pull request or run is
@@ -383,7 +385,7 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
       } catch (e) {
         // started in the folder of a worktree set (no repository itself): the command runs for the set's repository, with one
         // note line, instead of "needs a repository ... this folder is none". Any command, not only the reads of SET_READS
-        const repo = NEEDS_REPO.test((e as Error).message) ? setRepoFor(args, ctx) : undefined;
+        const repo = !selectedCommit && NEEDS_REPO.test((e as Error).message) ? setRepoFor(args, ctx) : undefined;
         if (!repo) throw e;
         await runWithAutopilot(name, args, { ...run, cwd: repo }, fn);
       }

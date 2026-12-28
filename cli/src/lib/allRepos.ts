@@ -179,6 +179,8 @@ function rowOf(name: string, dir: string, s: Status | undefined, local: RepoStat
 
 /** Run one command in every repository of the set and print one table: skips repositories without changes, continues after an error. */
 export async function runAllRepos(name: string, args: string[], ctx: Ctx, registry: Record<string, CommandFn>): Promise<void> {
+  if (name === "commit" && args.some(a => a === "--only" || a.startsWith("--only=")))
+    throw new DpekError("--only selects files in a single repository. Omit --all-repos.");
   let rest = args.filter((a) => a !== "--all-repos");
   const sub = name === "pr" || name === "pipeline" ? rest.find((x) => !x.startsWith("--")) : undefined;
   const creating = name === "pr" && sub === "create";
