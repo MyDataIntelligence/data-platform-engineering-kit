@@ -74,6 +74,10 @@ Resource ceilings protect against clear regressions in API/Git counts and output
 
 The unit tests in `test/bench-offline.test.ts` exercise the transport and scoring against falsified evidence, missing test runs, stale tested trees, extra mutations, false exits, incorrect draft state, missing recovery reads, duplicate writes, false-green monitoring, stale review feedback and resource regression. They do not need a built CLI. The full benchmark command is the separate executable integration check.
 
+## Recovery and startup
+
+The [offline recovery comparisons](recovery/README.md) run story edits, PR conflicts, template selection, local work and command help against 1.4.0 and a built candidate. Start with `npm run bench -- --recovery --help` on Linux. A missing or lost service response can have a different result from the CLI exit code.
+
 ## Fabric
 
 Build once in `cli/` and run the complete replay or select cases. For a comparison, use a second trusted CLI directory containing the unpacked package.

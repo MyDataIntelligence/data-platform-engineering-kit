@@ -67,6 +67,8 @@ Exit code 0 means the scoring targets passed, 1 means a target was missed and 2 
 
 ## Run selected CLI scenarios
 
+To check simultaneous edits, a lost response, template selection, local work and startup time, use the [recovery and help comparisons](../cli/scripts/bench-offline/recovery/README.md). Run `npm run bench -- --recovery --help` on Linux for the options. CI checks the scenario logic offline. The full measurements use two local packages and run on demand.
+
 To check Fabric, run `node scripts/bench-offline/fabric-run.mjs --repeat 3 --delay 25`. The [eleven offline checks](../cli/scripts/bench-offline/README.md#fabric) also run once in the built CLI test suite on each pull request and version tag. These verify outcomes, simulated service calls and applied changes. The test job reports them separately from the ten scenarios in the release summary. Live Fabric and real Spark job durations require a separate environment.
 
 To check a three-repository draft publication, run the opt-in case with `node scripts/bench-offline/run.mjs --case pr-set --json`. It checks separate evidence, reciprocal links and distinct build results despite a shared branch name.
