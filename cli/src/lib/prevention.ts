@@ -93,7 +93,8 @@ export function formatPrevention(report: ReturnType<typeof preventionReport>, co
   const { entries, guidance, captureHelp } = report;
   if (compact && !entries.length) return "No matching private solutions.";
   const matches = entries.map(e => e.source + " · " + e.matched.join(", ") + "\n" + e.detail).join("\n\n");
-  return [guidance, matches || "No matching solutions", captureHelp].join("\n\n");
+  const help = compact ? "No secrets or raw logs. Keep temporary files outside the repo and remove them. Share only if asked. Use --full for instructions on saving a verified fix privately." : captureHelp;
+  return [guidance, matches || "No matching solutions", help].join("\n\n");
 }
 
 /** A shareable story summary may only contain terms already present in its query. */

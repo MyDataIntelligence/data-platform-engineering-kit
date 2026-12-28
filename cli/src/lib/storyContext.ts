@@ -319,8 +319,12 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
     L.push(`Story text: ${intro.length > 300 ? intro.slice(0, 299) + "…" : intro}`);
   }
   L.push(`PR language: ${language}`);
-  if (result.prevention && !result.work?.onStoryBranch)
-    L.push("Before editing, check " + result.prevention.count + " local matches: dpek insights prevent " + result.prevention.matched.join(" "));
+  const topic = result.prevention ? `"${result.prevention.matched.join(" ")}"` : "<topic>";
+  const guidance = `dpek guidelines show --paths <files> --prevent ${topic}`;
+  if (result.prevention && !result.work?.onStoryBranch) {
+    const n = result.prevention.count;
+    L.push(`Before editing, check the rules and ${n} local ${n === 1 ? "match" : "matches"} together with ${guidance}`);
+  }
   L.push("", "Acceptance criteria:", ac || "(none written)");
   if (prs.length) L.push("", "Linked PRs:", ...prs.map((p) => `- !${p.id} [${p.status}] ${p.title}`));
   const otherBranches = start ? result.branches.filter((b) => !start.branches.includes(b)) : result.branches;
@@ -333,8 +337,7 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
       // Only chain on a known summary format. A wrapper such as npm test can run any test tool.
       const strict = runner && /^(?:python3? -m (?:unittest|pytest)|pytest|node --test|vitest)$/.test(runner);
       const tests = runner ? `dpek test changed --run --brief${strict ? " --require-pass" : ""} (configured runner: ${runner})` : "focused tests";
-      const topic = result.prevention ? `"${result.prevention.matched.join(" ")}"` : "<topic>";
-      L.push(`Implement locally. Read code and dpek guidelines show --paths <files> --prevent ${topic} together.`,
+      L.push(`Implement locally. Read code and ${guidance} together.`,
         `Keep existing tests. Test boundary behavior separately. Run ${tests}. Verify tests ran, fix failures and retest. Print exact examples in a separate successful shell before publishing.`,
         'Only on request for a PR with local changes: dpek commit --pr --subject "<what>" --summary-text "<why>" --body-file <tmp>',
         `File outside repo: ${testHeading ? `start with "## ${testHeading}"` : "verify the test heading with the pr skill"}, then observed inputs and outputs only. Omit unit tests and logs. Separate comments need an explicit request.`);

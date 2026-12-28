@@ -39,6 +39,7 @@ describe("guidelines before writing, commit as the safety net", () => {
     expect(await show("src/a.py")).toContain(rule);
     const other = await show("src/b.py,tests/test_b.py");
     expect(other).toMatch(/^Same .* as before for src\/b\.py, tests\/test_b\.py/);
+    for (const path of ["src/b.py", "tests/test_b.py"]) expect(other.split(path)).toHaveLength(2);
     expect(other).not.toContain(rule);
     expect(other).toContain("--full");
     expect(await show("src/b.py", "--full")).toContain(rule);
@@ -155,6 +156,11 @@ describe("guidelines before writing, commit as the safety net", () => {
     expect(go.code, go.err).toBe(0);
     expect(go.out).toContain("Function names start with a verb");
     expect(go.out).toContain("now 1, the user's words: export the orders");
+
+    const embedded = await run(dir, ["todo", "add", "check the export", "--paths", "src/orders/export.py,src/orders/report.sql"], [], chat);
+    expect(embedded.code, embedded.err).toBe(0);
+    expect(embedded.out).toMatch(/Same \d+ rule\(s\) as before .*dpek guidelines show --paths <files> --full/);
+    expect(embedded.out).not.toContain("Function names start with a verb");
 
     const again = await run(dir, ["guidelines", "show", "--paths", "src/orders/export.py,src/orders/report.sql"], [], chat);
     expect(again.out.split("\n")).toHaveLength(1);
