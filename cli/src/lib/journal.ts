@@ -53,6 +53,8 @@ const oneLine = (s: string): string => s.replace(/\s+/g, " ").replace(/ \| /g, "
 
 /** What to do after a command, as far as the command alone tells (no network): the journal must stay cheap. */
 export function nextHint(name: string, args: string[], ok: boolean, result: string): string {
+  if (name === "commit" && args.some(a => a === "--only" || a.startsWith("--only=")))
+    return ok ? "keep the remaining work separate" : "check the local commit and remote branch first. Keep the same file limits and avoid a duplicate commit";
   const sub = args[0] ?? "";
   const key = name === "story" || name === "pr" || name === "pipeline" || name === "comments" || name === "worktree" || name === "note" ? `${name} ${sub}` : name;
   // a push refused because origin's branch and this checkout went apart names its own way out (commit.ts originMovedText and

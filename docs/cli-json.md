@@ -164,6 +164,29 @@ Azure DevOps remote. The PR and pipeline columns show `?` for unknown. If even t
 from all cached `origin` branches. None of these checks fetches from the remote. Check `message` and use the optional
 `retry` in that repository only if you intend to publish those commits.
 
+## Commit selected files in a mixed checkout
+
+Use `--only` once per file when the user has asked for a specific commit and another change is already staged.
+
+```sh
+dpek commit --type fix --subject "Preserve fractional units" --only src/units.py --only tests/test_units.py --push --json
+```
+
+Omit `--push` to keep the commit local. Name changed or new regular files relative to the repository root.
+The selection is the entire working version of each named file. Resolve a partially staged version of a selected
+file first. The command keeps unrelated staged work, edits and new files in place. `--no-add` alone commits
+everything already staged. `--only` cannot be combined with `--no-add`, `--pr`, `--all-repos`, `--preview` or skipping checks.
+
+DPEK runs the changed tests and normal commit hooks in a temporary checkout with the selected files on top of
+the current commit. A test failure, an incomplete result, or a hook that changes the tested contents stops the
+operation. The result includes `sha`, `branch`, `paths`, `files`, `tested` and `pushed`. A dry run lists the requested
+paths and does not run tests, create a commit or contact the remote.
+
+Pushing requires an existing origin branch at the same commit, in an Azure DevOps repository or a matching
+local Git remote. Only its new child can be published. The command never writes PR text or replies. If the
+push fails after the local commit, keep that commit. Check the exact local SHA and remote branch before taking
+another action. Repeating the command cannot publish a previous local commit.
+
 ## `dpek goal check --id <story|task-slug> --json`
 
 For a saved goal, use `reached` and `state` to distinguish completion, active work and a pause. A successful command can report

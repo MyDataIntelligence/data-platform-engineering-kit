@@ -228,6 +228,10 @@ describe("dpek <command> [<sub>] --help", () => {
   it("uses a recognised commit mode when a different flag fails to parse", async () => {
     const preview = await run("commit", "--preview", "--fiel");
     expect(preview.err).toContain("usage: dpek commit --preview");
+    const selected = await run("commit", "--only", "private.py", "--ppush");
+    expect(selected.err).toContain("--only <file>");
+    expect(selected.err).not.toContain("private.py");
+    expect(selected.err).not.toContain("--preview");
     const push = await run("commit", "--push", "--ppush");
     expect(push.code).toBe(1);
     expect(push.err).toContain('usage: dpek commit --type <type> --subject "<what changed>"');

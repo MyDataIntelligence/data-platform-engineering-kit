@@ -13,7 +13,7 @@ import { bindPrPushTarget, type PrPushTarget } from "./prPushTarget.js";
 import { trace } from "./trace.js";
 import { digestHookOutput, filesNamedBy, formatHookFailure } from "./hookDigest.js";
 import { ARTIFACT_EXCLUDES, diffWithStatus, excludeDpekFiles, hasWorkToCommit, PLAIN_PATHS } from "./gitx.js";
-import { filesLine, leaveOut, leftOutLine, SKIP_LEFT_OUT, stagedSecrets, stagedTerraformArtifacts, terraformArtifactRefusal, workBesidesLeftOut, type LeftOut } from "./commitLeftOut.js";
+import { filesLine, leaveOut, leftOutLine, looksLikeSecretFile, SKIP_LEFT_OUT, stagedSecrets, stagedTerraformArtifacts, terraformArtifactRefusal, workBesidesLeftOut, type LeftOut } from "./commitLeftOut.js";
 import { branchTargetFor, defaultTargetFor, isProtected, loadTeam, protectedRefusal, readUtf8, teamOrStop } from "./team.js";
 import { stripSignature } from "./noSignature.js";
 import type { PrCreateReuse } from "./pr.js";
@@ -215,11 +215,19 @@ function protectedHere(root: string): boolean {
   }
 }
 
-async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): Promise<string> {
+/** Only this caller may commit in a detached worktree, using the checked source branch for team rules. */
+export async function commitSelected(ctx: Ctx, o: CommitOpts, paths: string[]): Promise<string> {
+  const { commitOnly } = await import("./commitOnly.js");
+  return commitOnly(ctx, o, paths, (cwd, branch, before) =>
+    commitWork({ ...ctx, cwd }, { ...o, push: false, noAdd: true, json: true }, {}, { branch, before }));
+}
+
+async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }, isolated?: { branch: string; before: () => void }): Promise<string> {
   const root = repoRoot(ctx.cwd);
   const merging = stopWhileUnresolved(root, () => protectedHere(root));
-  const branch = currentBranch(root);
+  const branch = isolated?.branch ?? currentBranch(root);
   const checkBranch = () => {
+    if (isolated && freshBranchRef(root)) throw new DpekError("The isolated checkout changed branches before the commit.");
     if (o.publication && (o.publication.branch !== branch || freshBranchRef(root) !== `refs/heads/${branch}`))
       throw new DpekError("not committed or pushed: the checkout changed branches before the commit");
   };
@@ -240,7 +248,7 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
   if (!pushOnly || merging) messageGiven();
   // pre-commit (the framework) skips the hook ids in SKIP; other hook runners ignore it
   const skip = (o.skipHooks ?? []).filter(Boolean);
-  const env = hookEnv(root, skip.length ? { SKIP: skip.join(",") } : {});
+  const env = hookEnv(root, isolated ? { SKIP: "" } : skip.length ? { SKIP: skip.join(",") } : {});
   // the CLI cannot know who asked: it says what was skipped and that the user must hear it (an agent once skipped ruff on
   // its own three times, and the line then said "at the user's request")
   const skipNote = o.noVerify ? " (all hooks skipped with --no-verify: tell the user; only theirs to ask for)" : skip.length ? ` (skipped: ${skip.join(", ")}: tell the user; only theirs to ask for)` : "";
@@ -267,7 +275,9 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
   }
   if (o.noAdd && !keepAll) {
     // the caller staged the files by name: a text file is theirs to commit; a secret stops the commit, nothing is unstaged
-    const secrets = stagedSecrets(root, fresh);
+    // In a selected commit the user's uncommitted ignore rules can differ from this checkout.
+    // No implicit exception for what looks like a forced "git add" in the isolated copy.
+    const secrets = isolated ? fresh.filter(f => looksLikeSecretFile(f, root)) : stagedSecrets(root, fresh);
     const quoted = secrets.map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(" ");
     if (secrets.length) throw new DpekError(`not committed: ${secrets.join(", ")} ${secrets.length === 1 ? "is" : "are"} new, staged and named like a local secret. Unstage: git restore --staged -- ${quoted}, then run the same command again; to commit ${secrets.length === 1 ? "it" : "them"} (only when the user says so): ${againCommand(o)} --skip-hooks ${SKIP_LEFT_OUT}`);
   } else if (!o.noAdd && !keepAll) {
@@ -299,6 +309,8 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
       const again = againCommand(o);
       throw new DpekError([`not committed: ruff found ${ruff.problems.length} problem(s) it cannot fix in the changed Python files (the pipeline would stop on them):`, ...ruff.problems.slice(0, 20).map((l) => `- ${l}`), `Fix them and run the same command again: ${again}; to commit anyway (only when the user says so): ${again} --skip-hooks ruff`].join("\n"));
     }
+    if (ruff?.restaged && isolated)
+      throw new DpekError(`Ruff changed the temporary copy. Format the selected Python files in your checkout first: ${stagedDiff.files.filter(f => f.path.endsWith(".py")).map(f => f.path).join(", ")}`);
     if (ruff?.restaged) stagedDiff = diffWithStatus(root, ["--cached"]);
   }
   const staged = stagedDiff.files.map((f) => f.path).filter(Boolean);
@@ -309,7 +321,7 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
   if (staged.length) {
     const { switchedOffInDiff, switchedOffNote } = await import("./testGuard.js");
     const off = switchedOffNote(switchedOffInDiff(stagedDiff));
-    if (off) ctx.out(off);
+    if (off) (isolated ? ctx.err : ctx.out)(off);
     // the user's own rule against comments: the comment lines this commit adds, in one note (the commit goes on); once per
     // rule per branch, so an old rule is not quoted again on every commit
     const comments = o.json ? undefined : (await import("./commentNote.js")).commentNoteOnce(root, branch, ctx.env, stagedDiff, (ctx.now ?? Date.now)());
@@ -429,7 +441,8 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
   // commit skips just that hook (SKIP), like the push does; the whole suite runs in CI
   let commitEnv = env;
   let tested: { ids: string[]; line: string; what: string } | undefined;
-  if (hooks.includes("pre-commit") || (o.testsFirst && !o.noVerify)) {
+  if (isolated) isolated.before();
+  else if (hooks.includes("pre-commit") || (o.testsFirst && !o.noVerify)) {
     const tc = await import("./testChanged.js");
     try {
       tested = tc.testsBeforePush(ctx, root, branch, undefined, "commit", o.testsFirst);
@@ -462,7 +475,7 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }): 
     };
     let changed = changedByHooks();
     let digest = digestHookOutput(output);
-    if (digest.onlyFixers) {
+    if (!isolated && digest.onlyFixers) {
       // the hooks only fixed files (format, line endings): take their version and try once more; git may not see a
       // line-ending fix as a change (autocrlf), so the staged files are staged again
       const again = changed.length ? changed : staged.filter((f) => existsSync(join(root, f)));

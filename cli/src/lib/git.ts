@@ -215,10 +215,10 @@ export function bareHint(cwd: string, stderr: string): string {
 }
 
 /** Run `fn` inside a throw-away detached worktree at `ref`; the user's checkout is never touched. */
-export async function withTempWorktree<T>(root: string, ref: string, fn: (dir: string) => Promise<T> | T): Promise<T> {
+export async function withTempWorktree<T>(root: string, ref: string, fn: (dir: string) => Promise<T> | T, prune = true): Promise<T> {
   const dir = join(mkdtempSync(join(tmpdir(), "dpek-wt-")), "wt");
-  git(root, ["worktree", "add", "--detach", dir, ref]);
   try {
+    git(root, ["worktree", "add", "--detach", dir, ref]);
     return await fn(dir);
   } finally {
     gitRaw(root, ["worktree", "remove", "--force", dir]);
@@ -227,7 +227,7 @@ export async function withTempWorktree<T>(root: string, ref: string, fn: (dir: s
     } catch {
       /* best effort */
     }
-    gitRaw(root, ["worktree", "prune"]);
+    if (prune) gitRaw(root, ["worktree", "prune"]);
   }
 }
 

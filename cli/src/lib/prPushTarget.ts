@@ -43,9 +43,22 @@ function sameAzureRepository(url: string, expected: AdoRemote): boolean {
 }
 
 export function bindPrPushTarget(root: string, remote: AdoRemote): PrPushTarget {
+  return bindOrigin(root, remote);
+}
+
+/** For a selected commit there is no PR client. Bind both directions to the same repository. */
+export function bindOrigin(root: string, remote?: AdoRemote): PrPushTarget {
   const push = originTransport(root, true);
   const local = !!push && (/^file:\/\/\/(?![\\/])/.test(push) || (isAbsolute(push) && !/^[\\/]{2}/.test(push)));
-  if (!push || (local ? push !== originTransport(root, false) : !sameAzureRepository(push, remote)))
+  const fetch = local || !remote ? originTransport(root, false) : undefined;
+  if (!remote && fetch && !local) {
+    // URL rewrites must not silently publish to another Azure project.
+    const raw = spawnSync("git", ["config", "--get-all", "remote.origin.url"], { cwd: root, encoding: "utf8", env: process.env });
+    const configured = raw.status === 0 ? raw.stdout.replace(/\r?\n$/, "") : "";
+    try { if (configured && !/[\x00-\x1f\x7f]/.test(configured)) remote = parseRemote(configured); } catch { /* never expose the URL */ }
+    if (!remote || !sameAzureRepository(fetch, remote)) throw new DpekError("Cannot verify the origin repository. Nothing pushed.");
+  }
+  if (!push || (local ? push !== fetch : !remote || !sameAzureRepository(push, remote)))
     throw new DpekError("cannot verify one origin push destination for this PR repository. Check the Git remote settings before retrying. Nothing pushed or changed on the PR.");
   return { push, local };
 }
