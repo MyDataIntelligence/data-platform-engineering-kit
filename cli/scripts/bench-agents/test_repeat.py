@@ -305,6 +305,112 @@ class Components(unittest.TestCase):
         with self.assertRaises(ValueError), components.pair("cli", self.old, self.new):
             self.fail("linked pack file")
 
+    def install_plugins(self):
+        names = ["plugins/" + client + "/dpek-run-state.js" for client in ("opencode", "opencode2")]
+        for root in (self.old, self.new):
+            for name in names:
+                file = root / "pack" / name
+                file.parent.mkdir(parents=True)
+                file.write_text(root.name + name)
+        return names
+
+    def test_run_state_is_explicit_and_both_controls_share_identical_runtime_bytes(self):
+        names = self.install_plugins()
+        info = repeat.run.kit_info
+        pinned = info(self.old)
+        with self.assertRaisesRegex(components.ComponentError, "outside"), components.pair(
+                "cli", self.old, self.new):
+            self.fail("default allowed plugins")
+        for kind in ("cli", "agent"):
+            with components.pair(kind, self.old, self.new, include_run_state=True) as (a, p, manifest):
+                kits = {"A": info(a), "P": info(p)}
+                components.verify_manifest(kind, manifest, kits, pinned)
+                self.assertEqual(set(manifest["run_state"]), set(names))
+                for name in names:
+                    self.assertEqual(manifest["run_state"][name], {
+                        side: manifest[side][name] for side in ("previous", "current")})
+                if kind == "cli":
+                    mixed = info(p)
+                    for name in names:
+                        self.assertEqual((p / "pack" / name).read_bytes(), (self.new / "pack" / name).read_bytes())
+                    for name in ("skills/code", "agents/main"):
+                        self.assertEqual((p / "pack" / name).read_bytes(), (self.old / "pack" / name).read_bytes())
+                else:
+                    self.assertEqual(info(a), mixed)
+            for invalid in (None, {}, True, [names[0]], {names[0]: manifest["run_state"][names[0]]}):
+                with self.assertRaises(components.ComponentError):
+                    components.verify_manifest(kind, dict(manifest, run_state=invalid), kits, pinned)
+            manifest["run_state"][names[1]]["current"] = "0" * 64
+            with self.assertRaises(components.ComponentError):
+                components.verify_manifest(kind, manifest, kits, pinned)
+
+    def test_run_state_refuses_unrelated_differences_incomplete_inputs_or_extra_plugins(self):
+        names = self.install_plugins()
+        for name in ("plugins/opencode/other.js", "plugins/another/dpek-run-state.js", "extras/rules"):
+            target = self.new / "pack" / name
+            target.parent.mkdir(exist_ok=True)
+            target.write_text("changed")
+            with self.assertRaises(components.ComponentError), components.pair(
+                    "agent", self.old, self.new, include_run_state=True):
+                self.fail("uncontrolled difference in pack")
+            target.unlink()
+        (self.new / "pack/extras/rules").write_text("unchanged")
+        for root in (self.old, self.new):
+            file = root / "pack" / names[0]
+            value = file.read_bytes()
+            file.unlink()
+            with self.assertRaises(components.ComponentError), components.pair(
+                    "cli", self.old, self.new, include_run_state=True):
+                self.fail("missing plugin")
+            file.write_bytes(value)
+
+    def test_run_state_probe_records_digests_and_cannot_change_main_rounds(self):
+        names = self.install_plugins()
+        for flags in ([], ["--run", "--output", "fresh"], ["--check"], ["--component", "cli"]):
+            with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                repeat.parse_args(["--include-run-state", *flags])
+        options = ["--component", "cli", "--check", "--include-run-state",
+                   "--kit", str(self.new), "--baseline", str(self.old)]
+        with patch.object(repeat, "check_client"), patch.object(repeat, "BASE_KIT", repeat.run.kit_info(self.old)), \
+                redirect_stdout(StringIO()) as out:
+            self.assertEqual(repeat.component_trial(repeat.parse_args(options)), 0)
+        measured = json.loads(out.getvalue())
+        self.assertEqual(set(measured["run_state"]), set(names))
+        for name in names:
+            self.assertEqual(measured["run_state"][name]["current"],
+                             hashlib.sha256((self.new / "pack" / name).read_bytes()).hexdigest())
+
+    def test_saved_plugin_metadata_is_verified_offline_and_retries_require_same_full_manifest(self):
+        from test_targets import infra, prepared, write_batch
+
+        self.install_plugins()
+        directory = self.root / "control"
+        registration = json.loads(repeat.render_plan(components.flags("cli")))
+        original = prepared(registration)
+        pinned = repeat.run.kit_info(self.old)
+        block = "K01", targets.MODELS[0], registration["reps"][0]
+        with components.pair("cli", self.old, self.new, include_run_state=True) as (a, p, manifest):
+            original.design["kits"] = {"A": repeat.run.kit_info(a), "P": repeat.run.kit_info(p)}
+        infra(original.unique((*block, "P")))
+        write_batch(directory, original)
+        components.save_manifest(directory, manifest)
+        args = repeat.parse_args(["--component", "cli", "--assess", str(directory), "--json"])
+        with redirect_stdout(StringIO()) as out, patch.object(repeat, "check_client", side_effect=AssertionError), \
+                patch.object(repeat, "BASE_KIT", pinned):
+            self.assertEqual(repeat.component_trial(args), 2)
+        self.assertEqual(json.loads(out.getvalue())["run_state"], manifest["run_state"])
+
+        retry = prepared(json.loads(repeat.render_plan(components.flags("cli", block))))
+        retry.design["kits"] = original.design["kits"]
+        folder = repeat.archive_root(directory) / repeat.block_name(block)
+        folder.mkdir(parents=True)
+        write_batch(folder / "results", retry)
+        # A CLI control measures the earlier text. A different candidate text must still invalidate a retry.
+        manifest["current"]["skills/code"] = "c" * 64
+        components.save_manifest(folder / "results", manifest)
+        with patch.object(repeat, "BASE_KIT", pinned), self.assertRaisesRegex(components.ComponentError, "different"):
+            repeat.component_trial(args)
+
     def test_local_probe_never_fetches_and_no_run_can_replace_an_output(self):
         options = ["--component", "agent", "--kit", str(self.new)]
         with patch.object(repeat, "npm_pack", side_effect=AssertionError), \

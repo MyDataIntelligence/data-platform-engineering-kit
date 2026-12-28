@@ -111,7 +111,11 @@ These smaller comparisons help explain a release result. Each uses eight pairs o
 | `--component cli` | Published 1.4.0 | Candidate CLI with the 1.4.0 agent and skills | CLI including its guidance and installer | 150342 / 241 |
 | `--component agent` | Candidate CLI with the 1.4.0 agent and skills | Complete candidate | Agent and skills, including their use of new commands | 150343 / 242 |
 
-Use the same built candidate and the same pinned 1.4.0 input in both comparisons. The command builds a temporary kit from the candidate and substitutes just the earlier `pack/agents` and `pack/skills` trees. It checks that other pack files match, except the release notes. The CLI comparison uses the candidate release notes on the right. To compare the exact kit identities offline, supply `--check --tarball /path/to/1.4.0.tgz` or `--check --baseline /path/to/unpacked/cli` with each option. The right side of the CLI comparison should match the left side of the agent comparison.
+Use the same built candidate and the same pinned 1.4.0 input in both comparisons. The command builds a temporary kit from the candidate and substitutes just the earlier `pack/agents` and `pack/skills` trees. By default, all other pack files must match except the release notes. The temporary kit carries the candidate release notes.
+
+The 1.5.0 installer also updates `plugins/opencode/dpek-run-state.js` and `plugins/opencode2/dpek-run-state.js`. Use `--include-run-state` with `--check` and `--run` for both comparisons when these files change. This counts both plugins with the CLI. Keep the same option on retries. Both files must exist on both sides. All other differences outside the text trees and release notes still fail. The saved comparison records each plugin's earlier and current SHA-256. Offline assessment checks those values automatically.
+
+To compare the exact kit identities offline, supply `--check --tarball /path/to/1.4.0.tgz` or `--check --baseline /path/to/unpacked/cli` with each option. The right side of the CLI comparison should match the left side of the agent comparison.
 
 Print the two plans from `cli/` without contacting a provider.
 
@@ -123,9 +127,9 @@ npm run --silent bench:repeat -- --component agent
 Each `--run` below uses model quota for 16 conversations. Use a fresh output directory for each. The same [runtime and credentials](#repeat-the-registered-main-comparison) apply, including the verified baseline download when no local input is given. Keep the results private. Read the results offline with `--assess`. Add `--json` to see the totals, permission checks, missing values, exclusions and replacement pairs.
 
 ```sh
-npm run bench:repeat -- --component cli --run --output ./results/cli
+npm run bench:repeat -- --component cli --include-run-state --run --output ./results/cli
 npm run bench:repeat -- --component cli --assess ./results/cli
-npm run bench:repeat -- --component agent --run --output ./results/agent
+npm run bench:repeat -- --component agent --include-run-state --run --output ./results/agent
 npm run bench:repeat -- --component agent --assess ./results/agent
 ```
 
