@@ -138,7 +138,10 @@ export function options(argv) {
 }
 
 export async function main(argv = process.argv.slice(2)) {
-  const script = new Map([["--recovery", "recovery.py"], ["--chain", "check_chain.py"], ["--replies", "check_replies.py"]]).get(argv[0]);
+  const script = new Map([
+    ["--recovery", "recovery.py"], ["--chain", "check_chain.py"],
+    ["--replies", "check_replies.py"], ["--review-read", "check_review_read.py"],
+  ]).get(argv[0]);
   if (script) {
     const result = spawnSync("python3", ["-E", "-s", "-B", join(here, "recovery", script), ...argv.slice(1)],
       { stdio: "inherit" });
@@ -151,7 +154,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const o = options(argv);
   if (o.help) {
-    console.log("Usage: node scripts/bench-offline/run.mjs [--json] [--case " + CASES.join(",") + "] [--repeat 1..20] [--delay 0..1000 | --matrix] [--baseline <built-cli-directory>]\n       node scripts/bench-offline/run.mjs --routes [--json]  (run Vitest with command counters)\n       node scripts/bench-offline/run.mjs --recovery --help  (offline comparisons on Linux)\n       node scripts/bench-offline/run.mjs --chain [--kit DIR] [--repeat 1..20] [--json]  (verified test results on Linux)\n       node scripts/bench-offline/run.mjs --replies --help  (review replies on Linux)\nRequires the built local CLI, Node 22 and Git. No network or real credentials.");
+    console.log("Usage: node scripts/bench-offline/run.mjs [--json] [--case " + CASES.join(",") + "] [--repeat 1..20] [--delay 0..1000 | --matrix] [--baseline <built-cli-directory>]\n       node scripts/bench-offline/run.mjs --routes [--json]  (run Vitest with command counters)\n       node scripts/bench-offline/run.mjs --recovery --help  (offline comparisons on Linux)\n       node scripts/bench-offline/run.mjs --chain [--kit DIR] [--repeat 1..20] [--json]  (verified test results on Linux)\n       node scripts/bench-offline/run.mjs --replies --help  (review replies on Linux)\n       node scripts/bench-offline/run.mjs --review-read --help  (reuse a complete review on Linux)\nRequires the built local CLI, Node 22 and Git. No network or real credentials.");
     return 0;
   }
   if (o.matrix || o.baseline !== undefined) {
