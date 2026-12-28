@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { cachedFetch, newAdoCacheProcess } from "../src/lib/adoCache.js";
+import { repoClient } from "../src/lib/context.js";
+import { selectBuilds, summaryBuilds } from "../src/lib/pipeline.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, type Route } from "./helpers.js";
 
@@ -32,7 +35,7 @@ function setup(extra: Route[] = [], delay = 0) {
       { id: 9, status: "active", comments: [{ id: 1, content: "Check retention", commentType: "text" }] },
     ] } }) },
   ]);
-  const { ctx, lines } = ctxFor(makeRepo().dir, async (input, init) => {
+  const { ctx, lines, errs } = ctxFor(makeRepo().dir, async (input, init) => {
     now += delay;
     return f.fn(input, init);
   });
@@ -50,10 +53,134 @@ function setup(extra: Route[] = [], delay = 0) {
     return answer;
   };
   return {
+    ctx, lines, errs,
     wait, calls: f.calls, repoGets: () => f.calls.filter(c => repoPath.test(c.url)),
     policies: () => f.calls.filter(c => policyPath.test(c.url)).map(c => new URL(c.url).searchParams.get("artifactId")),
   };
 }
+
+describe("pipeline checks with a shortened PR response", () => {
+  const projectPath = (id: string) => `vstfs:///CodeReview/CodeReviewId/${id}/5`;
+  const nextProject = { ...project, id: "cccccccc-cccc-cccc-cccc-cccccccccccc" };
+  const status = async (w: ReturnType<typeof setup>) => {
+    expect(await main(["pipeline", "status", "--pr", "5", "--json"], w.ctx), w.errs.join("\n")).toBe(0);
+    return JSON.parse(w.lines.at(-1)!);
+  };
+
+  it.each(["status", "follow", "summary"])("looks up the repository once for %s and checks the current policy", async kind => {
+    const w = setup();
+    if (kind === "summary") {
+      const { client, root } = repoClient(w.ctx);
+      const sel = await selectBuilds(client, root, { pr: "5" });
+      expect(await summaryBuilds(client, sel)).toMatchObject({ uncertain: false, policy: { state: "ready" } });
+    } else if (kind === "follow") {
+      expect(await main(["pipeline", "follow", "--pr", "5", "--timeout", "1s"], w.ctx), w.errs.join("\n")).toBe(0);
+      expect(w.lines.join("\n")).toContain("finished green");
+    } else {
+      expect(await status(w)).toMatchObject([{ id: run.id, state: "succeeded" }]);
+    }
+    expect(w.policies()).toEqual([projectPath(project.id)]);
+    expect(w.repoGets()).toHaveLength(1);
+    expect(w.calls.every(c => c.method === "GET")).toBe(true);
+  });
+
+  it("uses a full PR without looking up the repository", async () => {
+    const w = setup([{ match: /pullrequests\/5\?/, respond: () => ({ body: { ...pr, repository: { ...repo, project } } }) }]);
+    expect(await status(w)).toMatchObject([{ id: run.id, state: "succeeded" }]);
+    expect(w.policies()).toEqual([projectPath(project.id)]);
+    expect(w.repoGets()).toHaveLength(0);
+  });
+
+  it("rechecks the project and its policies when the previous process has cached a different identity", async () => {
+    let active = project;
+    const w = setup([
+      { match: repoPath, respond: () => ({ body: { ...repo, project: active } }) },
+      { match: policyPath, respond: ({ url }) => ({ body: { value: [
+        { ...policy, status: new URL(url).searchParams.get("artifactId") === projectPath(nextProject.id) ? "rejected" : "approved" },
+      ] } }) },
+    ]);
+    delete w.ctx.env.DPEK_ADO_CACHE;
+    w.ctx.fetch = cachedFetch(w.ctx.fetch, w.ctx.env);
+    expect(await status(w)).toMatchObject([{ state: "succeeded" }]);
+    active = nextProject;
+    newAdoCacheProcess();
+    const { client } = repoClient(w.ctx);
+    const reads = w.repoGets().length;
+    expect(await client.get(client.repoPath())).toMatchObject({ project });
+    expect(w.repoGets()).toHaveLength(reads);
+    expect(await status(w)).toMatchObject([{ state: "policyBlocked" }]);
+    expect(w.policies()).toEqual([projectPath(project.id), projectPath(nextProject.id)]);
+    expect(w.repoGets()).toHaveLength(2);
+  });
+
+  it("checks a new policy address after a pending observation in the same follow command", async () => {
+    let polls = 0;
+    const w = setup([
+      { match: repoPath, respond: () => ({ body: { ...repo, project: polls ? nextProject : project } }) },
+      { match: policyPath, respond: () => ({ body: { value: [++polls === 1 ?
+        { ...policy, status: "running", context: { buildId: 99 } } : policy] } }) },
+    ]);
+    expect(await main(["pipeline", "follow", "--pr", "5", "--timeout", "45s"], w.ctx)).toBe(0);
+    expect(w.policies()).toEqual([projectPath(project.id), projectPath(nextProject.id)]);
+    expect(w.repoGets()).toHaveLength(2);
+  });
+
+  it("keeps the independent lookup for an incomplete identity", async () => {
+    let reads = 0;
+    const w = setup([{ match: repoPath, respond: () => ({ body: ++reads === 1 ? repo : { ...repo, project } }) }]);
+    expect(await status(w)).toMatchObject([{ state: "succeeded" }]);
+    expect(w.policies()).toEqual([projectPath(project.id)]);
+    expect(w.repoGets()).toHaveLength(2);
+  });
+
+  it.each([false, true])("rejects a different repository at the same address (PR includes id: %s)", async includeId => {
+    let reads = 0;
+    const other = { ...repo, id: "dddddddd-dddd-dddd-dddd-dddddddddddd", project };
+    const w = setup([
+      { match: /pullrequests\/5\?/, respond: () => ({ body: includeId ? { ...pr, repository: repo } : pr }) },
+      { match: repoPath, respond: () => ({ body: !includeId && ++reads === 1 ? repo : other }) },
+      { match: policyPath, respond: () => ({ body: { value: [] } }) },
+    ]);
+    expect(await status(w)).toMatchObject([{ state: "policyUnknown", policyState: "unknown" }]);
+    expect(w.policies()).toHaveLength(0);
+    expect(w.repoGets()).toHaveLength(includeId ? 1 : 2);
+  });
+
+  it("does not use a partial PR's policy approval for a different observed project", async () => {
+    const w = setup([
+      { match: /pullrequests\/5\?/, respond: () => ({ body: { ...pr, repository: { name: repo.name, project } } }) },
+      { match: repoPath, respond: () => ({ body: { ...repo, project: nextProject } }) },
+      { match: policyPath, respond: ({ url }) => ({ body: { value: [
+        { ...policy, status: new URL(url).searchParams.get("artifactId") === projectPath(nextProject.id) ? "rejected" : "approved" },
+      ] } }) },
+    ]);
+    expect(await status(w)).toMatchObject([{ state: "policyUnknown", policyState: "unknown" }]);
+    expect(w.policies()).toHaveLength(0);
+    expect(w.repoGets()).toHaveLength(1);
+  });
+
+  it.each(["repository", "project"])("keeps conflicting project ids unconfirmed even with a changed %s name", async field => {
+    const observed = field === "repository" ? { ...repo, name: "another-repository", project: nextProject }
+      : { ...repo, project: { ...nextProject, name: "another-project" } };
+    const w = setup([
+      { match: /pullrequests\/5\?/, respond: () => ({ body: { ...pr, repository: { name: repo.name, project } } }) },
+      { match: repoPath, respond: () => ({ body: observed }) },
+      { match: policyPath, respond: () => ({ body: { value: [] } }) },
+    ]);
+    expect(await w.wait()).toMatchObject({ done: false, review: { pipeline: "unconfirmed", runs: [] } });
+    expect(w.policies()).toHaveLength(0);
+  });
+
+  it("accepts the same repository and project regardless of UUID casing", async () => {
+    const w = setup([
+      { match: /pullrequests\/5\?/, respond: () => ({ body: { ...pr, repository: { name: repo.name, project } } }) },
+      { match: repoPath, respond: () => ({ body: { ...repo, id: repo.id.toUpperCase(), project: { ...project, id: project.id.toUpperCase() } } }) },
+    ]);
+    expect(await status(w)).toMatchObject([{ state: "succeeded" }]);
+    expect(w.policies()).toEqual([projectPath(project.id)]);
+    expect(w.repoGets()).toHaveLength(1);
+  });
+});
 
 describe("wait --after-push with a shortened PR response", () => {
   it.each([0, 25])("shares one repository read and keeps the live policy before the review (%i ms per request)", async delay => {

@@ -249,7 +249,10 @@ export function cachedFetch(base: typeof fetch, env: NodeJS.ProcessEnv, now: () 
     const file = fileOf(dirOf(env), kind, url);
     const t = now();
     const state = decision.getStore();
-    const hit = (mode === "stable" || state?.live) && LIVE.has(kind.name) ? undefined : read(file, kind, t);
+    // A shortened PR can make the repository response the only live proof of the policy's project.
+    // Keep the normal day-long cache for browsing, repository lists and unrelated project metadata.
+    const identity = state?.live && /^git\/repositories\/[^/]+\/?$/i.test(at.apiPath);
+    const hit = identity || (mode === "stable" || state?.live) && LIVE.has(kind.name) ? undefined : read(file, kind, t);
     if (hit) {
       if (state && LIVE.has(kind.name)) state.cached = true;
       perfRecord("net.cache", { method, ...urlForLog(url), kind: kind.name, ageMs: t - hit.t });

@@ -315,8 +315,21 @@ export async function currentBuildPolicy(client: AdoClient, sel: { prId?: number
   if (!sel.prId) return { state: "ready" };
   try {
     const { evaluations, noBuildReason } = await import("./policy.js");
-    const project = sel.pr?.repository?.project?.id ?? fallbackProjectId ?? (await repoInfo(client, true)).projectId;
-    if (!matchesAddress(client.remote.project, project)) throw new DpekError("cannot verify the project for the build policy check");
+    const repository = sel.pr?.repository;
+    const stated = repository?.project?.id;
+    if (stated && fallbackProjectId && identity(stated) !== identity(fallbackProjectId))
+      return { state: "unknown", summary: "the PR and the build repository disagree on the policy project" };
+    let project = stated ?? fallbackProjectId;
+    if (project === undefined) {
+      // The address can be a name. An intervening replacement at the same
+      // address must never vouch for a run verified against the first id.
+      const live = await withLiveReads(() => repoInfo(client, true));
+      const conflicts = (id?: string) => validAzureId(id) && identity(id) !== identity(live.id);
+      if (conflicts(repository?.id) || runs.some(r => r.freshness === "current" && conflicts(r.build.repository?.id)))
+        return { state: "unknown", summary: "the repository id changed before the build policy check" };
+      project = live.projectId;
+    }
+    if (!matchesAddress(client.remote.project, project, repository?.project?.name)) throw new DpekError("cannot verify the project for the build policy check");
     const policies = await evaluations(client, sel.prId, project);
     const builds = policies.filter((p) => p.kind === "build");
     const finished = new Set(runs.filter((r) => r.freshness === "current" && r.build.status === "completed").map((r) => r.build.id));
@@ -364,19 +377,31 @@ function repositoryMatcher(client: AdoClient, sel: Pick<Selection, "pr" | "queri
       if (name || (sel.prId && b.sourceBranch === `refs/pull/${sel.prId}/merge`)) return true;
       return undefined;
     }
-    resolvedId ??= client.get<PullRequest["repository"]>(client.repoPath()).then((r) => {
+    const read = () => client.get<PullRequest["repository"]>(client.repoPath());
+    resolvedId ??= (observed && sel.prId ? withLiveReads(read) : read()).then((r) => {
       // An id alone can still prove ownership. Only a complete, consistent pair can also address a policy.
       if (observed && sel.prId && sel.pr?.pullRequestId === sel.prId && validAzureId(r?.id) && validAzureId(r.project?.id) &&
         matchesAddress(client.remote.repo, r.id, r.name, sel.pr.repository?.name) &&
         matchesAddress(client.remote.project, r.project.id, r.project.name, sel.pr.repository?.project?.name)) {
         observed.id = identity(r.id);
         observed.projectId = r.project.id;
+      } else if (sel.prId && sel.pr?.repository?.project?.id && validAzureId(r?.project?.id)
+        && identity(sel.pr.repository.project.id) !== identity(r.project.id)) {
+        // A contradictory id still matters if a name mismatch prevented reuse of this response.
+        // Otherwise the old project's approval could validate a run in the replacement project.
+        return undefined;
       }
       return identity(r?.id);
     }, () => undefined);
     const actual = await resolvedId;
     return actual ? id === actual : undefined;
   };
+}
+
+function currentProject(observed: Partial<RepoInfo>, runs: CurrentRun[]): string | undefined {
+  if (observed.projectId && runs.some(r => r.freshness === "current" && identity(r.build.repository?.id) === observed.id))
+    return observed.projectId;
+  return undefined;
 }
 
 /** Build lists are project-wide. Check ownership before selecting a run, reading logs or choosing a definition.
@@ -437,7 +462,8 @@ export async function summaryBuilds(client: AdoClient, sel: Selection): Promise<
 }> {
   // Both phases classify rows from the same observation. Share just the
   // fallback identity lookup, while refs and policy are still checked live.
-  const belongs = repositoryMatcher(client, sel);
+  const observed: Partial<RepoInfo> = {};
+  const belongs = repositoryMatcher(client, sel, observed);
   const scoped = await repositoryBuilds(client, sel, true, belongs);
   if (sel.pr?.status && sel.pr.status !== "active") return scoped;
   const success = (b: Build) => b.status === "completed" && b.result === "succeeded";
@@ -450,7 +476,7 @@ export async function summaryBuilds(client: AdoClient, sel: Selection): Promise<
     const builds = scoped.builds.filter(b => !success(b) || current.has(b));
     const uncertain = scoped.uncertain || builds.length !== scoped.builds.length;
     if (uncertain || builds.length !== candidates.length || !sel.prId) return { builds, uncertain };
-    const policy = await currentBuildPolicy(client, sel, snapshot.runs);
+    const policy = await currentBuildPolicy(client, sel, snapshot.runs, currentProject(observed, snapshot.runs));
     return { builds, uncertain, policy };
   });
 }
@@ -558,8 +584,8 @@ export async function currentBuildSelection(
     return firstForeign!;
   });
   const result: CurrentSelection = { head, ...(verifyTarget ? { target } : {}), runs: picked };
-  if (observed.projectId && picked.some(r => r.freshness === "current" && identity(r.build.repository?.id) === observed.id))
-    result.policyProjectId = observed.projectId;
+  const project = currentProject(observed, picked);
+  if (project) result.policyProjectId = project;
   if (o.checkPolicy) result.policy = await currentBuildPolicy(client, sel, picked, result.policyProjectId);
   return result;
 }
@@ -683,7 +709,7 @@ export async function pipelineStatus(ctx: Ctx, o: SelectOpts & { json?: boolean 
   const rows = snapshot.runs.filter((r) => r.freshness !== "foreign");
   const latest = rows.map((r) => r.build);
   const policy = !closed && !o.run && !o.definition && rows.every((r) => isDone(r.build))
-    ? await currentBuildPolicy(client, sel, rows)
+    ? await currentBuildPolicy(client, sel, rows, snapshot.policyProjectId)
     : undefined;
   const shownState = (r: CurrentRun): string => {
     if (closed) return "closed";
@@ -785,7 +811,8 @@ export async function pipelineFollow(ctx: Ctx, o: SelectOpts & { timeout?: strin
     // the whole selection when every relevant run is verified and no separate PR build policy is still pending.
     let policy: BuildPolicyState | undefined;
     const draftWithoutRun = !!sel.pr?.isDraft && rows.length === 0;
-    if (!bad.length && !o.run && !o.definition && (done && allVerified || grace || draftWithoutRun)) policy = await currentBuildPolicy(client, sel, rows);
+    if (!bad.length && !o.run && !o.definition && (done && allVerified || grace || draftWithoutRun))
+      policy = await currentBuildPolicy(client, sel, rows, snapshot.policyProjectId);
     const verifiedGreen = done && allVerified && (!policy || policy.state === "ready");
     if (bad.length || verifiedGreen) {
       if (sel.prId && !linked) await (await import("./prTldr.js")).refreshTldr(ctx, client, sel.prId, { root, runs: latest.map((b) => ({ id: b.id, ok: !isBad(b) })) });
