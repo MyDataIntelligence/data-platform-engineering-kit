@@ -280,6 +280,7 @@ class Components(unittest.TestCase):
         before = info(self.old), info(self.new)
         with components.pair("cli", self.old, self.new) as (a, b, manifest):
             self.assertEqual(a, self.old)
+            self.assertEqual(set(manifest), {"previous", "current"})
             mixed = info(b)
             self.assertEqual(mixed["dist_sha256"], before[1]["dist_sha256"])
             for item in ("agents/main", "skills/code"):
@@ -305,14 +306,19 @@ class Components(unittest.TestCase):
         with self.assertRaises(ValueError), components.pair("cli", self.old, self.new):
             self.fail("linked pack file")
 
-    def install_plugins(self):
-        names = ["plugins/" + client + "/dpek-run-state.js" for client in ("opencode", "opencode2")]
+    def install_files(self, names):
         for root in (self.old, self.new):
             for name in names:
                 file = root / "pack" / name
                 file.parent.mkdir(parents=True)
                 file.write_text(root.name + name)
         return names
+
+    def install_plugins(self):
+        return self.install_files(["plugins/" + client + "/dpek-run-state.js" for client in ("opencode", "opencode2")])
+
+    def install_story_pr(self):
+        return self.install_files(["prompts/story-pr.md", "prompts/en/story-pr.md"])
 
     def test_run_state_is_explicit_and_both_controls_share_identical_runtime_bytes(self):
         names = self.install_plugins()
@@ -325,6 +331,7 @@ class Components(unittest.TestCase):
             with components.pair(kind, self.old, self.new, include_run_state=True) as (a, p, manifest):
                 kits = {"A": info(a), "P": info(p)}
                 components.verify_manifest(kind, manifest, kits, pinned)
+                self.assertEqual(set(manifest), {"previous", "current", "run_state"})
                 self.assertEqual(set(manifest["run_state"]), set(names))
                 for name in names:
                     self.assertEqual(manifest["run_state"][name], {
@@ -375,6 +382,7 @@ class Components(unittest.TestCase):
                 redirect_stdout(StringIO()) as out:
             self.assertEqual(repeat.component_trial(repeat.parse_args(options)), 0)
         measured = json.loads(out.getvalue())
+        self.assertEqual(set(measured), {"component", "kits", "run_state"})
         self.assertEqual(set(measured["run_state"]), set(names))
         for name in names:
             self.assertEqual(measured["run_state"][name]["current"],
@@ -411,6 +419,142 @@ class Components(unittest.TestCase):
         with patch.object(repeat, "BASE_KIT", pinned), self.assertRaisesRegex(components.ComponentError, "different"):
             repeat.component_trial(args)
 
+    def test_story_pr_checks_both_legs_with_or_without_run_state(self):
+        templates = self.install_story_pr()
+        for flags in ([], ["--check"], ["--run", "--output", "fresh"], ["--component", "cli"],
+                      ["--component", "agent", "--assess", "saved"]):
+            with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                repeat.parse_args(["--include-story-pr", *flags])
+        for plugins in (False, True):
+            groups = {"story_pr": templates}
+            flags = ["--include-story-pr"]
+            middle = None
+            if plugins:
+                groups["run_state"] = self.install_plugins()
+                flags.append("--include-run-state")
+            for kind in ("cli", "agent"):
+                with self.subTest(kind=kind, plugins=plugins):
+                    with self.assertRaisesRegex(components.ComponentError, "outside"), components.pair(
+                            kind, self.old, self.new, include_run_state=plugins):
+                        self.fail("unselected template changes")
+                    if plugins:
+                        with self.assertRaisesRegex(components.ComponentError, "outside"), components.pair(
+                                kind, self.old, self.new, include_story_pr=True):
+                            self.fail("unselected plugin changes")
+                    args = repeat.parse_args(["--component", kind, "--check", *flags,
+                                              "--kit", str(self.new), "--baseline", str(self.old)])
+                    with patch.object(repeat, "check_client"), patch.object(
+                            repeat, "BASE_KIT", repeat.run.kit_info(self.old)), redirect_stdout(StringIO()) as out:
+                        self.assertEqual(repeat.component_trial(args), 0)
+                    result = json.loads(out.getvalue())
+                    self.assertEqual(set(result), {"component", "kits", *groups})
+                    for group, names in groups.items():
+                        self.assertEqual(result[group], {name: {
+                            side: hashlib.sha256((kit / "pack" / name).read_bytes()).hexdigest()
+                            for side, kit in (("previous", self.old), ("current", self.new))
+                        } for name in names})
+                    if kind == "cli":
+                        middle = result["kits"]["P"]
+                        self.assertEqual(result["kits"]["A"], repeat.run.kit_info(self.old))
+                    else:
+                        self.assertEqual(result["kits"], {"A": middle, "P": repeat.run.kit_info(self.new)})
+
+    def test_story_pr_requires_both_templates_and_rejects_any_other_changes(self):
+        names = self.install_story_pr()
+        self.install_plugins()
+        options = dict(include_story_pr=True, include_run_state=True)
+        for kit in (self.old, self.new):
+            for name in names:
+                file = kit / "pack" / name
+                original = file.read_bytes()
+                file.unlink()
+                with self.assertRaisesRegex(components.ComponentError, "both templates"), components.pair(
+                        "cli", self.old, self.new, **options):
+                    self.fail("missing story-pr template")
+                file.write_bytes(original)
+        for name in ("prompts/other.md", "prompts/en/other.md", "prompts/de/story-pr.md", "plugins/other.js"):
+            file = self.new / "pack" / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("changed")
+            with self.assertRaisesRegex(components.ComponentError, "outside"), components.pair(
+                    "agent", self.old, self.new, **options):
+                self.fail("uncontrolled difference in pack")
+            file.unlink()
+        with components.pair("cli", self.old, self.new, **options) as (a, middle, manifest):
+            kits = {"A": repeat.run.kit_info(a), "P": repeat.run.kit_info(middle)}
+            for name in names:
+                self.assertEqual((middle / "pack" / name).read_bytes(), (self.new / "pack" / name).read_bytes())
+            for name in ("agents/main", "skills/code"):
+                self.assertEqual((middle / "pack" / name).read_bytes(), (self.old / "pack" / name).read_bytes())
+        metadata = manifest["story_pr"]
+        for invalid in (None, {}, True, names, {names[0]: metadata[names[0]]},
+                        {**metadata, "prompts/other.md": metadata[names[0]]}):
+            with self.assertRaises(components.ComponentError):
+                components.identities(dict(manifest, story_pr=invalid))
+        for name in names:
+            for side in ("previous", "current"):
+                altered = {**metadata, name: {**metadata[name], side: "0" * 64}}
+                with self.assertRaises(components.ComponentError):
+                    components.identities(dict(manifest, story_pr=altered))
+                forged = {**manifest, "story_pr": altered, side: {**manifest[side], name: "0" * 64}}
+                with self.assertRaisesRegex(components.ComponentError, "identities"):
+                    components.verify_manifest("cli", forged, kits, kits["A"])
+
+    def test_story_pr_runs_and_retries_require_identical_selections_even_for_identical_files(self):
+        from test_targets import infra, prepared, write_batch
+
+        self.install_plugins()
+        for name in self.install_story_pr():
+            (self.new / "pack" / name).write_bytes((self.old / "pack" / name).read_bytes())
+        for kind, (_, rep) in components.SETTINGS.items():
+            directory = self.root / kind
+            block = "K01", targets.MODELS[0], rep
+            plans = {tuple(flags): repeat.render_plan(flags) for flags in (
+                components.flags(kind), components.flags(kind, block))}
+
+            def collect(command, **kwargs):
+                output = Path(command[command.index("--output") + 1])
+                flags = command[command.index("--run") + 1:command.index("--kit")]
+                batch = prepared(json.loads(plans[tuple(flags)]))
+                for arm, option in (("A", "--baseline"), ("P", "--kit")):
+                    kit = Path(command[command.index(option) + 1])
+                    batch.design["kits"][arm].update(repeat.run.kit_info(kit))
+                if output == directory:
+                    infra(batch.unique((*block, "P")))
+                write_batch(output, batch)
+                return repeat.sp.CompletedProcess(command, 0)
+
+            args = ["--component", kind, "--run", "--kit", str(self.new), "--baseline", str(self.old),
+                    "--include-run-state"]
+            retry = ["--retry", str(directory), *map(str, block)]
+            assess = repeat.parse_args(["--component", kind, "--assess", str(directory), "--json"])
+            with (
+                self.subTest(kind=kind),
+                patch.object(repeat, "check_client"),
+                patch.object(repeat, "BASE_KIT", repeat.run.kit_info(self.old)),
+                patch.object(repeat, "render_plan", side_effect=lambda flags: plans[tuple(flags)]),
+                patch.object(repeat.sp, "run", side_effect=collect) as launch,
+            ):
+                initial = repeat.parse_args([*args, "--include-story-pr", "--output", str(directory)])
+                self.assertEqual(repeat.component_trial(initial), 0)
+                manifest = targets.read_object(directory / "components.json")
+                with self.assertRaisesRegex(repeat.RepeatError, "changed"):
+                    repeat.component_trial(repeat.parse_args([*args, *retry]))
+                self.assertFalse(repeat.archive_root(directory).exists())
+                self.assertEqual(repeat.component_trial(repeat.parse_args([*args, "--include-story-pr", *retry])), 0)
+                saved = repeat.archive_root(directory) / repeat.block_name(block) / "results/components.json"
+                self.assertEqual(targets.read_object(saved), manifest)
+                with redirect_stdout(StringIO()) as out:
+                    self.assertEqual(repeat.component_trial(assess), 0)
+                report = json.loads(out.getvalue())
+                for group in ("run_state", "story_pr"):
+                    self.assertEqual(report[group], manifest[group])
+                self.assertEqual(launch.call_count, 2)
+                del manifest["story_pr"]
+                saved.write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(components.ComponentError, "different"):
+                    repeat.component_trial(assess)
+
     def test_local_probe_never_fetches_and_no_run_can_replace_an_output(self):
         options = ["--component", "agent", "--kit", str(self.new)]
         with patch.object(repeat, "npm_pack", side_effect=AssertionError), \
@@ -419,7 +563,9 @@ class Components(unittest.TestCase):
                 repeat.component_trial(repeat.parse_args([*options, "--check"]))
             with redirect_stdout(StringIO()) as out:
                 repeat.component_trial(repeat.parse_args([*options, "--check", "--baseline", str(self.old)]))
-            self.assertEqual(json.loads(out.getvalue())["kits"]["P"], repeat.run.kit_info(self.new))
+            measured = json.loads(out.getvalue())
+            self.assertEqual(set(measured), {"component", "kits"})
+            self.assertEqual(measured["kits"]["P"], repeat.run.kit_info(self.new))
             with self.assertRaises(repeat.RepeatError):
                 repeat.component_trial(repeat.parse_args([*options, "--run", "--output", str(self.root)]))
 

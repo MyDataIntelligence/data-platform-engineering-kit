@@ -17,6 +17,7 @@ import targets
 SETTINGS = {"cli": (150342, 241), "agent": (150343, 242)}
 TEXT = ("agents", "skills")
 RUN_STATE = ("plugins/opencode/dpek-run-state.js", "plugins/opencode2/dpek-run-state.js")
+STORY_PR = ("prompts/story-pr.md", "prompts/en/story-pr.md")
 ARMS = ("A", "P")
 METRICS = ("seconds", "total", "uncached", "tool_calls", "api_requests", "user_messages")
 
@@ -62,12 +63,24 @@ def pack_digest(files):
     return digest.hexdigest()
 
 
-def run_state_files(manifest):
-    """Keep the two known installer inputs auditable without allowing a plugin directory."""
+def file_pairs(manifest, names, missing):
+    """Record both digests for each exact file, without allowing a whole directory."""
     try:
-        return {name: {side: manifest[side][name] for side in ("previous", "current")} for name in RUN_STATE}
+        return {name: {side: manifest[side][name] for side in ("previous", "current")} for name in names}
     except KeyError:
-        raise ComponentError("The run-state comparison needs both plugins in both builds.") from None
+        raise ComponentError(missing) from None
+
+
+def run_state_files(manifest):
+    return file_pairs(manifest, RUN_STATE, "The run-state comparison needs both plugins in both builds.")
+
+
+def story_pr_files(manifest):
+    return file_pairs(manifest, STORY_PR, "The story-pr comparison needs both templates in both builds.")
+
+
+def included_files(manifest):
+    return {key: manifest[key] for key in ("run_state", "story_pr") if key in manifest}
 
 
 def identities(manifest):
@@ -78,6 +91,10 @@ def identities(manifest):
         if manifest["run_state"] != run_state_files(manifest):
             raise ComponentError("The run-state digests do not match the two installed plugins.")
         runtime.update(RUN_STATE)
+    if "story_pr" in manifest:
+        if manifest["story_pr"] != story_pr_files(manifest):
+            raise ComponentError("The story-pr digests do not match the two installed templates.")
+        runtime.update(STORY_PR)
 
     def fixed(files):
         return {k: v for k, v in files.items() if k not in runtime and k.split("/")[0] not in TEXT}
@@ -105,11 +122,13 @@ def save_manifest(directory, manifest):
 
 
 @contextmanager
-def pair(component, previous, current, *, include_run_state=False):
+def pair(component, previous, current, *, include_run_state=False, include_story_pr=False):
     """The middle kit uses the candidate CLI with both 1.4.0 text trees intact."""
     manifest = {"previous": pack_files(previous), "current": pack_files(current)}
     if include_run_state:
         manifest["run_state"] = run_state_files(manifest)
+    if include_story_pr:
+        manifest["story_pr"] = story_pr_files(manifest)
     _, mixed, new = identities(manifest)
     if component == "cli":
         changed = run.digest_tree(current / "dist") != run.digest_tree(previous / "dist")
