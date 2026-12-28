@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { commands, main } from "../src/router.js";
 import * as reviewTodos from "../src/lib/reviewTodos.js";
+import { getStatus } from "../src/lib/status.js";
 import { ctxFor, fakeFetch, sh, tmp, write } from "./helpers.js";
 import { makeNamedRepo, newParent, storyRoutes } from "./parity-helpers.js";
 
@@ -12,7 +13,7 @@ const listed = (pullRequestId: number, target: string, status = "active") => ({
   lastMergeSourceCommit: { commitId: "b".repeat(40) }, repository: { project: { id: "project" } },
 });
 
-function setup(mode: "one" | "completed" | "same-page" | "two-pages", set = false) {
+function setup(mode: "one" | "completed" | "same-page" | "two-pages", set = false, change = {}) {
   const parent = newParent();
   const a = makeNamedRepo(parent, "repo-a");
   const repos = [{ name: "repo-a", source: a.dir, path: a.dir }];
@@ -33,7 +34,7 @@ function setup(mode: "one" | "completed" | "same-page" | "two-pages", set = fals
       return { body: { value }, ...(mode === "two-pages" ? { headers: { "x-ms-continuationtoken": "next" } } : {}) };
     } },
     { match: /repositories\/repo-b\/pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [] } }) },
-    { match: /pullrequests\/41\?/, respond: () => ({ body: first }) },
+    { match: /pullrequests\/41\?/, respond: () => ({ body: { ...first, ...change } }) },
     { match: /pullrequests\/41\/threads/, respond: () => ({ body: { value: [] } }) },
     { match: /\/refs\?/, respond: () => ({ body: { value: [{ name: first.sourceRefName, objectId: first.lastMergeSourceCommit.commitId }] } }) },
     { match: /policy\/evaluations/, respond: () => ({ body: { value: [] } }) },
@@ -49,6 +50,17 @@ function setup(mode: "one" | "completed" | "same-page" | "two-pages", set = fals
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+it.each([{ pullRequestId: 42 }, { status: undefined }, { repository: { name: "another-repo" } }])(
+  "keeps a rejected PR detail out of publication and review callbacks (%o)", async change => {
+    const sync = vi.spyOn(reviewTodos, "syncReviewTodos");
+    const onActive = vi.fn();
+    const { ctx } = setup("one", false, change);
+    const result = await getStatus(ctx, { reviewTodos: true, onActive });
+    expect(result.checks).not.toBe("green");
+    expect(onActive).not.toHaveBeenCalled();
+    expect(sync).not.toHaveBeenCalled();
+  });
 
 it.each(["same-page", "two-pages"] as const)("reports ambiguity in text and JSON for %s", async (mode) => {
   const sync = vi.spyOn(reviewTodos, "syncReviewTodos");

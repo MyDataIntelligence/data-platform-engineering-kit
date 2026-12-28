@@ -1,4 +1,4 @@
-import { AdoClient, findActivePr, getPr, parseRemote, shortBranch, singleBranchPr, type AdoRemote, type PullRequest } from "./ado.js";
+import { AdoClient, findActivePr, getPr, parseRemote, shortBranch, singleBranchPr, uuidAddress, type AdoRemote, type PullRequest } from "./ado.js";
 import { makeAuth } from "./auth.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError, PrSelectionError } from "./errors.js";
@@ -67,8 +67,7 @@ export async function getRequestedPr(client: AdoClient, id: number, rawDescripti
 /** Compare only like identifiers. Verification needs a positive match even if the service omits names. */
 export function matchesPrRepository(client: AdoClient, pr: PullRequest, requireMatch = false): boolean {
   const matches = (value: string, metadata?: { id?: string; name?: string }): boolean => {
-    const byId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
-    const known = byId ? metadata?.id : metadata?.name;
+    const known = uuidAddress(value) ? metadata?.id : metadata?.name;
     return typeof known === "string" && known ? known.toLowerCase() === value.toLowerCase() : !requireMatch;
   };
   return matches(client.remote.repo, pr.repository) && matches(client.remote.project, pr.repository?.project);

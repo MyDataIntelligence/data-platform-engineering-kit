@@ -3,8 +3,8 @@ import { deliver } from "./notifyPolicy.js";
 import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { uptime } from "node:os";
 import { join } from "node:path";
-import { branchRef, findActivePr, getPr, type AdoClient, type AdoRemote } from "./ado.js";
-import { uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
+import { branchRef, findActivePr, type AdoClient, type AdoRemote } from "./ado.js";
+import { getRequestedPr, matchesPrRepository, prIdIn, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
 import { sawActivePr } from "./prTarget.js";
 import { configHome } from "./configHome.js";
 import { dpekDir, ensureDir } from "./dpekDir.js";
@@ -18,7 +18,6 @@ import {
   currentBuildPolicy, currentBuildSelection, failedSteps, NO_RUN_FOR_HEAD_MS,
   parseDuration, selectBuilds, sha7, type Build, type BuildPolicyState, type CurrentSelection, type PipelinePr, type RunFreshness,
 } from "./pipeline.js";
-import { prIdIn } from "./prRef.js";
 
 export type Until = "done" | "comment" | "vote";
 export const UNTILS: Until[] = ["done", "comment", "vote"];
@@ -322,10 +321,16 @@ export interface SnapshotReads {
   pr?: PipelinePr;
   threads?: ThreadView[];
   snapshot?: Snapshot;
+  /** Foreground review without logs: run IDs and states with a readable failure step in the last poll. */
+  detailedFailures?: Map<number, string>;
   /** Only the foreground opt-in keeps the first known failed step's log locator, never its text. */
   wantFailedLog?: boolean;
   failedLogTarget?: { client: AdoClient; run: number; log: number };
 }
+
+type Revision = Pick<Snapshot, "prId" | "head" | "merge" | "target" | "mergeTarget">;
+const revisionChanged = (prev: Revision, cur: Revision) =>
+  cur.prId !== prev.prId || cur.head !== prev.head || cur.merge !== prev.merge || cur.target !== prev.target || cur.mergeTarget !== prev.mergeTarget;
 
 interface SnapshotOptions {
   deferFailedDetails?: boolean;
@@ -369,7 +374,12 @@ export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<W
   if (!prId && branch) prId = source ? bound?.pullRequestId : (await findActivePr(client, branch))?.pullRequestId;
   // Share the complete PR with the concurrent build query and with foreground consumers.
   const id = prId;
-  const detail = (source && bound ? verifiedBranchPr(client, bound, source) : id ? getPr(client, id) : undefined) as Promise<Pr> | undefined;
+  const detail = (source && bound ? verifiedBranchPr(client, bound, source) : id ? getRequestedPr(client, id) : undefined)?.then(pr => {
+    if (!matchesPrRepository(client, pr)) throw new PrSelectionError(`cannot verify the repository of PR !${id}`);
+    if (!["active", "completed", "abandoned"].includes(pr.status))
+      throw new PrSelectionError(`cannot verify the status of PR !${id}`);
+    return pr as Pr;
+  });
   const [pr, sel, concurrentThreads] = await Promise.all([
     detail,
     selectBuilds(client, root, id ? { pr: String(id) } : { branch }, detail),
@@ -387,8 +397,8 @@ export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<W
   const current = relevant.filter((r) => r.freshness === "current");
   const verifyPolicy = pr?.status === "active" && (!relevant.length ||
     current.length > 0 && current.every((r) => r.build.status === "completed" && !isBad(r.build)));
-  const policy = verifyPolicy ? await currentBuildPolicy(client, sel, relevant) : undefined;
-  const builds = relevant.map(({ build: b, freshness, commit }) => ({
+  const policy = verifyPolicy ? await currentBuildPolicy(client, sel, relevant, selected.policyProjectId) : undefined;
+  const builds: Snapshot["builds"] = relevant.map(({ build: b, freshness, commit }) => ({
     id: b.id,
     name: b.definition?.name ?? "pipeline",
     number: b.buildNumber ?? String(b.id),
@@ -400,16 +410,27 @@ export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<W
     freshness,
     ...(freshness === "earlier" ? { earlier: true } : {}),
   }));
-  const failedLogTarget = o.deferFailedDetails ? undefined : await readFailedDetails(client, builds, reads?.wantFailedLog);
+  const result = { prId, prStatus: pr?.status, draft: pr?.isDraft, builds,
+    merge: pr?.lastMergeCommit?.commitId, target: selected.target, mergeTarget: pr?.lastMergeTargetCommit?.commitId, targetRef: pr?.targetRefName, projectId: pr?.repository?.project?.id, ...(selected.head ? { head: selected.head } : {}),
+    ...(sel.source ? { source: sel.source } : {}), ...(policy ? { policy } : {}) };
+  // diffSnapshots reports a completed failure only once. Keep the first timeline before the threads,
+  // and never carry a step or log into the next poll. A running attempt drops its ID from the map.
+  const prev = reads?.snapshot;
+  const known = reads?.detailedFailures?.size && !reads.wantFailedLog && prev && prId && result.head && result.merge &&
+    !revisionChanged(prev, result) && prev.targetRef === result.targetRef && prev.source === result.source &&
+    prev.projectId === result.projectId && reads.pr?.repository?.id === pr?.repository?.id &&
+    new Set(prev.builds.map(b => b.id)).size === prev.builds.length ? reads.detailedFailures : undefined;
+  const needed = known ? builds.filter(b => known.get(b.id) !== b.state) : builds;
+  const failedLogTarget = o.deferFailedDetails ? undefined : await readFailedDetails(client, needed, reads?.wantFailedLog);
   const threads = concurrentThreads ?? (id ? await getThreads(client, id, undefined, true) : []);
   const commentIds = threads.flatMap((t) => t.comments.map((c) => `${t.threadId}:${c.id}`));
   const openThreads = threads.filter((t) => ["active", "pending", ""].includes(t.status)).map((t) => t.threadId);
   const votes: Record<string, number> = {};
   for (const r of pr?.reviewers ?? []) votes[r.displayName ?? "?"] = r.vote ?? 0;
-  const snapshot = { prId, prStatus: pr?.status, draft: pr?.isDraft, builds,
-    merge: pr?.lastMergeCommit?.commitId, target: selected.target, mergeTarget: pr?.lastMergeTargetCommit?.commitId, targetRef: pr?.targetRefName, projectId: pr?.repository?.project?.id, ...(selected.head ? { head: selected.head } : {}),
-    ...(sel.source ? { source: sel.source } : {}), ...(policy ? { policy } : {}), comments: commentIds.length, commentIds, openThreads, votes };
+  const snapshot = { ...result, comments: commentIds.length, commentIds, openThreads, votes };
   if (reads) {
+    if (reads.detailedFailures) reads.detailedFailures = new Map(builds
+      .filter(b => b.bad && (b.failed || known?.get(b.id) === b.state)).map(b => [b.id, b.state]));
     Object.assign(reads, { pr, threads, snapshot });
     if (reads.wantFailedLog) reads.failedLogTarget = failedLogTarget;
   }
@@ -645,7 +666,7 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
       });
       first = undefined;
       if (!prev && deps.onFirstSnapshot) await deps.onFirstSnapshot();
-      const changed = prev && (cur.prId !== prev.prId || cur.head !== prev.head || cur.merge !== prev.merge || cur.target !== prev.target || cur.mergeTarget !== prev.mergeTarget);
+      const changed = prev && revisionChanged(prev, cur);
       const freshPolicy = cur.policy;
       if (changed) {
         quietSince = undefined;
@@ -704,8 +725,10 @@ export async function runWatch(ctx: Ctx, spec: WatchSpec, deps: RunDeps = {}): P
       const waiting = deps.record === false;
       // The branch verification helpers report these identity errors. Unlike a transient network failure, they
       // require the caller to choose a PR and cannot be reported as a successful result from the previous poll.
-      if (waiting && deps.explicitBranch && e instanceof PrSelectionError) {
-        return { reason: "branch-selection", events: all, error: `${errorLine(e.problem)}; pass --pr <number|url>` };
+      if (waiting && e instanceof PrSelectionError) {
+        if (deps.explicitBranch) return { reason: "branch-selection", events: all, error: `${errorLine(e.problem)}; pass --pr <number|url>` };
+        // A bad observation must not inherit the previous poll's status, even on timeout.
+        return { reason: "error", events: all, error: errorLine(e.problem) };
       }
       if (waiting && cannotHeal(e)) throw e;
       // `dpek wait` ends when it could not read the thing at all (the same call again says the same, or works); a watch in
