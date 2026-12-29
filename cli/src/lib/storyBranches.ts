@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import type { AdoClient, PullRequest } from "./ado.js";
+import { validAzureId, type AdoClient, type PullRequest } from "./ado.js";
+import { withLiveReads } from "./adoCache.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError, NOT_A_STORY_EXIT } from "./errors.js";
 import { currentBranch, repoRoot } from "./git.js";
@@ -30,7 +31,9 @@ import {
 import { cloneNotFoundMessage } from "./findClone.js";
 import { branchExists, checkLinkable } from "./story-flow.js";
 import { loadTeam, type TeamConfig } from "./team.js";
-import { addArtifactLink, branchArtifact, getWorkItem, repoInfo, type WorkItem } from "./workitems.js";
+import { trace } from "./trace.js";
+import { addArtifactLink, artifactKey, branchArtifact, getWorkItem, readWorkItem, repoInfo, type WorkItem } from "./workitems.js";
+import { unlinkRelation } from "./workitemUnlink.js";
 import type { WhenExists } from "./existingWorktree.js";
 
 /**
@@ -277,6 +280,13 @@ class NotAStory extends DpekError {
   readonly exitCode = NOT_A_STORY_EXIT;
 }
 
+function branchClient(ctx: Ctx, story: AdoClient, dir: string): AdoClient {
+  const repo = clientForDir(ctx, dir);
+  if (story.remote.org.toLowerCase() !== repo.remote.org.toLowerCase())
+    throw new DpekError("The story and the branch must belong to the same Azure DevOps organisation.");
+  return repo;
+}
+
 export async function linkStoryBranches(ctx: Ctx, o: { id: number; branches: string[]; repo?: string; current?: boolean; now?: number }): Promise<string[]> {
   const { client } = repoClient(ctx);
   const r = repoDir(ctx, o.repo);
@@ -284,18 +294,19 @@ export async function linkStoryBranches(ctx: Ctx, o: { id: number; branches: str
   const t = team(ctx).team;
   // checked for every branch before the first link is made
   for (const b of branches) checkLinkable(r.dir, t, b, { named: o.branches.length > 0, story: o.id });
+  const repo = branchClient(ctx, client, r.dir);
   const wi = await getWorkItem(client, o.id);
   // a branch named for a task, an epic or a test case is no story branch (a type that could not be read is not refused)
   const types = [...new Set([t.workItems?.storyType, ...STORY_TYPES, "Bug"].filter((x): x is string => !!x))];
   if (wi.type && !types.some((x) => x.toLowerCase() === wi.type.toLowerCase())) {
     throw new NotAStory(`work item ${o.id} is a ${wi.type}, not a story (${types.join(", ")}): link the branch to its story with dpek story branches link --id <story>, or, when ${wi.type} is your team's story type: dpek team set workItems.storyType "${wi.type}"; nothing was linked`);
   }
-  const info = await repoInfo(clientForDir(ctx, r.dir));
+  const info = await repoInfo(repo, true);
   const lines: string[] = [];
   for (const [i, b] of branches.entries()) {
     const added = await addArtifactLink(client, wi, branchArtifact(info, b), "Branch");
     const wt = listWorktrees(r.dir).find((w) => w.branch === b)?.path;
-    updateStoryWorktrees(fileOf(r.dir), (d) => linkBranch(d, { storyId: o.id, branch: b, worktree: wt, current: !!o.current && i === branches.length - 1 }, o.now ?? Date.now()));
+    if (!trace.dryRun) updateStoryWorktrees(fileOf(r.dir), (d) => linkBranch(d, { storyId: o.id, branch: b, worktree: wt, current: !!o.current && i === branches.length - 1 }, o.now ?? Date.now()));
     lines.push(`${r.name}: '${b}' ${added ? "linked to" : "was already linked to"} story ${o.id}${o.current && i === branches.length - 1 ? " ★" : ""}`);
   }
   return lines;
@@ -304,13 +315,26 @@ export async function linkStoryBranches(ctx: Ctx, o: { id: number; branches: str
 export async function unlinkStoryBranch(ctx: Ctx, o: { id: number; branch: string; repo?: string }): Promise<string> {
   const { client } = repoClient(ctx);
   const r = repoDir(ctx, o.repo);
-  const info = await repoInfo(clientForDir(ctx, r.dir));
-  const url = branchArtifact(info, o.branch).toLowerCase();
-  const wi = await getWorkItem(client, o.id);
-  const idx = wi.relations.findIndex((x) => x.rel === "ArtifactLink" && decodeURIComponent(x.url).toLowerCase() === decodeURIComponent(url));
-  if (idx >= 0) await client.jsonPatch("PATCH", `wit/workitems/${o.id}`, [{ op: "remove", path: `/relations/${idx}` }]);
-  updateStoryWorktrees(fileOf(r.dir), (d) => unlinkBranch(d, o.branch));
-  return `${r.name}: '${o.branch}' unlinked from story ${o.id}${idx >= 0 ? "" : " (it had no Azure DevOps link)"}; the branch itself stays`;
+  const repo = branchClient(ctx, client, r.dir);
+  const info = await withLiveReads(() => repoInfo(repo, true));
+  if (!validAzureId(info.projectId) || !validAzureId(info.id))
+    throw new DpekError("Cannot verify the project and repository. Nothing unlinked.");
+  const key = artifactKey(branchArtifact(info, o.branch));
+  const wi = await withLiveReads(() => readWorkItem(client, o.id));
+  const removed = await unlinkRelation(client, o.id, wi, (x) => x.rel === "ArtifactLink" && artifactKey(x.url) === key);
+  if (!trace.dryRun) {
+    try {
+      const file = fileOf(r.dir);
+      if (existsSync(file)) updateStoryWorktrees(file, (d) => {
+        const entry = d.branches[o.branch];
+        if (entry?.storyId !== o.id || entry.branch !== o.branch) return undefined;
+        return unlinkBranch(d, o.branch);
+      }, { requireLock: true });
+    } catch (e) {
+      throw new DpekError(`Story ${o.id} has no Azure DevOps link to '${o.branch}'. Local cleanup failed: ${(e as Error).message}`);
+    }
+  }
+  return `${r.name}: '${o.branch}' unlinked from story ${o.id}${removed ? "" : " (it had no Azure DevOps link)"}. The branch itself stays.`;
 }
 
 /** ★ / old / parked and the label: local only, no network. One star per story per repository. */

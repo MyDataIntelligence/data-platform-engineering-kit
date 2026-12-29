@@ -3,11 +3,13 @@ import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, type Route } from "./helpers.js";
 
 const NL = String.fromCharCode(10);
+const PROJECT = "11111111-2222-3333-4444-555555555555";
+const REPOSITORY = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const GUID = "11111111-2222-3333-4444-555555555555";
 
 function base(extra: Route[] = [], status = "active"): Route[] {
   return [
-    { match: /_apis\/git\/repositories\/test-repo\?/, respond: () => ({ body: { id: "repo-guid", project: { id: "proj-guid" } } }) },
+    { match: /_apis\/git\/repositories\/test-repo\?/, respond: () => ({ body: { id: REPOSITORY, project: { id: PROJECT } } }) },
     { match: /pullrequests\/7\?/, respond: () => ({ body: { pullRequestId: 7, status } }) },
     ...extra,
   ];
@@ -125,12 +127,12 @@ describe("dpek pr administration", () => {
   it("links and unlinks a work item and lists iterations", async () => {
     const { dir } = makeRepo();
     const patches: any[] = [];
-    const art = "vstfs:///Git/PullRequestId/proj-guid%2Frepo-guid%2F7";
+    const art = `vstfs:///Git/PullRequestId/${PROJECT}%2F${REPOSITORY}%2F7`;
     const r = base([
       { match: /pullrequests\/7\/workitems\?/, respond: () => ({ body: { value: [{ id: "12" }] } }) },
-      { match: /wit\/workitems\/12\?.*expand/i, respond: () => ({ body: { relations: [{ rel: "Hyperlink", url: "http://x" }, { rel: "ArtifactLink", url: art }] } }) },
+      { match: /wit\/workitems\/12\?.*expand/i, respond: () => ({ body: { id: 12, rev: 6, relations: [{ rel: "Hyperlink", url: "http://x" }, { rel: "ArtifactLink", url: art }] } }) },
       { match: /wit\/workitems\?ids=12&.*fields/, respond: () => ({ body: { value: [{ id: 12, fields: { "System.Title": "Export totals", "System.State": "Active" } }] } }) },
-      { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: {} }) },
+      { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: { id: 12, rev: 7 } }) },
       { match: /pullrequests\/7\/iterations\?/, respond: () => ({ body: { value: [{ id: 1, createdDate: "2026-11-10T10:00:00Z", sourceRefCommit: { commitId: "abcdef123456" }, description: "first push" }] } }) },
     ]);
     const l = ctxFor(dir, fakeFetch(r).fn);
@@ -139,7 +141,7 @@ describe("dpek pr administration", () => {
     expect(await main(["pr", "workitems", "add", "--pr", "7", "--work-item", "AB#12"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
     expect(patches[0]).toEqual([{ op: "add", path: "/relations/-", value: { rel: "ArtifactLink", url: art, attributes: { name: "Pull Request" } } }]);
     expect(await main(["pr", "workitems", "remove", "--pr", "7", "--work-item", "12"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
-    expect(patches[1]).toEqual([{ op: "remove", path: "/relations/1" }]);
+    expect(patches[1]).toEqual([{ op: "test", path: "/rev", value: 6 }, { op: "remove", path: "/relations/1" }]);
     const it = ctxFor(dir, fakeFetch(r).fn);
     expect(await main(["pr", "iterations", "--pr", "7"], it.ctx)).toBe(0);
     expect(it.lines.join(NL)).toMatch(/1\s+2026-11-10\s+abcdef12\s+first push/);
@@ -171,10 +173,10 @@ describe("dpek pr administration", () => {
   it("unlinks a work item only from the revision it read", async () => {
     const { dir } = makeRepo();
     const patches: any[] = [];
-    const art = "vstfs:///Git/PullRequestId/proj-guid%2Frepo-guid%2F7";
+    const art = `vstfs:///Git/PullRequestId/${PROJECT}%2F${REPOSITORY}%2F7`;
     const r = base([
-      { match: /wit\/workitems\/12\?.*expand/i, respond: () => ({ body: { rev: 9, relations: [{ rel: "ArtifactLink", url: art }] } }) },
-      { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: {} }) },
+      { match: /wit\/workitems\/12\?.*expand/i, respond: () => ({ body: { id: 12, rev: 9, relations: [{ rel: "ArtifactLink", url: art.replaceAll("%2F", "/") }] } }) },
+      { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: { id: 12, rev: 10 } }) },
     ]);
     expect(await main(["pr", "workitems", "remove", "--pr", "7", "--work-item", "12"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
     expect(patches[0]).toEqual([{ op: "test", path: "/rev", value: 9 }, { op: "remove", path: "/relations/0" }]);

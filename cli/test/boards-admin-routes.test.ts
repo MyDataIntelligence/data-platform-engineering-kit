@@ -67,11 +67,11 @@ describe("board administration through the CLI router", () => {
   it("links and unlinks the requested item and guards stale indices and tags by revision", async () => {
     const { api, execute } = world([
       { match: /wit\/workitems\/12\?.*relations/i, respond: () => ({ body: { id: 12, rev: 8, relations: [
-        { rel: "System.LinkTypes.Related", url: "https://example.test/_apis/wit/workItems/22" },
-        { rel: "System.LinkTypes.Related", url: "https://example.test/_apis/wit/workItems/31" },
+        { rel: "System.LinkTypes.Related", url: "https://dev.azure.com/other-org/_apis/wit/workItems/31" },
+        { rel: "System.LinkTypes.Related", url: "https://dev.azure.com/ferron-org/test-project/_apis/wit/workItems/31" },
       ] } }) },
       { match: /wit\/workitems\/12\?.*fields=System\.Tags/i, respond: () => ({ body: { id: 12, rev: 9, fields: { "System.Tags": "Open; Review" } } }) },
-      { method: "PATCH", match: /wit\/workitems\/12\?/i, respond: () => ({ body: {} }) },
+      { method: "PATCH", match: /wit\/workitems\/12\?/i, respond: () => ({ body: { id: 12, rev: 9 } }) },
     ]);
     expect(await execute(["boards", "link", "--id", "12", "--type", "related", "--to", "31"])).toEqual({ id: 12, type: "related", to: 31, linked: true });
     expect(await execute(["boards", "unlink", "--id", "12", "--type", "related", "--to", "31"])).toEqual({ id: 12, type: "related", to: 31, linked: false });

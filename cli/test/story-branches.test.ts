@@ -40,6 +40,31 @@ const run = async (dir: string, routes: Route[], argv: string[]) => {
 
 const state = (dir: string) => readStoryWorktrees(storyWorktreesFileFor(dir)!).branches;
 
+const projectId = "22222222-2222-2222-2222-222222222222";
+const repoId = "33333333-3333-3333-3333-333333333333";
+const name = "feature/9-Export";
+const target = { rel: "ArtifactLink", url: `vstfs:///Git/Ref/${projectId}%2F${repoId}%2FGBfeature%2F9-Export` };
+const unlink = ["story", "branches", "unlink", "--id", "9", "--branch", name];
+const item = { id: 9, rev: 7, relations: [target] };
+
+function unlinkRoutes(body: unknown = item, patch: Route["respond"] = () => ({ body: { id: 9, rev: 8 } })): Route[] {
+  return [
+    { match: /_apis\/git\/repositories\/repo-a\?/, respond: () => ({ body: { id: repoId, project: { id: projectId } } }) },
+    { match: /wit\/workitems\/9\?.*relations/i, respond: () => ({ body }) },
+    { match: /wit\/workitems\/9\?/, method: "PATCH", respond: patch },
+  ];
+}
+
+async function marked(id = 9) {
+  const { a } = world();
+  sh(a.dir, ["branch", name]);
+  const r = await run(a.dir, [], ["story", "branches", "mark", "--branch", name, "--id", String(id), "--status", "current", "--label", "keep"]);
+  expect(r.code).toBe(0);
+  const file = storyWorktreesFileFor(a.dir)!;
+  expect(state(a.dir)[name].storyId).toBe(id);
+  return { dir: a.dir, file, before: readFileSync(file, "utf8") };
+}
+
 describe("dpek story branches link / mark / unlink", () => {
   it("links several branches in Azure DevOps (Development) and locally; the last one with --current gets the star", async () => {
     const { a } = world();
@@ -109,17 +134,144 @@ describe("dpek story branches link / mark / unlink", () => {
     expect(feature.err).toBe("");
   });
 
-  it("unlink removes the Development link and the local entry; the branch stays", async () => {
+  it("links two distinct Git names even when only their case differs", async () => {
     const { a } = world();
-    sh(a.dir, ["branch", "feature/9-export"]);
-    const link = ref("repo-a", "feature/9-export");
-    const { routes, patches } = ado([{ rel: "System.LinkTypes.Hierarchy-Reverse", url: "x" }, link]);
-    await run(a.dir, [], ["story", "branches", "mark", "--branch", "feature/9-export", "--status", "current"]);
-    const r = await run(a.dir, routes, ["story", "branches", "unlink", "--id", "9", "--branch", "feature/9-export"]);
+    sh(a.dir, ["branch", name]);
+    const { routes, patches } = ado([ref("repo-a", name.toLowerCase())]);
+    const r = await run(a.dir, routes, ["story", "branches", "link", "--id", "9", "--branch", name]);
+    expect(r.code).toBe(0);
+    expect(patches.map((p) => p.ops[0].value.url)).toEqual([ref("repo-a", name).url]);
+  });
+
+  it("plans a link without registering anything locally", async () => {
+    const { a } = world();
+    sh(a.dir, ["branch", name]);
+    const { routes, patches } = ado();
+    const r = await run(a.dir, routes, ["story", "branches", "link", "--id", "9", "--branch", name, "--dry-run"]);
+    expect(r.code).toBe(0);
+    expect(patches).toEqual([]);
+    expect(state(a.dir)).toEqual({});
+  });
+
+  it("unlinks just the exact Development link at the saved revision, and keeps the branch", async () => {
+    const { dir } = await marked();
+    const relations = [
+      { rel: "System.LinkTypes.Hierarchy-Reverse", url: "x" },
+      { ...target, url: target.url.toLowerCase() },
+      { ...target, url: target.url.replace(repoId, projectId) },
+      { ...target, url: target.url.replace(projectId, repoId) },
+      { ...target, url: target.url.replaceAll("%2F", "%2f") },
+    ];
+    const r = await run(dir, unlinkRoutes({ ...item, relations }), unlink);
     expect(r.err).toBe("");
-    expect(patches.flatMap((p) => p.ops)).toEqual([{ op: "remove", path: "/relations/1" }]);
-    expect(state(a.dir)["feature/9-export"]).toBeUndefined();
-    expect(sh(a.dir, ["branch", "--list", "feature/9-export"])).toContain("feature/9-export");
+    expect(r.code).toBe(0);
+    expect(r.calls.map(c => c.method)).toEqual(["GET", "GET", "PATCH"]);
+    expect(r.calls[2].body).toEqual([{ op: "test", path: "/rev", value: 7 }, { op: "remove", path: "/relations/4" }]);
+    expect(state(dir)[name]).toBeUndefined();
+    expect(sh(dir, ["branch", "--list", name])).toContain(name);
+  });
+
+  it("stops before changing anything if the story, revision or exact link is uncertain", async () => {
+    const { dir, file, before } = await marked();
+    for (const body of [
+      { ...item, id: 8 }, { ...item, id: undefined }, { ...item, rev: "7" }, { ...item, rev: 0 },
+      { ...item, rev: undefined }, { ...item, relations: null }, { ...item, relations: [target, target] },
+      { ...item, relations: [{ ...target, url: target.url.replace("vstfs:", "vstfs%3a") }] },
+      { ...item, relations: [{ ...target, url: target.url + "%" }] },
+    ]) {
+      const r = await run(dir, unlinkRoutes(body), unlink);
+      expect(r.code).toBe(1);
+      expect(r.err).not.toBe("");
+      expect(r.calls.map(c => c.method)).toEqual(["GET", "GET"]);
+      expect(readFileSync(file, "utf8")).toBe(before);
+    }
+  });
+
+  it("does not retry after a conflict or forget the local link on an unconfirmed response", async () => {
+    const { dir, file, before } = await marked();
+    for (const response of [
+      { status: 412, body: { message: "Revision changed" } }, { body: { id: 9 } },
+      { body: { id: 9, rev: 7 } }, { body: { id: 8, rev: 8 } },
+    ]) {
+      const r = await run(dir, unlinkRoutes(item, () => response), unlink);
+      expect(r.code).toBe(1);
+      expect(r.calls.filter(c => c.method === "PATCH").map(c => c.body)).toEqual([
+        [{ op: "test", path: "/rev", value: 7 }, { op: "remove", path: "/relations/0" }],
+      ]);
+      expect(readFileSync(file, "utf8")).toBe(before);
+    }
+  });
+
+  it("leaves a concurrent local reassignment untouched", async () => {
+    const { dir, file, before } = await marked();
+    const changed = before.replace('"storyId": 9', '"storyId": 11').replace('"keep"', '"new label"');
+    const r = await run(dir, unlinkRoutes(item, () => {
+      writeFileSync(file, changed);
+      return { body: { id: 9, rev: 8 } };
+    }), unlink);
+    expect(r.code).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(changed);
+    expect(state(dir)[name]).toMatchObject({ storyId: 11, label: "new label" });
+  });
+
+  it("only clears its own local record when Azure already has no matching link", async () => {
+    const routes = unlinkRoutes({ ...item, relations: [{ ...target, url: target.url.toLowerCase() }] });
+    for (const id of [9, 10]) {
+      const { dir, file, before } = await marked(id);
+      const r = await run(dir, routes, unlink);
+      expect(r.code).toBe(0);
+      expect(r.calls.map(c => c.method)).toEqual(["GET", "GET"]);
+      if (id === 9) expect(state(dir)[name]).toBeUndefined();
+      else expect(readFileSync(file, "utf8")).toBe(before);
+    }
+  });
+
+  it("keeps local state during dry runs, also when the remote link is absent", async () => {
+    const { dir, file, before } = await marked();
+    for (const relations of [[], [target]]) {
+      const r = await run(dir, unlinkRoutes({ ...item, relations }), [...unlink, "--dry-run"]);
+      expect(r.code).toBe(0);
+      expect(r.calls.map(c => c.method)).toEqual(["GET", "GET"]);
+      expect(readFileSync(file, "utf8")).toBe(before);
+    }
+  });
+
+  it("refuses the same story number in a different organisation before a network call", async () => {
+    const { dir, file, before } = await marked();
+    const { a } = world();
+    sh(dir, ["config", "remote.origin.url", "https://dev.azure.com/other-org/test-project/_git/repo-a"]);
+    const r = await run(a.dir, unlinkRoutes(), [...unlink, "--repo", dir]);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/organi[sz]ation/i);
+    expect(r.calls).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("fails closed when the repository is unknown or points elsewhere", async () => {
+    const { dir, file, before } = await marked();
+    for (const body of [
+      { id: repoId, name: "repo-b", project: { id: projectId } },
+      { id: repoId, project: { id: projectId, name: "other-project" } },
+      { id: "unknown", project: { id: projectId } },
+    ]) {
+      const routes = unlinkRoutes();
+      routes[0].respond = () => ({ body });
+      const r = await run(dir, routes, unlink);
+      expect(r.code).toBe(1);
+      expect(r.calls.map(c => c.method)).toEqual(["GET"]);
+      expect(readFileSync(file, "utf8")).toBe(before);
+    }
+  });
+
+  it("reports a partial result when the local registry cannot be read after unlinking", async () => {
+    const { dir, file } = await marked();
+    const r = await run(dir, unlinkRoutes(item, () => {
+      writeFileSync(file, "invalid");
+      return { body: { id: 9, rev: 8 } };
+    }), unlink);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/no Azure DevOps link.*local cleanup failed/i);
+    expect(readFileSync(file, "utf8")).toBe("invalid");
   });
 });
 

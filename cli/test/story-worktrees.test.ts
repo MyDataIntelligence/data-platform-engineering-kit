@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ACTIVITY,
   emptyStoryWorktrees,
@@ -24,6 +24,24 @@ const DAY = 86_400_000;
 const T0 = Date.parse("2026-11-20T09:00:00Z");
 
 describe("story-worktrees.json: where and how it is kept", () => {
+  it("does not bypass the lock for an ownership-sensitive change", () => {
+    const file = join(tmp(), "stories.json");
+    const lock = `${file}.lock`;
+    writeFileSync(file, "{}");
+    writeFileSync(lock, "in use");
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValueOnce(now).mockReturnValue(now + 3_001);
+    const change = vi.fn(() => emptyStoryWorktrees());
+    try {
+      expect(() => updateStoryWorktrees(file, change, { requireLock: true })).toThrow(/lock/);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(change).not.toHaveBeenCalled();
+    expect(readFileSync(file, "utf8")).toBe("{}");
+    expect(readFileSync(lock, "utf8")).toBe("in use");
+  });
+
   it("lives in the git common dir, also when asked from a worktree, and is written atomically with a schema version", () => {
     const parent = tmp();
     const main = join(parent, "repo-a");
