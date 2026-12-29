@@ -88,7 +88,9 @@ In deze opdracht ...
 ## The icons
 
 `<img src="icons/info.png" alt="Uitleg" width="16" height="16" style="vertical-align:middle;"/>`, with `alt=""` for the
-other three. dpek puts them on the wiki when it publishes, points each page at them and adds their licence.
+others. dpek puts them on the wiki when it publishes, points each page at them and adds their licence.
+
+These four are the fixed ones of every page:
 
 | Icon | Where |
 |---|---|
@@ -97,8 +99,26 @@ other three. dpek puts them on the wiki when it publishes, points each page at t
 | `monitor` | the label or the fold of the local route: VS Code, a terminal |
 | `image` | a fold with an example: "Voorbeeld (optioneel) · Het ingevulde bestand" |
 
-An answer, a download and a fold with a bold title have no icon. Never an emoji, on no page and in no title: only these four
-line icons, all in the same grey.
+An answer, a download and a fold with a bold title have no icon. Never an emoji, on no page and in no title: only line
+icons from this set, all in the same grey.
+
+More of the same set, for a page that needs one. Use one only where it helps the reader find something, always with its word
+beside it, one icon per line or title, and the same icon for the same thing in the whole series. The fixed places above keep
+their icon; a page without any of these is complete.
+
+| Icon | For | Icon | For |
+|---|---|---|---|
+| `download` | practice files | `clock` | a wait, a duration |
+| `warning` | a trap, beside "Let op:" | `check` | a check that is right |
+| `tip` | a hint | `question` | a question to the reader |
+| `terminal` | a command | `code` | SQL, YAML |
+| `database` | a lakehouse, a source | `table` | a table, a model |
+| `file` | a file | `folder` | a folder, a project |
+| `branch` | a Git branch | `pipeline` | a pipeline, a deployment |
+| `run` | start a run | `refresh` | refresh, run again |
+| `calendar` | a schedule | `lock` | rights, a sign-in |
+| `link` | another page | `search` | look something up |
+| `users` | a team | `book` | a manual, further reading |
 
 ## A tooltip for every difficult concept
 

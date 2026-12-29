@@ -41,7 +41,7 @@ management, problems) and one `--extras` (the page to choose what is optional fr
 The page of the series has a table of its parts with their time: keep it right by hand. A series from before that has a
 route with a row per lesson: there a publish still puts the lesson in, and leaves the column "Dit gebruik je daarna" alone.
 
-The icons: write `icons/<name>.png` (info, globe, monitor, image). The first publish of a series uploads them, every next
+The icons: write `icons/<name>.png` (the names are in the form reference). The first publish of a series uploads them, every next
 page uses the same files. Icons a taken-over page already has on the wiki are kept.
 
 ## Build it yourself

@@ -138,7 +138,8 @@ heading (the wiki's anchor), an `<a id>` anchor or a link of the live page; `--a
 ## The form
 
 A page has no title line: the wiki shows the page's name. The layout is fixed: five HTML blocks with their style (frame,
-indent, green line, route label, fold) and four icons (info, globe, monitor, image), the same on every page. A lesson, from
+indent, green line, route label, fold) and four icons (info, globe, monitor, image), the same on every page. More icons
+of the same set are there for a page that needs one. A lesson, from
 top to bottom:
 
 | Part | Holds |
@@ -162,7 +163,8 @@ level and time on top and that last line at the end.
 
 **The icons.** In a work folder a page says `icons/info.png`. `publish` uploads each icon once per series and points every page at
 it; `pull` turns the addresses back. Icons that a page already has on the wiki, also under a team's own name, are kept. They
-are Lucide icons (ISC, partly MIT); the licence ends every page that shows one, as a comment.
+are Lucide icons (ISC, partly MIT), all in one grey; an emoji is refused. A new one is a section in
+`skills/workshop/assets/icons.md` (name, use, a 64 x 64 PNG as base64) and a row in the table of `references/form.md`; the licence ends every page that shows one, as a comment.
 
 Under each image stands its caption, `<small><em>...</em></small>`: what to look at, and what has another name in the
 example than with the reader. A command and its output are text in a code block with its language.

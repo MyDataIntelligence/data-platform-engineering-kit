@@ -20,16 +20,18 @@ export const BLOCKS = {
   fold: "margin:8px 0 12px;",
 } as const;
 
-export const ICONS = ["info", "globe", "monitor", "image"] as const;
-export type Icon = (typeof ICONS)[number];
-export type IconUrls = Partial<Record<Icon, string>>;
+/** The address of each icon on the wiki, by its name. */
+export type IconUrls = Record<string, string>;
 
 /** The name an icon gets on the wiki. It ends in a version: another drawing gets another name. */
-export const iconFile = (icon: Icon) => `dpek-lucide-${icon}-v1.png`;
+export const iconFile = (icon: string) => `dpek-lucide-${icon}-v1.png`;
 
 const source = () => readFileSync(join(packRoot(), "skills", "workshop", "assets", "icons.md"), "utf8").replace(/\r\n/g, "\n");
 
-export function iconPng(icon: Icon): Buffer {
+/** The names of the icons: the sections of assets/icons.md with a PNG in them, so a new icon is added there only. */
+export const iconNames = (): string[] => [...source().matchAll(/^## ([a-z0-9-]+)\n(?:(?!^## )[\s\S])*?^```base64$/gm)].map((m) => m[1]);
+
+export function iconPng(icon: string): Buffer {
   const block = new RegExp(`^## ${icon}\\n[\\s\\S]*?\`\`\`base64\\n([\\s\\S]*?)\`\`\``, "m").exec(source())?.[1];
   if (!block) throw new Error(`no icon ${icon} in the workshop skill`);
   return Buffer.from(block.replace(/\s+/g, ""), "base64");
@@ -39,9 +41,9 @@ export function iconPng(icon: Icon): Buffer {
 export const iconLicence = (): string => /^<!-- Lucide[\s\S]*?-->/m.exec(source())![0];
 
 const LICENCE = /\n*<!-- Lucide icons[\s\S]*?-->[ \t]*/g;
-const LOCAL = /(<img\b[^>]*?\bsrc=")icons\/([a-z-]+)\.png(")/g;
+const LOCAL = /(<img\b[^>]*?\bsrc=")icons\/([a-z0-9-]+)\.png(")/g;
 /** An icon on the wiki, under dpek's name or the one a team gave it: `...%2Fdbt-lucide-info-v1.png&amp;download=...`. */
-const LIVE = /(<img\b[^>]*?\bsrc=")([^"]*?lucide-(info|globe|monitor|image)(?:-v\d+)?\.png[^"]*)(")/g;
+const LIVE = /(<img\b[^>]*?\bsrc=")([^"]*?lucide-([a-z0-9-]+?)(?:-v\d+)?\.png[^"]*)(")/g;
 
 /** The names after `icons/` in the images of a page, each once. */
 export const iconsIn = (md: string): string[] => [...new Set([...md.matchAll(LOCAL)].map((m) => m[2]))];
@@ -49,14 +51,17 @@ export const iconsIn = (md: string): string[] => [...new Set([...md.matchAll(LOC
 /** The page as the wiki gets it: each icon with a known address points there, and the licence ends the page. */
 export function withIcons(md: string, urls: IconUrls): string {
   if (!iconsIn(md).length) return md;
-  const page = md.replace(LOCAL, (all, before: string, name: string, after: string) => (urls[name as Icon] ? `${before}${urls[name as Icon]}${after}` : all));
+  const page = md.replace(LOCAL, (all, before: string, name: string, after: string) => (urls[name] ? `${before}${urls[name]}${after}` : all));
   return `${page.replace(LICENCE, "").replace(/\s+$/, "")}\n\n${iconLicence()}\n`;
 }
 
 /** The page of the wiki as a work folder has it: `icons/<name>.png`, no licence; and the addresses the icons had. */
 export function withoutIcons(live: string): { md: string; urls: IconUrls } {
   const urls: IconUrls = {};
-  const md = live.replace(LIVE, (_all, before: string, url: string, name: Icon, after: string) => {
+  const known = new Set(iconNames());
+  const md = live.replace(LIVE, (all, before: string, url: string, name: string, after: string) => {
+    // a drawing of the team that dpek does not have keeps its address
+    if (!known.has(name)) return all;
     urls[name] ??= url;
     return `${before}icons/${name}.png${after}`;
   });

@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { configHome } from "./configHome.js";
 import { DpekError } from "./errors.js";
 import { packRoot } from "./pack.js";
-import { BLOCKS, ICONS, iconsIn, type IconUrls } from "./workshopBlocks.js";
+import { BLOCKS, iconNames, iconsIn, type IconUrls } from "./workshopBlocks.js";
 
 export type Lang = "nl" | "en";
 /** single: one page; lesson: a page of a series; overview: the page of the series; guide: its handleiding; extras: the page to choose what is optional from. */
@@ -786,7 +786,7 @@ const T = {
     noPack: 'geen oefenpakket als download: wie liever met bestanden werkt of niet klaar is, kan niet verder (bestanden in solution/, de link naar solution.zip onder "Vooraf nodig")',
     noPackLink: 'solution/ heeft bestanden, maar de pagina linkt er niet naar: "[Optioneel: download het oefenpakket](solution.zip)" onder "Vooraf nodig"',
     // a page of assignments
-    emoji: (x: string, line: number) => `regel ${line}: "${x}" is een smiley: gebruik een icoon van de vorm (icons/info.png, globe, monitor, image) of alleen tekst`,
+    emoji: (x: string, line: number) => `regel ${line}: "${x}" is een smiley: gebruik een icoon van de vorm (icons/<naam>.png) of alleen tekst`,
     noResultBar: (s: string) => `${s}: geen groene balk met "**Verwacht resultaat:**" (of "Controle:"): wat de lezer nu ziet`,
     noTip: (s: string) => `${s}: geen tooltip: geef elk moeilijk begrip bij het eerste gebruik een info-icoon met uitleg (<span title="Een ... is een ..."><img src="icons/info.png" .../></span>)`,
     emptyTip: (line: number) => `regel ${line}: een tooltip zonder uitleg: title="<wat het is, in één of twee zinnen>"`,
@@ -811,7 +811,7 @@ const T = {
     divs: (a: number, b: number) => `${a} keer <div> en ${b} keer </div>: de rest van de pagina valt in het verkeerde kader`,
     divBlank: (line: number) => `regel ${line}: na <div ...> hoort een lege regel, anders toont de wiki de Markdown erin als platte tekst`,
     divsOk: (n: number) => `${n} blok(ken) in de vaste opmaak`,
-    unknownIcon: (x: string) => `icons/${x}.png bestaat niet: ${ICONS.join(", ")}`,
+    unknownIcon: (x: string) => `icons/${x}.png bestaat niet: ${iconNames().join(", ")}`,
     iconsOk: (x: string) => `iconen: ${x}`,
     testedCard: "de dag van de laatste test staat onderaan",
     noTestedCard: 'geen regel "<small>Laatst getest: <datum></small>" onderaan: de index leest de dag daar',
@@ -910,7 +910,7 @@ const T = {
     noPack: 'no practice files to download: who prefers files or is not done cannot go on (files in solution/, the link to solution.zip under "Before you start")',
     noPackLink: 'solution/ has files, but the page does not link to them: "[Optional: download the practice files](solution.zip)" under "Before you start"',
     // a page of assignments
-    emoji: (x: string, line: number) => `line ${line}: "${x}" is an emoji: use an icon of the form (icons/info.png, globe, monitor, image) or only text`,
+    emoji: (x: string, line: number) => `line ${line}: "${x}" is an emoji: use an icon of the form (icons/<name>.png) or only text`,
     noResultBar: (s: string) => `${s}: no green line with "**Expected result:**" (or "Check:"): what the reader sees now`,
     noTip: (s: string) => `${s}: no tooltip: give each difficult concept an info icon with its explanation where it is first used (<span title="A ... is a ..."><img src="icons/info.png" .../></span>)`,
     emptyTip: (line: number) => `line ${line}: a tooltip without an explanation: title="<what it is, in one or two sentences>"`,
@@ -935,7 +935,7 @@ const T = {
     divs: (a: number, b: number) => `${a} times <div> and ${b} times </div>: the rest of the page falls into the wrong frame`,
     divBlank: (line: number) => `line ${line}: an empty line belongs after <div ...>, else the wiki shows the Markdown in it as plain text`,
     divsOk: (n: number) => `${n} block(s) in the fixed layout`,
-    unknownIcon: (x: string) => `icons/${x}.png does not exist: ${ICONS.join(", ")}`,
+    unknownIcon: (x: string) => `icons/${x}.png does not exist: ${iconNames().join(", ")}`,
     iconsOk: (x: string) => `icons: ${x}`,
     testedCard: "the day of the last test is at the bottom",
     noTestedCard: 'no line "<small>Last tested: <date></small>" at the bottom: the index reads the day there',
@@ -1182,7 +1182,8 @@ export function checkWorkshop(md: string, lang: Lang, folder: string, kind: Kind
     if (/<span title="\s*"/.test(l)) ok(false, "", t.emptyTip(i + 1));
   });
   const icons = iconsIn(md);
-  for (const x of icons) if (!(ICONS as readonly string[]).includes(x)) ok(false, "", t.unknownIcon(x));
+  const drawn = icons.length ? iconNames() : [];
+  for (const x of icons) if (!drawn.includes(x)) ok(false, "", t.unknownIcon(x));
   if (icons.length) out.push(`  i ${t.iconsOk(icons.join(", "))}`);
 
   // the wiki's own forms: Mermaid it renders, answers that open

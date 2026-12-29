@@ -18,6 +18,8 @@ afterEach(() => {
   runner.dpek = realDpek;
 });
 
+/** The icons every page of the form uses; the others are there for a page that needs them. */
+const BASE = ["info", "globe", "monitor", "image"];
 const LESSON = W.exampleFor("nl", "lesson")!;
 const OVERVIEW = W.exampleFor("nl", "overview")!;
 const FILES = ["seeds/ritten.csv", "models/ritten_per_station.sql"];
@@ -64,7 +66,7 @@ describe("the shipped templates and examples", () => {
       const lesson = W.templateFor(lang, "lesson");
       const single = W.templateFor(lang, "single");
       for (const style of Object.values(B.BLOCKS)) expect(lesson).toContain(`<div style="${style}">`);
-      expect(B.iconsIn(lesson).sort()).toEqual([...B.ICONS].sort());
+      expect(B.iconsIn(lesson).sort()).toEqual([...BASE].sort());
       expect(W.stepsOf(lesson, lang).map((s) => [s.label, s.open])).toEqual([[`${W.CARDS[lang].task} 1`, false], [`${W.CARDS[lang].task} 2`, false]]);
       // one workshop of one page: its level and time on top, the day of the test at the end, no part that ends
       expect(single.startsWith(lang === "nl" ? "<small><Beginner|Gevorderd> · <NN> min</small>" : "<small><Beginner|Advanced> · <NN> min</small>")).toBe(true);
@@ -112,7 +114,7 @@ describe("the check of a page of assignments", () => {
     const cases: [string, string][] = [
       [swap(LESSON, "\n</div>\n\n## Einde", "\n## Einde"), "keer </div>: de rest van de pagina valt in het verkeerde kader"],
       [swap(LESSON, `<div style="${B.BLOCKS.bar}">\n\n`, `<div style="${B.BLOCKS.bar}">\n`), "na <div ...> hoort een lege regel"],
-      [swap(LESSON, "icons/globe.png", "icons/rocket.png"), "✗ icons/rocket.png bestaat niet: info, globe, monitor, image"],
+      [swap(LESSON, "icons/globe.png", "icons/rocket.png"), "✗ icons/rocket.png bestaat niet: info, globe, monitor, image, download"],
       [swap(LESSON, /<span title="Een seed[^"]*">/, '<span title="">'), "een tooltip zonder uitleg"],
       [swap(LESSON, "**Let op:** Bouw", "⚠️ Bouw"), "is een smiley: gebruik een icoon van de vorm"],
       [swap(LESSON, "Je tabel telt", "🎉 Je tabel telt"), "is een smiley"],
@@ -167,19 +169,29 @@ describe("reading a page of assignments", () => {
 });
 
 describe("the icons", () => {
-  it("are four PNGs with their licence, and a page comes back from the wiki as it was", () => {
-    for (const x of B.ICONS) {
+  it("are PNGs of one size with a use each and their licence, and a page comes back from the wiki as it was", () => {
+    const names = B.iconNames();
+    expect(names.slice(0, 4)).toEqual(BASE);
+    expect(names.length).toBeGreaterThan(20);
+    expect(new Set(names).size).toBe(names.length);
+    // the form names each one, so nobody has to read the file with the drawings
+    const form = readFileSync(join(__dirname, "..", "..", "skills", "workshop", "references", "form.md"), "utf8");
+    for (const x of names) {
+      expect(form, x).toContain(`| \`${x}\` |`);
       const file = join(tmp(), `${x}.png`);
       writeFileSync(file, B.iconPng(x));
       expect(readPng(readFileSync(file))).toMatchObject({ width: 64, height: 64 });
     }
     expect(B.iconLicence()).toMatch(/ISC License[\s\S]*The MIT License[\s\S]*-->$/);
-    const urls = Object.fromEntries(B.ICONS.map((x) => [x, `https://wiki.test/Items?path=%2F.attachments%2Fdbt-lucide-${x}-v1.png&amp;$format=octetStream`]));
+    const urls = Object.fromEntries(BASE.map((x) => [x, `https://wiki.test/Items?path=%2F.attachments%2Fdbt-lucide-${x}-v1.png&amp;$format=octetStream`]));
     const live = B.withIcons(LESSON, urls);
     expect(live).not.toContain("icons/");
     expect(live.match(/<!-- Lucide/g)).toHaveLength(1);
     expect(B.withoutIcons(live)).toEqual({ md: LESSON, urls });
     expect(B.withIcons(B.withoutIcons(live).md, urls)).toBe(live);
+    // an icon from the wider set goes the same way; a drawing dpek does not have keeps its address
+    const more = '<img src="https://wiki.test/x-lucide-database-v1.png" alt=""/> <img src="https://wiki.test/x-lucide-rocket-v1.png" alt=""/>\n';
+    expect(B.withoutIcons(more)).toEqual({ md: '<img src="icons/database.png" alt=""/> <img src="https://wiki.test/x-lucide-rocket-v1.png" alt=""/>\n', urls: { database: "https://wiki.test/x-lucide-database-v1.png" } });
     // a page without icons gets no licence and stays byte for byte
     expect(B.withIcons("tekst\n\n", urls)).toBe("tekst\n\n");
     expect(B.withoutIcons("tekst\n\n").md).toBe("tekst\n\n");

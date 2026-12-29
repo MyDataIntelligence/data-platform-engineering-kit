@@ -6,6 +6,7 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 - Workshops have a new fixed layout: every assignment in a frame that opens on a click, a green line with the expected result, numbered parts, and a fold for a second route such as VS Code beside Fabric. Templates and finished examples come in Dutch and English.
 - Every difficult concept gets an info icon with a short explanation. `dpek workshop check` names an assignment without one. The icons are grey line icons; an emoji on a page is refused.
+- Besides the four fixed icons there are 22 more to choose from, such as `database`, `branch`, `pipeline`, `clock` and `warning`.
 - `dpek workshop publish` puts the icons on the wiki once per series and points each page at them. `dpek workshop pull` keeps the icons a page already has, also under a team's own name.
 - `dpek workshop check` also checks the frames, unclosed blocks, unknown icons and empty tooltips. Pages in the two earlier forms pass as before.
 - `dpek workshop start --series <slug> --extras` makes a page where the reader chooses what is optional.

@@ -15,7 +15,7 @@ import type { SessionText } from "../lib/workshopSession.js";
 import { markShot } from "../lib/shotMark.js";
 import { slidesTemplate, writeDeck } from "../lib/teamSlides.js";
 import * as R from "../lib/workshopRetest.js";
-import { iconFile, iconPng, iconsIn, withIcons, withoutIcons, type Icon, type IconUrls } from "../lib/workshopBlocks.js";
+import { iconFile, iconPng, iconsIn, withIcons, withoutIcons, type IconUrls } from "../lib/workshopBlocks.js";
 import * as W from "../lib/workshop.js";
 
 const NL = "\n";
@@ -353,7 +353,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       }
       // the icons: one upload for the whole series, after that every page points at the same files
       const icons = iconsOf(ctx, s);
-      const newIcons = (iconsIn(md) as Icon[]).filter((x) => !icons[x]);
+      const newIcons = iconsIn(md).filter((x) => !icons[x]);
       if (v.publish)
         for (const x of newIcons) {
           const file = join(tmp, iconFile(x));
