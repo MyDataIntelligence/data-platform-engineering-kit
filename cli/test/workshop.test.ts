@@ -327,23 +327,23 @@ describe("dpek workshop", () => {
     expect(single.folder.startsWith(w.ctx.env.DPEK_CONFIG_HOME!)).toBe(true);
     // no title line (the wiki shows the page's name); one workshop of one page has the line with time, level and date
     const page = readFileSync(single.pageFile, "utf8");
-    expect(page).toMatch(/^> Duur: <30-45> min · Niveau: <start\|gevorderd> · Laatst getest: <datum>\n\n\*\*In deze workshop:\*\*/);
+    expect(page).toMatch(/^<small><Beginner\|Gevorderd> · <NN> min<\/small>\n\n<Wat je hier maakt/);
     expect(page).not.toMatch(/Vorige les|Les <x> van/);
-    expect(page).toContain("<details open>\n<summary><strong>Stap 1 · ");
+    expect(page).toContain("<details>\n<summary><strong>Opdracht 1 · ");
     expect(existsSync(join(single.folder, "shots.json"))).toBe(true);
     // a finished lesson in the form lies beside it, to follow
     expect(single.exampleFile).toBe(join(single.folder, "example.md"));
-    expect(readFileSync(single.exampleFile, "utf8")).toContain("<summary><strong>Stap 1 · Maak de invoer</strong></summary>");
+    expect(readFileSync(single.exampleFile, "utf8")).toContain("<summary><strong>Opdracht 1 · Maak de invoer</strong></summary>");
     const series = JSON.parse((await w.go(["series", "--title", "dbt in Fabric", "--lang", "nl", "--json"])).out);
     expect(series).toMatchObject({ slug: "dbt-in-fabric", kind: "overview" });
-    expect(readFileSync(series.pageFile, "utf8")).toMatch(/^> Duur: [\s\S]*\| Les \| Duur \| Je eindigt met \| Dit gebruik je daarna \|/);
-    expect(readFileSync(series.exampleFile, "utf8")).toContain("## Waar begin je?");
+    expect(readFileSync(series.pageFile, "utf8")).toMatch(/## Wat ga je leren\?\n\n\| Onderdeel \| Wat ga je doen\? \| Duur \|/);
+    expect(readFileSync(series.exampleFile, "utf8")).toContain("## Direct aan de slag met je eigen job?");
     const l1 = JSON.parse((await w.go(["start", "--series", "dbt-in-fabric", "--title", "Voorbereiding", "--json"])).out);
     const l2 = JSON.parse((await w.go(["start", "--series", "dbt-in-fabric", "--title", "Maak je eerste tabel", "--json"])).out);
     expect([l1.nr, l2.nr]).toEqual(["01", "02"]);
     expect(l2).toMatchObject({ slug: "dbt-in-fabric--02-maak-je-eerste-tabel", kind: "lesson", prefix: "ws_dbt_in_fabric_", seriesTitle: "dbt in Fabric" });
-    // a lesson: the bold line with its part, its place and its time, then where the reader comes from
-    expect(readFileSync(l2.pageFile, "utf8")).toMatch(/^\*\*<[^\n]*> · Les <x> van <y> · <NN> min\*\*\n\n\*\*Vorige les:\*\* /);
+    // a lesson: the small line with its part, its place and its time, then where the reader comes from
+    expect(readFileSync(l2.pageFile, "utf8")).toMatch(/^<small><[^\n]*> · Les <x> van <y> · <NN> min<\/small>\n\n<In \[NN · titel van de vorige les\]/);
     expect(W.pagePath(l2)).toBe("/Workshops/dbt in Fabric/02 Maak je eerste tabel");
     const guide = JSON.parse((await w.go(["start", "--series", "dbt-in-fabric", "--guide", "--json"])).out);
     expect(W.pagePath(guide)).toBe("/Workshops/dbt in Fabric/Handleiding");

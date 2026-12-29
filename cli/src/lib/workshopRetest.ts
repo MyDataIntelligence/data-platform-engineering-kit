@@ -4,7 +4,7 @@ import { spawnSync } from "./proc.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DpekError } from "./errors.js";
-import { SECTIONS, metaOf, resultFacts, type Lang, type WorkshopState } from "./workshop.js";
+import { SECTIONS, metaOf, testedLine, resultFacts, type Lang, type WorkshopState } from "./workshop.js";
 
 export interface Recorded {
   /** the step of the page: "2", or "result" */
@@ -65,9 +65,20 @@ export const dateOf = (now: number, lang: Lang) => {
   return lang === "nl" ? `${day}-${m}-${y}` : `${y}-${m}-${day}`;
 };
 
-/** The page with the date of the test in its line with time, level and date; a page without that line (a lesson) stays as it is. */
+const MONTHS: Record<Lang, string[]> = {
+  nl: ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"],
+  en: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+};
+/** A day of dateOf as running text: 21 december 2026. */
+const longDate = (date: string, lang: Lang) => {
+  const [a, m, b] = date.split("-");
+  return `${Number(lang === "nl" ? a : b)} ${MONTHS[lang][Number(m) - 1]} ${lang === "nl" ? b : a}`;
+};
+
+/** The page with the date of the test in its line that says so; a page without that line (a lesson) stays as it is. */
 export function withTested(md: string, lang: Lang, date: string): string {
-  return md.replace(new RegExp(`^(>.*${SECTIONS[lang].tested}\\s*:\\s*)[^·|\\n]*?(\\s*(?:[·|].*)?)$`, "mi"), (_a, head: string, tail: string) => `${head}${date}${tail}`);
+  const day = longDate(date, lang);
+  return md.replace(testedLine(lang), (_a, head: string, _old: string, tail: string) => `${head}${day}${tail}`).replace(new RegExp(`^(>.*${SECTIONS[lang].tested}\\s*:\\s*)[^·|\\n]*?(\\s*(?:[·|].*)?)$`, "mi"), (_a, head: string, tail: string) => `${head}${date}${tail}`);
 }
 
 /**
@@ -87,7 +98,9 @@ export function testedOn(md: string): number | undefined {
   const t = metaOf(md).tested;
   const nl = /^(\d{1,2})-(\d{1,2})-(\d{4})/.exec(t);
   const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(t);
-  const [y, m, d] = nl ? [nl[3], nl[2], nl[1]] : iso ? [iso[1], iso[2], iso[3]] : [];
+  const long = /^(\d{1,2}) (\p{L}+) (\d{4})/u.exec(t);
+  const month = long ? Object.values(MONTHS).map((x) => x.findIndex((n) => n.toLowerCase() === long[2].toLowerCase()) + 1).find((n) => n > 0) : undefined;
+  const [y, m, d] = nl ? [nl[3], nl[2], nl[1]] : iso ? [iso[1], iso[2], iso[3]] : long && month ? [long[3], month, long[1]] : [];
   return y ? new Date(Number(y), Number(m) - 1, Number(d)).getTime() : undefined;
 }
 

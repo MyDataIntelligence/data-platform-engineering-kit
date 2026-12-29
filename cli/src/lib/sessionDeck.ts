@@ -163,7 +163,7 @@ export async function deck(s: Session, house?: House): Promise<Buffer> {
   const parts: { words: string; key?: string; box?: boolean }[] = [
     { words: shown.folded ? S.before : S.theory },
     ...(shown.folded ? download : []),
-    ...Array.from({ length: Math.min(shown.steps, 6) }, (_x, k) => ({ words: `${shown.folded ? "▸ " : ""}${S.step} ${k + 1}`, ...(k === 0 ? { key: "steps" } : {}) })),
+    ...Array.from({ length: Math.min(shown.steps, 6) }, (_x, k) => ({ words: `${shown.folded ? "▸ " : ""}${shown.stepName} ${k + 1}`, ...(k === 0 ? { key: "steps" } : {}) })),
     ...(shown.extra ? [{ words: `${shown.folded ? "▸ " : ""}${S.extra}`, key: "extra" }] : []),
     ...(shown.extra?.answer ? [{ words: `▸ ${t.answerRow}`, key: "answer", box: true }] : []),
     ...(shown.folded ? [] : download),

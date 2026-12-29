@@ -1,23 +1,63 @@
-**dbt in Fabric · Lesson 2 of 4 · 25 min**
+<small>Training 1 · Your first table in Fabric · Lesson 2 of 2 · 25 min</small>
 
-**Previous lesson:** In [01 · Get your project ready](/Workshops/dbt%20in%20Fabric/01%20Get%20your%20project%20ready) you opened the dbt project and tested the connection to your own workspace. You go on in the same folder and on the same branch.
+In [01 · Get your project ready](/Workshops/dbt%20in%20Fabric/01%20Get%20your%20project%20ready) you opened the dbt job and checked your workspace. Now you put three bike rides in a file and let dbt count per station how many rides there were and how long they took together.
 
-**In this lesson:** You put three bike rides in a file and let dbt count per station how many rides there were and how long they took together.
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
 
 **Expected result:** The table `rides_per_station` has two rows: Centre with 2 rides and 42 minutes, Harbour with 1 ride and 18 minutes.
 
+</div>
+
 ## Before you start
-You use the project and the terminal of lesson 01. Check with `dbt debug` that the connection still works: the output ends with `All checks passed!`.
 
-[Optional: download the practice files](solution.zip). All code is on this page too; use only the files the steps name.
+Use the same feature branch and dbt job as in lesson 01. Choose one route per action. Do you work in Fabric? Leave the local instructions closed. Do not edit the same files in both editors at once.
 
-<details open>
-<summary><strong>Step 1 · Make the input</strong></summary>
+<div style="margin:8px 0 12px;">
 
-> **What is a seed?** A seed is a CSV file in your project that dbt loads as a table. It fits a small, fixed list, like the three rides below.
+<details>
+<summary><img src="icons/monitor.png" alt="" width="16" height="16" style="vertical-align:middle;"/> Local in VS Code · preparation</summary>
 
-1. Make the file `rides.csv` in the folder `seeds`.
-2. Paste these lines into the file and save it. The first line holds the column names.
+Open a terminal in the folder with `dbt_project.yml` and run `dbt debug`. Go on when the output ends with `All checks passed!`.
+
+</details>
+
+</div>
+
+[Optional: download the practice files](solution.zip). Use only the files the steps name.
+
+<div style="border:1px solid rgba(128,128,128,.32);padding:12px 16px;margin:10px 0;">
+
+<details>
+<summary><strong>Assignment 1 · Make the input</strong></summary>
+
+<div style="margin:14px 0 0 16px;">
+
+In this assignment you make a seed <span title="A seed is a CSV file in your project that dbt loads as a table. It fits a small, fixed list, like the three rides below."><img src="icons/info.png" alt="Explanation" width="16" height="16" style="vertical-align:middle;"/></span> with three rides, which you use as input for your model next.
+
+### 1.1 Make the seed file
+
+<div style="margin:12px 0 6px;"><img src="icons/globe.png" alt="" width="16" height="16" style="vertical-align:middle;"/> Fabric</div>
+
+1. Open Explorer in your dbt job.
+2. Go to `seeds` → New file.
+3. Make `rides.csv`.
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/monitor.png" alt="" width="16" height="16" style="vertical-align:middle;"/> Local in VS Code · instead of Fabric</summary>
+
+Make `seeds/rides.csv` and save the file with Ctrl+S.
+
+</details>
+
+</div>
+
+### 1.2 Fill the file with rides
+
+Paste the lines below into the file and choose Save. The first line holds the column names.
+
+<code>seeds/rides.csv</code>
 
 ```csv
 ride_id,station,minutes
@@ -26,20 +66,54 @@ ride_id,station,minutes
 3,Harbour,18
 ```
 
-> **Expected result:** `seeds/rides.csv` has four lines: the column names and three rides.
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
+
+**Expected result:** `seeds/rides.csv` has four lines: the column names and three rides.
+
+</div>
+
+</div>
 
 </details>
 
-<details>
-<summary><strong>Step 2 · Count the rides per station</strong></summary>
+</div>
 
-1. Make the file `rides_per_station.sql` in the folder `models`.
-2. You want the number of rides and the total of minutes per station. Which column goes after `group by`? Try it yourself first.
+<div style="border:1px solid rgba(128,128,128,.32);padding:12px 16px;margin:10px 0;">
 
 <details>
-<summary><strong>Show the answer and the SQL</strong></summary>
+<summary><strong>Assignment 2 · Count the rides per station</strong></summary>
 
-You group by `station`: each station becomes one row. Paste this SQL into `models/rides_per_station.sql`:
+<div style="margin:14px 0 0 16px;">
+
+In this assignment you read the rides from the seed with `ref()` <span title="With ref() you point at a seed or model in your project. That way dbt builds them in the right order."><img src="icons/info.png" alt="Explanation" width="16" height="16" style="vertical-align:middle;"/></span> and count them per station.
+
+### 2.1 Make the model
+
+<div style="margin:12px 0 6px;"><img src="icons/globe.png" alt="" width="16" height="16" style="vertical-align:middle;"/> Fabric</div>
+
+Explorer → `models` → New file → `rides_per_station.sql`
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/monitor.png" alt="" width="16" height="16" style="vertical-align:middle;"/> Local in VS Code · instead of Fabric</summary>
+
+`models/rides_per_station.sql`
+
+</details>
+
+</div>
+
+**Try it yourself.** You want the number of rides and the total minutes per station. Which column goes after `group by`?
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary>See the answer and the SQL</summary>
+
+You group by `station`: each station becomes one row.
+
+<code>models/rides_per_station.sql</code>
 
 ```sql
 {{ config(materialized='table') }}
@@ -52,84 +126,150 @@ from {{ ref('rides') }}
 group by station
 ```
 
-| Part | What does it do? | What to watch |
-| --- | --- | --- |
-| `config(materialized='table')` | Makes dbt build a table. | Without this line dbt makes a view by default. |
-| `ref('rides')` | Points at the seed of step 1. | The name without `.csv`. |
+| Part | What does it do? | What to watch? |
+|---|---|---|
+| `config(materialized='table')` | Lets dbt build a table. | Without this line dbt makes a view by default. |
+| `ref('rides')` | Points at the seed of assignment 1. | The name without `.csv`. |
 | `group by station` | Makes one row per station. | Every column without `count` or `sum` goes here. |
 
 </details>
 
-<details>
-<summary><strong>Why ref() and not the table name?</strong> · optional</summary>
+</div>
 
-With `ref()` dbt knows the model needs the seed, and builds them in the right order. Type the table name yourself and that order is lost. The [dbt reference on ref](https://docs.getdbt.com/reference/dbt-jinja-functions/ref) has every form, also for a model of another project.
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/info.png" alt="Explanation" width="16" height="16" style="vertical-align:middle;"/> Why ref() and not the table name?</summary>
+
+With `ref()` dbt knows that the model needs the seed. If you type the table name yourself, that order is lost. The [dbt reference on ref](https://docs.getdbt.com/reference/dbt-jinja-functions/ref) has every form, also for a model of another project.
 
 </details>
 
-> **Expected result:** `models/rides_per_station.sql` points at the seed with `ref('rides')`. No table is built yet.
+</div>
+
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
+
+**Expected result:** `models/rides_per_station.sql` points at the seed with `ref('rides')`. No table has been built yet.
+
+</div>
+
+</div>
 
 </details>
 
+</div>
+
+<div style="border:1px solid rgba(128,128,128,.32);padding:12px 16px;margin:10px 0;">
+
 <details>
-<summary><strong>Step 3 · Build and check the result</strong></summary>
+<summary><strong>Assignment 3 · Build and check the result</strong></summary>
 
-> **Watch out:** `dbt build` writes to the lakehouse of your profile. Check in the output of `dbt debug` that it is your own workspace.
+<div style="margin:14px 0 0 16px;">
 
-1. Run in the terminal:
+In this assignment you build <span title="A build is a run in which dbt loads your seeds, builds your models and runs the tests."><img src="icons/info.png" alt="Explanation" width="16" height="16" style="vertical-align:middle;"/></span> the seed and the model and work out one station by hand.
+
+### 3.1 Build the table
+
+**Watch out:** Build only in your own workspace.
+
+<div style="margin:12px 0 6px;"><img src="icons/globe.png" alt="" width="16" height="16" style="vertical-align:middle;"/> Fabric</div>
+
+Choose build → Run in your dbt job and wait until the run has succeeded.
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/monitor.png" alt="" width="16" height="16" style="vertical-align:middle;"/> Local in VS Code · instead of Fabric</summary>
+
+The plus sign takes along everything that builds on the seed.
 
 ```bash
 dbt build --select rides+
 ```
 
-2. Wait until the output says `Completed successfully`. The plus sign takes along everything that builds on the seed: here the model.
-3. Open the lakehouse of your workspace in the portal and choose **Tables**.
-
-   ![The list Tables with the tables rides and rides_per_station](images/02-01.png =480x)
-
-   <small><em>Is `rides_per_station` not there? Refresh the list.</em></small>
-
-4. Open `rides_per_station` and compare the rows with the table below.
-
-| station | ride_count | total_minutes |
-| --- | --- | --- |
-| Centre | 2 | 42 |
-| Harbour | 1 | 18 |
-
-![The table rides_per_station with two rows: Centre 2 and 42, Harbour 1 and 18](images/02-02.png =800x)
-
-<small><em>Check the sum: Centre is 12 + 30 = 42 minutes. A build that passed does not show these values by itself.</em></small>
-
-> **Expected result:** Two rows: Centre with 2 rides and 42 minutes, Harbour with 1 ride and 18 minutes.
+Wait until the output says `Completed successfully`.
 
 </details>
 
-<details>
-<summary><strong>Extra exercise (optional)</strong></summary>
+</div>
 
-**Optional · 5 min.** Add a fourth ride to `seeds/rides.csv`: `4,Park,25`. Predict first how many rows `rides_per_station` has after it, then build again.
+### 3.2 Check the rows
+
+1. Open the lakehouse <span title="A lakehouse is the place in Fabric where your tables and files are."><img src="icons/info.png" alt="Explanation" width="16" height="16" style="vertical-align:middle;"/></span> of your workspace and refresh Tables.
+2. Open `rides_per_station`.
+
+<div style="margin:8px 0 12px;">
 
 <details>
-<summary><strong>Show the answer</strong></summary>
+<summary><img src="icons/image.png" alt="" width="16" height="16" style="vertical-align:middle;"/> Example (optional) · The list Tables</summary>
+
+![The list Tables with the tables rides and rides_per_station](images/02-01.png =360x)
+
+<small><em>Is `rides_per_station` not there? Refresh the list.</em></small>
+
+</details>
+
+</div>
+
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
+
+Check for both routes: you see one row per station. Work it out: Centre is `12 + 30 = 42` minutes.
+
+</div>
+
+| station | ride_count | total_minutes |
+|---|---:|---:|
+| Centre | 2 | 42 |
+| Harbour | 1 | 18 |
+
+![The table rides_per_station with two rows: Centre 2 and 42, Harbour 1 and 18](images/02-02.png =580x)
+
+<small><em>A build that succeeded does not show these values by itself.</em></small>
+
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
+
+**Expected result:** Two rows: Centre with 2 rides and 42 minutes, Harbour with 1 ride and 18 minutes.
+
+</div>
+
+</div>
+
+</details>
+
+</div>
+
+## End of training 1
+
+You have a seed and a model that builds on it. Keep your branch name: training 2 uses the same job.
+
+<div style="border:1px solid rgba(128,128,128,.32);padding:12px 16px;margin:10px 0;">
+
+<details>
+<summary><strong>Extra assignment · Add a station (optional)</strong></summary>
+
+<div style="margin:14px 0 0 16px;">
+
+In this assignment you predict what a new ride does to your table.
+
+> Optional · 5 min
+
+Add a fourth ride to `seeds/rides.csv`: `4,Park,25`. Predict first how many rows `rides_per_station` has after that, and then build again.
+
+### Answers
+
+<details>
+<summary><strong>See the answer</strong> · extra assignment</summary>
 
 Three rows. Park is a new station and gets a row of its own with 1 ride and 25 minutes; Centre and Harbour do not change. Take the line out again and build once more, so you start the next lesson with three rides.
 
 </details>
 
-</details>
-
-<details>
-<summary><strong>If it goes wrong</strong></summary>
-
-| Message | Check |
-| --- | --- |
-| `Compilation Error` with `rides` | Is the file in `seeds` and is it called `rides.csv`? In `ref()` the name stands without `.csv`. |
-| `Database Error` at the seed | Is there a comma between the fields, and not a semicolon? |
-| The table is not in the lakehouse | Refresh **Tables** and check in the output of `dbt debug` which workspace you write to. |
+</div>
 
 </details>
+
+</div>
 
 ## Next
-**You have a seed and a model that builds on it.** In the next lesson we get to work on tests for this table: [03 · Test your data](/Workshops/dbt%20in%20Fabric/03%20Test%20your%20data). You use the same seed, the same model and the same branch.
 
-Reference: [dbt: seeds](https://docs.getdbt.com/docs/build/seeds) for when a seed fits and when it does not · [dbt: build](https://docs.getdbt.com/reference/commands/build) for what `build` does, and in which order.
+Your table counts the rides per station. In [03 · Test your data](/Workshops/dbt%20in%20Fabric/03%20Test%20your%20data) you make a mistake on purpose in the same job, to see how a test finds it.

@@ -16,8 +16,9 @@ checks and publishes one (`references/build.md`, `references/session.md`). The f
 skills folder of any client, it works without the dpek CLI too. The agent then writes the pages as Markdown files and
 checks the form by hand. dpek reads its templates and examples from that same folder, so there is one source.
 
-The form comes from how a team writes its lessons: steps that fold, a caption under each image, code on the page beside
-the download, and a handover from one lesson to the next.
+The form comes from how a team writes its lessons: assignments in a frame that open one at a time, a green line with the
+expected result, an info icon with an explanation behind every difficult concept, a second route in a fold, code on the page
+beside the download, and a handover from one lesson to the next.
 
 ## How it goes
 
@@ -52,13 +53,13 @@ the download, and a handover from one lesson to the next.
 
 ## One workshop or a series
 
-A topic that does not fit in 6 steps becomes a series: `dpek workshop series --title "<series>"` makes the overview page
-`/Workshops/<series>` with a route table (Les, Duur, Je eindigt met, Dit gebruik je daarna). Each lesson, `dpek workshop
+A topic that does not fit in 6 assignments becomes a series: `dpek workshop series --title "<series>"` makes the overview page
+`/Workshops/<series>` with a table of its parts and their time. Each lesson, `dpek workshop
 start --series <slug> --title "<lesson>"`, is `/Workshops/<series>/NN <lesson>` (`--nr 00` for a lesson that is only the
-preparation); a lesson's publish adds its row to the route, and waits until the series page is live. The row gets the
-lesson's time (from the bold line on top of the lesson) and what the reader ends with (its expected result on top). The
-last column is the author's: what the reader takes along to the next lesson; a later publish keeps it. A series in parts
-has a table per part, and a new lesson lands in the last one. `dpek workshop start --series <slug> --guide` adds the reference page `Handleiding` (terms, how
+preparation); its publish waits until the series page is live. A series page from before that has a route with a row per
+lesson (Les, Duur, Je eindigt met, Dit gebruik je daarna): there a lesson's publish still adds its row, with its time and
+expected result, and leaves the last column to the author. `dpek workshop start --series <slug> --extras` adds the page
+to choose what is optional from. `dpek workshop start --series <slug> --guide` adds the reference page `Handleiding` (terms, how
 the parts connect, management, problems). All items of a series share one prefix, so `cleanup` removes them together.
 
 ## Testing again
@@ -86,8 +87,8 @@ facilitator says per lesson; the next run checks it and makes:
   solution, each at its place on the page, with links); the way of working as one row of boxes; then three slides a lesson:
   key concepts, the assignment (steps in order, a real screenshot, end result, extra assignment, link) and the discussion
   (question, solution, next lesson); and the end of the workshop. The answers and where it gets stuck are in the notes.
-  The key concepts are the ones a lesson explains where they are needed ("> **Wat is een seed?** ..."), the assignment
-  is its steps with the last screenshot of the steps.
+  The key concepts come from the tooltips of a lesson that name one ("Een seed is een ..."), at most five; the assignment
+  slide has the assignments of the page with their last screenshot.
 - **The run sheet**: the times, from the time of each lesson, with explanation, discussion, a break after 75 minutes and slack.
 - **The invitation**: what to check beforehand, from Vooraf nodig. dpek sends nothing.
 
@@ -109,10 +110,9 @@ page, where the download is.
 
 ## About the team's way
 
-A series is about how the team uses a tool, not about the tool. Its overview page has "Werkwijze": a Mermaid row under a title
-of its own (`A[Bestand aanpassen<br/>.sql of .yml] --> B[Pull request] --> ...`), from what you change to what the pipeline
-makes of it, taken from the repository and the pipeline YAML. It is a slide as it is. A table below it (Onderdeel, Zelf,
-Pipeline) has the detail. `check` says when the row is missing.
+A series is about how the team uses a tool, not about the tool. A page of a series may have a section "Werkwijze": a Mermaid
+row under a title of its own (`A[Bestand aanpassen<br/>.sql of .yml] --> B[Pull request] --> ...`), from what you change to
+what the pipeline makes of it. It is a slide as it is.
 
 ## Crop, frame and cover
 
@@ -137,51 +137,60 @@ heading (the wiki's anchor), an `<a id>` anchor or a link of the live page; `--a
 
 ## The form
 
-A page has no title line: the wiki shows the page's name. A lesson, from top to bottom:
+A page has no title line: the wiki shows the page's name. The layout is fixed: five HTML blocks with their style (frame,
+indent, green line, route label, fold) and four icons (info, globe, monitor, image), the same on every page. More icons
+of the same set are there for a page that needs one. A lesson, from
+top to bottom:
 
 | Part | Holds |
 | --- | --- |
-| `**<series or part> · Les 2 van 4 · 25 min**` | one bold line: where the reader is and how long it takes |
-| `**Vorige les:**` | a link to it and what the reader made there and uses now; not in the first lesson |
-| `**In deze les:**` | what the reader does, in one or two sentences |
-| `**Verwacht resultaat:**` | what stands at the end, with the value or the count from the checked run |
-| `## Vooraf nodig` | what is used again or needed, each one checkable, and the optional download |
-| `Stap 1` .. `Stap 6` | each a fold: `<details open>` for the first, `<details>` for the others, with `<summary><strong>Stap N · <assignment></strong></summary>`; at most 7 actions, the UI label in bold; a concept explained where it is first needed (`> **Wat is een seed?**`); `> **Let op:**` for a trap; ends with `> **Verwacht resultaat:**` |
-| `Extra oefening (optioneel)` | a fold with one task, its answer in a fold inside it |
-| `Als het misgaat` | a fold with a table Melding, Controle: at most 6 rows |
-| `## Verder` | what the reader has now, the next lesson with its link and what is used again, at most 3 links |
+| `<small><training> · Les 2 van 3 · 15 min</small>` | where the reader is and how long it takes |
+| Two or three sentences | what the reader made in the previous lesson, with a link, and what they do now |
+| Green line: `**Verwacht resultaat:**` | what stands at the end, with the value or the count from the checked run |
+| `## Vooraf nodig` | what is used again or needed, the preparation of the second route in a fold, the optional download |
+| `Opdracht 1` .. `Opdracht 6` | each a closed fold in a frame. "In deze opdracht ...", parts `### 1.1`, at most 7 actions each; the route label with its icon and the other route in a fold; ends with a green line |
+| `## Einde van training 1` | only in the last lesson of a part |
+| `Extra opdracht · ... (optioneel)` | a frame with one task, its answer in a fold under "Antwoorden" |
+| `## Verder` | what the reader has now, and the next lesson with its link, at most 3 links |
 
-One workshop of one page has the line `> Duur · Niveau · Laatst getest` instead of the first two, and "In deze workshop".
-The overview page of a series has that line too, then: what it is and why we use it, what you will do, what you need,
-where you start (with a Mermaid row of the results), the route, the way of working, extras.
+**Tooltips.** Every difficult concept has an info icon with one or two sentences, right behind the word where a lesson first
+uses it. `check` says when an assignment has none.
+
+The page of a series: what you do and with which example, a small line with level and time, the link to the first lesson, "Wat
+ga je leren?" (a table with the time per part), "Wat heb je nodig?", folds with the downloads, why we use it and how the routes
+differ, the manuals for who skips the workshop, and `<small>Laatst getest: ...</small>`. One workshop of one page has
+level and time on top and that last line at the end.
+
+**The icons.** In a work folder a page says `icons/info.png`. `publish` uploads each icon once per series and points every page at
+it; `pull` turns the addresses back. Icons that a page already has on the wiki, also under a team's own name, are kept. They
+are Lucide icons (ISC, partly MIT), all in one grey; an emoji is refused. A new one is a section in
+`skills/workshop/assets/icons.md` (name, use, a 64 x 64 PNG as base64) and a row in the table of `references/form.md`; the licence ends every page that shows one, as a comment.
 
 Under each image stands its caption, `<small><em>...</em></small>`: what to look at, and what has another name in the
-example than with the reader. A command and its output are text in a code block with its language; a field table follows
-a block that needs one. A link says in a few words what is there.
+example than with the reader. A command and its output are text in a code block with its language.
 
-300 to 2000 words and 2 to 20 images are said when a page is outside them, never refused: the reader has one step open
+300 to 3000 words and 2 to 24 images are said when a page is outside them, never refused: the reader has one assignment open
 at a time. An image is a PNG in `images/`, about 1000 px wide and under 250 KB, with alt text of at most 155 characters
-that says what you see, shown at `=480x` (a detail) or `=800x` (a full screen). A picture of an editor or terminal window
-(that window only, no user paths or connection strings) only where the reader must recognise it, with the same text
-below it. Real output shown again in a clean window is registered as replayed (`dpek workshop shot --replayed`) with the
-run it came from. Image and text side by side only when checked at 1280 px and 360-390 px. Mermaid in `::: mermaid` with
-`graph LR|TD` (the wiki does not show `flowchart`). A handmade diagram keeps its editable source next to the PNG. A
-generated illustration only on a series overview, as an idea, never as proof, with no text, numbers, logos or screens in it.
+that says what you see, shown at `=580x` (a screen) or `=360x` to `=440x` (a menu). A picture of an editor or terminal window
+(that window only, no user paths or connection strings) only where the reader must recognise it. Real output shown again in a
+clean window is registered as replayed (`dpek workshop shot --replayed`) with the run it came from. Mermaid in `::: mermaid`
+with `graph LR|TD` (the wiki does not show `flowchart`). A handmade diagram keeps its editable source next to the PNG. A
+generated illustration only on the page of a series, as an idea, never as proof, with no text, numbers, logos or screens in it.
 
 The rules in full, and how to cut a repository into lessons: `skills/workshop/references/form.md`. The form follows
 Diátaxis for tutorials (https://diataxis.fr/tutorials/) and for reference (the guide), Google's guidance on images
 (https://developers.google.com/style/images) and GitHub's on screenshots
 (https://docs.github.com/en/contributing/writing-for-github-docs/creating-screenshots).
 
-### A page of before the steps folded
+### Pages in an older form
 
-Until 1.1.2 a step was a `## Stap N:` heading, between fixed sections (Wat je bouwt, Wat je leert, Vooraf nodig, Begrippen,
-the steps, Resultaat, Extra oefening, Als het misgaat, Opruimen, Verder) under a title line. Such a page is still read
-by publish, the slides and a retest, and `check` checks it as it did then, so it passes as before. A new page is written
-in the form above.
+Until 1.4.0 a step was a fold "Stap N" with the first one open, under a bold line on top; until 1.1.2 a `## Stap N:` heading
+between fixed sections. Both are still read by publish, the slides and a retest, and `check` checks them as it did then, so
+they pass as before. A new page is written in the form above.
 
 ## Limits
 
+- A tooltip opens on hover: not on a phone or with the keyboard. What the reader needs for an action is therefore in the text.
 - The portal links of a notebook follow the form dpek uses elsewhere; those of other item types follow the same pattern
   and are marked as not verified, with the workspace list as the link that always works.
 - Whether an upload with a name that is already in `.attachments` replaces it is not verified: publish a changed
