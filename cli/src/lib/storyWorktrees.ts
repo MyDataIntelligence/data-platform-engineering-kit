@@ -89,9 +89,9 @@ const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(
 /**
  * One writer of the file at a time, across processes (the CLI, and the extensions that bundle this file): `<file>.lock`
  * created exclusively; one older than 10 seconds is a crashed writer and is taken over. After 3 seconds the change runs
- * without it (the file is a convenience; a lost activity count is better than a failed command).
+ * without it for activity updates. A change that depends on ownership can require the lock instead.
  */
-function withLock<T>(file: string, fn: () => T): T {
+function withLock<T>(file: string, fn: () => T, required = false): T {
   const lock = `${file}.lock`;
   const deadline = Date.now() + 3_000;
   let mine = false;
@@ -116,6 +116,7 @@ function withLock<T>(file: string, fn: () => T): T {
     }
   }
   try {
+    if (!mine && required) throw new Error(`could not lock ${file}`);
     return fn();
   } finally {
     if (mine) rmSync(lock, { force: true });
@@ -144,15 +145,17 @@ function renameOver(tmp: string, file: string): void {
  * Read, change, write, under the file's lock: the read happens inside it, so a change another writer made a moment ago is
  * kept. The write goes to a temporary file that replaces the old one, so a reader never sees half a file.
  */
-export function updateStoryWorktrees(file: string, change: (d: StoryWorktrees) => StoryWorktrees): StoryWorktrees {
+export function updateStoryWorktrees(file: string, change: (d: StoryWorktrees) => StoryWorktrees | undefined, options?: { requireLock?: boolean }): StoryWorktrees {
   mkdirSync(dirname(file), { recursive: true });
   return withLock(file, () => {
-    const next = change(readStoryWorktrees(file));
+    const current = readStoryWorktrees(file);
+    const next = change(current);
+    if (!next) return current;
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
     writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", "utf8");
     renameOver(tmp, file);
     return next;
-  });
+  }, options?.requireLock);
 }
 
 // ---- star, status, label -----------------------------------------------------------------------------------

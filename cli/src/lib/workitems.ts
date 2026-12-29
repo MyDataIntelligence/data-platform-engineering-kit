@@ -17,6 +17,7 @@ export interface WorkItem {
 /** One full Azure DevOps read, reusable by callers that also need the story's description and criteria. */
 export interface WorkItemRead {
   id?: number;
+  rev?: number;
   fields?: Record<string, any>;
   relations?: WorkItem["relations"];
 }
@@ -61,10 +62,25 @@ export async function setWorkItemState(c: AdoClient, id: number, state: string):
   }
 }
 
+/** Azure IDs ignore case. Git names after GB do not. Decode exactly once, including escaped slashes. */
+export function artifactKey(url: string): string {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(url);
+  } catch {
+    throw new DpekError("Cannot verify a malformed Azure DevOps artifact link.");
+  }
+  const prefix = /^vstfs:\/\/\/Git\/(?:Ref|PullRequestId)\//i.exec(decoded)?.[0];
+  if (prefix && !url.toLowerCase().startsWith(prefix.toLowerCase()))
+    throw new DpekError("Cannot verify the prefix of an Azure DevOps artifact link.");
+  const ref = /^(vstfs:\/\/\/Git\/Ref\/[^/]+\/[^/]+\/GB)(.+)$/i.exec(decoded);
+  return ref ? ref[1].toLowerCase() + ref[2] : decoded.toLowerCase();
+}
+
 /** Adds an ArtifactLink unless the work item already has it. Returns true when added. */
 export async function addArtifactLink(c: AdoClient, wi: WorkItem, url: string, name: string): Promise<boolean> {
-  const norm = (u: string) => decodeURIComponent(u).toLowerCase();
-  if (wi.relations.some((r) => r.rel === "ArtifactLink" && norm(r.url) === norm(url))) return false;
+  const key = artifactKey(url);
+  if (wi.relations.some((r) => r.rel === "ArtifactLink" && artifactKey(r.url) === key)) return false;
   await c.jsonPatch("PATCH", `wit/workitems/${wi.id}`, [
     { op: "add", path: "/relations/-", value: { rel: "ArtifactLink", url, attributes: { name } } },
   ]);

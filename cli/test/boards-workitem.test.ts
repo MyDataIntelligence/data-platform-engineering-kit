@@ -116,14 +116,14 @@ describe("dpek workitem (administration)", () => {
     const { dir } = makeRepo();
     const patches: any[] = [];
     const r: Route[] = [
-      { match: /wit\/workitems\/12\?.*relations/, respond: () => ({ body: wi(12, {}, [{ rel: "System.LinkTypes.Related", url: "https://x/_apis/wit/workItems/5" }, { rel: "System.LinkTypes.Hierarchy-Reverse", url: "https://x/_apis/wit/workItems/3" }]) }) },
+      { match: /wit\/workitems\/12\?.*relations/, respond: () => ({ body: { ...wi(12, {}, [{ rel: "System.LinkTypes.Related", url: "https://x/_apis/wit/workItems/5" }, { rel: "System.LinkTypes.Hierarchy-Reverse", url: "https://dev.azure.com/ferron-org/_apis/wit/workItems/3" }]), rev: 6 } }) },
       { match: /wit\/workitems\/12\?.*fields=System\.Tags/, respond: () => ({ body: wi(12, { "System.Tags": "a; B" }) }) },
-      { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: {} }) },
+      { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: { id: 12, rev: 7 } }) },
     ];
     expect(await main(["workitem", "link", "--id", "12", "--type", "parent", "--to", "AB#3"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
     expect(patches[0]).toEqual([{ op: "add", path: "/relations/-", value: { rel: "System.LinkTypes.Hierarchy-Reverse", url: "https://dev.azure.com/ferron-org/_apis/wit/workItems/3", attributes: { comment: "" } } }]);
     expect(await main(["workitem", "unlink", "--id", "12", "--type", "parent", "--to", "3"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
-    expect(patches[1]).toEqual([{ op: "remove", path: "/relations/1" }]);
+    expect(patches[1]).toEqual([{ op: "test", path: "/rev", value: 6 }, { op: "remove", path: "/relations/1" }]);
     const bad = ctxFor(dir, fakeFetch(r).fn);
     expect(await main(["workitem", "unlink", "--id", "12", "--type", "child", "--to", "3"], bad.ctx)).toBe(1);
     expect(await main(["workitem", "tag", "--id", "12", "--tags", "b,c"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
@@ -136,9 +136,9 @@ describe("dpek workitem (administration)", () => {
     const { dir } = makeRepo();
     const patches: any[] = [];
     const r: Route[] = [
-      { match: /wit\/workitems\/12\?.*relations/, respond: () => ({ body: { ...wi(12, {}, [{ rel: "System.LinkTypes.Related", url: "https://x/_apis/wit/workItems/5" }]), rev: 7 } }) },
+      { match: /wit\/workitems\/12\?.*relations/, respond: () => ({ body: { ...wi(12, {}, [{ rel: "System.LinkTypes.Related", url: "https://ferron-org.visualstudio.com/DefaultCollection/_apis/wit/workItems/5" }]), rev: 7 } }) },
       { match: /wit\/workitems\/12\?.*fields=System\.Tags/, respond: () => ({ body: { ...wi(12, { "System.Tags": "a" }), rev: 7 } }) },
-      { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: {} }) },
+      { method: "PATCH", match: /wit\/workitems\/12\?/, respond: (c) => (patches.push(c.body), { body: { id: 12, rev: 8 } }) },
     ];
     expect(await main(["workitem", "unlink", "--id", "12", "--type", "related", "--to", "5"], ctxFor(dir, fakeFetch(r).fn).ctx)).toBe(0);
     expect(patches[0]).toEqual([{ op: "test", path: "/rev", value: 7 }, { op: "remove", path: "/relations/0" }]);

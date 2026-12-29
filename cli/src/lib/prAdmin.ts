@@ -1,13 +1,15 @@
 import { trace } from "./trace.js";
 import { prWorkItemIds } from "./prWorkItems.js";
-import { findActivePr, type AdoClient, type PullRequest } from "./ado.js";
+import { findActivePr, validAzureId, type AdoClient, type PullRequest } from "./ado.js";
+import { withLiveReads } from "./adoCache.js";
+import { unlinkRelation } from "./workitemUnlink.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { currentBranch } from "./git.js";
 import { cut, day, emit, encode, table, type Flags } from "./devops.js";
 import { identityIds } from "./policyAdmin.js";
 import { parsePrRef } from "./pr.js";
-import { prArtifact, repoInfo } from "./workitems.js";
+import { artifactKey, prArtifact, readWorkItem, repoInfo } from "./workitems.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
 
 const VOTES: Record<string, number> = { approve: 10, "approve-with-suggestions": 5, reset: 0, none: 0, wait: -5, "wait-for-author": -5, reject: -10 };
@@ -135,16 +137,17 @@ export async function workitemsList(c: AdoClient, ctx: Ctx, v: Flags, id: number
 export async function workitemsChange(c: AdoClient, ctx: Ctx, v: Flags, id: number, add: boolean): Promise<void> {
   const wi = Number(String(v["work-item"] ?? "").replace(/^AB#/i, ""));
   if (!Number.isInteger(wi) || wi <= 0) throw new DpekError("--work-item <number> is required");
-  const info = await repoInfo(c);
+  const info = add ? await repoInfo(c) : await withLiveReads(() => repoInfo(c, true));
+  if (!add && (!validAzureId(info.projectId) || !validAzureId(info.id) || !Number.isSafeInteger(id) || id <= 0))
+    throw new DpekError("Cannot verify the project, repository and pull request. Nothing unlinked.");
   const url = prArtifact(info, id);
   if (add) {
     await c.jsonPatch("PATCH", `wit/workitems/${wi}`, [{ op: "add", path: "/relations/-", value: { rel: "ArtifactLink", url, attributes: { name: "Pull Request" } } }]);
   } else {
-    const w = await c.get<{ rev?: number; relations?: { rel: string; url: string }[] }>(`wit/workitems/${wi}`, { $expand: "relations" });
-    const idx = (w.relations ?? []).findIndex((r) => r.rel === "ArtifactLink" && decodeURIComponent(r.url).toLowerCase() === decodeURIComponent(url).toLowerCase());
-    if (idx < 0) throw new DpekError(`work item ${wi} is not linked to PR !${id}`);
-    // the index is of the revision read: a link added or removed since must not shift it onto another link
-    await c.jsonPatch("PATCH", `wit/workitems/${wi}`, [...(w.rev ? [{ op: "test", path: "/rev", value: w.rev }] : []), { op: "remove", path: `/relations/${idx}` }]);
+    const item = await withLiveReads(() => readWorkItem(c, wi));
+    const artifact = artifactKey(url);
+    const removed = await unlinkRelation(c, wi, item, (r) => r.rel === "ArtifactLink" && artifactKey(r.url) === artifact);
+    if (!removed) throw new DpekError(`work item ${wi} is not linked to PR !${id}`);
   }
   emit(ctx, v, { pr: id, workItem: wi, linked: add }, dry(`${add ? "link" : "unlink"} work item ${wi} ${add ? "to" : "from"} PR !${id}`, `PR !${id}: work item ${wi} ${add ? "linked" : "unlinked"}`));
 }

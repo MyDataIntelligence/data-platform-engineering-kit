@@ -1,3 +1,6 @@
+import { withLiveReads } from "./adoCache.js";
+import { readWorkItem } from "./workitems.js";
+import { matchesWorkItemUrl, unlinkRelation } from "./workitemUnlink.js";
 import { refuseDelete } from "./refusedDeletes.js";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -275,10 +278,9 @@ export async function link(c: AdoClient, ctx: Ctx, v: Flags, id: number, add: bo
   if (add) {
     await c.jsonPatch("PATCH", `wit/workitems/${id}`, [{ op: "add", path: "/relations/-", value: { rel, url, attributes: { comment: typeof v.comment === "string" ? v.comment : "" } } }]);
   } else {
-    const w = await c.get<Wi>(`wit/workitems/${id}`, { $expand: "relations" });
-    const i = (w.relations ?? []).findIndex((r) => r.rel === rel && idOf(r.url) === to);
-    if (i < 0) throw new DpekError(`AB#${id} has no ${type} link to AB#${to}`);
-    await c.jsonPatch("PATCH", `wit/workitems/${id}`, [...sameRev(w), { op: "remove", path: `/relations/${i}` }]);
+    const item = await withLiveReads(() => readWorkItem(c, id));
+    const removed = await unlinkRelation(c, id, item, (r) => r.rel === rel && matchesWorkItemUrl(c, r.url, to));
+    if (!removed) throw new DpekError(`AB#${id} has no ${type} link to AB#${to}`);
   }
   emit(ctx, v, { id, type, to, linked: add }, `${trace.dryRun ? "dry-run: would " : ""}${add ? "link" : "unlink"} AB#${id} ${type} AB#${to}`);
 }
