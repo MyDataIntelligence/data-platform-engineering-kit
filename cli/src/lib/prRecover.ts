@@ -1,6 +1,7 @@
 import { AdoWriteUncertain, type AdoClient, type PullRequest } from "./ado.js";
 import { setAdoCacheMode } from "./adoCache.js";
 import { DpekError } from "./errors.js";
+import { prWorkItemIds } from "./prWorkItems.js";
 
 export interface PrCreateRequest {
   sourceRefName: string;
@@ -108,10 +109,10 @@ export async function recoverCreatedPr(client: AdoClient, error: AdoWriteUncerta
   if (!validSha(head)) return fail("the commit intended for publication could not be established");
   if (detail.lastMergeSourceCommit && !same(detail.lastMergeSourceCommit.commitId, head)) return fail("the pull request identifies a different source commit");
   if (expected.workItemRefs?.length) {
-    let linked: { id?: string | number }[];
-    try { linked = await client.list<{ id?: string | number }>(`${client.repoPath()}/pullRequests/${id}/workitems`); }
+    let linked: number[];
+    try { linked = await prWorkItemIds(client, id); }
     catch { return fail("the required story links could not be read"); }
-    const ids = new Set(linked.filter((r) => typeof r?.id === "string" || validId(r?.id)).map((r) => String(r.id)));
+    const ids = new Set(linked.map(String));
     const missing = expected.workItemRefs.filter((r) => !ids.has(r.id)).map((r) => r.id);
     if (missing.length) return fail(`the required story link is missing (after verifying PR !${id}, link AB#${missing.join(", AB#")} to that PR)`);
   }

@@ -176,6 +176,17 @@ describe("pr create: recovery after an uncertain new PR response", () => {
     expect(w.errs.join("\n")).toContain("No further create request was sent after the uncertain response");
   });
 
+  it("does not recommend a new link after an incomplete read during PR recovery", async () => {
+    const w = world("504", { story: true, extra: [
+      { match: /pullrequests\/42\/workitems\?/i, respond: () => ({ body: { count: 1, value: [] } }) },
+    ] });
+    expect(await w.run()).toBe(1);
+    expect(w.errs.join("\n")).toContain("required story links could not be read");
+    expect(w.errs.join("\n")).not.toContain("required story link is missing");
+    expect(w.f.calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    expect(w.f.calls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+
   it("refuses a missing required story link, a different remote head and an unreadable remote ref", async () => {
     const badLink = world("504", { story: true, links: [] });
     expect(await badLink.run()).toBe(1);

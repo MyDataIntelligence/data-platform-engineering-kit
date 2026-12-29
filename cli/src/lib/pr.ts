@@ -1,8 +1,9 @@
 import { stripSignature } from "./noSignature.js";
+import { prHasWorkItem } from "./prWorkItems.js";
 import { withLiveReads } from "./adoCache.js";
 import { checkPrSource, pushIfNeededAsync } from "./parallel.js";
 import { bindPrPushTarget, type PrPushTarget } from "./prPushTarget.js";
-import { AdoWriteUncertain, closedPrLine,
+import { AdoHttpError, AdoWriteUncertain, closedPrLine,
   type AdoClient,
   branchRef,
   findActivePr,
@@ -110,6 +111,8 @@ export interface PrCreateReuse {
   client?: AdoClient;
   /** commit --pr prints its own text and consumes only selected fields of the internal JSON. */
   textCommit?: boolean;
+  /** Only the controlled story link message belongs on the commit line. Other afterCreate notes may contain service text. */
+  linkNote?: string;
   before?: { branch: string; pr?: PullRequest };
   source?: { branch: string; head: string };
   pushed?: boolean;
@@ -477,6 +480,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   let restFailed: string | undefined;
   const postRest = fit.overflow ? postOverflow(client, created.pullRequestId, fit.overflow, lang, ctx).then(inComment, (e) => (restFailed = overflowNotVerified(e))) : undefined;
   const [linkNote, , rest] = await Promise.all([wi ? ensureStoryLink(client, created, wi, ctx.sleep) : undefined, o.title ? undefined : rememberTitle(client, created.pullRequestId, title), postRest]);
+  if (reuse?.textCommit) reuse.linkNote = linkNote;
   // the fixed errors wait for that rerun: it writes them with the rest, on a description that is whole again
   const fixed = restFailed === undefined ? await (await import("./errorsWiki.js")).attachToPr(client, ctx.env, branch, nlTeam, created.pullRequestId) : "";
   const after = [...(linkNote ? [linkNote] : []), ...(rest ? [rest] : []), ...(fixed ? [`fixed errors: ${fixed}`] : []), ...(await runAfterCreate(ctx, team, created.pullRequestId, wi, target))];
@@ -495,31 +499,44 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
 }
 
 /**
- * The PR's link to its story, made sure: Azure DevOps sets it from workItemRefs, but drops it now and then when several PRs link
- * the same work item at the same moment (live: 1 of 3 PRs of `pr create --all-repos` had no story). Missing: added on the work
- * item (a conflict is tried again, three times); still missing: said in the answer, never silent.
+ * Azure DevOps sometimes drops workItemRefs when several PRs link the same story. Only a complete, live list can
+ * justify a repair. Retry a conflict after a new check, never replay a write that succeeded or may have succeeded.
  */
 export async function ensureStoryLink(client: AdoClient, pr: PullRequest, story: number, sleep?: (ms: number) => Promise<void>): Promise<string | undefined> {
   const wait = sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const linked = async () => (await client.list<{ id: string }>(`${client.repoPath()}/pullRequests/${pr.pullRequestId}/workitems`)).some((r) => String(r.id) === String(story));
-  try {
-    if (await linked()) return undefined;
-  } catch {
-    return undefined; // the links cannot be read here: nothing to check (Azure DevOps set them from workItemRefs)
-  }
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const id = pr.pullRequestId;
+  if (!Number.isSafeInteger(id) || id <= 0) return `story AB#${story} link unconfirmed. Check the existing PR's work items in Azure DevOps.`;
+  const unknown = (reason: string, e: unknown) => {
+    const status = e instanceof AdoHttpError || e instanceof AdoWriteUncertain ? e.status : undefined;
+    return `story AB#${story} link to PR !${id} unconfirmed. ${reason}${status ? ` (HTTP ${status})` : ""}. Before changing links, check in the PR repository with dpek pr workitems list --pr ${id} --fresh`;
+  };
+  const linked = () => prHasWorkItem(client, id, story);
+  let sent = false;
+  let uncertain: AdoWriteUncertain | undefined;
+  for (let attempt = 0; attempt <= 3; attempt++) {
     try {
-      if (attempt && (await linked())) return `story AB#${story} linked (again)`;
-      const repo = (pr as { repository?: { id?: string; project?: { id?: string } } }).repository;
-      if (!repo?.id || !repo.project?.id) return `story AB#${story} not linked: the pull request has no repository id`;
+      if (attempt) await wait(500 * attempt);
+      if (await withLiveReads(linked)) return attempt ? `story AB#${story} linked (again)` : undefined;
+    } catch (e) {
+      return unknown("Could not verify the PR work items", e);
+    }
+    if (uncertain) return unknown("The link request may have succeeded", uncertain);
+    if (attempt === 3) break;
+    if (sent) continue; // allow for delayed visibility by reading only
+    const repo = pr.repository;
+    if (!repo?.id || !repo.project?.id) return `story AB#${story} not linked: the pull request has no repository id`;
+    try {
       await client.jsonPatch("PATCH", `wit/workitems/${story}`, [
         { op: "add", path: "/relations/-", value: { rel: "ArtifactLink", url: `vstfs:///Git/PullRequestId/${repo.project.id}%2F${repo.id}%2F${pr.pullRequestId}`, attributes: { name: "Pull Request" } } },
       ]);
+      sent = true;
     } catch (e) {
-      if (attempt === 2) return `story AB#${story} not linked: ${(e as Error).message.split("\n")[0]}`;
+      if (e instanceof AdoHttpError && (e.status === 409 || e.status === 412)) continue;
+      if (!(e instanceof AdoWriteUncertain)) return unknown("The link request failed", e);
+      uncertain = e;
     }
-    await wait(500 * (attempt + 1));
   }
+  if (sent) return unknown("The link request was accepted but the link is not visible yet", undefined);
   return `story AB#${story} not linked after 3 tries; link it with dpek story link --id ${story}`;
 }
 

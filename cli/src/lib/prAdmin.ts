@@ -1,4 +1,5 @@
 import { trace } from "./trace.js";
+import { prWorkItemIds } from "./prWorkItems.js";
 import { findActivePr, type AdoClient, type PullRequest } from "./ado.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
@@ -121,8 +122,7 @@ export async function statusesPost(c: AdoClient, ctx: Ctx, v: Flags, id: number)
 }
 
 export async function workitemsList(c: AdoClient, ctx: Ctx, v: Flags, id: number): Promise<void> {
-  const r = await c.get<{ value?: { id: string; url?: string }[] }>(`${base(c, id)}/workitems`);
-  const ids = (r.value ?? []).map((x) => Number(x.id));
+  const ids = await prWorkItemIds(c, id);
   // one read per 200 work items, not one per item
   const chunks: number[][] = [];
   for (let i = 0; i < ids.length; i += 200) chunks.push(ids.slice(i, i + 200));

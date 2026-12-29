@@ -57,6 +57,27 @@ function adoRoutes(extra: Route[] = [], opts: { existing?: any } = {}): Route[] 
 }
 
 describe("dpek pr create", () => {
+  it.each([false, true])("reports an unreadable story link on the created PR (json: %s)", async (json) => {
+    const { dir } = setup();
+    const head = sh(dir, ["rev-parse", "HEAD"]);
+    const { fn, calls } = fakeFetch(adoRoutes([
+      { method: "POST", match: new RegExp(PR_BASE + "\\?"), respond: (c) => ({ body: {
+        ...c.body, pullRequestId: 42, status: "active", lastMergeSourceCommit: { commitId: head },
+        repository: { id: "repo", name: "test-repo", project: { id: "proj", name: "test-project" } },
+      } }) },
+      { match: /pullrequests\/42\/workitems\?/i, respond: () => ({ status: 403, text: "private-marker" }) },
+    ]));
+    const { ctx, lines, errs } = ctxFor(dir, fn);
+    expect(await main(["pr", "create", "--title", "Zoekfunctie", ...(json ? ["--json"] : [])], ctx)).toBe(0);
+    const note = "story AB#1234 link to PR !42 unconfirmed";
+    if (json) expect(JSON.parse(lines[0])).toMatchObject({ id: 42, action: "created", afterCreate: [expect.stringContaining(note)] });
+    else expect(lines[0]).toContain("after create: " + note);
+    expect(lines[0]).toContain("dpek pr workitems list --pr 42 --fresh");
+    expect(lines.join("\n")).not.toContain("private-marker");
+    expect(errs).toEqual([]);
+    expect(calls.filter((c) => c.method !== "GET").map((c) => c.method)).toEqual(["POST"]);
+  });
+
   it("creates a PR from the template, work item, commits and body file (UTF-8)", async () => {
     const { dir, bare } = setup();
     const bodyFile = join(tmp(), "body.md");

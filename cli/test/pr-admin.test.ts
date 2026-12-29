@@ -97,6 +97,31 @@ describe("dpek pr administration", () => {
     expect(posted[2]).toMatchObject({ state: "succeeded", context: { name: "lint", genre: "ci" } });
   });
 
+  it.each([{}, { count: 2, value: [] }, { value: [null] }, { value: [{ id: "000" }] }])("refuses an ambiguous work item list on a fresh read (%j)", async (body) => {
+    const { dir } = makeRepo();
+    const f = fakeFetch(base([{ match: /pullrequests\/7\/workitems\?/, respond: () => ({ body }) }]));
+    const out = ctxFor(dir, f.fn);
+    expect(await main(["pr", "workitems", "list", "--pr", "7", "--fresh"], out.ctx)).toBe(1);
+    expect(out.errs.join(NL)).toContain("incomplete work item list");
+    expect(out.lines.join(NL)).not.toContain("no linked work items");
+    expect(f.calls.every((c) => c.method === "GET")).toBe(true);
+  });
+
+  it("does not report an empty first page as a missing link", async () => {
+    const { dir } = makeRepo();
+    const f = fakeFetch(base([
+      { match: /pullrequests\/7\/workitems\?/, respond: ({ url }) => url.includes("continuationToken=more")
+        ? { body: { value: [{ id: 12 }] } } : { body: { value: [] }, headers: { "x-ms-continuationtoken": "more" } } },
+      { match: /wit\/workitems\?ids=12&/, respond: () => ({ body: { value: [{ id: 12, fields: { "System.Title": "Second page" } }] } }) },
+    ]));
+    const out = ctxFor(dir, f.fn);
+    expect(await main(["pr", "workitems", "list", "--pr", "7", "--fresh"], out.ctx)).toBe(0);
+    expect(out.lines.join(NL)).toContain("AB#12");
+    expect(out.lines.join(NL)).toContain("Second page");
+    expect(f.calls.filter((c) => c.url.includes("/7/workitems?"))).toHaveLength(2);
+    expect(f.calls.every((c) => c.method === "GET")).toBe(true);
+  });
+
   it("links and unlinks a work item and lists iterations", async () => {
     const { dir } = makeRepo();
     const patches: any[] = [];

@@ -199,9 +199,9 @@ describe("dpek commit --pr: from a fix to a filled PR in one call", () => {
 const RULES = TEAM.replace("defaultTarget: staging", "defaultTarget: main").replace("branches:\n", 'branches:\n  targets:\n    "feature/*": staging\n    "hotfix/*": main\n');
 
 /** setup() with the rules in team.yaml on main and staging (the same commit); main is checked out. */
-function setupRules() {
+function setupRules(extra = "") {
   const r = setup();
-  write(r.dir, ".agents/skills/_shared/references/team.yaml", RULES);
+  write(r.dir, ".agents/skills/_shared/references/team.yaml", RULES + extra);
   sh(r.dir, ["commit", "-qam", "chore: branch targets"]);
   sh(r.dir, ["push", "-q", "origin", "staging"]);
   sh(r.dir, ["checkout", "-q", "main"]);
@@ -213,6 +213,39 @@ function setupRules() {
 describe("dpek commit --pr: branches.targets", () => {
   const FIX = "def per_day(rows):\n    return [r for r in rows if r]\n\n\ndef total(rows):\n    return len(rows)\n";
   const NOTE = 'feature/lege-rijen-overslaan was cut from main, but team.yaml branches.targets sends "feature/*" to staging: the pull request goes to staging (another target for this one call: --target <branch>)';
+
+  it.each([false, true])("keeps the branch note and reports the story check on the PR result (json: %s)", async (json) => {
+    const { dir } = setupRules("pullRequest:\n  afterCreate:\n    autoComplete: true\n");
+    sh(dir, ["checkout", "-q", "-b", "feature/1234-export", "origin/main"]);
+    write(dir, "src/export.py", FIX);
+    const { fn, calls } = fakeFetch([
+      { match: /wit\/workitems\/1234\?/, respond: () => ({ body: { fields: { "System.Title": "Export" }, relations: [] } }) },
+      { method: "POST", match: new RegExp(PR_BASE + "\\?"), respond: (c) => ({ body: {
+        ...c.body, pullRequestId: 43, status: "active", lastMergeSourceCommit: { commitId: sh(dir, ["rev-parse", "HEAD"]) },
+        repository: { id: "repo-1", name: "test-repo", project: { id: "proj-1", name: "test-project" } },
+      } }) },
+      { match: /pullrequests\/43\/workitems\?/i, respond: () => ({ status: 403, text: "private-link" }) },
+      { match: /policy\/configurations\?/, respond: () => ({ status: 403, text: "private-policy" }) },
+      ...routes([]),
+    ]);
+    const { ctx, lines, errs } = ctxFor(dir, fn);
+    expect(await main(["commit", "--pr", "--subject", "lege rijen overslaan", ...(json ? ["--json"] : [])], ctx, commands), errs).toBe(0);
+    const last = lines[lines.length - 1];
+    const warning = "story AB#1234 link to PR !43 unconfirmed";
+    if (json) {
+      const result = JSON.parse(last);
+      expect(result).toMatchObject({ id: 43, action: "created", note: expect.stringContaining("was cut from main"), afterCreate: [expect.stringContaining(warning), expect.stringContaining("auto-complete")] });
+      expect(result).not.toHaveProperty("linkNote");
+    } else {
+      expect(lines.filter((l) => l.includes("was cut from main"))).toHaveLength(1);
+      expect(last).toMatch(/^PR !43 created: /);
+      expect(last).toContain(warning);
+      expect(lines.join("\n")).not.toMatch(/auto-complete|private-policy/);
+    }
+    expect(last).toContain("dpek pr workitems list --pr 43 --fresh");
+    expect(last).not.toContain("private-link");
+    expect(calls.filter((c) => c.method === "PATCH" && /wit\/workitems/.test(c.url))).toEqual([]);
+  });
 
   it("a fix on main: the new feature branch goes to staging by its rule, not to defaultTarget, with one note line", async () => {
     const { dir } = setupRules();
