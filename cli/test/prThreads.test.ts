@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseRepoPr, suggestionBlocks } from "../src/lib/prThreads.js";
 import { main } from "../src/router.js";
-import { ctxFor, fakeFetch, sh, tmp } from "./helpers.js";
+import { type Call, ctxFor, fakeFetch, sh, tmp } from "./helpers.js";
 
 const P = "/ferron-org/test-project/_apis/git/repositories";
 
@@ -108,6 +108,13 @@ const read = async (args: string[]) => {
   return { j: JSON.parse(lines[0]), calls };
 };
 
+function fileReads(calls: Call[]) {
+  return calls.filter(c => c.url.includes("/items?")).map(c => {
+    const q = new URL(c.url).searchParams;
+    return `${q.get("versionDescriptor.version")}|${q.get("path")}`;
+  }).sort();
+}
+
 describe("dpek comments threads", () => {
   it("one call for two pull requests in two repositories, with who I am", async () => {
     const { j } = await read(["--pr", "repo-a:812", "--pr", "repo-c:813"]);
@@ -186,19 +193,40 @@ describe("dpek comments threads", () => {
 
   it("fetches one file at one commit once", async () => {
     const { calls } = await read(["--pr", "repo-a:812"]);
-    const items = calls.filter((c) => c.url.includes("/items?")).map((c) => c.url);
-    expect(new Set(items).size).toBe(items.length);
+    expect(fileReads(calls)).toEqual([
+      "base|/notebooks/removed.py", "c1|/notebooks/gone.py", "c1|/notebooks/old_name.py", "c1|/notebooks/orders.py",
+      "c2|/notebooks/gone.py", "c2|/notebooks/new_name.py", "c2|/notebooks/orders.py",
+    ]);
   });
 });
 
 describe("dpek comments reply --return-threads", () => {
-  it("posts and gives the changed thread back in the editor shape, in the same process", async () => {
+  const pr = { match: new RegExp(`${P}/repo-a/pullrequests/812\\?`), respond: () => ({ body: { pullRequestId: 812, status: "active" } }) };
+
+  it("reads only the changed thread's files, using the tracked position on the next page after the write", async () => {
+    const [thread, ...others] = threadsA;
+    let status = "active";
+    let posted = "";
     const { fn, calls } = fakeFetch([
-      { method: "POST", match: /threads\/11\/comments\?/, respond: () => ({ body: { id: 3 } }) },
-      { method: "PATCH", match: /threads\/11\?/, respond: () => ({ body: {} }) },
-      { match: new RegExp(`${P}/repo-a/pullrequests/812\\?`), respond: () => ({ body: { pullRequestId: 812, status: "active" } }) },
+      pr,
+      { method: "POST", match: /threads\/11\/comments\?/, respond: c => {
+        posted = c.body.content;
+        return { body: { id: 3 } };
+      } },
+      { method: "PATCH", match: /threads\/11\?/, respond: c => {
+        status = c.body.status;
+        return { body: {} };
+      } },
+      { match: /\/812\/threads\?/, respond: c => {
+        const q = new URL(c.url).searchParams;
+        if (!q.has("$iteration")) return { body: { value: [{ ...thread, threadContext: undefined }, ...others] } };
+        if (!q.has("continuationToken"))
+          return { body: { value: others }, headers: { "x-ms-continuationtoken": "next" } };
+        const comments = [...thread.comments, { id: 3, parentCommentId: 1, content: posted, author: me }];
+        return { body: { value: [{ ...thread, status, comments }] } };
+      } },
       ...routes(),
-    ] as never);
+    ]);
     const dir = repo();
     const f = join(dir, "r.yaml");
     writeFileSync(f, "- threadId: 11\n  text: |\n    Done.\n    Second line.\n  status: fixed\n");
@@ -206,9 +234,36 @@ describe("dpek comments reply --return-threads", () => {
     expect(await main(["comments", "reply", "--pr", "812", "--replies-file", f, "--return-threads", "--json"], ctx)).toBe(0);
     const j = JSON.parse(lines[0]);
     expect(j.replied).toEqual([11]);
-    expect(j.threads.map((t: any) => t.threadId)).toEqual([11]);
-    expect(calls.find((c) => c.method === "POST")!.body.content).toBe("Done.\nSecond line.");
+    expect(j.threads).toMatchObject([{
+      threadId: 11, status: "fixed", open: false, line: 6, original: [V1[4]],
+      anchor: { start: 4, lines: V2.slice(3, 8) }, suggestions: [{ old: [V1[4]] }],
+    }]);
+    expect(j.threads[0].comments.at(-1)).toMatchObject({ id: 3, parentId: 1, text: "Done.\nSecond line." });
+    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ content: "Done.\nSecond line.", parentCommentId: 1, commentType: "text" });
     expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ status: "fixed" });
+    expect(calls.filter(c => c.url.includes("/threads?")).map(c => {
+      const q = new URL(c.url).searchParams;
+      return [q.get("$iteration"), q.get("$baseIteration"), q.get("continuationToken")];
+    })).toEqual([[null, null, null], ["2", "0", null], ["2", "0", "next"]]);
+    expect(fileReads(calls)).toEqual(["c1|/notebooks/orders.py", "c2|/notebooks/orders.py"]);
+    expect(calls).toHaveLength(9);
+  });
+
+  it("returns repeated targets once in server order, sharing files and keeping the old lines for a missing file", async () => {
+    const { fn, calls } = fakeFetch([pr, ...routes()]);
+    const { ctx, lines } = ctxFor(repo(), fn);
+    const ids = [17, 12, 11, 11];
+    const replies = ids.flatMap(id => ["--reply", `${id}:active:`]);
+    expect(await main(["comments", "reply", "--pr", "812", ...replies, "--return-threads", "--json"], ctx)).toBe(0);
+    expect(JSON.parse(lines[0])).toMatchObject({
+      replied: ids, alreadyThere: ["17=active", "12=active", "11=active", "11=active"],
+      threads: [{ threadId: 11 }, { threadId: 12, outdated: true }, { threadId: 17, fileDeleted: true, original: ["only = 1"] }],
+    });
+    expect(calls.every(c => c.method === "GET")).toBe(true);
+    expect(fileReads(calls)).toEqual([
+      "c1|/notebooks/gone.py", "c1|/notebooks/orders.py", "c2|/notebooks/gone.py", "c2|/notebooks/orders.py",
+    ]);
+    expect(calls).toHaveLength(8);
   });
 });
 

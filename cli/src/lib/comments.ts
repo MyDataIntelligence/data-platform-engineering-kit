@@ -680,7 +680,7 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
   // the editor shows the threads it changed as they are now: read back in the same process (no second dpek start)
   const ids = new Set(replies.map((r) => r.threadId));
   const repo = decodeURIComponent(client.repoPath().split("/").pop() ?? "");
-  const after = o.returnThreads ? (await editorThreads(client, repo, pr.pullRequestId)).threads.filter((t) => ids.has(t.threadId)) : undefined;
+  const after = o.returnThreads ? (await editorThreads(client, repo, pr.pullRequestId, undefined, ids)).threads : undefined;
   if (o.json) return JSON.stringify({ pr: pr.pullRequestId, replied: replies.map((r) => r.threadId), ...(statusSet.length ? { statusOnly: statusSet } : {}), ...(there.length ? { alreadyThere: there } : {}), ...(after ? { threads: after } : {}) });
   const parts = [
     done.length ? `${done.length} repl${done.length === 1 ? "y" : "ies"} posted (${done.join(", ")})` : "nothing posted",
