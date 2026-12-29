@@ -1,6 +1,7 @@
 import { dpekMarks } from "./aihubMarks.js";
 import { AdoWriteUncertain, type AdoClient, type PullRequest } from "./ado.js";
 import { readLiveState } from "./adoCache.js";
+import { matchesPrRepository, samePrRepositoryIds } from "./prRef.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
@@ -279,8 +280,7 @@ export async function writeDescription(client: AdoClient, prId: number, fitIn: {
   const sameOriginalDescription = async () => {
     const current = await read();
     if (!before || current.description !== before.description ||
-        current.repository?.id !== before.repository?.id ||
-        current.repository?.project?.id !== before.repository?.project?.id)
+        !matchesPrRepository(client, current) || !samePrRepositoryIds(before, current))
       throw new DpekError("the original description could not be verified");
   };
   if (guarded && put?.changed) {
@@ -302,11 +302,11 @@ export async function writeDescription(client: AdoClient, prId: number, fitIn: {
       throw new DpekError(`PR !${prId}: the description was not updated. ${result} Inspect both before retrying; do not reappend already saved text.`);
     }
   }
-  const matchesPatch = (current: Record<string, unknown> | undefined): boolean =>
-    current?.pullRequestId === prId &&
+  const matchesPatch = (current: (PullRequest & Record<string, unknown>) | undefined): boolean =>
+    current?.pullRequestId === prId && matchesPrRepository(client, current) && samePrRepositoryIds(before, current, true) &&
     Object.entries(patch).every(([key, value]) => value === undefined || isDeepStrictEqual(current[key], value));
   try {
-    const receipt = await client.patch<Record<string, unknown>>(path, patch);
+    const receipt = await client.patch<PullRequest & Record<string, unknown>>(path, patch);
     if (!trace.dryRun && !matchesPatch(receipt))
       throw new AdoWriteUncertain("The PATCH response did not confirm the requested fields", "PATCH", path);
   } catch (e) {

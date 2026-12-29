@@ -1,6 +1,7 @@
 import { stripSignature } from "./noSignature.js";
 import { prHasWorkItem } from "./prWorkItems.js";
 import { withLiveReads } from "./adoCache.js";
+import { withPrWriteLock } from "./prWriteLock.js";
 import { checkPrSource, pushIfNeededAsync } from "./parallel.js";
 import { bindPrPushTarget, type PrPushTarget } from "./prPushTarget.js";
 import { AdoHttpError, AdoWriteUncertain, closedPrLine,
@@ -13,8 +14,8 @@ import { AdoHttpError, AdoWriteUncertain, closedPrLine,
   shortBranch,
   type PullRequest,
 } from "./ado.js";
-import { repoClient, type Ctx } from "./context.js";
-import { getRequestedPr, isBranchPr, matchesPrRepository, notHereError, prIdIn, prLinkOf, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
+import { repoClient, type Ctx, type RepoClient } from "./context.js";
+import { getRequestedPr, isBranchPr, matchesPrRepository, notHereError, prIdIn, prLinkOf, samePrRepositoryIds, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
 import { DpekError, PrSelectionError } from "./errors.js";
 import { trace } from "./trace.js";
 import {
@@ -624,7 +625,7 @@ export async function resolvePr(ctx: Ctx, client: AdoClient, root: string, ref?:
 }
 
 /** An implicit write requires the sole active PR of the current branch, including across pages. */
-async function resolveImplicitPrForWrite(client: AdoClient, root: string, rawDescription: boolean): Promise<PullRequest> {
+async function implicitSelection(client: AdoClient, root: string) {
   const source = freshBranchRef(root);
   if (!source) throw new DpekError("cannot identify the current branch for a PR update. Pass --pr <number|url>: nothing written");
   const branch = shortBranch(source);
@@ -633,10 +634,15 @@ async function resolveImplicitPrForWrite(client: AdoClient, root: string, rawDes
     sawActivePr(client, branch, undefined);
     throw new DpekError(`no active pull request for branch '${branch}'; pass --pr <number|url> or run 'dpek pr create'`);
   }
+  return { source, selected };
+}
+
+async function resolveImplicitPrForWrite(client: AdoClient, root: string, rawDescription: boolean, selection?: Awaited<ReturnType<typeof implicitSelection>>): Promise<PullRequest> {
+  const { source, selected } = selection ?? await implicitSelection(client, root);
   const pr = await verifiedBranchPr(client, selected, source, rawDescription);
   if (freshBranchRef(root) !== source)
     throw new DpekError(`PR !${pr.pullRequestId} changed state or branches; inspect it and pass --pr <number|url>: nothing written`);
-  sawActivePr(client, branch, pr);
+  sawActivePr(client, shortBranch(source), pr);
   return pr;
 }
 
@@ -704,17 +710,47 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   if (o.verifyHead && (!o.pr?.trim() || o.evidenceFile === undefined))
     throw new DpekError("--verify-head requires --pr and --evidence-file: nothing written");
   if (o.evidenceFor !== undefined && o.evidenceFile === undefined) throw new DpekError("--evidence-for requires --evidence-file: nothing written");
+  let evidence: string | undefined;
   if (o.evidenceFile !== undefined) {
     if (!o.evidenceFile.trim() || [o.section, o.bodyFile, o.appendFile, o.appendText, o.replaceFile, o.replaceText, o.title, o.draft, o.target, o.removeSection].some((v) => v !== undefined) || o.keepRest || o.asIs || o.noCriteria || o.criteria || o.noNotes)
       throw new DpekError("--evidence-file needs a file and cannot be combined with other update options; pass --pr and optionally --json");
-    const text = checkEvidenceText(readEvidenceText(o.evidenceFile), "updated");
-    const { root, client } = repoClient(ctx);
-    const source = o.verifyHead ? freshBranchRef(root) : undefined;
-    const head = o.verifyHead ? freshRefSha(root, "HEAD") : undefined;
-    if (o.verifyHead && (!source || !head || /^0+$/.test(head))) throw new DpekError("cannot verify local branch and HEAD: nothing written");
-    const pr = await resolvePrForWrite(ctx, client, root, o.pr, true);
+    evidence = checkEvidenceText(readEvidenceText(o.evidenceFile), "updated");
+  }
+  if (o.keepRest) {
+    const edits = [o.appendFile, o.appendText, o.replaceFile, o.replaceText].filter((v) => v !== undefined);
+    if (!o.section || edits.length !== 1 || o.bodyFile !== undefined || o.draft !== undefined || o.title !== undefined || o.target !== undefined || o.removeSection || o.noCriteria || o.criteria || o.asIs)
+      throw new DpekError("--keep-rest needs --section with one append or replace option and no other PR changes");
+  }
+  const repo = repoClient(ctx);
+  const { root, client } = repo;
+  const source = o.verifyHead ? freshBranchRef(root) : undefined;
+  const head = o.verifyHead ? freshRefSha(root, "HEAD") : undefined;
+  if (o.verifyHead && (!source || !head || /^0+$/.test(head))) throw new DpekError("cannot verify local branch and HEAD: nothing written");
+
+  // A branch needs a list before we know which PR to lock. Never use the list's description for an edit.
+  const ref = o.pr;
+  const implicit = ref ? undefined : await withLiveReads(() => implicitSelection(client, root));
+  const id = implicit ? implicit.selected.pullRequestId : prIdIn(client, ref!);
+  const update = async (waited: boolean) => {
+    if (waited && implicit) {
+      const current = await withLiveReads(() => uniqueActiveBranchPr(client, implicit.source));
+      if (!current || current.pullRequestId !== id || current.targetRefName !== implicit.selected.targetRefName ||
+          !samePrRepositoryIds(implicit.selected, current))
+        throw new DpekError(`The PR selection changed while waiting for !${id}. Inspect the branch and pass --pr <number|url>. Nothing written.`);
+    }
+    const pr = await withLiveReads(() => implicit
+      ? resolveImplicitPrForWrite(client, root, true, implicit)
+      : resolvePrForWrite(ctx, client, root, ref, true));
     const closed = closedPrLine(pr.pullRequestId, pr.status);
     if (closed) throw new DpekError(`PR !${pr.pullRequestId} is ${closed}`);
+    return updateSelectedPr(ctx, o, repo, pr, evidence === undefined ? undefined : { text: evidence, source, head });
+  };
+  return trace.dryRun ? update(false) : withPrWriteLock(ctx.env, repo, id, update);
+}
+
+async function updateSelectedPr(ctx: Ctx, o: UpdateOpts, { root, client }: RepoClient, pr: PullRequest, evidence?: { text: string; source?: string; head?: string }): Promise<string> {
+  if (evidence) {
+    const { text, source, head } = evidence;
     const prepare = (description: string) => {
       const edit = appendEvidenceInPlace(description, text, [notRunLine(false), notRunLine(true)], o.evidenceFor);
       if (stripSignature(edit.description) !== edit.description) throw new DpekError("--evidence-file cannot remove an author signature: nothing written");
@@ -738,20 +774,11 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
     const changed = [`section ${result.heading}`];
     return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed, verifiedHead: head }) : `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${verified}`;
   }
-  if (o.keepRest) {
-    const edits = [o.appendFile, o.appendText, o.replaceFile, o.replaceText].filter((v) => v !== undefined);
-    if (!o.section || edits.length !== 1 || o.bodyFile !== undefined || o.draft !== undefined || o.title !== undefined || o.target !== undefined || o.removeSection || o.noCriteria || o.criteria || o.asIs)
-      throw new DpekError("--keep-rest needs --section with one append or replace option and no other PR changes");
-  }
-  const { root, client } = repoClient(ctx);
-  const pr = await resolvePrForWrite(ctx, client, root, o.pr, true);
-  const closed = closedPrLine(pr.pullRequestId, pr.status);
-  if (closed) throw new DpekError(`PR !${pr.pullRequestId} is ${closed}`);
   // the whole text: what an earlier write moved to the overflow comment is put back before anything changes
   const noRest: string[] = [];
   const original = pr.description ?? "";
   if (o.keepRest && hasOverflowPointer(original)) throw new DpekError("--keep-rest cannot change a description split over a PR comment: nothing written");
-  const before = o.keepRest ? original : await fullDescription(client, pr.pullRequestId, original, noRest);
+  const before = o.keepRest ? original : await withLiveReads(() => fullDescription(client, pr.pullRequestId, original, noRest));
   let description = before;
   let scopedEdit: ((current: string) => string) | undefined;
   const changed: string[] = [];
@@ -981,13 +1008,18 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   let overflow: string | undefined;
   if (!unchangedSection) {
     if (shortened === undefined) {
+      const confirms = (current?: PullRequest) => current?.pullRequestId === pr.pullRequestId &&
+        matchesPrRepository(client, current) && samePrRepositoryIds(pr, current, true) &&
+        Object.entries(fields).every(([key, value]) => current[key as keyof PullRequest] === value);
+      let receipt: PullRequest | undefined;
       try {
-        await client.patch(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch);
+        receipt = await client.patch<PullRequest>(`${client.repoPath()}/pullrequests/${pr.pullRequestId}`, patch);
       } catch (e) {
         if (!(e instanceof AdoWriteUncertain)) throw e;
+      }
+      if (!trace.dryRun && !confirms(receipt)) {
         const current = await withLiveReads(() => getRequestedPr(client, pr.pullRequestId, true)).catch(() => undefined);
-        if (!current || !matchesPrRepository(client, current) ||
-            !Object.entries(fields).every(([key, value]) => current[key as keyof PullRequest] === value))
+        if (!confirms(current))
           throw new DpekError(`PR !${pr.pullRequestId}: the requested fields could not be verified. Inspect the PR before retrying.`);
       }
     } else {
@@ -998,7 +1030,7 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
           if (!matchesPrRepository(client, current) || current.status !== pr.status ||
               current.sourceRefName !== pr.sourceRefName || current.targetRefName !== pr.targetRefName ||
               current.lastMergeSourceCommit?.commitId !== pr.lastMergeSourceCommit?.commitId ||
-              current.repository?.id !== pr.repository?.id || current.repository?.project?.id !== pr.repository?.project?.id)
+              !samePrRepositoryIds(pr, current))
             throw conflict("its identity, state or revision");
           if (!scopedEdit && (current.title !== pr.title || current.isDraft !== pr.isDraft))
             throw conflict("its title or draft state");

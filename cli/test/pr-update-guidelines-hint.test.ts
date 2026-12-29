@@ -21,7 +21,7 @@ function setup(id: number) {
       pullRequestId: id, title: "Previous title", status: "active",
       sourceRefName: "refs/heads/feature/7-csv", targetRefName: "refs/heads/main",
     } }) },
-    { method: "PATCH", match: route, respond: () => ({ body: {} }) },
+    { method: "PATCH", match: route, respond: c => ({ body: { pullRequestId: id, ...c.body } }) },
     { match: /pullrequests\/\d+\/threads/, respond: () => ({ body: { value: [] } }) },
   ]);
   vi.mocked(prSummary).mockReset().mockResolvedValue([HINT]);

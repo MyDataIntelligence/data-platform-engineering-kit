@@ -128,6 +128,20 @@ Use `dpek pr update --all-repos` only when the same edit applies to all of the c
 sections, body text and metadata. Apply individual proof with `dpek pr update --pr 42 --evidence-file proof.md` in the
 intended checkout. A set update rejects PR numbers, PR links and the dedicated evidence options before the first API call.
 
+When you change a PR title, target branch or draft status, DPEK checks the returned PR number and requested values.
+If the response omits a value or points to a different project or repository, DPEK reads the current PR once to
+confirm the change. It also checks the description when you edit it in the same update. If confirmation fails,
+inspect the PR before retrying. DPEK does not repeat the write to obtain confirmation.
+
+Two local `dpek pr update` commands sharing a configuration folder take turns on the same organization and PR number.
+Each reads the current description after taking the lock. Other PRs and read-only commands can proceed.
+If the lock stays busy for five seconds, the waiting update stops without writing. Check the PR before retrying.
+An interrupted process can leave its lock in `pr-writes` in the DPEK configuration folder. Remove only the named
+lock after confirming that no update is still running. Check which changes the service accepted before trying again.
+This protection is local. Edits from the browser, other tools or another configuration folder can still overlap.
+After a timeout the service may still apply the earlier change. Pause other writers and inspect the PR before
+retrying or adding more text. The local lock cannot cancel an outstanding request on the service.
+
 After a review fix, `dpek pr update --pr 42 --evidence-file proof.md --verify-head --json` also verifies that the
 active PR in this repository has the current local branch as its source and that the live source ref points to HEAD.
 Run it from the checkout you tested and pushed. This adds a source-ref lookup and a fresh PR read. It refuses forks,

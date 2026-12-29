@@ -66,6 +66,33 @@ describe("description-only TL;DR reads", () => {
     expect(http.calls[0].body.description).not.toContain(TLDR_MARK);
   });
 
+  it.each(["stale PR", "different project", "confirmed PR"])(
+    "verifies a mixed PATCH after an unconfirmed response and a live read of the %s", async result => {
+      const { ctx, http, errs } = world("empty", true);
+      const detail = /\/pullrequests\/42\?/i;
+      let sent: Record<string, unknown> | undefined;
+      ctx.fetch = async (url, init) => {
+        const response = await http.fn(url, init);
+        if (!detail.test(String(url))) return response;
+        if (init?.method === "PATCH") {
+          sent = JSON.parse(String(init.body));
+          if (result === "different project") return Response.json({ pullRequestId: 42 });
+          return Response.json({ ...pr, ...sent, repository: { name: "other-repo" } });
+        }
+        if (!sent || result === "stale PR") return response;
+        const repository = result === "confirmed PR" ? pr.repository : { project: { id: "33333333-3333-3333-3333-333333333333" } };
+        return Response.json({ ...pr, ...sent, repository });
+      };
+      const code = await main(["pr", "update", "--pr", "42", "--section", "Tests", "--replace-text", "Observed stock total: 42.",
+        "--title", "Revised stock count", "--draft", "true", "--target", "release"], ctx);
+      expect(sent).toMatchObject({ title: "Revised stock count", isDraft: true, targetRefName: "refs/heads/release",
+        description: expect.stringContaining("Observed stock total: 42.") });
+      expect(http.calls.filter(c => detail.test(c.url)).map(c => c.method)).toEqual(["GET", "GET", "PATCH", "GET"]);
+      expect(code, errs.join("\n")).toBe(result === "confirmed PR" ? 0 : 1);
+      if (code) expect(errs.join("\n")).toContain("could not be verified");
+    },
+  );
+
   it.each([false, true])("only reads policies when the draft change also updates the description (stale=%s)", async stale => {
     const current = withFreshTldr(body, { on: true, lang: "en", title: pr.title, head: sha });
     expect(current).toContain(TLDR_MARK);
