@@ -13,7 +13,7 @@ describe("review follow-up on PR update", () => {
     const pr = { pullRequestId: 5, title: "Initial title", status: "active", sourceRefName: "refs/heads/feature/7-csv", targetRefName: "refs/heads/main", description: "" };
     const f = fakeFetch([
       { match: /pullrequests\/5\?/, respond: () => ({ body: pr }) },
-      { method: "PATCH", match: /pullrequests\/5\?/, respond: () => ({ body: {} }) },
+      { method: "PATCH", match: /pullrequests\/5\?/, respond: c => ({ body: { pullRequestId: pr.pullRequestId, ...c.body } }) },
       { match: /pullrequests\/5\/threads\?/, respond: () => ({ status, body: { value: [
         { id: 11, status: "active", comments: [{ id: 1, content: "Check the header", author: { displayName: "Reviewer" } }] },
       ] } }) },

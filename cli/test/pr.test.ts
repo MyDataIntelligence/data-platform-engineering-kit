@@ -343,6 +343,73 @@ describe("dpek pr update", () => {
     if (mode === "not applied") expect(errs.join("\n")).toContain("Inspect the PR before retrying");
   });
 
+  describe("field-only PATCH", () => {
+    const before = { ...existing, isDraft: true, repository: { id: "repo", project: { id: "project" } } };
+    const fields = { title: "Revised title", isDraft: false, targetRefName: "refs/heads/release" };
+    const after = { ...before, ...fields };
+    const flags = ["--title", fields.title, "--draft", "false", "--target", "release"];
+    type Reply = ReturnType<Route["respond"]>;
+
+    async function run(receipt: Reply, readBack: Reply, args = flags) {
+      const dir = tmp();
+      sh(dir, ["init", "-b", "main"]);
+      sh(dir, ["config", "remote.origin.url", "https://dev.azure.com/ferron-test/test-project/_git/test-repo"]);
+      const match = /pullrequests\/42\?/;
+      let reads = 0;
+      const { fn, calls } = fakeFetch([
+        { match, respond: () => reads++ ? readBack : { body: before } },
+        { match, method: "PATCH", respond: () => receipt },
+      ]);
+      const { ctx, errs } = ctxFor(dir, fn);
+      const code = await main(["pr", "update", "--pr", "42", "--json", ...args], ctx);
+      const writes = calls.filter(c => c.method !== "GET").map(c => [c.method, c.body]);
+      return { code, reads, writes, error: errs.join("\n") };
+    }
+
+    it("does not claim a new title when only the number was returned and the title stayed unchanged", async () => {
+      const result = await run({ body: { pullRequestId: 42 } }, { body: before }, ["--title", fields.title]);
+      expect(result).toMatchObject({ code: 1, reads: 2, writes: [["PATCH", { title: fields.title }]] });
+      expect(result.error).toContain("Inspect the PR before retrying");
+    });
+
+    it.each([
+      { reason: "all fields confirmed", receipt: { body: { pullRequestId: 42, ...fields } }, reads: 1 },
+      { reason: "matching IDs with different casing", receipt: { body: { ...after, repository: { id: "REPO", project: { id: "PROJECT" } } } }, reads: 1 },
+      { reason: "empty answer", receipt: { text: "" }, reads: 2 },
+      { reason: "missing draft state", receipt: { body: { ...after, isDraft: undefined } }, reads: 2 },
+      { reason: "old target", receipt: { body: { ...after, targetRefName: before.targetRefName } }, reads: 2 },
+      { reason: "different PR", receipt: { body: { ...after, pullRequestId: 43 } }, reads: 2 },
+      { reason: "different repository", receipt: { body: { ...after, repository: { name: "other" } } }, reads: 2 },
+      { reason: "different project ID", receipt: { body: { ...after, repository: { project: { id: "other" } } } }, reads: 2 },
+    ])("accepts verified changes with $reads detail read(s) for $reason", async ({ receipt, reads }) => {
+      expect(await run(receipt, { body: after })).toMatchObject({ code: 0, reads, writes: [["PATCH", fields]] });
+    });
+
+    it.each([
+      { reason: "wrong PR", readBack: { body: { ...after, pullRequestId: 43 } } },
+      { reason: "wrong project", readBack: { body: { ...after, repository: { project: { name: "other" } } } } },
+      { reason: "wrong repository ID", readBack: { body: { ...after, repository: { id: "other" } } } },
+      { reason: "still draft", readBack: { body: { ...after, isDraft: true } } },
+      { reason: "read refused", readBack: { status: 403 } },
+    ])("rejects an unconfirmed update after one live check for $reason", async ({ readBack }) => {
+      const result = await run({ body: {} }, readBack);
+      expect(result).toMatchObject({ code: 1, reads: 2, writes: [["PATCH", fields]] });
+      expect(result.error).toContain("could not be verified");
+    });
+
+    it("keeps an explicit refusal even when a read would show the requested fields", async () => {
+      const result = await run({ status: 403 }, { body: after });
+      expect(result).toMatchObject({ code: 1, reads: 1, writes: [["PATCH", fields]] });
+      expect(result.error).toContain("403");
+    });
+
+    it("does not send or verify the simulated PATCH in dry-run", async () => {
+      const result = await run({}, { body: before }, [...flags, "--dry-run"]);
+      expect(result).toMatchObject({ code: 0, reads: 1, writes: [] });
+      expect(result.error).toContain("1 planned write(s), nothing was changed");
+    });
+  });
+
   it("rejects an update without changes", async () => {
     const dir = tmp();
     sh(dir, ["init", "-b", "main"]);

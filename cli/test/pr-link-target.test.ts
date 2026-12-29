@@ -13,7 +13,7 @@ function setup(prId = 5, repository?: { name?: string; project?: { name?: string
   const { dir } = makeRepo();
   const http = fakeFetch([
     { match: /pullrequests\/5\?/, respond: () => ({ body: { ...pr, pullRequestId: prId, repository } }) },
-    { method: "PATCH", match: /pullrequests\/\d+\?/, respond: () => ({ body: {} }) },
+    { method: "PATCH", match: /pullrequests\/\d+\?/, respond: c => ({ body: { pullRequestId: prId, repository, ...c.body } }) },
     { match: /pullrequests\/5\/threads/, respond: () => ({ body: { value: [] } }) },
   ]);
   return { ...ctxFor(dir, http.fn), calls: http.calls };

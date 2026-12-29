@@ -73,6 +73,16 @@ export function matchesPrRepository(client: AdoClient, pr: PullRequest, requireM
   return matches(client.remote.repo, pr.repository) && matches(client.remote.project, pr.repository?.project);
 }
 
+/** A second selection must carry the same IDs. A PATCH receipt can omit them, but cannot contradict them. */
+export function samePrRepositoryIds(before: PullRequest | undefined, after: PullRequest, partial = false): boolean {
+  const same = (left?: string, right?: string) => {
+    if (left === undefined || right === undefined) return partial || left === right;
+    return typeof left === "string" && typeof right === "string" && left.toLowerCase() === right.toLowerCase();
+  };
+  return same(before?.repository?.id, after.repository?.id) &&
+    same(before?.repository?.project?.id, after.repository?.project?.id);
+}
+
 const isForkPr = (pr: PullRequest) => !!(pr as PullRequest & { forkSource?: unknown }).forkSource;
 type BranchPrStatus = "active" | "abandoned";
 const unverifiedBranchPr = (source: string, status: BranchPrStatus) =>
