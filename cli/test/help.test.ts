@@ -330,6 +330,7 @@ describe("help never drops a flag", () => {
     expect(out).toContain("no heading");
     expect(out).toContain("--verify-head");
     expect(out).toContain("--all-repos: shared edits, no PR ref.");
+    expect(out).toContain("Avoid concurrent edits.");
   });
 
   it("pr update keeps every form, errors learn its --error, browse change lists its actions; what was cut is named with the call that shows it", async () => {
@@ -338,6 +339,8 @@ describe("help never drops a flag", () => {
     expect(pr.out).toContain("dpek pr update --help --full");
     const full = await run("pr", "update", "--help", "--full");
     expect(full.out).toContain("Changes ONE section and keeps the rest.");
+    expect(full.out).toContain("does not lock the description");
+    expect(full.out).toContain("--evidence-for \"AC-12\"");
     expect((await run("errors", "learn", "--help")).out).toContain("--error");
     const change = await run("browse", "change", "--help");
     for (const a of ["start", "push", "apply", "list", "discard"]) expect(change.out).toMatch(new RegExp(`dpek browse change <[a-z|-]*\\b${a}\\b`));

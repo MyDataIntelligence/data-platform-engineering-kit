@@ -347,7 +347,8 @@ function world(o: { team?: string; template?: string | null; branch?: string; la
     if (/_apis\/policy\/configurations/.test(p)) return (w.calls.push({ method: "GET", url: String(input), body: undefined, headers: {} }), json({ value: checks.policies }));
     if (/_apis\/policy\/evaluations/.test(p)) return (w.calls.push({ method: "GET", url: String(input), body: undefined, headers: {} }), json({ value: checks.evaluations }));
     if (build && checks.builds[Number(build[1])]) return json(checks.builds[Number(build[1])]);
-    if (/_apis\/(test\/runs|build\/builds)$/.test(p)) return json({ value: [] });
+    if (/_apis\/build\/builds$/.test(p)) return (w.calls.push({ method: "GET", url: String(input), body: undefined, headers: {} }), json({ value: [] }));
+    if (/_apis\/test\/runs$/.test(p)) return json({ value: [] });
     return w.fn(input, init);
   }) as unknown as typeof fetch;
   const run = async (args: string[], settings?: object) => {
@@ -469,6 +470,92 @@ describe("dpek pr create writes the block on top", () => {
       expect(r.out).not.toContain("tldr:");
       expect(t.w.calls.filter((x) => /policy\/(configurations|evaluations)/.test(x.url))).toEqual([]);
     }
+  });
+});
+
+describe("commit --pr reads build state for the author's verdict", () => {
+  const args = ["commit", "--pr", "--subject", "centralize the base URL", "--summary-text", SUMMARY];
+  const reads = (t: ReturnType<typeof world>) => t.w.calls
+    .filter(c => c.method === "GET" && /\/(policy\/(configurations|evaluations)|build\/builds)\?/.test(c.url))
+    .map(c => new URL(c.url).pathname.split("_apis/")[1]);
+
+  it("writes the same new PR and story evidence in text and JSON modes", async () => {
+    const text = world();
+    const json = world();
+    for (const t of [text, json]) {
+      t.checks.policies = [BUILD_POLICY];
+      sh(t.dir, ["config", "user.name", "Test"]);
+      sh(t.dir, ["config", "user.email", "test@example.invalid"]);
+      write(t.dir, "README.md", "Configure the base URL in one place.\n");
+    }
+    const created = await text.run(args);
+    expect(created.code, created.err).toBe(0);
+    expect(created.out).toContain("PR !100 created:");
+    expect(created.out).not.toContain("tldr:");
+    expect(reads(text)).toEqual([]);
+    expect(text.pr().workItemRefs).toEqual([{ id: "1234" }]);
+    expect(head(text.pr().description)).toContain("0 of 2 criteria proven");
+    const result = await json.run([...args, "--json"]);
+    expect(result.code, result.err).toBe(0);
+    expect(JSON.parse(result.out).summary).toContain("pipeline running");
+    expect(reads(json)).toEqual(["policy/configurations"]);
+    expect(text.pr().description).toBe(json.pr().description);
+  });
+
+  it.each(["--dry-run", "--all-repos"])("preserves the target policy read for %s", async mode => {
+    const t = world({ branch: "feature/fabric-url" });
+    const { ctx, errs } = ctxFor(t.dir, t.fn);
+    // The parent dispatches a normal command with an allRepos context for each checkout.
+    if (mode === "--all-repos") ctx.allRepos = {};
+    const code = await main(mode === "--dry-run" ? [...args, mode] : args, ctx);
+    expect(code, errs.join("\n")).toBe(0);
+    expect(reads(t)).toEqual(["policy/configurations"]);
+    if (mode === "--dry-run") expect(t.w.calls.every(c => c.method === "GET")).toBe(true);
+    else expect(ctx.allRepos?.prId).toBe(100);
+  });
+
+  it.each([false, true])("keeps the existing PR and its own sentence without policy or fallback build reads (failed policy: %s)", async failed => {
+    const t = world({ branch: "feature/fabric-url" });
+    const made = await t.run(["pr", "create", "--summary-text", SUMMARY, "--tldr", "Keep this sentence."]);
+    expect(made.code, made.err).toBe(0);
+    t.pr().lastMergeSourceCommit = { commitId: sh(t.dir, ["rev-parse", "HEAD"]) };
+    if (failed) t.checks.evaluations = [evaluation("rejected")];
+    t.w.calls.length = 0;
+    const updated = await t.run(args);
+    expect(updated.code, updated.err).toBe(0);
+    expect(updated.out).toContain("PR !100 updated:");
+    expect(reads(t)).toEqual([]);
+    expect(t.w.calls.some(c => c.method === "GET" && /pullrequests\/100\?/i.test(c.url))).toBe(true);
+    const description = t.pr().description;
+    expect(head(description)).toBe(`${TLDR_OWN_MARK}\n> **TL;DR** Keep this sentence.`);
+    const result = await t.run([...args, "--json"]);
+    expect(result.code, result.err).toBe(0);
+    expect(reads(t)).toEqual(failed ? ["policy/evaluations"] : ["policy/evaluations", "build/builds"]);
+    if (failed) expect(JSON.parse(result.out).summary).toContain("pipeline failed");
+    expect(t.pr().description).toBe(description);
+  });
+
+  it("keeps the full verdict when an approved overflow comment fails after creation", async () => {
+    const t = world({ branch: "feature/fabric-url" });
+    t.checks.policies = [BUILD_POLICY];
+    t.w.fail = c => c.method === "POST" && /\/threads\?/.test(c.url) ? { status: 403, message: "comment refused" } : undefined;
+    const long = file(`## Summary\n\n${SUMMARY}\n\n${"All callers use the configured address. ".repeat(120)}`);
+    const result = await t.run(["commit", "--pr", "--subject", "centralize the base URL", "--body-file", long, "--yes-comment"]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("PR !100 is created, but");
+    expect(result.out).toContain("tldr: not ready to merge yet (pipeline running)");
+    expect(reads(t)).toEqual(["policy/configurations"]);
+    expect(t.w.calls.findIndex(c => /policy\/configurations/.test(c.url))).toBeLessThan(t.w.calls.findIndex(c => c.method === "POST"));
+    expect(t.pr().description).toContain("Full description");
+  });
+
+  it("still checks for a blocking policy after creation before requesting auto-complete", async () => {
+    const t = world({ branch: "feature/fabric-url", team: "pullRequest:\n  afterCreate:\n    autoComplete: true\n" });
+    const result = await t.run(args);
+    expect(result.code, result.err).toBe(0);
+    expect(reads(t)).toEqual(["policy/configurations"]);
+    expect(t.w.calls.findIndex(c => /policy\/configurations/.test(c.url))).toBeGreaterThan(t.w.calls.findIndex(c => c.method === "POST"));
+    expect(t.w.calls.some(c => c.method === "PATCH" && /pullrequests\/100\?/i.test(c.url))).toBe(false);
   });
 });
 
