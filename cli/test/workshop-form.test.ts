@@ -10,9 +10,9 @@ import * as S from "../src/lib/workshopSession.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, tmp, write } from "./helpers.js";
 
-// The form of a workshop page since the steps fold (docs/workshop.md, "The form"): the shipped templates and examples,
-// what the check says of a page, how a page is read, and what publish, the slides and a retest make of it. The pages of
-// before that form (a step per heading) are in workshop.test.ts: they are still read, and checked as they were.
+// The form of a workshop page with "Stap N" in a fold, from before the assignments (docs/workshop.md, "Pages in an older
+// form"): such pages are on the wiki of teams, so what the check says of them, how they are read, and what publish, the
+// slides and a retest make of them stays. The form of now is in workshop-cards.test.ts, the oldest one in workshop.test.ts.
 
 const realDpek = runner.dpek;
 const realExec = runner.exec;
@@ -21,7 +21,7 @@ afterEach(() => {
   runner.exec = realExec;
 });
 
-const ASSETS = join(__dirname, "..", "..", "skills", "workshop", "assets");
+const ASSETS = join(__dirname, "fixtures", "workshop-steps");
 const asset = (name: string) => readFileSync(join(ASSETS, name), "utf8");
 const LESSON = asset("example-lesson.md");
 const OVERVIEW = asset("example-overview.md");
@@ -53,7 +53,7 @@ const check = (md: string, o: { nr?: string; files?: string[]; kind?: W.Kind; la
   return { text: r.lines.join("\n"), errors: r.errors, remarks: r.lines.filter((l) => /^\s*[✗!]/.test(l)) };
 };
 
-describe("the shipped templates and examples", () => {
+describe("the pages of that form", () => {
   it("the example lesson and the example overview pass their own check without a remark, in both languages", () => {
     const nl = check(LESSON);
     expect(nl.remarks, nl.text).toEqual([]);
@@ -66,29 +66,6 @@ describe("the shipped templates and examples", () => {
       const r = check(asset(file), { lang, kind: "overview", files: [] });
       expect(r.remarks, `${file}\n${r.text}`).toEqual([]);
     }
-  });
-
-  it("a page has no title line; one workshop has the line with time, level and date where a lesson has its bold line", () => {
-    for (const lang of ["nl", "en"] as const) {
-      const lesson = W.templateFor(lang, "lesson");
-      const single = W.templateFor(lang, "single");
-      const from = `## ${W.SECTIONS[lang].before}`;
-      expect(lesson.startsWith("**<")).toBe(true);
-      expect(lesson).toContain(`**${W.SECTIONS[lang].previous}:**`);
-      expect(single.startsWith(lang === "nl" ? "> Duur: <30-45> min" : "> Time: <30-45> min")).toBe(true);
-      expect(single).not.toContain(W.SECTIONS[lang].previous);
-      expect(single).toContain(`**${W.IN_THIS[lang][2]}:**`);
-      // below the top the two are the same page
-      expect(single.slice(single.indexOf(from))).toBe(lesson.slice(lesson.indexOf(from)));
-      expect(W.stepsOf(lesson, lang).map((s) => [s.nr, s.open])).toEqual([[1, true], [2, false], [3, false]]);
-      for (const kind of ["lesson", "single", "overview", "guide"] as const) {
-        expect(W.templateFor(lang, kind)).not.toMatch(/^#\s/m);
-        expect(W.checkWorkshop(W.templateFor(lang, kind), lang, tmp(), kind).errors, `${lang} ${kind}`).toBeGreaterThan(0);
-      }
-      expect(W.exampleFor(lang, "guide")).toBeUndefined();
-      expect(W.exampleFor(lang, "overview")).toBe(asset(lang === "nl" ? "example-overview.md" : "example-overview.en.md"));
-    }
-    expect(W.checkWorkshop(W.templateFor("nl", "lesson"), "nl", tmp(), "lesson").lines.join("\n")).toContain('✗ regel 27: het codeblok "<taal>" is nog niet ingevuld');
   });
 });
 
@@ -111,7 +88,7 @@ describe("the form of a page whose steps fold (dpek workshop check)", () => {
       [swap(swap(LESSON, /: \[03 · Test je data\]\([^)]*\)\./, "."), /^Naslag: [^\n]*\n/m, ""), '! "Verder" noemt het vervolg niet met een link'],
       [LESSON, "! solution/extra/ritten-park.csv wordt op de pagina niet genoemd", { files: [...FILES, "extra/ritten-park.csv"] }],
       // the actions are there, the folds are not
-      [LESSON.replace(/^<details[^\n]*\n<summary>[^\n]*<\/summary>\n\n/gm, "").replace(/^<\/details>\n\n?/gm, ""), "! de handelingen staan niet in inklapbare stappen"],
+      [LESSON.replace(/^<details[^\n]*\n<summary>[^\n]*<\/summary>\n\n/gm, "").replace(/^<\/details>\n\n?/gm, ""), "! de handelingen staan niet in opdrachten"],
     ];
     for (const [md, line, o] of cases) {
       const r = check(md, o);
@@ -127,7 +104,7 @@ describe("the form of a page whose steps fold (dpek workshop check)", () => {
   it("what would be broken, unfinished or unsafe on the wiki is refused", () => {
     const bare = "**dbt in Fabric · Les 2 van 4 · 25 min**\n\n**In deze les:** Je leest.\n\n**Verwacht resultaat:** Niets.\n\n## Vooraf nodig\nNiets.\n\n## Verder\n[Terug](/Workshops/dbt).\n";
     const cases: [string, string | RegExp][] = [
-      [bare, "✗ geen stap:"],
+      [bare, "✗ geen opdracht:"],
       [swap(LESSON, "Stap 1 · Maak de invoer", "Stap 1 · <wat je doet>"), '"<wat je doet>" is nog niet ingevuld'],
       [swap(LESSON, "```csv", "```<taal>"), 'het codeblok "<taal>" is nog niet ingevuld'],
       [swap(LESSON, "<summary><strong>Stap 2 · Tel de ritten per station</strong></summary>\n\n", "<summary><strong>Stap 2 · Tel de ritten per station</strong></summary>\n"), "na </summary> hoort een lege regel"],
@@ -263,7 +240,7 @@ describe("dpek workshop with a page whose steps fold", () => {
     expect(series.out).toContain('dpek wiki read --page "/Workshops/dbt in Fabric/02 Bouw je eerste model" --out "');
     const lesson = JSON.parse((await w.go("start", "--series", "dbt-in-fabric", "--title", "Bouw je eerste model", "--json")).out);
     expect(lesson.examples).toEqual([link, "/Workshops/dbt in Fabric/02 Bouw je eerste model"]);
-    expect(readFileSync(lesson.exampleFile, "utf8")).toBe(LESSON);
+    expect(readFileSync(lesson.exampleFile, "utf8")).toBe(W.exampleFor("nl", "lesson"));
     expect((await w.go("start", "--series", "dbt-in-fabric", "--guide")).out).not.toContain("example.md");
     expect(w.calls).toEqual([]);
     // a team without the setting: the shipped example only

@@ -1,108 +1,195 @@
-**<De serie of het deel, bv. Training 1 · Je eerste tabel> · Les <x> van <y> · <NN> min**
+<small><Training 1 · Je eerste tabel> · Les <x> van <y> · <NN> min</small>
 
-**Vorige les:** In [<NN · titel van de vorige les>](<pad>) <wat je daar maakte en nu gebruikt>. <Bij de eerste les: deze regel weglaten.>
+<In [NN · titel van de vorige les](pad) maakte je ... Nu ga je ...: waar de lezer vandaan komt en wat die nu doet, in twee of drie zinnen. Eerste les: zonder terugblik.>
 
-**In deze les:** <wat je doet, in één of twee zinnen, en waar je mee eindigt>
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
 
 **Verwacht resultaat:** <wat er aan het eind staat, met de waarde of het aantal uit de gecontroleerde run>
 
+</div>
+
 ## Vooraf nodig
-<wat je uit de vorige les gebruikt (dezelfde branch, dezelfde job), of welke rechten en tools je nodig hebt; elk punt na te gaan in de portal of met een commando dat de lezer heeft (git, dbt)>
 
-[Optioneel: download het oefenpakket](solution.zip). <Alle code staat ook op deze pagina; gebruik alleen de bestanden die de stappen noemen. Weglaten als er geen bestanden zijn.>
+<Wat je uit de vorige les gebruikt (dezelfde branch, dezelfde job), of welke rechten en tools je nodig hebt. Bij twee routes: Kies per handeling één route. Werk je in <hoofdroute>? Laat de lokale instructies dicht.>
 
-<details open>
-<summary><strong>Stap 1 · <wat je doet, als opdracht, bv. Maak de invoer></strong></summary>
+<div style="margin:8px 0 12px;">
 
-> **Wat is <een begrip dat je hier voor het eerst nodig hebt, bv. een seed>?** <één tot drie zinnen: wat het is en waarom je het hier gebruikt. Weglaten als er geen nieuw begrip is.>
+<details>
+<summary><img src="icons/monitor.png" alt="" width="16" height="16" style="vertical-align:middle;"/> <Tweede route, bv. Lokaal in VS Code> · voorbereiding</summary>
 
-1. Open **<het label zoals de interface het noemt; een pad door het menu als Eerste → Tweede>**.
-
-   ![<wat je ziet: een krappe uitsnede met hooguit één kader>](images/<les>-<nr>.png =480x)
-
-   <small><em><waar je op let of wat je kiest; ook wat in dit voorbeeld anders heet dan bij de lezer></em></small>
-
-2. <één handeling per regel; code, SQL, YAML of een commando als codeblok met de taal erbij, nooit als plaatje>
-
-```<taal>
-<de volledige inhoud, kopieerbaar, ook als het bestand in het oefenpakket zit>
-```
-
-| Onderdeel | Wat doet het? | Waar let je op? |
-| --- | --- | --- |
-| `<veld of regel uit het codeblok>` | <één zin> | <de valkuil of de keuze. De tabel weglaten als de code geen uitleg nodig heeft.> |
-
-> **Let op:** <alleen als hier iets mis kan gaan; anders weglaten>
-
-> **Verwacht resultaat:** <wat je nu ziet: de waarde of de status als tekst>
+<Wat wie deze route kiest eerst klaarzet. Is er één route: laat dit blok en alle blokken "in plaats van" weg.>
 
 </details>
 
-<details>
-<summary><strong>Stap 2 · <opdracht></strong></summary>
+</div>
 
-1. <handeling. Waar de lezer iets zelf kan bedenken: stel de vraag hier en zet het antwoord ingeklapt eronder.>
+[Optioneel: download het oefenpakket](solution.zip). Gebruik alleen de bestanden die de stappen noemen.
+
+<div style="border:1px solid rgba(128,128,128,.32);padding:12px 16px;margin:10px 0;">
 
 <details>
-<summary><strong>Bekijk het antwoord</strong></summary>
+<summary><strong>Opdracht 1 · <Wat je doet, bv. Maak de invoer></strong></summary>
+
+<div style="margin:14px 0 0 16px;">
+
+In deze opdracht <wat je maakt en waarvoor je het straks gebruikt, in één zin>. <span title="<Een begrip dat je hier voor het eerst nodig hebt: Een ... is ..., in één of twee zinnen.>"><img src="icons/info.png" alt="Uitleg" width="16" height="16" style="vertical-align:middle;"/></span>
+
+### 1.1 <Deelstap als opdracht>
+
+<div style="margin:12px 0 6px;"><img src="icons/globe.png" alt="" width="16" height="16" style="vertical-align:middle;"/> <Hoofdroute, bv. Fabric></div>
+
+1. <één handeling per regel>
+2. <een pad door de interface als Explorer → `models` → New file>
+
+   ![<wat je ziet>](images/<les>-<nr>.png =580x)
+
+   <small><em><waar je op let, en wat in dit voorbeeld anders heet dan bij de lezer></em></small>
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/monitor.png" alt="" width="16" height="16" style="vertical-align:middle;"/> <Tweede route> · in plaats van <hoofdroute></summary>
+
+<dezelfde handeling op de andere route>
+
+</details>
+
+</div>
+
+### 1.2 <Volgende deelstap>
+
+<Wat de lezer met dit blok doet.>
+
+<code><pad/bestand></code>
+
+```<taal>
+<de volledige inhoud, kopieerbaar>
+```
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/info.png" alt="Uitleg" width="16" height="16" style="vertical-align:middle;"/> <Wat betekenen de velden?></summary>
+
+| Veld | Wat vul je in? | Waarom of welke keuze? |
+|---|---|---|
+| `<veld>` | <waarde> | <reden> |
+
+</details>
+
+</div>
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/image.png" alt="" width="16" height="16" style="vertical-align:middle;"/> Voorbeeld (optioneel) · <Wat het toont></summary>
+
+![<wat je ziet>](images/<les>-<nr>.png =580x)
+
+<small><em><waar je op let></em></small>
+
+</details>
+
+</div>
+
+**Let op:** <alleen als hier iets mis kan gaan; anders weglaten>
+
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
+
+**Verwacht resultaat:** <wat je nu ziet: de waarde of de status als tekst>
+
+</div>
+
+</div>
+
+</details>
+
+</div>
+
+<div style="border:1px solid rgba(128,128,128,.32);padding:12px 16px;margin:10px 0;">
+
+<details>
+<summary><strong>Opdracht 2 · <Bouw en controleer het resultaat></strong></summary>
+
+<div style="margin:14px 0 0 16px;">
+
+In deze opdracht <wat je bouwt en hoe je het controleert>. <span title="<Het volgende moeilijke begrip. Elk begrip krijgt zijn uitleg bij het eerste gebruik.>"><img src="icons/info.png" alt="Uitleg" width="16" height="16" style="vertical-align:middle;"/></span>
+
+### 2.1 <Deelstap>
+
+**Probeer het zelf.** <De vraag die de lezer kan beantwoorden met wat er al staat.>
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary>Bekijk het antwoord en de SQL</summary>
 
 <het antwoord, waarom, en de code als codeblok>
 
 </details>
 
-<details>
-<summary><strong><Verdieping als vraag, bv. Wat betekenen de velden?></strong> · optioneel</summary>
+</div>
 
-<uitleg die niet nodig is om de stap af te maken: velden, opties, achtergrond. Verwijs naar de naslag met een link en in een paar woorden wat je daar vindt.>
+### 2.2 <Controleer het resultaat>
 
-</details>
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
 
-> **Verwacht resultaat:** <wat je nu ziet>
+Controle: <waar de lezer kijkt en wat daar staat>. Reken na: <de som die de lezer zelf kan maken>.
 
-</details>
-
-<details>
-<summary><strong>Stap 3 · <opdracht, bv. Bouw en controleer het resultaat></strong></summary>
-
-1. <de handeling die het resultaat maakt>
-2. <waar de lezer het resultaat opent>
+</div>
 
 | <Kolom> | <Kolom> |
-| --- | --- |
+|---|---:|
 | <gemeten waarde> | <gemeten waarde> |
 
-![<de gemeten waarden zoals je ze ziet>](images/<les>-<nr>.png =800x)
+![<de gemeten waarden zoals je ze ziet>](images/<les>-<nr>.png =580x)
 
-<small><em><wat de afbeelding laat zien, en hoe je het narekent></em></small>
+<small><em><wat de afbeelding laat zien></em></small>
 
-> **Verwacht resultaat:** <de gemeten waarden als tekst; een groene pipeline alleen bewijst ze niet>
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
+
+**Verwacht resultaat:** <de gemeten waarden als tekst>
+
+</div>
+
+</div>
 
 </details>
 
-<details>
-<summary><strong>Extra oefening (optioneel)</strong></summary>
+</div>
 
-<één opdracht of vraag die het volgende principe laat zien, met de tijd erbij, bv. 5 min. Het hele blok weglaten als er geen is.>
+## Einde van <training 1>
+
+<Alleen in de laatste les van een deel: wat er nu staat, en een link naar het volgende deel. Anders kop en tekst weglaten.>
+
+<div style="border:1px solid rgba(128,128,128,.32);padding:12px 16px;margin:10px 0;">
 
 <details>
-<summary><strong>Toon het antwoord</strong></summary>
+<summary><strong>Extra opdracht · <Wat je onderzoekt> (optioneel)</strong></summary>
+
+<div style="margin:14px 0 0 16px;">
+
+In deze opdracht <welk volgend principe je laat zien>.
+
+> Optioneel · <5> min
+
+<de opdracht of de vraag>
+
+### Antwoorden
+
+<details>
+<summary><strong>Bekijk het antwoord</strong> · extra opdracht</summary>
 
 <het antwoord, en waarom>
 
 </details>
 
-</details>
-
-<details>
-<summary><strong>Als het misgaat</strong></summary>
-
-| Melding | Controle |
-| --- | --- |
-| <wat je ziet> | <wat je nakijkt of doet> |
+</div>
 
 </details>
+
+</div>
 
 ## Verder
-**<Wat je nu hebt, in één zin.>** <In een serie: In de volgende les gaan we aan de slag met ..., met de link [NN · titel](pad) en wat je daarvan hergebruikt. De laatste les of een losse workshop: de link naar het overzicht of het vervolg.>
 
-Naslag: <hooguit 3 links, elk met in een paar woorden wat je daar vindt; weglaten als er geen zijn>
+<Wat je nu hebt, in één zin.> In [<NN · titel van de volgende les>](<pad>) <wat je daar doet en wat je hiervan hergebruikt>.

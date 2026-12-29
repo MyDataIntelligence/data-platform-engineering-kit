@@ -1,53 +1,75 @@
-> Time: <number of lessons> × <minutes> min · Level: <start|advanced> · Last tested: <date>
+<What you do with the subject, and the example that runs through all lessons: where you start and where you end. Two sentences.>
 
-<2 sentences: where you start, where you end, and who the series is for.>
+<In which environment you start, and what you can do after that.>
 
-## What is <the subject> and why do we use it?
-<2-3 sentences in plain words: what it is, and the example that runs through all lessons.>
+<small><Beginner|Advanced> · Basic route <NN> minutes · <No local installation needed for the basic route></small>
 
-- **<What it gives you, in one word>:** <one sentence>
-- **<What it gives you>:** <one sentence>
+[Start with lesson <NN · title>](<path>) · [See all lessons and assignments](<path of the folder with lessons>)
 
-## What will you do?
-1. **<Part or lesson>:** <what you make, in one sentence>
-2. **<Part or lesson>:** <what you make>
+## What will you learn?
+
+| Part | What will you do? | Time |
+|---|---|---:|
+| <Basics in Fabric> | <Make ..., build ... and set ...> | <NN> min |
+| <Going deeper> (optional) | <what you do> | <NN> min |
 
 ## What do you need?
-- <rights, tools, a branch with a workspace of its own; for what is needed later: only for lesson NN>
-- **Optional:** <the practice files of the lesson you follow; all code is in the lessons too>
 
-## Where do you start?
-**[Start at <NN · title of the first lesson>](<path>).** <one sentence: what you do there>
+- <access and rights>
+- <what the reader knows or chooses beforehand>. <span title="<explanation of the concept in this line>"><img src="icons/info.png" alt="Explanation" width="16" height="16" style="vertical-align:middle;"/></span>
+- Only for <the optional route>: <tool>. The installation is in [lesson <NN>](<path>).
 
-::: mermaid
-graph LR
-  A[<lesson 1: result>] --> B[<lesson 2: result>] --> C[<lesson 3: result>]
-  C -.-> D[<optional next part; leave it out when there is none>]
-:::
+<The name the reader replaces in all lessons, with one worked example: Use the same practice code in all lessons. Choose for example `sanne` and replace `yourcode` in ...>
 
-## The route
-<One sentence: per lesson you see what you end with and what you use of it in the next lesson. A series in parts: one table per part, each under a heading ### of its own with one bold sentence on what the part builds on.>
+<div style="margin:8px 0 12px;">
 
-| Lesson | Time | You end with | You use this next |
-| --- | --- | --- | --- |
+<details>
+<summary>Download practice files · optional</summary>
 
-## Way of working
-### <Descriptive title, e.g. From file to table>
+Download only the package of the training you follow.
 
-::: mermaid
-graph LR
-  A[<Change a file><br/><which file>] --> B[<Pull request><br/><review>]
-  B --> C[<Pipeline><br/><builds and tests>] --> D[<Table in Fabric>]
-:::
+- [<Training 1 · subject>](<address of the attachment>)
 
-<one or two sentences: what we use it for, and what the pipeline takes over>
+The packages hold made-up data and no sign-in.
 
-| Part | Yourself | Pipeline |
-| --- | --- | --- |
-| <e.g. A new model> | <keywords: the file and its folder> | <keywords: what happens by itself> |
-| <e.g. The schedule> | <keywords: which YAML file> | <keywords> |
+</details>
 
-## Extras
-- <going deeper or another route, with a link and what you do there; leave it out when there is none>
+</div>
 
-Reference: <links to the reference pages, each with a few words on what is there; leave it out when there are none>
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/info.png" alt="Explanation" width="16" height="16" style="vertical-align:middle;"/> Why do we use <subject>?</summary>
+
+<What it is, in plain words, with the example of the workshop.>
+
+- <Reusable>: <one sentence>
+- <Checkable>: <one sentence>
+- <Maintained together>: <one sentence>
+
+</details>
+
+</div>
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary>What is the difference between <route 1> and <route 2>?</summary>
+
+| | <img src="icons/globe.png" alt="" width="16" height="16" style="vertical-align:middle;"/> <Fabric> | <img src="icons/monitor.png" alt="" width="16" height="16" style="vertical-align:middle;"/> <VS Code> |
+|---|---|---|
+| Edit | <where> | <where> |
+| Run | <how> | <how> |
+| Share | <how> | <how> |
+
+</details>
+
+</div>
+
+## Straight to work on your own <job>?
+
+<For who skips the workshop: one sentence.>
+
+- [<manual>](<path>)
+
+<small>Last tested: <date> (<what was tested, when that was not the whole route>)</small>

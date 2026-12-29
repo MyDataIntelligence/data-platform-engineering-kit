@@ -33,14 +33,16 @@ team writes; where they and `example.md` differ, the team's pages win.
 
 ## One workshop or a series
 
-One page when it fits in 6 steps. More: `dpek workshop series --title "<the series>"` makes the overview page; then each
+One page when it fits in 6 assignments. More: `dpek workshop series --title "<the series>"` makes the overview page; then each
 lesson `dpek workshop start --series <slug> --title "<lesson>"` (numbered 01, 02, ...; a lesson that is only the
 preparation: `--nr 00`), and at most one `dpek workshop start --series <slug> --guide` (terms, how the parts connect,
-management, problems).
+management, problems) and one `--extras` (the page to choose what is optional from).
 
-Publishing a lesson puts its row in the route of the overview: the lesson, its time and what the reader ends with. The
-column "Dit gebruik je daarna" is yours: fill it in on the overview page, a later publish keeps it. A series in parts:
-split the route into one table per part yourself; the row of a new lesson lands in the last table.
+The page of the series has a table of its parts with their time: keep it right by hand. A series from before that has a
+route with a row per lesson: there a publish still puts the lesson in, and leaves the column "Dit gebruik je daarna" alone.
+
+The icons: write `icons/<name>.png` (info, globe, monitor, image). The first publish of a series uploads them, every next
+page uses the same files. Icons a taken-over page already has on the wiki are kept.
 
 ## Build it yourself
 
@@ -59,7 +61,7 @@ split the route into one table per part yourself; the row of a new lesson lands 
 
 ## Screenshots: the register and how to take them
 
-- Plan each image before you take it: `dpek workshop shot --id <slug> --shot 02-03 --step "Stap 3" --evidence "<source,
+- Plan each image before you take it: `dpek workshop shot --id <slug> --shot 02-03 --step "Opdracht 3" --evidence "<source,
   workspace, run>"` (`images/02-03.png`). It moves to gemaakt when the file is there, to geplaatst on publish;
   `--status tekst --reason "..."` when text says it better, `--status geblokkeerd --reason "<why; the best real
   alternative>"` when it cannot be made or masked; never a placeholder image. `dpek workshop register --id <slug>` shows
@@ -113,11 +115,11 @@ the download is not named on the page: everything in it is on the page too, as a
 `dpek workshop check --id <slug>` gives one line per thing it looked at.
 
 - ✗: the page would be broken, unfinished or unsafe on the wiki: a `<...>` left, an image that is missing or not in the
-  register, a fold the wiki shows wrongly, a dpek command for the reader. Publish refuses it. Fix every one.
-- !: the page differs from the form: no bold line on top, actions that are not in a fold, a step without an expected
-  result, an image without a caption, no link to the next lesson. Fix each one too; one that must stay: tell the user
+  register, a fold or a `<div>` the wiki shows wrongly, an unknown icon, a dpek command for the reader. Publish refuses it. Fix every one.
+- !: the page differs from the form: no small line on top, an assignment that is open, outside its frame,
+  without a tooltip or without an expected result, a block with a style of its own, an image without a caption, no link to the next lesson. Fix each one too; one that must stay: tell the user
   why in one line.
-- A page from before the steps folded (a step per `## Stap N:` heading) is checked as it was then. Rewrite it in the form
+- A page in an older form ("Stap N" in a fold, or a `## Stap N:` heading) is checked as it was then. Rewrite it in the form
   when you change more than a detail.
 
 ## Publish, check live, clean up
@@ -125,9 +127,9 @@ the download is not named on the page: everything in it is on the page too, as a
 1. `dpek workshop pull --id <slug>` before you change a page that is already live: you work from the live text, and
    publish stops when the page changed on the wiki since (`--overwrite` only after the user's yes).
 2. `dpek workshop publish --id <slug>` uploads the images and shows the diff. The user asked for it: publish in the same
-   turn with `--publish`, which adds the row to the `/Workshops` index, or for a lesson the row to the route of its
-   series (the series page goes first).
-3. Open the live page at 1280 px and at 360-390 px: images load, step 1 is open and the others closed, each fold opens
+   turn with `--publish`, which adds the row to the `/Workshops` index (the page of a series goes before its
+   lessons).
+3. Open the live page at 1280 px and at 360-390 px: images and icons load, every assignment is closed, a tooltip shows on hover, each fold opens
    and closes with Enter and Space, Mermaid draws, code copies, old and new links work, nothing runs off the side. Then
    `dpek workshop shot --id <slug> --shot <id> --status gecontroleerd` for each image you saw.
 4. Ask the user whether the Fabric items may go: `dpek workshop cleanup --id <slug>` lists them, `--yes` after their yes.

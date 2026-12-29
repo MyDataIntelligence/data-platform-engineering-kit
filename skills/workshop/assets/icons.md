@@ -1,0 +1,162 @@
+# The icons of a workshop page
+
+Four Lucide icons as PNG (64 x 64, shown at 16 x 16), one base64 block each. dpek uploads them when it publishes and adds
+the licence below to the page. Without dpek: decode each block into a PNG, attach it to the wiki, point the `src` of the
+icon at the address of that attachment, and end each page that shows an icon with the licence comment.
+
+## info
+
+Explanation: a tooltip behind a concept, a fold that answers a question.
+
+```base64
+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
+PXm3y38AsDukqawkzUkAAAAASUVORK5CYII=
+```
+
+## globe
+
+The route in the browser: Fabric, Azure DevOps.
+
+```base64
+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
+```
+
+## monitor
+
+The local route: VS Code, a terminal.
+
+```base64
+iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAC60lEQVR42u2aT2sTURTFz30zSbUbaUTcuaiVGpFSFelORKX4BURX2lUhSSdplbqu6yKdzNS4
+cKMrod/AVXHhohYMdKGWVAU3EYTgolgl4V030xKnM2nFSZpJ71kN78/M3N+977wZeIBIJBIdYlGrzkKhMKy1vkpEaQDDzHw0FkERbQFYB/AewLLjOJV/BmBZ
+VoaIbADJOGeYmX8DsFzXfbZvAPl8/jmAez1W7S8cx5nwNxoBmX9ERIUeXO6jY2NjWFlZeR1aAblc7qJhGKsAVI96XoOILhWLxbXtBrO5Vyn1sEXwq8z8MyYm
+2A/gckCXqbV+0Ly8Td+AawEm8sowjDu2bf+IU6pnZmZSjUbjJRGN+7puBC6Bqamps0qpD/4baa0HFxcXv8Sx3rPZ7JBpmpVWMammsjkfdJO4Bg8ApVJpI6hd
+KTW6c90EoFeNDwEVYO4CcFglAASAABAAAkAACAABIAAEgAAQAAJAAAgAASAABIAAEAACQAAIgEMIgJmrQQMmJyePxTW4TCYzEBi0UtVdAPr6+t4FDU4mk+Nx
+BWCa5s2QmMrb138dkLAsq0JEQ/4JzDzPzMsAtqJ8Qa31KS8jXyMta6X6AVwHcD8glo+u66Z3IDV3EtFTAI/9k4holohmo3pBZgYRQanOWxARlUJNMJVK2cxc
+PohyZeZOPOOt4zhuKIC5uTmtlJpg5s0DyEy7g99USt3dcxv0DhClmflNr2x1XizpYrG4vgt8q4neYckrzJwGMExER6L0gDYG/AtNJ0XDDknuCaBdyufzSwBu
++ZqXHMe5LV+CAkAACICObr9R3mx6enpQa50DcIGZW8E9R0QnfM793XPtsO8EDaDMzCXXdT91HQDvaOoGEQ20eRusGYZxZmFhodZVS6Ber4/sJ/gIlKrX6yOx
+9oCg7HfiX6CtABKJxBqAWpRQQlT1ntV9JmhZ1mkiyu7DBAHgOICTXva/EVFtD0AaQFkp9cS27c8QiUQi0f/rD7ua9D6a/+LVAAAAAElFTkSuQmCC
+```
+
+## image
+
+A fold with an example screenshot.
+
+```base64
+iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFa0lEQVR42u2bW2xURRjH/9+cla6E8LBNhMbgJQYoRK1GvFTk8kBERLAPbIhilYjBmDNzIIAY
+osDGmKgQ02WH9qGaEF/EuIRLDEYChkRMEK/VhKoETNUH4GH7gEYC7M7ngwdS65yTs9tt98J+yXnozJyZ8/t/M99cdgo0rGENa9h1bBS1oFJqARHdA2AmgNuY
+WVQVCJEBMACgn5n7tNZHyiLA6tWrxzc1Ne0moqW15Flm3nPp0qXnent7/y5ZAKXUHUR0EMD0WuzezPyz4ziL0+n0r0FlArtxMpl0iGhvrcL7w6K1UCjsTSaT
+TtECTJ48+XUAd9d8kCNqa2lp2RqUHwt5d11At7oA4AcApspYBYA2IppoydsAYEvkGOB53iMAjlngN2it36lmj3uetxHA25Zvb9dafxlpCDDzfEvaV9UODwCZ
+TGYbgB+jMIXFgDstY+m3Gor+p/4HKkRbMQI4dbjoc4qaBa4Xi5W7Qtd12x3HWcnMM/xlMwD0A+gXQuzasWPHiboUIJVKjcvlcm8Q0XoAgug/E8wcAHOMMS94
+nrctkUikUqnU5WqZO8sBHxscHPyCiF4Oq5OIHACbcrncsVQqFasbAQYHB1MA7i9idfZALpfbXBcCeJ53H4BNJSxRX1NKtdVDD3Bt9TDzfgBP+c+nAW2/VPNB
+kJlbhwU8APhIa718yN8fep73MYAnhpVrrYceMM0iyiFL2ieWd2fUgwBXLOPbVq+JmFZzAnxv8fZCS7nFlrRvaz4GEFEfgEXD0pYppfYR0W5jzDgiepqIFkUR
+r+YEEEL0GmPWAxg3TIQOAB1CBHayi8aY96K0sXbt2pZ8Pj+DiGb6PazfGNPf09NzruICpNPpASnlViHEm0W+uqW7uzt0i331RNoYs3SokEQEIQSUUpFOfkd9
+JXj+/PntACJvcpj5+NmzZ7vCykgpW+PxeF/YcTwRLYvH431SytaKCpDNZguJRGIugG1hkZ2ZCwDeam5unp/NZgsh8LOI6ASAqRGan0pEJ6SUsyq9G7wM4BXX
+dfc7jrMSQCsz3wXAENFJZv4pynbYhz9KRBOKCMQTARx1XffR7u7u4xU9D/A/4Hgp765Zs+ZBY8yREPjfmZmIaIpFhAlCiCNSyiVjPgTKYVLK2WHwxph1mUzm
+Vq31Lcy8MaAnjCeig8w8qaYEcF23XQhxOADeAFixc+fOa0FTa70dwApbvCGiuBBids0I4B+hfQbgxgD4zkwm88HwDD+tk5l5JFwVFUApNa8U+KEiENGqABGq
+WwCl1DwAh0qFHyLCrpGIICoJT0RNI4EvUoREVQiglFpQTvioIjDzzIoLIKVcRESHA+AB4PlS4IeKAODFgOx8RQXw7xgdCMg2AFZkMpn3R9qO1vpdZv7GMj2e
+rJgASqklvudvGA3PW2yAmXH18e3PMVkKDzfP8x4HsDfE851lhr+2Za74LODDHwgQetTgq2IalFJ2VDv8qAkgpewQQmSrHX5UYoCUsoOI9sB+IaGq4MveA67C
++78CVz18WQWQUi6vNfiwIVAoAX432eeeMYcnIo7KJAIqsN2tnVQsvL8ur4Tnb7aknSlmCPRZ0ub6dwGGzvOdYfBEtGqs4V3XbQfwsOV7vrM6O6CSaY7j/BLQ
+xue+ZycBmB7i+VMAzo0lvP8tc62eFuL2dDo9EEkA37v7ATyJOjBm3qO1ThY1C+Tz+WeY+XRAhbUEfzoWiz1b9DTY09PzF4DHAraWqBFhvnYcZ2FXV9fFktYB
+Wuszzc3N7cy8mZmvlGsHNgZ2mZlfTSQSD4X9t0hoDLDs6ScCmOc/9wK4iZmn+OB/AMhVGLqAf+8bHAVwTGt9AQ1rWMMa1rBw+wcNakz0D/3EBQAAAABJRU5E
+rkJggg==
+```
+
+## Licence
+
+<!-- Lucide icons: globe, monitor, image, info.
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-->

@@ -1,108 +1,195 @@
-**<The series or the part, e.g. Training 1 · Your first table> · Lesson <x> of <y> · <NN> min**
+<small><Training 1 · Your first table> · Lesson <x> of <y> · <NN> min</small>
 
-**Previous lesson:** In [<NN · title of the previous lesson>](<path>) <what you made there and use now>. <The first lesson: leave this line out.>
+<In [NN · title of the previous lesson](path) you made ... Now you ...: where the reader comes from and what they do now, in two or three sentences. First lesson: without looking back.>
 
-**In this lesson:** <what you do, in one or two sentences, and what you end with>
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
 
 **Expected result:** <what stands at the end, with the value or the count from the checked run>
 
+</div>
+
 ## Before you start
-<what you use from the previous lesson (the same branch, the same job), or which rights and tools you need; each one checked in the portal or with a command the reader has (git, dbt)>
 
-[Optional: download the practice files](solution.zip). <All code is on this page too; use only the files the steps name. Leave it out when there are no files.>
+<What you use from the previous lesson (the same branch, the same job), or which rights and tools you need. With two routes: Choose one route per action. Do you work in <main route>? Leave the local instructions closed.>
 
-<details open>
-<summary><strong>Step 1 · <what you do, as an assignment, e.g. Make the input></strong></summary>
+<div style="margin:8px 0 12px;">
 
-> **What is <a concept you need here for the first time, e.g. a seed>?** <one to three sentences: what it is and why you use it here. Leave it out when there is no new concept.>
+<details>
+<summary><img src="icons/monitor.png" alt="" width="16" height="16" style="vertical-align:middle;"/> <Second route, e.g. Local in VS Code> · preparation</summary>
 
-1. Open **<the label as the interface names it; a path through the menu as First → Second>**.
-
-   ![<what you see: a tight crop with at most one frame>](images/<lesson>-<nr>.png =480x)
-
-   <small><em><what to look at or what to choose; also what has another name in this example than with the reader></em></small>
-
-2. <one action per line; code, SQL, YAML or a command as a code block with its language, never a picture>
-
-```<language>
-<the whole content, ready to copy, also when the file is in the practice files>
-```
-
-| Part | What does it do? | What to watch |
-| --- | --- | --- |
-| `<field or line of the code block>` | <one sentence> | <the trap or the choice. Leave the table out when the code needs no explanation.> |
-
-> **Watch out:** <only when something can go wrong here; else leave it out>
-
-> **Expected result:** <what you see now: the value or the status as text>
+<What who takes this route sets up first. One route only: leave out this block and every "instead of" block.>
 
 </details>
 
-<details>
-<summary><strong>Step 2 · <assignment></strong></summary>
+</div>
 
-1. <action. Where the reader can work something out: ask the question here and put the answer folded below it.>
+[Optional: download the practice files](solution.zip). Use only the files the steps name.
+
+<div style="border:1px solid rgba(128,128,128,.32);padding:12px 16px;margin:10px 0;">
 
 <details>
-<summary><strong>Show the answer</strong></summary>
+<summary><strong>Assignment 1 · <What you do, e.g. Make the input></strong></summary>
+
+<div style="margin:14px 0 0 16px;">
+
+In this assignment <what you make and what you use it for next, in one sentence>. <span title="<A concept you need here for the first time: A ... is ..., in one or two sentences.>"><img src="icons/info.png" alt="Explanation" width="16" height="16" style="vertical-align:middle;"/></span>
+
+### 1.1 <Part of the assignment, as an instruction>
+
+<div style="margin:12px 0 6px;"><img src="icons/globe.png" alt="" width="16" height="16" style="vertical-align:middle;"/> <Main route, e.g. Fabric></div>
+
+1. <one action per line>
+2. <a path through the interface as Explorer → `models` → New file>
+
+   ![<what you see>](images/<lesson>-<nr>.png =580x)
+
+   <small><em><what to look at, and what has another name here than with the reader></em></small>
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/monitor.png" alt="" width="16" height="16" style="vertical-align:middle;"/> <Second route> · instead of <main route></summary>
+
+<the same action on the other route>
+
+</details>
+
+</div>
+
+### 1.2 <Next part>
+
+<What the reader does with this block.>
+
+<code><path/file></code>
+
+```<language>
+<the whole content, ready to copy>
+```
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/info.png" alt="Explanation" width="16" height="16" style="vertical-align:middle;"/> <What do the fields mean?></summary>
+
+| Field | What do you fill in? | Why, or which choice? |
+|---|---|---|
+| `<field>` | <value> | <reason> |
+
+</details>
+
+</div>
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/image.png" alt="" width="16" height="16" style="vertical-align:middle;"/> Example (optional) · <What it shows></summary>
+
+![<what you see>](images/<lesson>-<nr>.png =580x)
+
+<small><em><what to look at></em></small>
+
+</details>
+
+</div>
+
+**Watch out:** <only when something can go wrong here; else leave it out>
+
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
+
+**Expected result:** <what you see now: the value or the status as text>
+
+</div>
+
+</div>
+
+</details>
+
+</div>
+
+<div style="border:1px solid rgba(128,128,128,.32);padding:12px 16px;margin:10px 0;">
+
+<details>
+<summary><strong>Assignment 2 · <Build and check the result></strong></summary>
+
+<div style="margin:14px 0 0 16px;">
+
+In this assignment <what you build and how you check it>. <span title="<The next difficult concept. Each concept gets its explanation where it is first used.>"><img src="icons/info.png" alt="Explanation" width="16" height="16" style="vertical-align:middle;"/></span>
+
+### 2.1 <Part>
+
+**Try it yourself.** <The question the reader can answer with what is there already.>
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary>See the answer and the SQL</summary>
 
 <the answer, why, and the code as a code block>
 
 </details>
 
-<details>
-<summary><strong><Going deeper as a question, e.g. What do the fields mean?></strong> · optional</summary>
+</div>
 
-<explanation that is not needed to finish the step: fields, options, background. Point to the reference with a link and a few words on what is there.>
+### 2.2 <Check the result>
 
-</details>
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
 
-> **Expected result:** <what you see now>
+Check: <where the reader looks and what is there>. Work it out: <the sum the reader can do>.
 
-</details>
-
-<details>
-<summary><strong>Step 3 · <assignment, e.g. Build and check the result></strong></summary>
-
-1. <the action that makes the result>
-2. <where the reader opens the result>
+</div>
 
 | <Column> | <Column> |
-| --- | --- |
+|---|---:|
 | <measured value> | <measured value> |
 
-![<the measured values as you see them>](images/<lesson>-<nr>.png =800x)
+![<the measured values as you see them>](images/<lesson>-<nr>.png =580x)
 
-<small><em><what the image shows, and how you check the sum></em></small>
+<small><em><what the image shows></em></small>
 
-> **Expected result:** <the measured values as text; a green pipeline alone does not prove them>
+<div style="border-left:3px solid rgb(46,133,64);padding-left:12px;margin:12px 0;">
+
+**Expected result:** <the measured values as text>
+
+</div>
+
+</div>
 
 </details>
 
-<details>
-<summary><strong>Extra exercise (optional)</strong></summary>
+</div>
 
-<one assignment or question that shows the next principle, with its time, e.g. 5 min. Leave the whole block out when there is none.>
+## End of <training 1>
+
+<Only in the last lesson of a part: what stands now, and a link to the next part. Else leave out heading and text.>
+
+<div style="border:1px solid rgba(128,128,128,.32);padding:12px 16px;margin:10px 0;">
 
 <details>
-<summary><strong>Show the answer</strong></summary>
+<summary><strong>Extra assignment · <What you look into> (optional)</strong></summary>
+
+<div style="margin:14px 0 0 16px;">
+
+In this assignment <which next principle you show>.
+
+> Optional · <5> min
+
+<the task or the question>
+
+### Answers
+
+<details>
+<summary><strong>See the answer</strong> · extra assignment</summary>
 
 <the answer, and why>
 
 </details>
 
-</details>
-
-<details>
-<summary><strong>If it goes wrong</strong></summary>
-
-| Message | Check |
-| --- | --- |
-| <what you see> | <what you look at or do> |
+</div>
 
 </details>
+
+</div>
 
 ## Next
-**<What you have now, in one sentence.>** <In a series: In the next lesson we get to work on ..., with the link [NN · title](path) and what you use again. The last lesson or a single workshop: the link to the overview or to what follows.>
 
-Reference: <at most 3 links, each with a few words on what is there; leave it out when there are none>
+<What you have now, in one sentence.> In [<NN · title of the next lesson>](<path>) <what you do there and what you use again>.

@@ -44,6 +44,8 @@ export interface Lesson {
   trouble: { message: string; cause: string; fix: string }[];
   before: string[];
   steps: number;
+  /** how the page calls a step: "Opdracht", in the older forms "Stap" */
+  stepName: string;
   /** images of the page that are not on this PC */
   missing: string[];
   text: string;
@@ -110,7 +112,7 @@ export function readLesson(p: PageIn, lang: Lang): Lesson {
   const md = p.md.replace(/\r\n/g, "\n");
   const time = metaOf(md).time;
   const minutes = minutesOf(time);
-  if (!minutes) throw new DpekError(`lesson ${p.nr} · ${p.title}: no time on top of its page${time ? ` ('${time}')` : ""}: a schedule needs it, e.g. ${lang === "nl" ? '"**<serie> · Les 2 van 4 · 30 min**"' : '"**<series> · Lesson 2 of 4 · 30 min**"'}`);
+  if (!minutes) throw new DpekError(`lesson ${p.nr} · ${p.title}: no time on top of its page${time ? ` ('${time}')` : ""}: a schedule needs it, e.g. ${lang === "nl" ? '"<small><serie> · Les 2 van 4 · 30 min</small>"' : '"<small><series> · Lesson 2 of 4 · 30 min</small>"'}`);
   const headed = isHeaded(md, lang);
   const steps = stepsOf(md, lang);
   const last = steps[steps.length - 1]?.body ?? "";
@@ -152,6 +154,7 @@ export function readLesson(p: PageIn, lang: Lang): Lesson {
     trouble: troubleOf(md, lang).map((c) => c.map((x) => plain(x))).map((c) => (c.length >= 3 ? { message: c[0], cause: c[1], fix: c[2] } : { message: c[0], cause: "", fix: c[1] })),
     before: sectionText(md, S.before).split("\n").filter((l) => /^\s*[-*]\s+/.test(l)).map((l) => plain(l.replace(/^\s*[-*]\s+/, ""))),
     steps: steps.length,
+    stepName: steps[0]?.label.replace(/\s*\d+$/, "") ?? S.step,
     missing: [...new Set(missing)],
     text: md,
   };
@@ -335,13 +338,14 @@ export function notesOf(s: Session, nr: string): { say: string[]; question: stri
   const l = s.lessons.find((x) => x.nr === nr)!;
   const x = s.text.lessons.find((y) => y.nr === nr)!;
   const mid = Math.max(1, Math.ceil(l.steps / 2));
+  const step = l.stepName.toLowerCase();
   return {
     say: x.say,
     question: x.question,
     answer: x.answer,
     halfway: nl
-      ? [`Na ${Math.round(l.minutes / 2)} minuten: wie heeft stap ${mid} af?`, `Minder dan de helft? Doe stap ${mid} samen op het scherm.`]
-      : [`After ${Math.round(l.minutes / 2)} minutes: who has finished step ${mid}?`, `Less than half? Do step ${mid} together on the screen.`],
+      ? [`Na ${Math.round(l.minutes / 2)} minuten: wie heeft ${step} ${mid} af?`, `Minder dan de helft? Doe ${step} ${mid} samen op het scherm.`]
+      : [`After ${Math.round(l.minutes / 2)} minutes: who has finished ${step} ${mid}?`, `Less than half? Do ${step} ${mid} together on the screen.`],
     trouble: l.trouble.map((t) => `${t.message}: ${[t.cause, t.fix].filter(Boolean).join(". ")}.`.replace(/\.\./g, ".").replace(/([?!])\.$/, "$1")),
     extra: l.extra?.answer ?? "",
   };

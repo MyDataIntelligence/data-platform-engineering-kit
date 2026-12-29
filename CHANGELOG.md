@@ -2,6 +2,30 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.5.0
+
+- Workshops have a new fixed layout: every assignment in a frame that opens on a click, a green line with the expected result, numbered parts, and a fold for a second route such as VS Code beside Fabric. Templates and finished examples come in Dutch and English.
+- Every difficult concept gets an info icon with a short explanation. `dpek workshop check` names an assignment without one. The icons are grey line icons; an emoji on a page is refused.
+- `dpek workshop publish` puts the icons on the wiki once per series and points each page at them. `dpek workshop pull` keeps the icons a page already has, also under a team's own name.
+- `dpek workshop check` also checks the frames, unclosed blocks, unknown icons and empty tooltips. Pages in the two earlier forms pass as before.
+- `dpek workshop start --series <slug> --extras` makes a page where the reader chooses what is optional.
+- The page of a new series has a table with the time per part. Publishing a lesson leaves that page alone; a series page with a route per lesson still gets its row.
+- `dpek wiki attach --json` returns the address of the file for an `<img>` tag. `--keep` accepts a file that is already there.
+- `dpek story start --id 123 --work` adds likely paths, the test runner and the PR template section to the story and its criteria.
+- `dpek commit --only <file>` tests and commits only the named files and leaves other staged work alone.
+- `dpek test changed --run --brief` shortens passing output. `--require-pass` gives later shell steps a success only after a confirmed test result. A changed file without a matching test gets a suggestion for a focused example.
+- An earlier local test pass counts only for the exact work it tested.
+- `dpek wait --pr 42 --after-push` shows open review points and the log of a failed build, and checks sooner for the build of the pushed revision.
+- Review summaries give a reply reference. Used with `dpek comments reply`, it stops a reply when the discussion changed since it was read.
+- An agent needs `--yes-comment` before it posts an extra PR comment beside the description.
+- Edits to stories, PRs and links check the current revision, keep changes someone else made in the meantime and confirm the result before reporting success. Local agents that share a configuration folder edit a PR one at a time.
+- Pushing for a PR checks that the Git destination is the repository of that PR.
+- Pipeline output masks secret parameters. Unreadable test runs and policy checks are reported as incomplete, never as green.
+- Fabric commands read less and point to the job history after a lost response, so the same job is not started twice.
+- Goals, acceptance criteria and draft cleanup stop on evidence or deletions that cannot be confirmed.
+- Restarting or compacting an agent session keeps the last work step for the next one.
+- Guidelines shown earlier in a conversation are not repeated for files they cover in the same way.
+
 ## 1.4.0
 
 - Publish separate PR descriptions and test evidence for each repository with `dpek commit --pr --all-repos --body-dir <dir>` or `dpek pr create --all-repos --body-dir <dir>`. A partial failure identifies what was done and where to resume.

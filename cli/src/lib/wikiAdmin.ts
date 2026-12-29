@@ -13,6 +13,7 @@ interface WikiRef {
   id: string;
   name: string;
   type?: string;
+  projectId?: string;
   repositoryId?: string;
   mappedPath?: string;
   versions?: { version?: string }[];
@@ -149,6 +150,13 @@ export async function wikiDelete(c: AdoClient, ctx: Ctx, v: Flags, page: string)
   emit(ctx, v, { wiki: w.name, path: normPath(page), deleted: !trace.dryRun }, `${trace.dryRun ? "dry-run: would delete" : "deleted"} ${w.name}${normPath(page)}`);
 }
 
+/** The address of an attachment, for an <img> tag in a page: the wiki resolves `/.attachments/...` only in Markdown. */
+const attachmentUrl = (c: AdoClient, w: WikiRef, ref: string): string => {
+  const base = `${c.remote.orgUrl}/${w.projectId ?? encode(c.remote.project)}/_apis/git/repositories/${w.repositoryId ?? w.id}/Items`;
+  const path = `${(w.mappedPath ?? "/").replace(/\/+$/, "")}${ref}`;
+  return `${base}?path=${encodeURIComponent(path)}&download=false&resolveLfs=true&$format=octetStream&api-version=5.0-preview.1&sanitize=true&versionDescriptor.version=${encodeURIComponent(w.versions?.[0]?.version ?? "wikiMaster")}`;
+};
+
 /** Upload a file the page can reference as `![alt](/.attachments/<name>)`. */
 export async function wikiAttach(c: AdoClient, ctx: Ctx, v: Flags): Promise<void> {
   const w = await chosen(c, v);
@@ -161,9 +169,17 @@ export async function wikiAttach(c: AdoClient, ctx: Ctx, v: Flags): Promise<void
   }
   if (bytes.length > 19 * 1024 * 1024) throw new DpekError("an attachment may be at most 19 MB");
   const name = typeof v.name === "string" ? v.name : basename(v.file);
-  const r = await c.request<{ name?: string; path?: string }>("PUT", `wiki/wikis/${encode(w.id)}/attachments`, { query: { name }, rawBody: new TextEncoder().encode(bytes.toString("base64")), contentType: "application/octet-stream" });
-  const ref = `/.attachments/${r.data.name ?? name}`;
-  emit(ctx, v, { wiki: w.name, name, path: r.data.path ?? ref }, `${trace.dryRun ? "dry-run: would attach" : "attached"} ${name} (${bytes.length} bytes); in a page: ![${name}](${ref})`);
+  let data: { name?: string; path?: string } = {};
+  let kept = false;
+  try {
+    data = (await c.request<{ name?: string; path?: string }>("PUT", `wiki/wikis/${encode(w.id)}/attachments`, { query: { name }, rawBody: new TextEncoder().encode(bytes.toString("base64")), contentType: "application/octet-stream" })).data;
+  } catch (e) {
+    // --keep: the name says which version it is, so a file that is there already is the same one
+    if (!v.keep || !/already exists/i.test((e as Error).message)) throw e;
+    kept = true;
+  }
+  const ref = `/.attachments/${data.name ?? name}`;
+  emit(ctx, v, { wiki: w.name, name, path: data.path ?? ref, url: attachmentUrl(c, w, ref) }, `${trace.dryRun ? "dry-run: would attach" : kept ? "there already:" : "attached"} ${name} (${bytes.length} bytes); in a page: ![${name}](${ref})`);
 }
 
 /** Commits that touched a page: a wiki is a git repository, the page is a file. */

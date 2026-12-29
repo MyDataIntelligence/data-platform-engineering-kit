@@ -15,24 +15,25 @@ import type { SessionText } from "../lib/workshopSession.js";
 import { markShot } from "../lib/shotMark.js";
 import { slidesTemplate, writeDeck } from "../lib/teamSlides.js";
 import * as R from "../lib/workshopRetest.js";
+import { iconFile, iconPng, iconsIn, withIcons, withoutIcons, type Icon, type IconUrls } from "../lib/workshopBlocks.js";
 import * as W from "../lib/workshop.js";
 
 const NL = "\n";
 
 export const WORKSHOP_USAGE = [
   'dpek workshop start --title "<what the reader builds>" [--page <existing wiki page>] [--lang nl|en] [--json]   one workshop of one page: a work folder outside the repository with page.md from the template, example.md (a finished page in the form), images/, the register and the prefix of its Fabric items; it names the example pages of the team (team.yaml workshop.examples)',
-  'dpek workshop series --title "<the series>" [--page <existing wiki page>] [--lang nl|en] [--json]          a series: its overview page (the route); lessons and a guide go below it',
+  'dpek workshop series --title "<the series>" [--page <existing wiki page>] [--lang nl|en] [--json]          a series: its overview page; lessons, a guide and a page with extras go below it',
   "    --page takes over a page that is on the wiki already (its path stays, so old links work): then dpek workshop pull first",
-  'dpek workshop start --series <slug> --title "<lesson>" [--nr NN] [--page <existing wiki page>] [--json] | start --series <slug> --guide [--page <existing wiki page>] [--json]   a lesson of a series (next number when --nr is left out), or its guide',
+  'dpek workshop start --series <slug> --title "<lesson>" [--nr NN] [--page <existing wiki page>] [--json] | start --series <slug> --guide|--extras [--page <existing wiki page>] [--json]   a lesson of a series (next number when --nr is left out), its guide, or the page to choose what is optional from',
   'dpek workshop start --pr <N|url> --title "<what the reader does with it>" [--series <slug>] [--json]   a lesson about a change that was merged: its facts are kept in the work folder as change.json',
   "dpek workshop list [--json]                                                   the workshops and series on this PC, and where each was published",
   'dpek workshop shot --id <slug> --shot <id> [--step "<step>"] [--evidence "<source, environment, run>"] [--status gepland|gemaakt|geplaatst|gecontroleerd|tekst|geblokkeerd] [--reason "<why>"] [--replayed] [--json]   a screenshot in the register (its image is images/<id>.png); tekst and geblokkeerd say why; --replayed: real output shown again in a clean window, never a live capture',
   "dpek workshop mark --id <slug> --shot <id> [--mask x,y,w,h]... [--box x,y,w,h] [--crop x,y,w,h] [--json]   on images/<id>.png: a solid black box over each name (gone from the pixels, never blurred), one orange frame round what the reader clicks, and the crop; pixels of the original, which stays as <id>.orig.png on this PC so a mark can be redone",
   "dpek workshop register --id <slug> [--json]                                   the register: each screenshot with its step, evidence and status, and the count per status",
   "dpek workshop shots --id <slug> [--json]                                      the Fabric items of the workshop in the branch's workspace, each with its portal link, for the screenshots",
-  "dpek workshop check --id <slug> [--json]                                      the form of the page: what it says on top, steps that fold with an expected result, an image with its caption, filled in, images present and in the register, Mermaid and folds the wiki shows, nothing personal. A ✗ line stops the publish; a ! line is where the page differs from the form",
+  "dpek workshop check --id <slug> [--json]                                      the form of the page: what it says on top, assignments in a frame with an expected result, the fixed HTML blocks and icons, an image with its caption, filled in, images present and in the register, Mermaid and folds the wiki shows, nothing personal. A ✗ line stops the publish; a ! line is where the page differs from the form",
   "dpek workshop pull --id <slug> [--parent /Workshops] [--wiki W] [--json]      the live page into page.md (the old one kept as page.md.bak): work from what is on the wiki now",
-  "dpek workshop publish --id <slug> [--parent /Workshops] [--wiki W] [--publish] [--overwrite] [--allow-removed] [--confirmed] [--json]   uploads the images, points the page at them, shows the diff; --publish writes it, with its row in the index or in the route of its series. A live page changed since the last publish or pull stops it (--overwrite); so does a heading, anchor or link of the live page the new text drops (--allow-removed)",
+  "dpek workshop publish --id <slug> [--parent /Workshops] [--wiki W] [--publish] [--overwrite] [--allow-removed] [--confirmed] [--json]   uploads the images and the icons, points the page at them, shows the diff; --publish writes it, with its row in the index or, when the series page has a route, in that. A live page changed since the last publish or pull stops it (--overwrite); so does a heading, anchor or link of the live page the new text drops (--allow-removed)",
   'dpek workshop record --id <slug> --step <N|result> --run "<command>" --expect "<count or status>"... [--json]   runs a command of the workshop and keeps it with what its output must hold; not kept when it does not hold now',
   "dpek workshop retest --id <slug> [--yes] [--json]                             the recorded commands; --yes runs them again in this folder, compares, and only when all hold keeps today as the day it was tested (in 'Laatst getest' of page.md when the page has that line; a lesson shows no date)",
   "dpek workshop stale [--days 90] [--wiki W] [--json]                           the published workshops that need a look: tested long ago, with another dbt version, changed on the wiki outside dpek, or gone",
@@ -72,6 +73,16 @@ export const jsonOf = <T>(s: Sub, what: string): T => {
 };
 export const failed = (s: Sub, what: string) => new DpekError(`${what}: ${(s.err || s.out).trim().split(NL).slice(-3).join(" ") || `exit ${s.code}`}`);
 const notFound = (s: Sub) => s.code !== 0 && /404|not found/i.test(s.err + s.out);
+
+/** Where the icons are on the wiki, for this page: its own, else those of its series. */
+const iconsOf = (ctx: Ctx, s: W.WorkshopState): IconUrls => ({ ...(s.series ? W.readState(ctx.env, s.series).icons : {}), ...s.icons });
+
+/** The icons of a lesson are those of its series: the next lesson uses them too. */
+function shareIcons(ctx: Ctx, s: W.WorkshopState, icons: IconUrls): void {
+  if (!s.series || !Object.keys(icons).length) return;
+  const series = W.readState(ctx.env, s.series);
+  W.writeState(ctx.env, { ...series, icons: { ...icons, ...series.icons } });
+}
 
 type Item = { id: string; displayName: string; type: string };
 
@@ -113,6 +124,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       series: { type: "string" },
       nr: { type: "string" },
       guide: { type: "boolean" },
+      extras: { type: "boolean" },
       shot: { type: "string" },
       step: { type: "string" },
       evidence: { type: "string" },
@@ -160,23 +172,24 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const confirmed = v.confirmed ? ["--confirmed"] : [];
 
   if (sub === "start" || sub === "series") {
-    const kind: W.Kind = sub === "series" ? "overview" : typeof v.series === "string" ? (v.guide ? "guide" : "lesson") : "single";
+    const kind: W.Kind = sub === "series" ? "overview" : typeof v.series === "string" ? (v.guide ? "guide" : v.extras ? "extras" : "lesson") : "single";
     const series = typeof v.series === "string" ? W.readState(ctx.env, v.series.trim()) : undefined;
-    if (v.guide && !series) throw new DpekError("a guide belongs to a series: --series <slug> --guide");
+    if (v.guide && v.extras) throw new DpekError("--guide or --extras: one page at a time");
+    if ((v.guide || v.extras) && !series) throw new DpekError(`${v.guide ? "a guide belongs" : "the extras belong"} to a series: --series <slug> ${v.guide ? "--guide" : "--extras"}`);
     // a lesson about a change: its facts first, so nothing is made for a pull request that cannot be read
     const pr = typeof v.pr === "string" ? v.pr.trim() : undefined;
     let facts: string | undefined;
     if (pr !== undefined) {
-      if (kind === "overview" || kind === "guide") throw new DpekError("--pr makes a lesson or a single workshop, not a series or a guide");
+      if (kind !== "lesson" && kind !== "single") throw new DpekError("--pr makes a lesson or a single workshop, not a series or a guide, nor the extras");
       const r = await dpek(ctx, ["learn", "change", "--pr", pr, "--json", "--full"]);
       if (r.code !== 0) throw failed(r, `the facts of pull request ${pr}`);
       facts = JSON.stringify(jsonOf<unknown>(r, `the facts of pull request ${pr}`), null, 2);
     }
     const s = W.startWorkshop(ctx.env, String(v.title ?? ""), series?.lang ?? lang(), now, { kind, series, nr: typeof v.nr === "string" ? v.nr : undefined, page: typeof v.page === "string" ? v.page : undefined, pr });
     if (facts) writeFileSync(join(s.folder, "change.json"), facts + NL, "utf8");
-    const what = { single: "workshop", overview: "series", lesson: `lesson ${s.nr} of ${s.seriesTitle}`, guide: `guide of ${s.seriesTitle}` }[kind];
+    const what = { single: "workshop", overview: "series", lesson: `lesson ${s.nr} of ${s.seriesTitle}`, guide: `guide of ${s.seriesTitle}`, extras: `extras of ${s.seriesTitle}` }[kind];
     // the team's own pages in the form (team.yaml workshop.examples): the agent reads them before it writes
-    const examples = kind === "guide" ? [] : await teamExamples(ctx);
+    const examples = kind === "guide" || kind === "extras" ? [] : await teamExamples(ctx);
     return out({ ...s, examples }, [
       `${what} ${s.slug}: ${s.pageFile}`,
       s.page ? `  takes over ${s.page}: dpek workshop pull --id ${s.slug} first, then work from the live text` : `  will be published as ${W.pagePath(s)} (the page has no title line: the wiki shows its name)`,
@@ -185,7 +198,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       `  images: ${join(s.folder, "images")} as <id>.png, each in the register first (dpek workshop shot --id ${s.slug} --shot <id> --step "<step>")`,
       `  Fabric items you make for it start with ${s.prefix}, in the branch's workspace`,
       ...(pr ? [`  the change: ${join(s.folder, "change.json")}: teach the one thing a colleague does differently now, not the diff`] : []),
-      kind === "overview" ? `  lessons: dpek workshop start --series ${s.slug} --title "<lesson>"; a guide: --series ${s.slug} --guide` : `  next: build it, dpek workshop shots --id ${s.slug}, write the page, dpek workshop check --id ${s.slug}`,
+      kind === "overview" ? `  lessons: dpek workshop start --series ${s.slug} --title "<lesson>"; a guide: --series ${s.slug} --guide; what is optional: --series ${s.slug} --extras` : `  next: build it, dpek workshop shots --id ${s.slug}, write the page, dpek workshop check --id ${s.slug}`,
     ].join(NL));
   }
 
@@ -275,10 +288,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       if (notFound(r)) throw new DpekError(`${page} is not on the wiki: nothing to pull (publish it first)`);
       if (r.code !== 0) throw failed(r, `reading ${page}`);
       const live = readFileSync(file, "utf8");
+      // the page as a work folder has it: icons/<name>.png; where they are on the wiki is kept, so publish uses the same ones
+      const { md, urls } = withoutIcons(live);
       const pageFile = join(s.folder, "page.md");
       if (existsSync(pageFile)) copyFileSync(pageFile, `${pageFile}.bak`);
-      writeFileSync(pageFile, live, "utf8");
-      W.writeState(ctx.env, { ...s, page, publishedHash: W.hashOf(live) });
+      writeFileSync(pageFile, md, "utf8");
+      const icons = { ...urls, ...iconsOf(ctx, s) };
+      W.writeState(ctx.env, { ...s, page, publishedHash: W.hashOf(live), ...(Object.keys(icons).length ? { icons } : {}) });
+      shareIcons(ctx, s, icons);
       return out({ id: s.slug, page, file: pageFile, backup: `${pageFile}.bak` }, `${page} -> ${pageFile} (the old page.md is page.md.bak); edit it, then dpek workshop check --id ${s.slug}`);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
@@ -334,7 +351,20 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         const j = jsonOf<{ path?: string; name?: string }>(r, `uploading ${ref}`);
         uploaded.set(ref, j.path ?? `/.attachments/${j.name ?? name}`);
       }
-      let content = W.withAttachments(md, uploaded);
+      // the icons: one upload for the whole series, after that every page points at the same files
+      const icons = iconsOf(ctx, s);
+      const newIcons = (iconsIn(md) as Icon[]).filter((x) => !icons[x]);
+      if (v.publish)
+        for (const x of newIcons) {
+          const file = join(tmp, iconFile(x));
+          writeFileSync(file, iconPng(x));
+          const r = await dpek(ctx, ["wiki", "attach", "--file", file, "--name", iconFile(x), "--page", root, "--keep", ...wikiFlags, "--json"]);
+          if (r.code !== 0) throw failed(r, `uploading the icon ${x}`);
+          const url = jsonOf<{ url?: string }>(r, `uploading the icon ${x}`).url;
+          if (!url) throw new DpekError(`uploading the icon ${x}: the wiki gave no address for it`);
+          icons[x] = url.replace(/&/g, "&amp;");
+        }
+      let content = withIcons(W.withAttachments(md, uploaded), icons);
       // the solution of the lesson: its files as one zip, under a name that changes with them
       const solution = W.solutionFiles(s.folder);
       if (solution.length && W.SOLUTION_LINK.test(md)) {
@@ -360,7 +390,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         if (d.code !== 0) throw failed(d, `the diff of ${page}`);
         return out(
           { id: s.slug, page, published: false, images: [...uploaded].map(([ref, to]) => ({ ref, to })), lost, diff: d.out },
-          [`${s.slug} -> ${page} (not published, pass --publish)`, ...[...uploaded].map(([ref, to]) => `  ${ref} -> ${to}`), ...lost.map((x) => `  ! dropped from the live page: ${x}`), d.out].join(NL),
+          [`${s.slug} -> ${page} (not published, pass --publish)`, ...[...uploaded].map(([ref, to]) => `  ${ref} -> ${to}`), ...newIcons.map((x) => `  icons/${x}.png -> /.attachments/${iconFile(x)}`), ...lost.map((x) => `  ! dropped from the live page: ${x}`), d.out].join(NL),
         );
       }
 
@@ -382,7 +412,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         }
       }
       const pub = await write(page, body, `publishing ${page}`);
-      W.writeState(ctx.env, { ...s, page, publishedHash: W.hashOf(content) });
+      W.writeState(ctx.env, { ...s, page, publishedHash: W.hashOf(content), ...(Object.keys(icons).length ? { icons } : {}) });
+      shareIcons(ctx, s, icons);
       W.markPlaced(s.folder, local);
 
       // its row: in the index, or in the route of its series (the series' own work folder follows, so its next publish keeps it)
@@ -391,6 +422,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         writeFileSync(indexFile, W.withIndexRow(index, s.lang, page, s.title, W.metaOf(md)), "utf8");
         const r = await dpek(ctx, ["wiki", "update", "--page", root, "--body-file", indexFile, "--publish", ...wikiFlags, ...confirmed]);
         row = r.code === 0 ? `index ${root}: row for ${s.title}` : `the index ${root} was not updated: ${(r.err || r.out).trim().split(NL).pop()}`;
+      } else if (kind === "lesson" && !W.takesRow(readFileSync(overviewFile, "utf8"), s.lang)) {
+        row = `${seriesPage} has its parts in a table, no row per lesson: check that the time of this part there still holds`;
       } else if (kind === "lesson") {
         const label = `${s.nr} · ${s.title}`;
         const ends = W.endsWith(md, s.lang);
@@ -590,9 +623,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         ...lessons.flatMap((l) => l.missing.map((m) => `lesson ${l.nr}: no picture for ${m}: it is not on this PC or the wiki, or not a PNG`)),
         ...lessons.filter((l, i) => !l.solution && i < lessons.length - 1).map((l) => `lesson ${l.nr} has no files to download: who is not done in time cannot go on`),
         ...lessons.filter((l) => !l.picture).map((l) => `lesson ${l.nr} has no screenshot of the environment: the slides show none`),
-        ...lessons.filter((l) => !l.theory.concepts.length).map((l) => `lesson ${l.nr} explains no key concept (${series.lang === "nl" ? '"> **Wat is ...?** ..." bij de stap waar je het nodig hebt' : '"> **What is ...?** ..." at the step where it is needed'}): its theory slide is left out`),
+        ...lessons.filter((l) => !l.theory.concepts.length).map((l) => `lesson ${l.nr} explains no key concept (${series.lang === "nl" ? '<span title="Een ... is een ..."> met het info-icoon, waar je het nodig hebt' : '<span title="A ... is a ..."> with the info icon, where it is needed'}): its theory slide is left out`),
         ...lessons.filter((l) => !l.extra).map((l) => `lesson ${l.nr} has no extra exercise for who is done early`),
-        ...(session.flow ? [] : [`the overview page has no "${W.SECTIONS[series.lang].ours}" with a Mermaid row: the session shows the tool, not how the team uses it`]),
+        ...(session.flow || !W.takesRow(overview.md, series.lang) ? [] : [`the overview page has no "${W.SECTIONS[series.lang].ours}" with a Mermaid row: the session shows the tool, not how the team uses it`]),
         ...(total > 240 ? [`${Math.round(total / 6) / 10} hours is long for one session: two sessions, or fewer lessons`] : []),
         ...(v.draft ? ["a draft: no links to the wiki yet; run it again without --draft after publishing"] : []),
       ];

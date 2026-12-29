@@ -13,6 +13,22 @@ function routes(extra: Route[] = []): Route[] {
 }
 
 describe("dpek wiki", () => {
+  it("attach gives the address of the file for an <img> tag; --keep takes a name that is there already", async () => {
+    const { dir } = makeRepo();
+    writeFileSync(join(dir, "a.png"), "x");
+    let there = false;
+    const r = routes([{ method: "PUT", match: /wikis\/w1\/attachments\?/, respond: () => (there ? { status: 409, body: { message: "The attachment a.png already exists." } } : { body: { name: "a.png", path: "/.attachments/a.png" } }) }]);
+    const go = async (...more: string[]) => {
+      const c = ctxFor(dir, fakeFetch(r).fn);
+      return { code: await main(["wiki", "attach", "--file", join(dir, "a.png"), "--json", ...more], c.ctx), out: c.lines.join(NL) };
+    };
+    const url = "https://dev.azure.com/ferron-org/test-project/_apis/git/repositories/wrepo/Items?path=%2F.attachments%2Fa.png&download=false&resolveLfs=true&$format=octetStream&api-version=5.0-preview.1&sanitize=true&versionDescriptor.version=wikiMaster";
+    expect(JSON.parse((await go()).out)).toMatchObject({ path: "/.attachments/a.png", url });
+    there = true;
+    expect((await go()).code).not.toBe(0);
+    expect(JSON.parse((await go("--keep")).out)).toMatchObject({ path: "/.attachments/a.png", url });
+  });
+
   it("lists wikis, prints the page tree and reads a page", async () => {
     const { dir } = makeRepo();
     const r = routes([

@@ -1,53 +1,75 @@
-> Duur: <aantal lessen> × <minuten> min · Niveau: <start|gevorderd> · Laatst getest: <datum>
+<Wat je met het onderwerp doet, en het voorbeeld dat door alle lessen loopt: waar je begint en waar je eindigt. Twee zinnen.>
 
-<2 zinnen: waar je begint, waar je eindigt, en voor wie de serie is.>
+<In welke omgeving je begint, en wat je daarna nog kunt doen.>
 
-## Wat is <het onderwerp> en waarom gebruiken we het?
-<2-3 zinnen in gewone woorden: wat het is, en het voorbeeld dat door alle lessen loopt.>
+<small><Beginner|Gevorderd> · Basisroute <NN> minuten · <Geen lokale installatie nodig voor de basisroute></small>
 
-- **<Wat het oplevert, in één woord>:** <één zin>
-- **<Wat het oplevert>:** <één zin>
+[Start met les <NN · titel>](<pad>) · [Bekijk alle lessen en opdrachten](<pad van de map met lessen>)
 
-## Wat ga je doen?
-1. **<Deel of les>:** <wat je maakt, in één zin>
-2. **<Deel of les>:** <wat je maakt>
+## Wat ga je leren?
+
+| Onderdeel | Wat ga je doen? | Duur |
+|---|---|---:|
+| <Basis in Fabric> | <Maak ..., bouw ... en stel ... in.> | <NN> min |
+| <Verdieping> (optioneel) | <wat je doet> | <NN> min |
 
 ## Wat heb je nodig?
-- <rechten, tools, een branch met een eigen werkruimte; bij wat pas later nodig is: alleen voor les NN>
-- **Optioneel:** <het oefenpakket van de les die je volgt; alle code staat ook in de lessen>
 
-## Waar begin je?
-**[Start bij <NN · titel van de eerste les>](<pad>).** <één zin: wat je daar doet>
+- <toegang en rechten>
+- <wat de lezer vooraf weet of kiest>. <span title="<uitleg van het begrip in deze regel>"><img src="icons/info.png" alt="Uitleg" width="16" height="16" style="vertical-align:middle;"/></span>
+- Alleen voor <de optionele route>: <tool>. De installatie staat in [les <NN>](<pad>).
 
-::: mermaid
-graph LR
-  A[<les 1: resultaat>] --> B[<les 2: resultaat>] --> C[<les 3: resultaat>]
-  C -.-> D[<optioneel vervolg; weglaten als er geen is>]
-:::
+<De naam die de lezer in alle lessen vervangt, met één uitgewerkt voorbeeld: Gebruik in alle lessen dezelfde oefencode. Kies bijvoorbeeld `sanne` en vervang `jouwcode` in ...>
 
-## De route
-<Eén zin: per les zie je waar je mee eindigt en wat je daarvan in de volgende les gebruikt. Een serie in delen: één tabel per deel, elk onder een eigen kop ### met in één vette zin waar het deel op voortbouwt.>
+<div style="margin:8px 0 12px;">
 
-| Les | Duur | Je eindigt met | Dit gebruik je daarna |
-| --- | --- | --- | --- |
+<details>
+<summary>Oefenbestanden downloaden · optioneel</summary>
 
-## Werkwijze
-### <Beschrijvende titel, bv. Van bestand naar tabel>
+Download alleen het pakket voor de training die je volgt.
 
-::: mermaid
-graph LR
-  A[<Bestand aanpassen><br/><welk bestand>] --> B[<Pull request><br/><review>]
-  B --> C[<Pipeline><br/><bouwt en test>] --> D[<Tabel in Fabric>]
-:::
+- [<Training 1 · onderwerp>](<adres van de bijlage>)
 
-<één of twee zinnen: waar wij het voor gebruiken, en wat de pipeline overneemt>
+De pakketten bevatten fictieve data en geen aanmeldgegevens.
 
-| Onderdeel | Zelf | Pipeline |
-| --- | --- | --- |
-| <bv. Een nieuw model> | <steekwoorden: het bestand en de map> | <steekwoorden: wat er vanzelf gebeurt> |
-| <bv. De planning> | <steekwoorden: welk YAML-bestand> | <steekwoorden> |
+</details>
 
-## Extra's
-- <verdieping of een andere route, met een link en wat je daar doet; weglaten als er geen is>
+</div>
 
-Naslag: <links naar de naslagpagina's, elk met in een paar woorden wat je daar vindt; weglaten als er geen zijn>
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary><img src="icons/info.png" alt="Uitleg" width="16" height="16" style="vertical-align:middle;"/> Waarom gebruiken we <onderwerp>?</summary>
+
+<Wat het is, in gewone woorden, met het voorbeeld van de workshop.>
+
+- <Herbruikbaar>: <één zin>
+- <Controleerbaar>: <één zin>
+- <Samen te onderhouden>: <één zin>
+
+</details>
+
+</div>
+
+<div style="margin:8px 0 12px;">
+
+<details>
+<summary>Wat is het verschil tussen <route 1> en <route 2>?</summary>
+
+| | <img src="icons/globe.png" alt="" width="16" height="16" style="vertical-align:middle;"/> <Fabric> | <img src="icons/monitor.png" alt="" width="16" height="16" style="vertical-align:middle;"/> <VS Code> |
+|---|---|---|
+| Bewerken | <waar> | <waar> |
+| Uitvoeren | <hoe> | <hoe> |
+| Delen | <hoe> | <hoe> |
+
+</details>
+
+</div>
+
+## Direct aan de slag met je eigen <job>?
+
+<Voor wie de workshop overslaat: één zin.>
+
+- [<handleiding>](<pad>)
+
+<small>Laatst getest: <datum> (<wat er getest is, als dat niet de hele route was>)</small>

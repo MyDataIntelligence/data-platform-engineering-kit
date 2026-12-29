@@ -14,12 +14,12 @@ pull`), never write the slides by hand. The command reads the wiki; it publishes
    wiki. The same command again makes the PowerPoint (title, programme, structure of the workshop, way of working,
    then three slides a lesson: key concepts, assignment, discussion), the run sheet and the invitation.
 4. What each slide of a lesson is read from: the key concepts are the ones the page explains where they are needed
-   ("> **Wat is een seed?** ..."), the assignment is its steps with the last screenshot of the steps, the discussion is
+   (a tooltip that starts with "Een seed is een ..."; at most five), the assignment is its assignments with their last screenshot, the discussion is
    your question with the extra exercise and the download. A lesson that explains no concept has no concept slide.
 5. The team's own style: team.yaml `workshop.slides` or `--template <file>` names their PowerPoint (widescreen). The
    user has one and it is not set: ask for the file, never imitate a house style.
 6. Look at every slide, fix each `!` line, and give the user the three files. The answers are in the notes and the run
    sheet: never put those on the wiki, and never send the invitation yourself.
 
-The times of the run sheet come from the bold line on top of each lesson ("... · Les 2 van 4 · 25 min"); a lesson
+The times of the run sheet come from the small line on top of each lesson ("... · Les 2 van 4 · 25 min"); a lesson
 without a time stops the command.

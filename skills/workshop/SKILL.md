@@ -9,19 +9,19 @@ A colleague must learn one thing of the team's platform by doing it: a first mod
 
 ## Steps
 1. Read the code before the tool's docs and cut it into lessons (the form, "From a repository to a series"). Show the user the route first: per lesson its title, its time and what the reader ends with.
-2. Start from the template and keep the example beside it: follow its build-up, never its content. Templates: [lesson](assets/lesson.md), [overview](assets/overview.md), [guide](assets/guide.md). Finished: [a lesson](assets/example-lesson.md), [an overview](assets/example-overview.md). English: the same names with `.en.md`. A first line `<!-- dpek ... -->` in such a file is the mark of an install, not part of the page.
+2. Start from the template and keep the example beside it: follow its build-up, never its content. Templates: [lesson](assets/lesson.md), [overview](assets/overview.md), [extras](assets/extras.md), [guide](assets/guide.md). Finished: [a lesson](assets/example-lesson.md), [an overview](assets/example-overview.md). English: the same names with `.en.md`. A first line `<!-- dpek ... -->` in such a file is the mark of an install, not part of the page.
 3. Build what the page describes yourself, with made-up data, in the workspace of your own feature branch: never a shared or production one. Note each command and what it gave: they become the steps and the numbers.
-4. Write the page. Replace or remove every `<...>` of the template. No title line: the wiki shows the page's name.
+4. Write the page. Keep the HTML blocks and icons of the template exactly; replace or remove every `<...>`. Every difficult concept gets a tooltip where it is first used. No title line: the wiki shows the page's name.
 5. Check it against "Before you call it done" of the form. Publish only when the user asked for it.
 
 ### With dpek
 The same steps as commands, in [build and publish](references/build.md). `dpek workshop start --title "<verb + result>"` gives the work folder with `page.md` (the template) and `example.md`; a series: `dpek workshop series --title "<series>"`, then `dpek workshop start --series <slug> --title "<lesson>"`. `dpek workshop check --id <slug>`: fix every ✗ line, and every ! line or say in one line why it stays. `dpek workshop publish --id <slug> --publish`. Giving it as a training (slides, run sheet, invitation): [session](references/session.md).
 
 ### Without dpek
-Write each page as a Markdown file beside an `images/` folder and tell the user which wiki page each file is. A screenshot you cannot take: keep the step as text and say so, never a placeholder. You check the form by hand.
+Write each page as a Markdown file beside an `images/` folder and tell the user which wiki page each file is. Icons: [icons](assets/icons.md). A screenshot you cannot take: keep the step as text and say so, never a placeholder. You check the form by hand.
 
 ## What the CLI fills
-With dpek: the work folder outside the repository, the template and the example, the register of screenshots, the check of the form, the upload of images and practice files, the row in the route of the series, the day of a retest. Without dpek nothing is filled: say what you did not check.
+With dpek: the work folder outside the repository, the template and the example, the register of screenshots, the check of the form, the upload of images, icons and practice files, the day of a retest. Without dpek nothing is filled: say what you did not check.
 
 ## If it fails
 `dpek workshop check` names each line to fix. No Fabric workspace for the branch: `dpek fabric branch-workspace`. A page that is on the wiki already: `dpek workshop pull --id <slug>` first, never overwrite it. Not signed in: `dpek doctor`.

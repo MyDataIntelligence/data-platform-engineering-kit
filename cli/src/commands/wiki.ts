@@ -13,7 +13,7 @@ dpek wiki create --parent <link|/Parent> --title "<title>" [--content-file f] [-
 dpek wiki update --page <link|/Path|page id> --body-file f [--publish] [--confirmed]   (the diff of one page; with --publish the diff and the new version in one call; a page someone else changed meanwhile is retried once on the newest version; a page the user did not name is written only after their yes on its link: exit 3 asks, --confirmed after the yes)
 dpek wiki move --page <link|/Path> --to /New/Path   (move or rename a page)
 dpek wiki delete --page <link|/Path> --yes   (delete a page)
-dpek wiki attach --file f [--name n]   (upload an image or document; answers the markdown for the page)
+dpek wiki attach --file f [--name n] [--keep]   (upload an image or document; answers the markdown for the page; --keep: a file with this name that is there already is fine)
 dpek wiki history --page <link|/Path>   (the commits that changed a page)
 dpek wiki create-wiki --name n [--code --repo r --branch b --folder f]   (a new project wiki or code wiki)
 dpek wiki browse <wikis|tree|page|templates|publish|create|move-plan|move|history|diff|search|attachment|upload|delete>   (the wiki browser, always JSON: dpek wiki browse --help)
@@ -108,6 +108,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     order: { type: "string" },
     file: { type: "string" },
     name: { type: "string" },
+    keep: { type: "boolean" },
     code: { type: "boolean" },
     repo: { type: "string" },
     branch: { type: "string" },

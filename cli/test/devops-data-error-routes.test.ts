@@ -127,7 +127,7 @@ describe("wiki administration", () => {
     expect(t.errs.join("\n")).toContain("Synthetic refusal");
     expect(attached).toEqual([]);
     allowed = true;
-    expect(await routeJson(t, args)).toEqual({ wiki: "test-project.wiki", name: "orders.txt", path: ".attachments/orders.txt" });
+    expect(await routeJson(t, args)).toEqual({ wiki: "test-project.wiki", name: "orders.txt", path: ".attachments/orders.txt", url: expect.stringContaining("path=%2F.attachments%2Forders.txt&") });
     expect(attached).toHaveLength(1);
     const uploads = t.calls.filter((c) => c.method !== "GET");
     expect(uploads.map((c) => c.method)).toEqual(["PUT", "PUT"]);
