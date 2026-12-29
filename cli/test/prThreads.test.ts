@@ -203,6 +203,19 @@ describe("dpek comments threads", () => {
 describe("dpek comments reply --return-threads", () => {
   const pr = { match: new RegExp(`${P}/repo-a/pullrequests/812\\?`), respond: () => ({ body: { pullRequestId: 812, status: "active" } }) };
 
+  it("prints the confirmed text summary without reading tracked threads or files", async () => {
+    const { fn, calls } = fakeFetch([
+      pr,
+      { method: "POST", match: /threads\/11\/comments\?/, respond: () => ({ body: { id: 3 } }) },
+      { method: "PATCH", match: /threads\/11\?/, respond: () => ({ body: { status: "fixed" } }) },
+      ...routes(),
+    ]);
+    const { ctx, lines } = ctxFor(repo(), fn);
+    expect(await main(["comments", "reply", "--pr", "812", "--reply", "11:fixed:Done.", "--return-threads"], ctx)).toBe(0);
+    expect(lines).toEqual(["!812: 1 reply posted (11=fixed)"]);
+    expect(calls.map(c => c.method)).toEqual(["GET", "GET", "POST", "PATCH"]);
+  });
+
   it("reads only the changed thread's files, using the tracked position on the next page after the write", async () => {
     const [thread, ...others] = threadsA;
     let status = "active";

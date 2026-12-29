@@ -69,18 +69,26 @@ function keysOf(file: string, text: string | undefined): Set<string> | undefined
 
 const leafOf = (key: string) => key.replace(/\[\]$/, "").split(".").pop()!.replace(/\[\]/g, "");
 
-/** Changed files under contractPaths between the merge base and HEAD, with the key diff for YAML and JSON. */
-export function contractChanges(root: string, base: string, contractPaths: string[]): FileChange[] {
+/** PR creation only needs the paths for its warning. Leave blob reads and usage searches to pr impact. */
+function contractFiles(root: string, base: string, contractPaths: string[]): FileChange[] {
   const out: FileChange[] = [];
   const raw = git(root, ["diff", "--name-status", "--no-renames", base, "HEAD"], { allowFail: true });
-  const contract = raw.split("\n").map((l) => l.split("\t").slice(1).join("\t").trim()).filter((f) => f && contractPaths.some((g) => globMatch(g, f)));
-  fetchMissingFileVersions(root, contract.flatMap((f) => [`${base}:${f}`, `HEAD:${f}`])); // a partial clone: one fetch, not one per file
   for (const line of raw.split("\n")) {
     const [s, ...p] = line.split("\t");
     const file = p.join("\t").trim();
     if (!file || !contractPaths.some((g) => globMatch(g, file))) continue;
     const status = s.startsWith("A") ? "added" : s.startsWith("D") ? "deleted" : "modified";
-    const c: FileChange = { file, status };
+    out.push({ file, status });
+  }
+  return out;
+}
+
+/** Changed files under contractPaths between the merge base and HEAD, with the key diff for YAML and JSON. */
+export function contractChanges(root: string, base: string, contractPaths: string[]): FileChange[] {
+  const files = contractFiles(root, base, contractPaths);
+  fetchMissingFileVersions(root, files.flatMap(({ file }) => [`${base}:${file}`, `HEAD:${file}`])); // one fetch for a partial clone
+  for (const c of files) {
+    const { file, status } = c;
     const before = status === "added" ? undefined : git(root, ["show", `${base}:${file}`], { allowFail: true });
     const after = status === "deleted" ? undefined : git(root, ["show", `HEAD:${file}`], { allowFail: true });
     const a = keysOf(file, before);
@@ -89,9 +97,8 @@ export function contractChanges(root: string, base: string, contractPaths: strin
       c.removed = [...a].filter((k) => !b.has(k)).sort();
       c.added = [...b].filter((k) => !a.has(k)).sort();
     }
-    out.push(c);
   }
-  return out;
+  return files;
 }
 
 /** A local clone of `repository`: this repo, the entry's path, or a sibling directory. Anything else is not searched. */
@@ -199,7 +206,7 @@ export function impactWarning(root: string, base: string, team: TeamConfig, desc
   const empty = team.pullRequest?.emptySection;
   const nothing = parseSections(description).sections.find((s) => isActionHeading(s.heading, team.pullRequest?.actionSections) && isNothing(s.body.replace(/<!--[\s\S]*?-->/g, "").trim(), empty));
   if (!nothing) return undefined;
-  const i = computeImpact(root, base, team);
-  if (!i?.contract.length) return undefined;
-  return `warning: '${nothing.heading}' says there is nothing to do, but the platform contract changed (${i.contract.map((c) => c.file).slice(0, 3).join(", ")}${i.contract.length > 3 ? ", ..." : ""}); run 'dpek pr impact'`;
+  const files = contractFiles(root, base, team.pullRequest.userImpact.contractPaths);
+  if (!files.length) return undefined;
+  return `warning: '${nothing.heading}' says there is nothing to do, but the platform contract changed (${files.slice(0, 3).map((c) => c.file).join(", ")}${files.length > 3 ? ", ..." : ""}); run 'dpek pr impact'`;
 }

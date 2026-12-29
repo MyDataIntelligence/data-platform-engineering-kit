@@ -22,7 +22,10 @@ function world(pages: ReturnType<typeof build>[][], heads = [head]) {
     { match: /\/refs\?/, respond: () => ({ body: { value: [{ name: ref, objectId: heads[Math.min(Math.max(0, polls - 1), heads.length - 1)] }] } }) },
     { match: /pullrequests\?/, respond: () => ({ body: { value: [] } }) },
     { match: /repositories\/test-repo\?/, respond: () => ({ body: repo }) },
-    { match: /build\/builds\/\d+\/timeline/, respond: () => ({ body: { records: [] } }) },
+    { match: /build\/builds\/\d+\/timeline/, respond: () => ({ body: { records: [
+      { id: "stage", type: "Stage", name: "Build" },
+      { id: "step", parentId: "stage", type: "Task", name: "Validate", result: "failed" },
+    ] } }) },
     { match: /build\/builds\?/, respond: () => ({ body: { value: pages[Math.min(polls++, pages.length - 1)] } }) },
   ]);
   const c = ctxFor(dir, f.fn);
@@ -30,7 +33,7 @@ function world(pages: ReturnType<typeof build>[][], heads = [head]) {
   c.ctx.now = () => time;
   c.ctx.sleep = async (ms) => { time += ms; };
   c.ctx.env.DPEK_ADO_CACHE = "0";
-  return { ...c, f, polls: () => polls };
+  return { ...c, f, polls: () => polls, timelines: () => f.calls.filter(call => call.url.includes("/timeline")).length };
 }
 
 describe("hook watch uses the last verified branch outcome", () => {
@@ -48,6 +51,25 @@ describe("hook watch uses the last verified branch outcome", () => {
     if (result === "failed") expect(w.errs.join("\n")).toContain("--run 77");
     expect(w.f.calls.every((call) => call.method === "GET")).toBe(true);
     expect(w.polls()).toBe(1);
+    expect(w.timelines()).toBe(0);
+  });
+
+  it("reports the failed run without inspecting steps while another definition finishes", async () => {
+    const failed = build(77, "failed");
+    const pending = build(80, "running", head, "second", 2);
+    const w = world([[failed, pending], [failed, pending], [failed, build(80, "succeeded", head, "second", 2)]]);
+    expect(await main(command, w.ctx)).toBe(2);
+    expect(w.errs.join("\n")).toContain("(commit 2222222): Failed. Inspect the failure with dpek pipeline since-green --run 77.");
+    expect(w.polls()).toBe(3);
+    expect(w.timelines()).toBe(0);
+    expect(w.f.calls.every(call => call.method === "GET")).toBe(true);
+  });
+
+  it("still names the failed step for a user's own wait, even with --background", async () => {
+    const w = world([[build(77, "failed")]]);
+    expect(await main(["wait", "--branch", ref.slice("refs/heads/".length), "--background"], w.ctx)).toBe(0);
+    expect(w.lines.join("\n")).toContain("Build / Validate");
+    expect(w.timelines()).toBe(1);
   });
 
   it.each([[[]], [[build(77, "succeeded", old)]], [[build(77, "running")]]])(
@@ -69,6 +91,7 @@ describe("hook watch uses the last verified branch outcome", () => {
     expect(w.errs.join("\n")).toContain("(commit 2222222): Succeeded.");
     expect(w.errs.join("\n")).not.toContain("1111111");
     expect(w.polls()).toBe(3);
+    expect(w.timelines()).toBe(0);
   });
 
   it("waits for the newest listed retry of the same commit", async () => {
@@ -76,6 +99,7 @@ describe("hook watch uses the last verified branch outcome", () => {
     expect(await main(command, w.ctx)).toBe(2);
     expect(w.errs.join("\n")).toContain("Failed. Inspect the failure with dpek pipeline since-green --run 78.");
     expect(w.polls()).toBe(2);
+    expect(w.timelines()).toBe(0);
   });
 
   it.each([

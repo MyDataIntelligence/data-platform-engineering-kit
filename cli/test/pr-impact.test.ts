@@ -1,7 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { flattenKeys } from "../src/lib/prImpact.js";
+import { contractChanges, flattenKeys, impactWarning } from "../src/lib/prImpact.js";
+import { observeSpawns } from "../src/lib/proc.js";
+import { loadTeam } from "../src/lib/team.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write, type Route } from "./helpers.js";
 
@@ -117,6 +119,34 @@ describe("dpek pr create warns when the contract changed but the section says no
     writeFileSync(f, t, "utf8");
     return f;
   };
+  it.each([false, true])("reads only changed paths for the warning (rename and additions: %s)", (move) => {
+    const dir = setup();
+    if (move) {
+      sh(dir, ["mv", "schema/job.yaml", "schema/new.yaml"]);
+      write(dir, "templates/a.json", "{}\n");
+      write(dir, "templates/b.json", "{}\n");
+      write(dir, "src/other.ts", "export {};\n");
+      sh(dir, ["add", "."]);
+      sh(dir, ["commit", "-m", "refactor: move job schema"]);
+    }
+    const team = loadTeam(dir);
+    const calls: string[][] = [];
+    observeSpawns((program, args) => { if (program === "git") calls.push(args); });
+    try {
+      const warning = impactWarning(dir, "main", team, "## Required user actions\nNone\n");
+      expect(warning).toContain(move ? "(schema/job.yaml, schema/new.yaml, templates/a.json, ...)" : "(schema/job.yaml)");
+    } finally {
+      observeSpawns(undefined);
+    }
+    expect(calls).toEqual([["diff", "--name-status", "--no-renames", "main", "HEAD"]]);
+    if (move) {
+      const entries = contractChanges(dir, "main", team.pullRequest!.userImpact!.contractPaths!);
+      expect(entries.map(c => [c.file, c.status])).toEqual([
+        ["schema/job.yaml", "deleted"], ["schema/new.yaml", "added"],
+        ["templates/a.json", "added"], ["templates/b.json", "added"],
+      ]);
+    }
+  });
   it("warns in the result line, does not refuse", async () => {
     const dir = setup();
     const { ctx, lines, errs } = ctxFor(dir, fakeFetch(routes()).fn);

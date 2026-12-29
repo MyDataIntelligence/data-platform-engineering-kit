@@ -896,7 +896,7 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   if (target === branch) throw new DpekError(`you are on the target branch '${branch}'; check out a feature branch first`);
   const { repoClientAt } = await import("./context.js");
   const { client } = repoClientAt(ctx, root);
-  const reuse: PrCreateReuse = { templates: new Map(), explicitTarget: o.target, client };
+  const reuse: PrCreateReuse = { templates: new Map(), explicitTarget: o.target, client, textCommit: !o.json };
   const publication: NonNullable<CommitOpts["publication"]> = {
     branch, createOnly: !originSha(root, branch), target: trace.dryRun ? undefined : bindPrPushTarget(root, client.remote),
   };

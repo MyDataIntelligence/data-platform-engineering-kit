@@ -88,7 +88,7 @@ function world(options: {
   };
   const guarded = (ref: string, status = "fixed", before: string[] = []) =>
     main(["comments", "reply", "--pr", "42", ...before, "--reply", `${ref}:${status}:${text}`], ctx);
-  return { thread, errs, run, read, guarded, calls: f.calls, methods: () => f.calls.map(c => c.method),
+  return { thread, errs, lines, run, read, guarded, calls: f.calls, methods: () => f.calls.map(c => c.method),
     writes: () => f.calls.filter(c => c.method !== "GET").map(c => c.method) };
 }
 
@@ -187,14 +187,19 @@ describe("a reply tied to the reviewed discussion", () => {
     expect(w.writes()).toEqual(["POST", "POST", "PATCH"]);
   });
 
-  it("never resends a posted answer with a stale reference after a lost response", async () => {
+  it.each([false, true])("never resends a posted answer after a lost response (--return-threads=%s)", async returnThreads => {
     const w = world({ receipt: "lost" });
+    const reply = (ref: string) => w.guarded(ref, "fixed", returnThreads ? ["--return-threads"] : []);
     const ref = await w.read();
-    expect(await w.guarded(ref)).toBe(1);
-    expect(await w.guarded(ref)).toBe(1);
+    expect(await reply(ref)).toBe(1);
+    expect(await reply(ref)).toBe(1);
     expect(w.errs.join(" ")).toMatch(/inspect.*already posted/i);
     expect(w.writes()).toEqual(["POST"]);
-    expect(await w.guarded(await w.read())).toBe(0);
+    const fresh = await w.read();
+    const start = w.calls.length;
+    expect(await reply(fresh)).toBe(0);
+    expect(w.methods().slice(start)).toEqual(["GET", "GET", "GET", "GET", "PATCH"]);
+    expect(w.lines.at(-1)).toBe("!42: nothing posted; status set: 7=fixed (the reply was in the thread already)");
     expect(w.writes()).toEqual(["POST", "PATCH"]);
   });
 

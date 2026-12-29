@@ -424,7 +424,8 @@ export async function takeSnapshot(client: AdoClient, root: string, spec: Pick<W
     prev.projectId === result.projectId && reads.pr?.repository?.id === pr?.repository?.id &&
     new Set(prev.builds.map(b => b.id)).size === prev.builds.length ? reads.detailedFailures : undefined;
   const needed = known ? builds.filter(b => known.get(b.id) !== b.state) : builds;
-  const failedLogTarget = o.deferFailedDetails ? undefined : await readFailedDetails(client, needed, reads?.wantFailedLog);
+  // The post-push hook uses the verdict and run ID. A user's own --background wait still shows the failed step.
+  const failedLogTarget = o.automaticBranch || o.deferFailedDetails ? undefined : await readFailedDetails(client, needed, reads?.wantFailedLog);
   const threads = concurrentThreads ?? (id ? await getThreads(client, id, undefined, true) : []);
   const commentIds = threads.flatMap((t) => t.comments.map((c) => `${t.threadId}:${c.id}`));
   const openThreads = threads.filter((t) => ["active", "pending", ""].includes(t.status)).map((t) => t.threadId);

@@ -677,11 +677,13 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
   }
   // the to-do points of these threads: resolved = done, answered and left open = waits for the reviewer
   (await import("./reviewTodos.js")).markReplied(ctx, pr.pullRequestId, finished);
-  // the editor shows the threads it changed as they are now: read back in the same process (no second dpek start)
-  const ids = new Set(replies.map((r) => r.threadId));
-  const repo = decodeURIComponent(client.repoPath().split("/").pop() ?? "");
-  const after = o.returnThreads ? (await editorThreads(client, repo, pr.pullRequestId, undefined, ids)).threads : undefined;
-  if (o.json) return JSON.stringify({ pr: pr.pullRequestId, replied: replies.map((r) => r.threadId), ...(statusSet.length ? { statusOnly: statusSet } : {}), ...(there.length ? { alreadyThere: there } : {}), ...(after ? { threads: after } : {}) });
+  if (o.json) {
+    // The editor needs the tracked threads after the last write. Text output only uses the confirmed results above.
+    const replied = replies.map((r) => r.threadId);
+    const repo = decodeURIComponent(client.repoPath().split("/").pop() ?? "");
+    const after = o.returnThreads ? (await editorThreads(client, repo, pr.pullRequestId, undefined, new Set(replied))).threads : undefined;
+    return JSON.stringify({ pr: pr.pullRequestId, replied, ...(statusSet.length ? { statusOnly: statusSet } : {}), ...(there.length ? { alreadyThere: there } : {}), ...(after ? { threads: after } : {}) });
+  }
   const parts = [
     done.length ? `${done.length} repl${done.length === 1 ? "y" : "ies"} posted (${done.join(", ")})` : "nothing posted",
     statusSet.length ? `status set: ${statusSet.join(", ")} (the reply was in the thread already)` : "",

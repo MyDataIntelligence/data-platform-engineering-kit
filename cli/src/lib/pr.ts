@@ -108,6 +108,8 @@ export interface PrCreateReuse {
   templates: RefTemplateMemo;
   explicitTarget?: string;
   client?: AdoClient;
+  /** commit --pr prints its own text and consumes only selected fields of the internal JSON. */
+  textCommit?: boolean;
   before?: { branch: string; pr?: PullRequest };
   source?: { branch: string; head: string };
   pushed?: boolean;
@@ -176,12 +178,13 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   const existingP = o.dryRun ? Promise.resolve(undefined) : prForCreation(client, branch, o.target, reuse).catch(selectionFailed);
   existingP.catch(() => undefined); // awaited below, after the work item: its failure still stops the command there
   if (o.target && !o.dryRun) await existingP;
-  // the TL;DR on top (prTldr.ts) of a new pull request must know whether its target starts a build: asked here, side by side
-  // with the story and the open pull request (no round trip of its own), unless this clone knows the branch has one already
+  // Only the author's verdict uses the build state. Start that read beside the story and PR reads
+  // when the caller uses the summary. A failed overflow comment can still expose it below.
   const tl = await import("./prTldr.js");
-  const tlOn = tl.tldrOn(team, (await import("./configHome.js")).readUserSettings(ctx.env));
+  const summaryHidden = reuse?.textCommit && o.json && !ctx.allRepos && !o.dryRun && !trace.dryRun;
+  const readVerdict = !summaryHidden && tl.tldrOn(team, (await import("./configHome.js")).readUserSettings(ctx.env));
   const earlyTarget = o.target ?? derived?.target;
-  const buildP = tlOn && earlyTarget && !knownPrTarget(root, branch) ? tl.startsBuildQuietly(client, earlyTarget) : undefined;
+  const buildP = readVerdict && earlyTarget && !knownPrTarget(root, branch) ? tl.startsBuildQuietly(client, earlyTarget) : undefined;
   // an unclear branch point: only an open pull request can still name the target; none (or it cannot be read): the question
   if (unclear && !o.dryRun && !(await existingP.catch((e) => {
     if (e instanceof PrSelectionError || reuse?.pushed) throw e;
@@ -226,8 +229,7 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   const staysDraft = o.draft ?? existing?.isDraft;
   // what dpek remembers on the existing PR (one read, beside the story's links): the criteria block taken out of this PR stays out
   const propsP = existing ? (await import("./prTitleCurrent.js")).dpekPropsOf(client, existing.pullRequestId) : Promise.resolve({} as Record<string, string>);
-  // ... and its build policies, for the TL;DR on top
-  const policiesP = existing && tlOn ? tl.policiesQuietly(client, existing) : undefined;
+  const policiesP = existing && readVerdict ? tl.policiesQuietly(client, existing) : undefined;
   // its whole description (the list above gives only the first 400 characters; what was over 4000 is in its overflow
   // comment): what is filled there stays. `noRest`: sections that were shortened while no comment holds their rest
   const noRest: string[] = [];
@@ -363,14 +365,30 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
     const open = ps.openCriteriaNote(crit.status, wi!);
     if (open) summary = [summary, open].join("; ");
   }
-  // the TL;DR on top (prTldr.ts), from the text as it is written: the result in one sentence, and what is proven now. A
-  // PR that exists: its build policies as they stand; a new one: whether the target starts a build (then it is not ready yet)
+  // The reader's block keeps the author's sentence, test evidence and criteria in both output modes.
   if (o.tldr?.trim() && !o.asIs) checkNoise(o.tldr, "created");
-  const tlFacts = existing
-    ? await tl.tldrFacts(ctx.env, client, team, { ...existing, title: o.title ?? existing.title ?? title, ...(o.draft !== undefined ? { isDraft: o.draft } : {}) }, { files, sentence: o.tldr, template: tpl?.content, old: oldBlock, ...(policiesP ? { policies: await policiesP } : {}) })
-    : await tl.newPrFacts(ctx.env, client, team, { title, target, branch, draft: o.draft, files, sentence: o.tldr, template: tpl?.content, ...(buildP && earlyTarget === target ? { build: await buildP } : {}) });
+  const block = { files, sentence: o.tldr, template: tpl?.content };
+  const newPr = { ...block, title, target, branch, draft: o.draft };
+  let tlFacts: import("./prTldr.js").TldrFacts;
+  if (existing) {
+    const pr = { ...existing, title: o.title ?? existing.title ?? title, ...(o.draft !== undefined ? { isDraft: o.draft } : {}) };
+    const opts = { ...block, old: oldBlock };
+    tlFacts = summaryHidden
+      ? await tl.descriptionFacts(ctx.env, client, team, pr, opts)
+      : await tl.tldrFacts(ctx.env, client, team, pr, { ...opts, ...(policiesP ? { policies: await policiesP } : {}) });
+  } else {
+    const build = summaryHidden ? null : buildP && earlyTarget === target ? await buildP : undefined;
+    tlFacts = await tl.newPrFacts(ctx.env, client, team, { ...newPr, build });
+  }
   description = tl.withFreshTldr(description, tlFacts);
-  const tlLine = tlFacts.on ? tl.tldrLine(tl.tldrOf(description, tlFacts)) : "";
+  const lang = prLanguage(team);
+  const fit = splitOverflow(description, lang);
+  // If posting the remainder fails after creation, ctx.out prints the complete response, including
+  // the verdict. Read the target policy before the POST and use the full, unshortened description.
+  let authorFacts = summaryHidden ? undefined : tlFacts;
+  if (summaryHidden && !existing && fit.overflow && tlFacts.on)
+    authorFacts = await tl.newPrFacts(ctx.env, client, team, newPr);
+  const tlLine = authorFacts?.on ? tl.tldrLine(tl.tldrOf(description, authorFacts)) : "";
   if (tlLine) summary = [summary, tlLine].filter(Boolean).join("; ");
   if (noteNoise.length) summary = [summary, `left out of the branch notes (technical detail, not for the reviewer): ${noteNoise.length} line(s)`].filter(Boolean).join("; ");
   const testsPending = d.pending && testsNotRun(description) ? d.pending : undefined;
@@ -381,9 +399,6 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   if (note) summary = [summary, note].filter(Boolean).join("; ");
   const warn = impactWarning(root, base, team, description);
   if (warn) summary = [summary, warn].filter(Boolean).join("; ");
-  // over the Azure DevOps cap: shortened, the rest goes to one PR comment once the PR exists
-  const lang = prLanguage(team);
-  const fit = splitOverflow(description, lang);
   // a criteria table the shortening cut down to its header is no table: the section goes (the full text is in the comment)
   description = (await import("./e2e/prSection.js")).withoutBrokenCriteria(fit.description);
   const inComment = (url: string) => `description over 4000 characters, the rest is in a PR comment: ${url}`;
