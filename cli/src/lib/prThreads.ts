@@ -121,8 +121,11 @@ const slice = (lines: string[] | undefined, from: number, to: number): string[] 
 };
 const same = (a?: string[], b?: string[]) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
 
-/** Reads the threads of one pull request; `files` is shared so one file at one commit is fetched once per run. */
-export async function editorThreads(client: AdoClient, repo: string, prId: number, files = new Map<string, Promise<string[] | undefined>>()): Promise<PrThreads> {
+/** Share one read per file and commit. A reply still needs fresh tracked positions, but only its own threads need files. */
+export async function editorThreads(
+  client: AdoClient, repo: string, prId: number,
+  files = new Map<string, Promise<string[] | undefined>>(), threadIds?: ReadonlySet<number>,
+): Promise<PrThreads> {
   const base = `${client.repoPath()}/pullrequests/${prId}`;
   const iterations = await client.list<RawIteration>(`${base}/iterations`);
   const latest = iterations.reduce((m, i) => Math.max(m, i.id), 0) || undefined;
@@ -138,7 +141,7 @@ export async function editorThreads(client: AdoClient, repo: string, prId: numbe
   const latestCommit = iter(latest)?.sourceRefCommit?.commitId;
   const threads: EditorThread[] = [];
   for (const t of raw) {
-    if (t.isDeleted) continue;
+    if (t.isDeleted || (threadIds && !threadIds.has(t.id))) continue;
     const comments = (t.comments ?? []).filter((c) => !c.isDeleted && (c.commentType ?? "text") !== "system");
     // a thread of only system comments (votes, pushes, policy) is no review comment
     if (!comments.length) continue;
