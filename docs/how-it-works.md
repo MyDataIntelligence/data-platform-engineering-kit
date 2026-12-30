@@ -169,6 +169,14 @@ Set a personal reference amount once with `dpek budget monthly 100`. It stores `
 These commands work offline and leave chat limits unchanged. `dpek budget monthly off` removes the setting.
 An existing dollar limit retains its last reference until you set a new amount or switch off the chat limit.
 
+In OpenCode 2, the budget row and `/dpek-budget` open the same editor. The chat limit belongs to the selected tab.
+An edit such as `dpek budget edit --usd 7.50` retains the first reading of the current billing period.
+`dpek budget set` starts a new reading. The bar is relative to the chat limit. A dollar limit also has a percentage
+of the personal month. A percentage-only limit uses the provider allowance.
+The editor checks that the same tab and directory are still active before each change.
+The CLI stores each tab's limit under `<config home>/sessions/budget-<session>.json` and retains the folder note
+for earlier clients. The sidebar reads this local record and never initiates a billing lookup on its own.
+
 Use `dpek budget set --usd 5` for a $5 limit in this chat. The quoted form `dpek budget set '$5'` also works in Bash
 and PowerShell. Use a decimal comma or point and up to two decimal places. Changing the monthly amount recalculates
 the percentage while preserving the dollar limit and increment. `dpek budget raise` makes $5 into $10.

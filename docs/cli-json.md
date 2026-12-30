@@ -300,6 +300,12 @@ With `dpek budget set --usd 5 --json`, `budget.limitUsd` and `budget.stepUsd` pr
 percentages where known. With only a monthly reference, `budget show --json` can return `budget: null`, `state: null`
 and a `monthly` object. Missing usage is unknown. A dry run of a setting change reports `dryRun: true` and `action`.
 
+`dpek budget edit --usd 7.50 --json` and `dpek budget edit 5 --json` change the threshold and its increment.
+They preserve the original reading across an edit within the same billing period. Use `set` to measure from now.
+`--session <id>` targets one OpenCode tab for `show`, `edit`, `set`, `raise` and `off`. The monthly reference is personal.
+When a refresh fails during an edit, the last measured `budget.state` can have an earlier `at` timestamp.
+Check `state.measuredBy` and `state.chatPercent` for the current reading.
+
 ## `dpek wait --pr 42 --until merged --json`
 
 Read one JSON line per event. Only `done: true` with `merged: true` establishes that the PR was merged.

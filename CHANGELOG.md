@@ -4,6 +4,9 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 ## 1.7.0
 
+- OpenCode 2 shows the current task, next step, criteria and budget. Click the run, PR or story to open it. Start a blank tab with `/dpek-nieuw` or carry a summary into the next chat with `/dpek-verder`.
+- Click the budget or use `/dpek-budget` to change it. `dpek budget edit --usd 5` keeps the first reading. Separate tabs in one directory retain their own limits.
+- A sidebar refresh reads PR checks and open threads once and leaves the PR description unchanged.
 - `dpek budget monthly 100` saves a personal monthly USD amount. `dpek budget convert 5` shows its share locally. `dpek budget set --usd 5` tracks this chat in dollars, with the percentage, source and warnings. Percentage limits still use the Copilot allowance.
 - `dpek chat requests` brings together recent requests, corrections and existing task progress in the current OpenCode chat. A completion note is a claim to verify.
 - `dpek pipeline verify --run 123 --step "Build wheel"` checks the run, exact task, parent jobs and source commit. A missing, ambiguous or skipped step leaves evidence open.
