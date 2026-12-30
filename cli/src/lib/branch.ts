@@ -2,7 +2,8 @@ import { parseRemote, repoDefaultBranch } from "./ado.js";
 import { repoClientAt, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { gitErrorLine } from "./gitError.js";
-import { currentBranch, fetchBranch, git, gitRaw, hasRef, originDefaultBranch, remoteUrl, repoRoot, withTempWorktree } from "./git.js";
+import { currentBranch, fetchBranch, freshBranchRef, freshRefSha, git, gitRaw, hasRef, originDefaultBranch, remoteUrl, repoRoot, withTempWorktree } from "./git.js";
+import { sonarBeforePublish } from "./sonar.js";
 import { isProtected, loadTeam, protectedRefusal, teamOrStop } from "./team.js";
 import { targetFor } from "./baseBranch.js";
 import { repoNameOf } from "./target.js";
@@ -111,12 +112,12 @@ export async function branchUpdate(ctx: Ctx, o: UpdateBranchOpts): Promise<strin
     const theirs = remoteBranchKnown ? takeInOrigin(root, branch, !!o.rebase) : { n: 0 };
     // only a push with a lease publishes rewritten commits; a merge of origin's old copies would bring them in twice
     if (theirs.rewritten && !o.rebase && !o.noPush) throw new DpekError(`not updated: ${rewrittenText(branch)}`);
-    res = doUpdate(root, branch, target, !!o.rebase, "HEAD", !!o.noPush || unpublished);
+    res = await doUpdate(ctx, root, branch, target, !!o.rebase, !!o.noPush || unpublished);
     if (theirs.rewritten) {
       if (o.noPush) res = { ...res, note: `origin/${branch} still holds this checkout's commits as they were before a rebase or an amend: publish them with dpek branch update --rebase` };
       // nothing new from the target, so doUpdate pushed nothing: the rewritten commits still go out (with the lease)
       else if (res.result === "up-to-date") {
-        publishRewritten(root, branch, target);
+        await publishRewritten(ctx, root, branch, target);
         res = { ...res, result: "updated", from: `origin/${branch}`, detail: `this checkout's rewritten commits replace their old copies on origin/${branch} (pushed with --force-with-lease); already contains ${target}` };
       }
     }
@@ -131,7 +132,7 @@ export async function branchUpdate(ctx: Ctx, o: UpdateBranchOpts): Promise<strin
     if (unpublished && res.result === "updated") res = { ...res, detail: `${res.detail}; '${branch}' is not on origin yet: to publish it, run again with --push or use dpek commit --push` };
   } else {
     if (!remoteBranchKnown) throw new DpekError(`branch '${branch}' not found on origin`);
-    res = await withTempWorktree(root, `origin/${branch}`, (wt) => doUpdate(wt, branch, target, !!o.rebase, "HEAD", !!o.noPush));
+    res = await withTempWorktree(root, `origin/${branch}`, (wt) => doUpdate(ctx, wt, branch, target, !!o.rebase, !!o.noPush));
     if (o.noPush) throw new DpekError(`'${branch}' is not checked out here; without a push the update would be lost: check it out, or update without --no-push`);
   }
   res = { ...res, targetReason: reason, ...(stagingHint(root, target, reason) ? { hint: stagingHint(root, target, reason) } : {}) };
@@ -171,9 +172,11 @@ function takeInOrigin(root: string, branch: string, rebase: boolean): { n: numbe
 }
 
 /** Push this checkout's rewritten commits over their old copies on origin, only while origin is where the fetch saw it (the lease). */
-function publishRewritten(root: string, branch: string, target: string): void {
+async function publishRewritten(ctx: Ctx, root: string, branch: string, target: string): Promise<void> {
+  const expected = git(root, ["rev-parse", `origin/${branch}`]);
+  await sonarBeforePublish(ctx, { root, branch, target });
   const t0 = Date.now();
-  const push = gitRaw(root, ["push", "--quiet", `--force-with-lease=refs/heads/${branch}:${git(root, ["rev-parse", `origin/${branch}`])}`, "origin", `HEAD:refs/heads/${branch}`]);
+  const push = gitRaw(root, ["push", "--quiet", `--force-with-lease=refs/heads/${branch}:${expected}`, "origin", `HEAD:refs/heads/${branch}`]);
   if (push.status === 0) return;
   const output = [push.stdout, push.stderr].filter(Boolean).join("\n");
   const hooks = activeHooks(root, PUSH_HOOKS);
@@ -184,11 +187,12 @@ function publishRewritten(root: string, branch: string, target: string): void {
   throw new DpekError(`push of '${branch}' refused: ${moved}; nothing changed on origin`);
 }
 
-function doUpdate(dir: string, branch: string, target: string, rebase: boolean, pushFrom: string, noPush = false): UpdateResult {
+async function doUpdate(ctx: Ctx, dir: string, branch: string, target: string, rebase: boolean, noPush: boolean): Promise<UpdateResult> {
   const upstream = `origin/${target}`;
   const behind = Number(git(dir, ["rev-list", "--count", `HEAD..${upstream}`]));
   if (behind === 0) return { branch, target, result: "up-to-date", detail: `already contains ${target}` };
   const before = git(dir, ["rev-parse", "HEAD"]);
+  const source = freshBranchRef(dir);
   const r = rebase ? gitRaw(dir, ["rebase", upstream]) : gitRaw(dir, ["merge", "--no-edit", upstream]);
   if (r.status !== 0) {
     const files = gitRaw(dir, ["diff", "--name-only", "--diff-filter=U"]).stdout.split("\n").filter(Boolean);
@@ -197,20 +201,31 @@ function doUpdate(dir: string, branch: string, target: string, rebase: boolean, 
     return { branch, target, result: "conflict", detail: `conflict in ${files.join(", ")}; nothing changed or pushed` };
   }
   const made = git(dir, ["rev-parse", "HEAD"]);
-  const t0 = Date.now();
   if (noPush) return { branch, target, result: "updated", detail: `${behind} commit(s) from ${target} ${rebase ? "rebased onto" : "merged into"} ${branch}, not pushed` };
+  // Restore only the update we just made, keeping any edits saved in the meantime.
+  const restore = () => {
+    const stillMine = freshBranchRef(dir) === source && freshRefSha(dir, "HEAD") === made;
+    const back = stillMine && gitRaw(dir, ["reset", "--keep", before]).status === 0;
+    return back ? "local branch restored" : "the local branch was left as it is (it changed meanwhile)";
+  };
+  // A concurrent fetch while Sonar runs must never extend the lease.
+  const expected = rebase ? git(dir, ["rev-parse", `origin/${branch}`], { allowFail: true }) || before : undefined;
+  try {
+    await sonarBeforePublish(ctx, { root: dir, branch, target, head: made });
+  } catch (e) {
+    if (e instanceof Error) e.message = `${branch} not pushed, ${restore()}. ${e.message}`;
+    throw e;
+  }
+  const t0 = Date.now();
   const push = gitRaw(dir, [
     "push",
     "--quiet",
-    ...(rebase ? [`--force-with-lease=refs/heads/${branch}:${git(dir, ["rev-parse", `origin/${branch}`], { allowFail: true }) || before}`] : []),
+    ...(expected ? [`--force-with-lease=refs/heads/${branch}:${expected}`] : []),
     "origin",
-    `${pushFrom}:refs/heads/${branch}`,
+    `HEAD:refs/heads/${branch}`,
   ]);
   if (push.status !== 0) {
-    // put the branch back only when it is still exactly what this update made, and keep what was saved meanwhile (--keep, never --hard)
-    const stillMine = git(dir, ["rev-parse", "HEAD"], { allowFail: true }) === made;
-    const back = stillMine && gitRaw(dir, ["reset", "--keep", before]).status === 0;
-    const restored = back ? "local branch restored" : "the local branch was left as it is (it changed meanwhile)";
+    const restored = restore();
     const output = [push.stdout, push.stderr].filter(Boolean).join("\n");
     const hooks = activeHooks(dir, PUSH_HOOKS);
     // a pre-push hook stopped it: the same digest and choices as dpek commit --push, not a guess about other pushes

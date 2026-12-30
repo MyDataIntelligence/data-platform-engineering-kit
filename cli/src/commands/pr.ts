@@ -41,6 +41,7 @@ export const PR_USAGE = [
   "    Over 4000 characters, shorten the description. An agent uses --yes-comment only when the user explicitly approved posting the rest as a separate PR comment.",
   "    For an already committed set use --all-repos --body-dir <folder> with a separate <repository>.md per ahead branch. Keep these files outside Git.",
   "    One call: pushes the branch, fills the team template (story link, commits, empty sections) and opens the PR.",
+  "    Before a new PR, dpek checks the committed change against the PR target with the SonarQube CLI when available, even on a branch already pushed. Findings stop publication (exit 51).",
   "    The branch has a PR already: every section someone filled there stays, only empty ones (nothing, the empty-section text, a TODO, the template's own text) are filled; --overwrite-sections writes all sections anew.",
   "    A vague section for the reader's actions (user actions, migration, ...) is refused: name files, fields old -> new, how to check. --as-is skips that check.",
   "    The story's acceptance criteria become the section Acceptatiecriteria with \"N/M bewezen\" on top (a neutral count; the answer names the open ones). Only when team.yaml says pullRequest.draftUntilCriteriaProven: true: not all proven is exit 5 with the choices (test first, --draft, --anyway).",

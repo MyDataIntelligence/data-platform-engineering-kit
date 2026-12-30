@@ -9,6 +9,7 @@ export const COMMIT_USAGE =
   "dpek commit --preview [--json]   local file and identifier changes against HEAD, for a specific commit subject. No stage, commit or push.\n" +
   'dpek commit --type <type> --subject "<what changed>" [--scope s] [--story id] [--push] [--only <file> ... | [--all-repos] [--no-add] [--skip-hooks id,id] [--no-verify]]\n' +
   "    Repeat --only for each changed or new regular file, relative to the repository root. Tests and hooks run in isolation. Keep other work staged or unstaged. Requires a verified test pass. Push only this commit to an existing matching origin branch.\n" +
+  "    Before --push or --pr, dpek runs the Sonar check on the whole change against the target when the SonarQube CLI is available. Findings stop publication (exit 51). The staged secret check still runs before the commit.\n" +
   'dpek commit --pr --subject "<what changed>" [--summary-text "<1-2 sentences, functional>"] [--type t] [--target b] [--draft | --anyway] [--body-file <file> | --all-repos [--body-dir <folder>]] [--yes-comment]\n' +
   "    For an agent, --yes-comment conveys the user's explicit approval for a separate PR comment if the description exceeds 4000 characters.\n" +
   "    Save PR text outside all repositories. Use --body-file for one repo or --body-dir with one <repository>.md per changed repo, each with its own test evidence.\n" +

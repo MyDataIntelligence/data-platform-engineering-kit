@@ -7,14 +7,15 @@ import { gitFolders } from "./gitFiles.js";
 import type { TeamConfig } from "./team.js";
 import { clientDirs } from "./clients.js";
 import { opencodeHasSonarPlugin } from "./sonarSetup.js";
-import { findingLines, jsonOf, parseAnalyze, runSonar, sonarAuth, sonarPath, SONAR_INSTALL, type SonarRunner } from "./sonarCli.js";
+import { actionableFindings, CODE_NOT_IN_PLAN, findingLines, jsonOf, parseAnalyze, runSonar, sonarAuth, sonarPath, SONAR_FOUND_EXIT, SONAR_INSTALL, type SonarRunner } from "./sonarCli.js";
+import { trace } from "./trace.js";
 
 /**
  * SonarCloud / SonarQube comments in a pull request. The bot posts one thread per issue (severity, message, file and line, a
  * link to the issue) and often one Quality Gate summary. dpek recognises them by the bot's name (team.yaml `sonar.bots`) or
  * by the fixed form of the comment (a rule id such as `python:S1192`, a sonarcloud/sonarqube link, a severity), so the
- * review to-do list (lib/reviewTodos.ts) can say "Sonar" and remember which rules come back. No process, no network:
- * only `dpek sonar learn` (earlier PRs) and `dpek sonar issues` (the SonarCloud Web API, with the user's own token) call out.
+ * review to-do list (lib/reviewTodos.ts) can say "Sonar" and remember which rules come back. Reading those comments is local.
+ * Explicit checks and publication use the SonarQube CLI when available. CI determines the Quality Gate.
  *
  *   sonar:
  *     bots: [SonarCloud]                  # display names of the bot in pull request threads (default below)
@@ -328,13 +329,14 @@ export async function sonarIssues(ctx: Ctx, o: { pr?: string; json?: boolean; /*
   return lines.join("\n");
 }
 
-/**
- * Advice for `dpek speed check` in a repository that gets Sonar comments (seen in a PR or set in team.yaml): the IDE
- * extension shows the findings while typing, before a PR exists. Only advice; dpek installs nothing for it.
- */
+function usesSonar(root: string, team: TeamConfig, env: NodeJS.ProcessEnv): boolean {
+  return (team as Record<string, unknown>).sonar !== undefined || existsSync(join(root, "sonar-project.properties"))
+    || existsSync(join(root, ".sonarcloud.properties")) || Object.keys(readSonarStore(root, env).seen).length > 0;
+}
+
+/** Advice for `dpek speed check` in a repository that uses Sonar. */
 export function sonarIdeAdvice(root: string, team: TeamConfig, env: NodeJS.ProcessEnv): string | undefined {
-  const used = (team as Record<string, unknown>).sonar !== undefined || Object.keys(readSonarStore(root, env).seen).length > 0;
-  if (!used) return undefined;
+  if (!usesSonar(root, team, env)) return undefined;
   return "Sonar: the VS Code extension SonarQube for IDE in connected mode with SonarCloud shows the findings while you type (code --install-extension SonarSource.sonarlint-vscode, then 'SonarQube: Connect to SonarQube Cloud'); only on your word";
 }
 
@@ -346,6 +348,15 @@ export const cliRunner = (env: NodeJS.ProcessEnv): SonarRunner | undefined => {
   const exe = sonarPath(env);
   return exe ? runSonar(exe, env) : undefined;
 };
+
+function analyzeChange(run: SonarRunner, root: string, base: string | undefined, settings: SonarSettings) {
+  const r = run(["analyze", ...(base === undefined ? ["--staged"] : ["--base", base]), ...(settings.projectKey ? ["-p", settings.projectKey] : []), "--format", "json"], root);
+  const check = parseAnalyze(r.stdout);
+  if (check?.missingFindings || (r.status === SONAR_FOUND_EXIT && !check?.findings.length))
+    throw Object.assign(new DpekError("Sonar reported findings without readable details. Review the change with dpek sonar check before publishing."), { exitCode: SONAR_FOUND_EXIT });
+  const findings = check ? actionableFindings(check, settings.wontFix) : [];
+  return { r, check, findings };
+}
 
 /**
  * dpek sonar check [--staged] [--base <ref>] [--json]: what Sonar says about this change before there is a pull request, through
@@ -360,24 +371,91 @@ export async function sonarCheck(ctx: Ctx, o: { staged?: boolean; base?: string;
   const team = loadTeam(root);
   const settings = sonarSettings(team);
   const base = o.staged ? undefined : o.base ?? `origin/${targetHere(ctx, root, { team }).target}`;
-  const r = run(["analyze", ...(o.staged ? ["--staged"] : ["--base", base!]), ...(settings.projectKey ? ["-p", settings.projectKey] : []), "--format", "json"], root);
-  const c = parseAnalyze(r.stdout);
+  const { r, check: c, findings } = analyzeChange(run, root, base, settings);
   if (!c) {
     const why = firstLine(r.stdout + "\n" + r.stderr);
     if (/not authenticated|auth login/i.test(why)) throw new DpekError("the SonarQube CLI is not signed in: nothing was checked. The user signs in once: sonar auth login (a browser opens)");
     throw new DpekError(`sonar analyze gave no result: ${why || `exit ${r.status}`}`);
   }
   const lines = findingLines(c, settings.wontFix);
-  const found = c.findings.filter((f) => !(f.rule in settings.wontFix)).length;
-  if (o.json) return { text: JSON.stringify({ base: base ?? "staged", findings: c.findings.filter((f) => !(f.rule in settings.wontFix)), ...(c.codeNotRun ? { codeNotRun: c.codeNotRun } : {}), failures: c.failures }), found };
+  const found = findings.length;
+  if (o.json) return { text: JSON.stringify({ base: base ?? "staged", findings, ...(c.codeNotRun ? { codeNotRun: c.codeNotRun } : {}), failures: c.failures }), found };
   const what = o.staged ? "the staged files" : `the change since ${base}`;
   const head = found ? `Sonar: ${found} finding(s) in ${what}:` : `Sonar: nothing found in ${what}`;
   return { text: [head, ...lines, ...(c.codeNotRun ? [`code analysis: ${c.codeNotRun}`] : []), ...c.failures.map((f) => `not analysed: ${f}`)].join("\n"), found };
 }
 
+/** Only carried from push to PR in a single command. A changed target needs its own scan. */
+export interface PublicationScan {
+  root: string;
+  head: string;
+  base: string;
+  targetSha?: string;
+}
+
+/** Check the committed branch, including earlier commits. Keep other local edits out of Sonar. */
+export async function sonarBeforePublish(ctx: Ctx, o: {
+  root: string; team?: TeamConfig; head?: string; branch: string; target?: string; previous?: PublicationScan | false;
+  /** A story or release may publish a branch other than the one checked out here. */
+  sourceRef?: string;
+}): Promise<PublicationScan | false> {
+  if (trace.dryRun || o.previous === false) return false;
+  const { root, branch, previous } = o;
+  const team = o.team ?? (await import("./team.js")).loadTeam(root);
+  const run = cliRunner(ctx.env);
+  const note = (text: string) => ctx.err(`note: Sonar: ${text}`);
+  if (!run) {
+    if (ctx.env.DPEK_SONAR_CLI || usesSonar(root, team, ctx.env)) note("not checked. SonarQube CLI missing. The user can run dpek sonar setup.");
+    return false;
+  }
+  const { freshRefSha, freshBranchRef, git, withTempWorktree, canReuseGitObjects } = await import("./git.js");
+  const { targetHere } = await import("./baseBranch.js");
+  const ref = o.sourceRef ?? "HEAD";
+  const head = o.head ?? freshRefSha(root, ref);
+  if (!head) throw new DpekError(`Cannot determine the commit of ${ref} for the Sonar check. Check the branch before publishing.`);
+  const base = `origin/${targetHere(ctx, root, { branch, team, flag: o.target }).target}`;
+  const targetSha = freshRefSha(root, base);
+  const source = freshBranchRef(root);
+  const verify = () => {
+    if (freshRefSha(root, ref) !== head || freshBranchRef(root) !== source || freshRefSha(root, base) !== targetSha)
+      throw new DpekError("The branch, commit or target changed during the Sonar check. Inspect the checkout before retrying.");
+  };
+  verify();
+  if (targetSha && previous?.root === root && previous.head === head && previous.base === base && previous.targetSha === targetSha && canReuseGitObjects(root))
+    return previous;
+  const scan = { root, head, base, targetSha };
+  const settings = sonarSettings(team);
+  const analyze = (dir: string) => analyzeChange(run, dir, base, settings);
+  const separate = o.sourceRef || git(root, ["status", "--porcelain", "--untracked-files=normal"]);
+  const result = separate ? await withTempWorktree(root, head, analyze, false) : analyze(root);
+  verify();
+  note(publicationResult(scan, result));
+  return scan;
+}
+
+/** Only show actionable findings and known diagnostics in a publication command. */
+function publicationResult({ base, targetSha }: PublicationScan, { r, check, findings }: ReturnType<typeof analyzeChange>): string {
+  if (!check) {
+    const why = /not authenticated|auth login/i.test(r.stdout + r.stderr) ? "not signed in. The user can run sonar auth login" : "no usable result. Run dpek doctor";
+    return `not checked against ${base}: ${why}.`;
+  }
+  if (findings.length) {
+    const lines = findingLines({ ...check, findings });
+    throw Object.assign(new DpekError([
+      `Sonar found ${findings.length} issue(s) against ${base}. Fix them before publishing:`,
+      ...lines.slice(0, 10), ...(lines.length > 10 ? [`See all findings: dpek sonar check --base ${base}`] : []),
+    ].join("\n")), { exitCode: SONAR_FOUND_EXIT });
+  }
+  if (!targetSha) return `could not verify ${base}. Fetch the target and run dpek sonar check.`;
+  if (check.codeNotRun === CODE_NOT_IN_PLAN) return `code analysis against ${base}: ${CODE_NOT_IN_PLAN}`;
+  if (check.codeNotRun || check.failures.length || (r.status !== 0 && r.status !== SONAR_FOUND_EXIT))
+    return `incomplete analysis against ${base}. Run dpek sonar check --base ${base}.`;
+  return `no findings to fix against ${base}`;
+}
+
 /** For dpek doctor: whether the SonarQube CLI is there and signed in (only when this repository uses Sonar, or the CLI is there). */
 export function sonarDoctorLine(root: string, team: TeamConfig, env: NodeJS.ProcessEnv, run?: SonarRunner): { ok: boolean; text: string; fix?: string } | undefined {
-  const used = (team as Record<string, unknown>).sonar !== undefined || Object.keys(readSonarStore(root, env).seen).length > 0;
+  const used = usesSonar(root, team, env);
   const exe = sonarPath(env);
   if (!exe && !run) return used ? { ok: false, text: "this repository gets Sonar findings, and the SonarQube CLI is not on this PC (dpek sonar check needs it)", fix: "dpek sonar setup" } : undefined;
   const a = sonarAuth(run ?? runSonar(exe!, env), root);

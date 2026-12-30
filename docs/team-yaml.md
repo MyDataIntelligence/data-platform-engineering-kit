@@ -446,7 +446,10 @@ The team repository is the one of `dpek team init --team-repo <project>/<reposit
 `sonar:` makes SonarCloud/SonarQube comments in pull requests to-do points (`bots`, `host`, `projectKey`, `wontFix`, `rules`; see the schema). With the SonarQube CLI (`sonar`, SonarSource's own tool) on the PC and signed in (`sonar auth login`), dpek also uses it:
 
 - `dpek sonar check [--staged | --base <ref>]`: before a pull request, what Sonar finds in the change. Secrets are found on every plan; code findings only when the SonarQube Cloud plan has the CLI's code analysis (Vortex), else one line says so and the findings come with the pull request's scan (`dpek sonar issues`). Exit 51 when something was found.
-- `dpek commit` refuses a secret in the staged files (`sonar.secretsOnCommit: false` turns that off; `--skip-hooks sonar` once, only on the user's word).
+- `dpek commit` checks staged files for secrets before making a commit. `sonar.secretsOnCommit: false` disables only this staged check.
+- Before pushing changed code or opening a new pull request, dpek automatically runs the equivalent of `dpek sonar check --base origin/<target>` on the committed change, including earlier commits. This also covers agents, subagents and branches already pushed when you run `dpek pr create`. `dpek commit --pr` shares one check across the push and PR when the source and target commits stay the same. A dry run skips it.
+- Findings stop publication. Fix the reported files and retry. A normal local commit stays in place. `sonar.wontFix` applies only to code findings. On an ordinary `dpek commit`, use `--skip-hooks sonar` or `--no-verify` only at the user's explicit request. `--only` requires all checks.
+- If the CLI is missing in a Sonar project, the sign-in is missing or the analysis is incomplete, dpek reports the limitation and allows publication. The SonarCloud Quality Gate still runs in CI. A push made directly with Git runs only the repository's own hooks.
 - `dpek sonar issues` reads the pull request's SonarCloud findings through the CLI's sign-in when no `DPEK_SONAR_TOKEN` is set.
 - `dpek doctor` says whether the CLI is there and signed in.
 

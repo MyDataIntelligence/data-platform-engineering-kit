@@ -2,6 +2,10 @@ import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { spawnSync } from "./proc.js";
 
+/** The SonarQube CLI's findings exit, also used by dpek sonar check and before publishing. */
+export const SONAR_FOUND_EXIT = 51;
+export const CODE_NOT_IN_PLAN = "not in this SonarQube Cloud plan (Vortex). Check the pull request with dpek sonar issues.";
+
 /**
  * The SonarQube CLI (`sonar`, SonarSource's own command line tool): dpek uses it when it is on this PC and signed in, and
  * never installs it or signs in itself. What it gives, as tried against SonarQube Cloud:
@@ -81,18 +85,31 @@ export interface SonarFindingLine {
 
 export interface SonarCheck {
   findings: SonarFindingLine[];
+  /** The summary reports more issues than we could read. They cannot be waived by rule. */
+  missingFindings?: boolean;
   /** the code analysis did not run, and why (a plan without Vortex, a file it could not read) */
   codeNotRun?: string;
   failures: string[];
 }
 
 interface RawAnalyze {
-  secrets?: { issues?: { ruleKey?: string; description?: string; file?: string; location?: { startLine?: number } }[] } | null;
+  secrets?: { issues?: { ruleKey?: string; description?: string; file?: string; location?: { startLine?: number } }[]; summary?: { totalIssues?: number } } | null;
   agentic?: {
     files?: { path?: string; file?: string; issues?: { ruleKey?: string; rule?: string; message?: string; line?: number; startLine?: number; textRange?: { startLine?: number }; location?: { startLine?: number } }[] }[];
     failures?: { path?: string; message?: string }[];
+    skipped?: unknown[];
+    summary?: { totalIssues?: number; totalFailures?: number; totalSkipped?: number };
     globalError?: { kind?: string; message?: string };
   } | null;
+}
+
+function codeAnalysisNotice(a: RawAnalyze["agentic"], secrets: number, files: number): string | undefined {
+  if (a === null && secrets > 0) return "skipped by Sonar while a secret is in the change";
+  const error = a?.globalError;
+  if (error?.kind === "forbidden" || /vortex|403/i.test(error?.message ?? "")) return CODE_NOT_IN_PLAN;
+  if (error) return error.message || "code analysis failed";
+  if (!files) return "Sonar reported no analysed files";
+  return undefined;
 }
 
 /**
@@ -101,26 +118,39 @@ interface RawAnalyze {
  */
 export function parseAnalyze(out: string): SonarCheck | undefined {
   const j = jsonOf<RawAnalyze>(out);
-  if (!j || (!("secrets" in j) && !("agentic" in j))) return undefined;
+  if (!j || typeof j !== "object" || (!("secrets" in j) && !("agentic" in j))) return undefined;
+  // Keep the readable findings, even when another row or list in the same report is malformed.
+  let unreadable = false;
+  function rows<T>(items?: T[]): T[] {
+    const valid = Array.isArray(items) ? items.filter(item => item && typeof item === "object" && !Array.isArray(item)) : [];
+    if (!Array.isArray(items) || valid.length !== items.length) unreadable = true;
+    return valid;
+  }
   const findings: SonarFindingLine[] = [];
-  for (const s of j.secrets?.issues ?? []) findings.push({ kind: "secret", file: s.file ?? "?", line: s.location?.startLine, rule: s.ruleKey ?? "secrets", message: s.description ?? "secret" });
+  for (const s of rows(j.secrets?.issues)) findings.push({ kind: "secret", file: s.file ?? "?", line: s.location?.startLine, rule: s.ruleKey ?? "secrets", message: s.description ?? "secret" });
+  const secrets = findings.length;
   const a = j.agentic;
-  for (const f of a?.files ?? [])
-    for (const i of f.issues ?? [])
+  const files = rows(a?.files ?? []);
+  for (const f of files)
+    for (const i of rows(f.issues))
       findings.push({ kind: "code", file: f.path ?? f.file ?? "?", line: i.line ?? i.startLine ?? i.textRange?.startLine ?? i.location?.startLine, rule: i.ruleKey ?? i.rule ?? "?", message: i.message ?? "" });
-  const forbidden = a?.globalError?.kind === "forbidden" || /vortex|403/i.test(a?.globalError?.message ?? "");
-  const codeNotRun = a === null && findings.some((f) => f.kind === "secret")
-    ? "skipped by Sonar while a secret is in the change"
-    : forbidden
-      ? "not in this SonarQube Cloud plan (the code analysis of the CLI needs Vortex); the code findings come with the pull request's scan: dpek sonar issues"
-      : a?.globalError?.message;
-  const failures = forbidden ? [] : (a?.failures ?? []).map((f) => `${f.path ?? "?"}: ${f.message ?? "failed"}`);
-  return { findings, ...(codeNotRun ? { codeNotRun } : {}), failures };
+  const missingFindings = (j.secrets?.summary?.totalIssues ?? 0) > secrets || (a?.summary?.totalIssues ?? 0) > findings.length - secrets;
+  const codeNotRun = codeAnalysisNotice(a, secrets, files.length);
+  const forbidden = codeNotRun === CODE_NOT_IN_PLAN;
+  const failures = forbidden ? [] : rows(a?.failures ?? []).map((f) => `${f.path ?? "?"}: ${f.message ?? "failed"}`);
+  if (unreadable || (!forbidden && (a?.skipped?.length || a?.summary?.totalSkipped || (a?.summary?.totalFailures ?? 0) > failures.length)))
+    failures.push("one or more files skipped or unreadable");
+  return { findings, ...(missingFindings ? { missingFindings } : {}), ...(codeNotRun ? { codeNotRun } : {}), failures };
+}
+
+/** Team exceptions only apply to code. Never hide a secret. */
+export function actionableFindings(c: SonarCheck, wontFix: Record<string, string>): SonarFindingLine[] {
+  return c.findings.filter(f => f.kind === "secret" || !Object.hasOwn(wontFix, f.rule));
 }
 
 /** One line per finding, for the agent: what, where, and what to do with a secret. */
 export function findingLines(c: SonarCheck, wontFix: Record<string, string> = {}): string[] {
-  const shown = c.findings.filter((f) => !(f.rule in wontFix));
+  const shown = actionableFindings(c, wontFix);
   const lines = shown.map((f) =>
     f.kind === "secret"
       ? `secret: ${f.file}${f.line ? `:${f.line}` : ""}: ${f.message} (${f.rule}): take it out of the code (an environment variable or the key vault), never commit it`

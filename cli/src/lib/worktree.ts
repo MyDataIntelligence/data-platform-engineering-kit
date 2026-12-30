@@ -159,7 +159,7 @@ export async function createSet(ctx: Ctx, o: CreateSetOpts): Promise<string> {
       continue;
     }
     const base = await baseFor(d.dir, clientForDir(ctx, d.dir), team, o.base, own);
-    const e = ensureBranch(d.dir, own, base);
+    const e = await ensureBranch(ctx, d.dir, own, base);
     mustGit(d.dir, ["worktree", "add", path, own]);
     excludeDpekFiles(d.dir);
     added.push({ name: d.name, source: d.dir, path, ...(own !== meta.branch ? { branch: own } : {}) });

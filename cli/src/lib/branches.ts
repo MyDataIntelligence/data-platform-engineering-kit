@@ -1,6 +1,8 @@
 import { DpekError } from "./errors.js";
 import { mustGit, refSha, tryGit } from "./gitx.js";
 import { workItemFromBranch } from "./git.js";
+import type { Ctx } from "./context.js";
+import { sonarBeforePublish } from "./sonar.js";
 
 /** An existing local or origin branch that belongs to the story (prefers `preferred`). */
 export function findStoryBranchName(dir: string, id: number, preferred?: string): string | undefined {
@@ -25,8 +27,8 @@ export interface EnsureResult {
   from: string;
 }
 
-/** Creates `branch` from origin/<base> when it does not exist yet, and pushes it. Never touches the working tree. */
-export function ensureBranch(dir: string, branch: string, base: string, push = true): EnsureResult {
+/** Creates `branch` locally when it does not exist yet. Never touches the working tree. */
+export function ensureLocalBranch(dir: string, branch: string, base: string) {
   const hasLocal = refSha(dir, `refs/heads/${branch}`) !== "";
   const hasRemote = refSha(dir, `refs/remotes/origin/${branch}`) !== "";
   let created = false;
@@ -42,10 +44,16 @@ export function ensureBranch(dir: string, branch: string, base: string, push = t
       created = true;
     }
   }
-  let pushed = false;
-  if (push && !hasRemote) {
-    mustGit(dir, ["push", "--set-upstream", "origin", `refs/heads/${branch}:refs/heads/${branch}`]);
-    pushed = true;
-  }
-  return { created, pushed, from };
+  return { created, from, hasRemote };
+}
+
+/** A new branch at origin/<base> publishes no code. A reused local branch can have unpublished commits. */
+export async function ensureBranch(ctx: Ctx, dir: string, branch: string, base: string): Promise<EnsureResult> {
+  const { created, from, hasRemote } = ensureLocalBranch(dir, branch, base);
+  if (hasRemote) return { created, pushed: false, from };
+  const sourceRef = `refs/heads/${branch}`;
+  if (from !== `origin/${base}` && refSha(dir, sourceRef) !== refSha(dir, `refs/remotes/origin/${base}`))
+    await sonarBeforePublish(ctx, { root: dir, branch, target: base, sourceRef });
+  mustGit(dir, ["push", "--set-upstream", "origin", `${sourceRef}:${sourceRef}`]);
+  return { created, pushed: true, from };
 }

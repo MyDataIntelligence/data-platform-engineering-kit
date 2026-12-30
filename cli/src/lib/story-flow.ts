@@ -232,7 +232,7 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
       const branch = named ?? storyBranchFor(findStoryBranchNames(r.dir, o.id, fresh), { shared, ofSet: !!setBranch, fresh });
       shared ??= branch;
       const base = await baseFor(r.dir, client, team, o.base, branch, siblings);
-      const e = ensureBranch(r.dir, branch, base);
+      const e = await ensureBranch(ctx, r.dir, branch, base);
       got.push(`${e.created ? "created" : "reused"} '${branch}' from ${base}${e.pushed ? ", pushed" : ""}`);
       const info = await infos[i];
       const linked = await addArtifactLink(mainClient, wi, branchArtifact(info, branch), "Branch");

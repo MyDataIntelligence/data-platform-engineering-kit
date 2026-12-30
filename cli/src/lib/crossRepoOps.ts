@@ -13,6 +13,7 @@ import { codeKindOf, editSection, parseSections } from "./templates.js";
 import { changeWithTldr } from "./prTldr.js";
 import { isProtected, loadTeam, protectedWhy, readUtf8 } from "./team.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
+import { sonarBeforePublish } from "./sonar.js";
 
 // ---- status ------------------------------------------------------------------
 
@@ -230,7 +231,7 @@ export async function testResources(ctx: Ctx, o: TestResourcesOpts): Promise<Tes
       return { result: "failed", detail: `branch '${target}' not found on origin of ${b.name}`, repo: b.name, branch: target, files: [] };
     }
     const message = o.messageFile ? readUtf8(o.messageFile).trim() : `test: add test resources from ${a.name}`;
-    const res = await withTempWorktree(b.root, `origin/${target}`, (wt): TestResourcesResult => {
+    const res = await withTempWorktree(b.root, `origin/${target}`, async (wt): Promise<TestResourcesResult> => {
       const dests: string[] = [];
       for (const f of files) {
         const dest = toPath ? `${toPath}/${f}` : f;
@@ -244,6 +245,7 @@ export async function testResources(ctx: Ctx, o: TestResourcesOpts): Promise<Tes
       }
       const cr = gitRaw(wt, ["commit", "-q", "-m", message]);
       if (cr.status !== 0) return { result: "failed", detail: `commit failed: ${gitErrorLine(cr.stderr)}`, repo: b.name, branch: target, files: dests };
+      await sonarBeforePublish(ctx, { root: wt, branch: target, target });
       const push = gitRaw(wt, ["push", "--quiet", "origin", `HEAD:refs/heads/${target}`]);
       if (push.status !== 0) return { result: "failed", detail: `push to '${target}' failed: ${gitErrorLine(push.stderr)}`, repo: b.name, branch: target, files: dests };
       return { result: "ok", detail: `pushed ${dests.length} file(s) to ${b.name}/${target}`, repo: b.name, branch: target, files: dests };

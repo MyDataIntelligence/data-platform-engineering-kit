@@ -178,6 +178,13 @@ Azure DevOps remote. The PR and pipeline columns show `?` for unknown. If even t
 from all cached `origin` branches. None of these checks fetches from the remote. Check `message` and use the optional
 `retry` in that repository only if you intend to publish those commits.
 
+## Sonar before a push or pull request
+
+With `--json`, `dpek commit --push`, `dpek commit --pr` and `dpek pr create` keep the existing success document on stdout.
+The [automatic Sonar check](team-yaml.md#sonar-optional) writes its status to stderr. Findings stop publication with exit 51,
+including in JSON mode. Commands that collect results across repositories or targets keep their aggregate exit code
+and report failures per repository or target. A missing or incomplete scan is a warning. CI determines the Quality Gate.
+
 ## Commit selected files in a mixed checkout
 
 Use `--only` once per file when the user has asked for a specific commit and another change is already staged.

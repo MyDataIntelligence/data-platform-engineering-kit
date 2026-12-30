@@ -17,6 +17,7 @@ import { AdoHttpError, AdoWriteUncertain, closedPrLine,
 import { repoClient, type Ctx, type RepoClient } from "./context.js";
 import { getRequestedPr, isBranchPr, matchesPrRepository, notHereError, prIdIn, prLinkOf, samePrRepositoryIds, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
 import { DpekError, PrSelectionError } from "./errors.js";
+import { sonarBeforePublish, type PublicationScan } from "./sonar.js";
 import { trace } from "./trace.js";
 import {
   commitsSince,
@@ -116,6 +117,8 @@ export interface PrCreateReuse {
   linkNote?: string;
   before?: { branch: string; pr?: PullRequest };
   source?: { branch: string; head: string };
+  /** The push already checked this change, or the user explicitly skipped the hook. */
+  sonar?: PublicationScan | false;
   pushed?: boolean;
   comparison?: { root: string; target: string; head: string; targetSha: string; base: string; files: string[] };
 }
@@ -436,8 +439,20 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   // The combined route already completed its push. Never push a different HEAD on the way to the POST.
   if (pushTargetError) throw pushTargetError;
   if (fit.overflow) requireYesComment(ctx);
+  const scan = head && await sonarBeforePublish(ctx, { root, team, branch, head, target, previous: reuse?.sonar });
+  if (head) checkPrSource(root, branch, head, reuse?.pushed);
   const pushed = reuse?.source ? reuse.pushed : await pushIfNeededAsync(root, branch, false, head, pushTarget);
   checkPrSource(root, branch, expectedHead ?? "", pushed);
+  // A standalone PR can run a long push hook between its first scan and the POST.
+  if (head && scan && freshRefSha(root, scan.base) !== scan.targetSha) {
+    try {
+      await sonarBeforePublish(ctx, { root, team, branch, head, target });
+    } catch (e) {
+      if (pushed && e instanceof Error) e.message = `commits pushed to '${branch}'. PR step: ${e.message}`;
+      throw e;
+    }
+    checkPrSource(root, branch, head, pushed);
+  }
   const request = {
     sourceRefName: branchRef(branch),
     targetRefName: branchRef(target),

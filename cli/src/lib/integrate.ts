@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DpekError } from "./errors.js";
-import { git, pushIfNeeded } from "./git.js";
+import type { Ctx } from "./context.js";
+import { freshRefSha, git, originSha, pushIfNeeded } from "./git.js";
+import { sonarBeforePublish } from "./sonar.js";
 import { gitGate } from "./trace.js";
 
 export interface IntegrateResult {
@@ -26,9 +28,11 @@ function tryGit(cwd: string, args: string[]): { ok: boolean; out: string; err: s
  * temporary worktree, then push the integration branch. The user's checkout is never touched. On a conflict
  * nothing is pushed.
  */
-export function integrate(root: string, opts: { feature: string; integration: string; requires?: string[] }): IntegrateResult {
+export async function integrate(ctx: Ctx, root: string, opts: { feature: string; integration: string; requires?: string[] }): Promise<IntegrateResult> {
   const { feature, integration } = opts;
   const requires = (opts.requires ?? []).filter((b) => b !== integration && b !== feature);
+  if (originSha(root, feature) !== freshRefSha(root, "HEAD"))
+    await sonarBeforePublish(ctx, { root, branch: feature });
   pushIfNeeded(root, feature); // the integration branch must only contain commits that exist on the remote
   git(root, ["fetch", "--prune", "origin"]);
   const base = tryGit(root, ["rev-parse", "--verify", "--quiet", `origin/${integration}`]);
@@ -64,6 +68,7 @@ export function integrate(root: string, opts: { feature: string; integration: st
       });
     const changed = tryGit(wt, ["rev-parse", "HEAD"]).out !== tryGit(wt, ["rev-parse", `origin/${integration}`]).out;
     if (changed) {
+      await sonarBeforePublish(ctx, { root: wt, branch: integration, target: integration });
       const p = tryGit(wt, ["push", "origin", `HEAD:refs/heads/${integration}`]);
       if (!p.ok) throw new DpekError(`pushing ${integration} failed: ${p.err.split("\n")[0]}`);
     }
