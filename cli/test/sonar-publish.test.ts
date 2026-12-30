@@ -32,6 +32,7 @@ function setup(answer: unknown = clean, extra = "", script = "") {
     { match: /build\/definitions/, respond: () => ({ body: { value: [{ id: 77, name: "test-project-robot" }] } }) },
     { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [] } }) },
     { method: "POST", match: /pullrequests\?/, respond: () => ({ body: { pullRequestId: 31 } }) },
+    { method: "PATCH", match: /pullRequests\/31\/properties\?/, respond: () => ({ body: {} }) },
   ]);
   const { ctx, lines, errs } = ctxFor(dir, api.fn);
   ctx.env.DPEK_SONAR_CLI = join(bin, "sonar.js");
@@ -77,6 +78,39 @@ describe("Sonar before publication", () => {
     expect(await t.run("commit", "--push")).toBe(0);
     expect(sh(t.bare, ["rev-parse", branch])).toBe(head);
     expect(t.calls().filter(c => c.includes("--base"))).toHaveLength(3);
+  });
+
+  it("rechecks a corrected PR request after a refusal and reuses only the successful publication scan", async () => {
+    const t = setup(issue);
+    const file = join(tmp(), "report.md");
+    const args = [...pr, "--target", "main", "--body-file", file, "--json"];
+    const refs = t.refs();
+    const scan = "analyze --base origin/main -p test-org_report --format json";
+    expect(await t.run(...args)).toBe(1);
+    expect(t.errs.join("\n")).toContain("Write a regular file outside the repository first");
+    expect(t.calls()).toEqual([]);
+    expect(t.refs()).toBe(refs);
+    expect(t.writes()).toEqual([]);
+
+    writeFileSync(file, "## Tests\n\nInput: report(). Result: 2.\n");
+    expect(await t.run(...args), t.errs.join("\n")).toBe(51);
+    expect(t.errs.join("\n")).toMatch(/Not pushed: Sonar found.*origin\/main/);
+    expect(t.calls()).toEqual(["analyze --staged --format json", scan]);
+    expect(t.refs()).toBe(refs);
+    expect(t.writes()).toEqual([]);
+    const head = sh(t.dir, ["rev-parse", "HEAD"]);
+
+    writeFileSync(t.reply, JSON.stringify(clean));
+    expect(await t.run(...args), t.errs.join("\n")).toBe(0);
+    expect(JSON.parse(t.lines.at(-1)!)).toMatchObject({ id: 31, target: "main" });
+    expect(sh(t.bare, ["rev-parse", branch])).toBe(head);
+    expect(t.calls()).toEqual(["analyze --staged --format json", scan, scan]);
+    const writes = t.writes();
+    expect(writes.map(w => w.method)).toEqual(["POST", "PATCH"]);
+    expect(writes[0].url).toMatch(/\/pullrequests\?/i);
+    expect(writes[0].body.description).toContain("Result: 2.");
+    expect(writes[1].url).toMatch(/\/pullRequests\/31\/properties\?/);
+    expect(writes[1].body).toEqual([{ op: "add", path: "/dpek.title", value: writes[0].body.title }]);
   });
 
   it("uses the chosen PR target once and respects team exceptions", async () => {
@@ -244,6 +278,74 @@ function commitReport(dir: string): string {
   sh(dir, ["commit", "-m", "fix: report"]);
   return sh(dir, ["rev-parse", "HEAD"]);
 }
+
+describe("Sonar when an agent resumes story work", () => {
+  const story = "feature/40-existing";
+  const work = ["story", "start", "--id", "40", "--work", "--json"];
+  const publish = [...work, "--branch", story];
+  const scan = "analyze --base origin/staging -p test-org_report --format json";
+
+  function localStory() {
+    const t = setup(issue);
+    sh(t.dir, ["switch", "-c", story]);
+    const head = commitReport(t.dir);
+    const api = fakeFetch(storyRoutes(40, { title: "Report", state: "Active" }));
+    t.ctx.fetch = api.fn;
+    t.ctx.env.DPEK_AGENT = "dpek-repo";
+    return { ...t, head, writes: () => api.calls.filter(c => c.method !== "GET") };
+  }
+
+  it("keeps local work private and checks the named branch on every publication attempt", async () => {
+    const t = localStory();
+    const refs = t.refs();
+    expect(await t.run(...work), t.errs.join("\n")).toBe(0);
+    expect(JSON.parse(t.lines[0])).toMatchObject({ readOnly: true, repos: [{ branch: story, resumed: true, pushed: false }] });
+    expect(t.calls()).toEqual([]);
+    expect(t.refs()).toBe(refs);
+    expect(t.writes()).toEqual([]);
+
+    expect(await t.run(...publish), t.errs.join("\n")).toBe(51);
+    expect(t.errs.join("\n")).toContain("python:S1481");
+    expect(t.errs.join("\n")).not.toMatch(/--no-verify|--skip-hooks/);
+    expect(t.calls()).toEqual([scan]);
+    expect(t.refs()).toBe(refs);
+    expect(t.writes()).toEqual([]);
+
+    writeFileSync(t.reply, JSON.stringify(clean));
+    expect(await t.run(...publish), t.errs.join("\n")).toBe(0);
+    expect(JSON.parse(t.lines.at(-1)!).repos[0]).toMatchObject({ branch: story, pushed: true, linked: true });
+    expect(t.calls()).toEqual([scan, scan]);
+    expect(sh(t.bare, ["rev-parse", story])).toBe(t.head);
+    expect(t.writes()).toHaveLength(1);
+  });
+
+  it("warns once when the CLI is missing and repairs a failed link without another scan or push", async () => {
+    const t = localStory();
+    const { fetch, env } = t.ctx;
+    const cli = env.DPEK_SONAR_CLI;
+    env.DPEK_SONAR_CLI = join(tmp(), "missing");
+    t.ctx.fetch = fakeFetch([
+      { method: "PATCH", match: /wit\/workitems\/40\?/, respond: () => ({ status: 400, body: { message: "link refused" } }) },
+      ...storyRoutes(40, { title: "Report", state: "Active" }),
+    ]).fn;
+    expect(await t.run(...publish), t.errs.join("\n")).toBe(1);
+    expect(JSON.parse(t.lines[0]).done.join("\n")).toContain("pushed");
+    expect(t.errs.join("\n")).toMatch(/Sonar: not checked.*dpek sonar setup/);
+    expect(t.errs.join("\n")).not.toMatch(/no findings|passed/i);
+    expect(sh(t.bare, ["rev-parse", story])).toBe(t.head);
+
+    t.ctx.fetch = fetch;
+    env.DPEK_SONAR_CLI = cli;
+    expect(await t.run(...work, "--verbose"), t.errs.join("\n")).toBe(0);
+    expect(JSON.parse(t.lines.at(-1)!).repos[0]).toMatchObject({ branch: story, pushed: false, linked: true });
+    expect(t.errs.filter(l => l.includes("Sonar:"))).toHaveLength(1);
+    expect(t.errs.join("\n")).not.toContain("+ git push");
+    expect(t.calls()).toEqual([]);
+    expect(t.writes()).toHaveLength(1);
+    expect(t.writes()[0].body[0].path).toBe("/relations/-");
+    expect(sh(t.bare, ["rev-parse", story])).toBe(t.head);
+  });
+});
 
 describe("Sonar on other dpek pushes", () => {
   it("reports each repository's result and stops only the affected push in a set", async () => {

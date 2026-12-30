@@ -3,7 +3,7 @@ import { ensureBranch, findStoryBranchNames } from "./branches.js";
 import { allowedBranch, allowedPrefixes, hasAllowedPrefix } from "./branchPrefix.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError, PrSelectionError } from "./errors.js";
-import { currentBranch, gitRaw, workItemFromBranch } from "./git.js";
+import { currentBranch, freshBranchRef, freshRefSha, gitRaw, workItemFromBranch } from "./git.js";
 import { findSet } from "./setInfo.js";
 import { siblingTargets, targetOf } from "./target.js";
 import { hasTrackedChanges, isAncestor, isDirty, listWorktrees, mustGit, refSha, samePath, tryGit, unpushedCount } from "./gitx.js";
@@ -179,10 +179,49 @@ function unfinished(e: unknown, o: { story: number; done: string[]; repos: Recor
   return e;
 }
 
+/** A matching remote tip lets us finish linking a previous push without
+ * running branch setup again. Keep private commits on this branch local. */
+function existingStoryWork(ctx: Ctx, root: string, team: TeamConfig, o: StartOpts): { branch: string; published?: string } | undefined {
+  if (!trace.agent || !o.work || ctx.storyWorktree || o.repos?.length || o.root || o.branch !== undefined ||
+      o.activeState || o.base || o.checkout || o.noCheckout) return;
+  const ref = freshBranchRef(root);
+  if (!ref) return;
+  const branch = ref.slice("refs/heads/".length);
+  if (workItemFromBranch(branch) !== o.id) return;
+  if (isNeverStoryBranch(team, branch)) throw new DpekError(`'${branch}' is not a story branch; nothing was started`);
+  const head = freshRefSha(root, ref);
+  if (!head || freshRefSha(root, `refs/remotes/origin/${branch}`) !== head) return { branch };
+  // A stale tracking ref can survive a remote deletion. Fetching with --prune
+  // and calling ensureBranch would recreate that branch and push local work.
+  const remote = gitRaw(root, ["ls-remote", "--refs", "origin", ref], {});
+  return remote.status === 0 && remote.stdout === `${head}\t${ref}` ? { branch, published: head } : { branch };
+}
+
 export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
   const { root, client: mainClient } = repoClient(ctx);
   const team = loadTeam(root);
   const named = o.branch !== undefined ? namedBranch(team, o.id, o.branch) : undefined;
+  const resume = existingStoryWork(ctx, root, team, o);
+  if (resume && !resume.published) {
+    const local = resume.branch;
+    const raw = await readWorkItem(mainClient, o.id);
+    const wi = workItemOf(o.id, raw);
+    if (!wi.title) throw new DpekError(`work item ${o.id} not found or has no title`);
+    const repo = mainClient.remote.repo;
+    const result = { repo, branch: local, resumed: true, created: false, pushed: false, linked: false, checkedOut: false };
+    const { collectStoryContext, formatStoryContext, localWorkHints } = await import("./storyContext.js");
+    const details = await collectStoryContext(ctx, raw, {
+      id: o.id, root, client: mainClient, storyClient: itemClient(mainClient, wi), team, dirs: [{ name: repo, dir: root }],
+    });
+    const dry = trace.dryRun;
+    if (!dry) details.context.work = localWorkHints(root, team, result);
+    if (o.json) return JSON.stringify({
+      story: o.id, title: wi.title, state: `state stays ${wi.state}`, readOnly: true, repos: [result], ...(dry ? { dryRun: true } : {}),
+      context: { ...details.context, description: details.description, prLanguage: details.language },
+    });
+    return [`${repo}: ${dry ? "would resume" : "resuming"} local branch '${local}'. No push, link or state change.`,
+      formatStoryContext(details, { branches: dry ? [] : [local] })].join("\n");
+  }
   // while the work item and its state are read: every repository fetches (async git, at the same time) and each repository's
   // id is read. A fetch makes no branch, so a wrong or unclear state still stops before anything is created
   let repos: RepoDir[] = [];
@@ -192,7 +231,7 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
   } catch (e) {
     noTargets = e; // said after the work item, as before
   }
-  const fetched = fetchOrigins(repos.map((r) => r.dir), ctx.env);
+  const fetched = resume ? Promise.resolve() : fetchOrigins(repos.map((r) => r.dir), ctx.env);
   fetched.catch(() => undefined);
   const infos = repos.map((r) => {
     const p = repoInfo(clientForDir(ctx, r.dir));
@@ -229,12 +268,16 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
     const got: string[] = []; // what this repository has so far: said also when a later step fails
     try {
       const client = clientForDir(ctx, r.dir);
-      const branch = named ?? storyBranchFor(findStoryBranchNames(r.dir, o.id, fresh), { shared, ofSet: !!setBranch, fresh });
+      const branch = resume?.branch ?? named ?? storyBranchFor(findStoryBranchNames(r.dir, o.id, fresh), { shared, ofSet: !!setBranch, fresh });
       shared ??= branch;
       const base = await baseFor(r.dir, client, team, o.base, branch, siblings);
-      const e = await ensureBranch(ctx, r.dir, branch, base);
+      const e = resume ? { created: false, pushed: false } :
+        await ensureBranch(ctx, r.dir, branch, base, { baseOnly: !!o.work && !named });
       got.push(`${e.created ? "created" : "reused"} '${branch}' from ${base}${e.pushed ? ", pushed" : ""}`);
       const info = await infos[i];
+      if (resume && (freshBranchRef(r.dir) !== `refs/heads/${branch}` || freshRefSha(r.dir, "HEAD") !== resume.published)) {
+        throw new DpekError("the checkout changed while confirming the previous push; check git status before linking the story");
+      }
       const linked = await addArtifactLink(mainClient, wi, branchArtifact(info, branch), "Branch");
       got.push(linked ? "linked to the story" : "already linked");
       // the branch you start a story on is its star in this repository (story-worktrees.json, shared with the extensions)

@@ -54,8 +54,221 @@ function setup(options: { state?: string; project?: string; routes?: Route[]; te
   const storyReads = () => f.calls.filter((c) => c.method === "GET" && /\/_apis\/wit\/workitems\/731\?/.test(c.url));
   const prReads = () => f.calls.filter((c) => c.method === "GET" && /pullrequests\/12(?:\/|\?)/.test(c.url));
   const writes = () => f.calls.filter((c) => c.method === "PATCH" || c.method === "POST");
-  return { parent, dir, bare, ctx, lines, errs, patches, run, storyReads, prReads, writes };
+  return { parent, dir, bare, ctx, lines, errs, patches, run, storyReads, prReads, writes, calls: f.calls };
 }
+
+describe("resuming local story work", () => {
+  const branch = "feature/731-local";
+  const published = (bare: string) => sh(bare, ["for-each-ref", "--format=%(refname)", `refs/heads/${branch}`]);
+
+  it.each([[], ["--json"], ["--dry-run"]].map(flags => ({ flags })))("keeps local commits, edits and story state private with --work $flags", async ({ flags }) => {
+    const t = setup();
+    t.ctx.env.OPENCODE_SESSION_ID = "test";
+    sh(t.dir, ["switch", "-c", branch]);
+    sh(t.dir, ["commit", "--allow-empty", "-m", "private work"]);
+    write(t.dir, "src/legacy.py", "changed = True\n");
+    const head = sh(t.dir, ["rev-parse", "HEAD"]);
+    const diff = sh(t.dir, ["diff"]);
+    expect(await t.run(["--work", ...flags])).toBe(0);
+    expect(published(t.bare)).toBe("");
+    expect(t.writes()).toHaveLength(0);
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.calls).toHaveLength(1 + t.prReads().length);
+    expect(sh(t.dir, ["branch", "--show-current"])).toBe(branch);
+    expect(sh(t.dir, ["rev-parse", "HEAD"])).toBe(head);
+    expect(sh(t.dir, ["diff"])).toBe(diff);
+    const out = t.lines.join("\n");
+    expect(out).toContain("Toon de planning in volgorde.");
+    expect(out).not.toContain("dpek commit");
+    if (flags.includes("--json")) {
+      expect(JSON.parse(out)).toMatchObject({
+        story: ID, state: "state stays New", readOnly: true,
+        repos: [{ branch, resumed: true, created: false, pushed: false, linked: false, checkedOut: false }],
+        context: { work: { onStoryBranch: true } },
+      });
+    } else {
+      expect(out).toContain(`local branch '${branch}'`);
+      expect(out).toContain("No push, link or state change");
+      expect(out.includes("Implement locally")).toBe(!flags.includes("--dry-run"));
+    }
+  });
+
+  it.each(["removed", "removed with local work", "ahead", "moved", "offline"])(
+    "keeps the existing story private when the upstream is %s",
+    async (state) => {
+      const t = setup();
+      t.ctx.env.OPENCODE_SESSION_ID = "test";
+      const ref = `refs/heads/${branch}`;
+      sh(t.dir, ["switch", "-c", branch]);
+      sh(t.dir, ["commit", "--allow-empty", "-m", "published work"]);
+      sh(t.dir, ["push", "origin", branch]);
+      const tracked = sh(t.dir, ["rev-parse", `refs/remotes/origin/${branch}`]);
+      if (state.startsWith("removed")) sh(t.bare, ["update-ref", "-d", ref]);
+      if (state === "moved") sh(t.bare, ["update-ref", ref, "refs/heads/main"]);
+      if (state === "ahead" || state === "removed with local work") sh(t.dir, ["commit", "--allow-empty", "-m", "private work"]);
+      const head = sh(t.dir, ["rev-parse", "HEAD"]);
+      const refs = ["for-each-ref", "--format=%(refname) %(objectname)"];
+      const before = sh(t.bare, refs);
+      const bare = state === "offline" ? t.bare + "-offline" : t.bare;
+      if (bare !== t.bare) renameSync(t.bare, bare);
+
+      expect(await t.run(["--work", "--json"])).toBe(0);
+      expect(sh(bare, refs)).toBe(before);
+      expect(t.writes()).toHaveLength(0);
+      expect(t.storyReads()).toHaveLength(1);
+      expect(sh(t.dir, ["rev-parse", "HEAD"])).toBe(head);
+      expect(sh(t.dir, ["rev-parse", `refs/remotes/origin/${branch}`])).toBe(tracked);
+      expect(JSON.parse(t.lines[0])).toMatchObject({
+        readOnly: true, repos: [{ branch, resumed: true, created: false, pushed: false, linked: false }],
+      });
+    },
+  );
+
+  it("keeps an explicit start, a named setup and a terminal start available", async () => {
+    for (const [agent, ...flags] of [["test"], ["test", "--work", "--branch", branch], ["", "--work"]]) {
+      const t = setup();
+      t.ctx.env.DPEK_AGENT = agent;
+      sh(t.dir, ["switch", "-c", branch]);
+      expect(await t.run(flags)).toBe(0);
+      expect(published(t.bare)).toBe(`refs/heads/${branch}`);
+      expect(t.writes().length).toBeGreaterThan(0);
+    }
+  });
+
+  it.each([
+    { checkout: "main", agent: "test", flags: [] },
+    { checkout: "detached", agent: "test", flags: [] },
+    { checkout: "main", agent: "", flags: [] },
+    { checkout: "story", agent: "", flags: [] },
+    { checkout: "story", agent: "test", flags: ["--no-checkout"] },
+    { checkout: "main", agent: "test", flags: ["--checkout"] },
+    { checkout: "main", agent: "test", flags: ["--dry-run"] },
+  ])("never publishes private commits discovered by --work from $checkout ($agent, $flags)", async ({ checkout, agent, flags }) => {
+    const t = setup();
+    t.ctx.env.DPEK_AGENT = agent;
+    sh(t.dir, ["switch", "-c", branch]);
+    sh(t.dir, ["commit", "--allow-empty", "-m", "private work"]);
+    const local = sh(t.dir, ["rev-parse", branch]);
+    if (checkout === "main") sh(t.dir, ["switch", "main"]);
+    if (checkout === "detached") sh(t.dir, ["switch", "--detach", "main"]);
+    const head = sh(t.dir, ["branch", "--show-current"]);
+    expect(await t.run(["--work", ...flags])).toBe(1);
+    expect(t.errs.join("\n")).toMatch(/local work.*--branch/i);
+    expect(published(t.bare)).toBe("");
+    expect(t.writes()).toHaveLength(0);
+    expect(sh(t.dir, ["rev-parse", branch])).toBe(local);
+    expect(sh(t.dir, ["branch", "--show-current"])).toBe(head);
+  });
+
+  it("does not recreate a removed remote story from another checkout with --work", async () => {
+    const t = setup();
+    t.ctx.env.CODEX_SESSION_ID = "test";
+    sh(t.dir, ["switch", "-c", branch]);
+    sh(t.dir, ["commit", "--allow-empty", "-m", "previous work"]);
+    sh(t.dir, ["push", "origin", branch]);
+    sh(t.dir, ["switch", "main"]);
+    sh(t.bare, ["update-ref", "-d", `refs/heads/${branch}`]);
+    expect(await t.run(["--work"])).toBe(1);
+    expect(t.errs.join("\n")).toMatch(/local work.*--branch/i);
+    expect(published(t.bare)).toBe("");
+    expect(t.writes()).toHaveLength(0);
+  });
+
+  it("still sets up a branch at the published base when no private commit would leave this checkout", async () => {
+    const t = setup();
+    t.ctx.env.CODEX_SESSION_ID = "test";
+    sh(t.dir, ["branch", branch, "origin/main"]);
+    expect(await t.run(["--work", "--json"]), t.errs.join("\n")).toBe(0);
+    expect(JSON.parse(t.lines[0]).repos[0]).toMatchObject({ branch, created: false, pushed: true, linked: true });
+    expect(sh(t.bare, ["rev-parse", branch])).toBe(sh(t.bare, ["rev-parse", "main"]));
+  });
+
+  it("does not create or publish a story branch from a local-only base during --work", async () => {
+    const t = setup();
+    t.ctx.env.DPEK_AGENT = "test";
+    sh(t.dir, ["switch", "-c", "local-only"]);
+    sh(t.dir, ["commit", "--allow-empty", "-m", "private work"]);
+    const refs = ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/"];
+    const remote = sh(t.bare, refs);
+    const local = sh(t.dir, refs);
+    expect(await t.run(["--work", "--base", "local-only"])).toBe(1);
+    expect(t.errs.join("\n")).toContain("No published base");
+    expect(sh(t.dir, refs)).toBe(local);
+    expect(sh(t.bare, refs)).toBe(remote);
+    expect(t.writes()).toHaveLength(0);
+  });
+
+  it("can preview a new branch at a published base while leaving it absent", async () => {
+    const t = setup();
+    t.ctx.env.DPEK_AGENT = "test";
+    expect(await t.run(["--work", "--dry-run", "--json"]), t.errs.join("\n")).toBe(0);
+    expect(JSON.parse(t.lines[0]).dryRun).toBe(true);
+    expect(sh(t.dir, ["branch", "--list", BRANCH])).toBe("");
+    expect(sh(t.bare, ["branch", "--list", BRANCH])).toBe("");
+    expect(t.writes()).toHaveLength(0);
+  });
+
+  it("still starts a different story and can repair a missing link after a push", async () => {
+    for (const same of [false, true]) {
+      const t = setup();
+      t.ctx.env.CODEX_SESSION_ID = "test";
+      sh(t.dir, ["switch", "-c", same ? branch : "feature/7310-other"]);
+      if (same) sh(t.dir, ["push", "origin", branch]);
+      expect(await t.run(["--work", "--json"])).toBe(0);
+      expect(JSON.parse(t.lines[0]).repos[0]).toMatchObject({ branch: same ? branch : BRANCH, created: !same, linked: true, pushed: !same });
+    }
+  });
+
+  it("does not fall back to starting when the story cannot be read", async () => {
+    const t = setup({ routes: [{ match: /wit\/workitems\/731\?/, respond: () => ({ status: 404 }) }] });
+    t.ctx.env.DPEK_AGENT = "test";
+    sh(t.dir, ["switch", "-c", branch]);
+    expect(await t.run(["--work"])).not.toBe(0);
+    expect(published(t.bare)).toBe("");
+    expect(t.writes()).toHaveLength(0);
+    expect(t.calls).toHaveLength(1);
+  });
+
+  it("does not resume a protected branch that happens to contain the number", async () => {
+    const t = setup();
+    t.ctx.env.CLAUDECODE = "1";
+    sh(t.dir, ["switch", "-c", "release/731-rc"]);
+    expect(await t.run(["--work"])).not.toBe(0);
+    expect(t.errs.join("\n")).toContain("not a story branch");
+    expect(t.calls).toHaveLength(0);
+    expect(sh(t.bare, ["branch", "--list", "release/*"])).toBe("");
+  });
+
+  it("withholds edit guidance if the checkout moves during the story read", async () => {
+    const t = setup({ routes: [{ match: /wit\/workitems\/731\?/, respond: () => {
+      sh(t.dir, ["switch", "main"]);
+      return { body: { id: ID, fields: { "System.Title": TITLE, "System.State": "Active" } } };
+    } }] });
+    t.ctx.env.OPENCODE = "1";
+    sh(t.dir, ["switch", "-c", branch]);
+    expect(await t.run(["--work"])).toBe(0);
+    expect(t.lines.join("\n")).toContain("Verify the story branch before editing");
+    expect(t.lines.join("\n")).not.toContain("Implement locally");
+    expect(t.writes()).toHaveLength(0);
+    expect(published(t.bare)).toBe("");
+  });
+
+  it.each(["branch", "commit"])("stops a link repair if the local %s changes after confirmation", async change => {
+    const t = setup({ routes: [{ match: /wit\/workitems\/731\?/, respond: () => {
+      sh(t.dir, change === "branch" ? ["switch", "main"] : ["commit", "--allow-empty", "-m", "unpublished"]);
+      return { body: { id: ID, fields: { "System.Title": TITLE, "System.State": "Active" } } };
+    } }] });
+    t.ctx.env.OPENCODE = "1";
+    sh(t.dir, ["switch", "-c", branch]);
+    sh(t.dir, ["push", "origin", branch]);
+    const pushed = sh(t.bare, ["rev-parse", `refs/heads/${branch}`]);
+    expect(await t.run(["--work"])).not.toBe(0);
+    expect(t.errs.join("\n")).toContain("checkout changed");
+    expect(t.writes()).toHaveLength(0);
+    expect(sh(t.bare, ["rev-parse", `refs/heads/${branch}`])).toBe(pushed);
+    expect(sh(t.dir, ["branch", "--show-current"])).toBe(change === "branch" ? "main" : branch);
+  });
+});
 
 describe("dpek story start --context", () => {
   it.each(["--work", "--context"])("suggests one prevention lookup for a known topic in %s", async flag => {
@@ -106,14 +319,29 @@ describe("dpek story start --context", () => {
     expect(out).toContain("src/legacy.py");
     expect(out).toContain("python3 -m unittest");
     expect(out).toContain("dpek test changed --run --brief --require-pass");
-    expect(out).toContain("fix failures and retest");
+    expect(out).toContain("Fix failures and retest");
     expect(out).toContain("## Functionele tests");
     expect(out).toContain("dpek guidelines show");
     expect(out).toContain("Only on request for a PR");
+    expect(out).toContain("first write a regular file outside the repo");
+    expect(out).toContain("--body-file <path>");
+    expect(out).toContain("one repo, same branch and target, all edits tested and in scope");
+    expect(out).toContain("for dbt or custom options, use the pr skill");
+    expect(out).toContain("Run exact examples inline on final code");
+    expect(out).toContain("Print inputs and results.");
+    expect(out).toContain("In one shell call, first write a regular file");
+    expect(out).toContain("only for unchanged code");
+    expect(out).toContain("Only if writing succeeded, run dpek commit --pr");
+    expect(out).toContain("Exit 5? Ask for an explicit choice");
+    expect(out).toContain("Check before retrying");
+    expect(out.indexOf("first write a regular file")).toBeLessThan(out.indexOf("--body-file <path>"));
     expect(out).toContain("Separate comments need an explicit request");
     expect(out).toContain("Keep existing tests");
+    expect(out).toContain("Verify required tests ran. Fix failures and retest.");
     expect(out).toContain("observed inputs and outputs only");
     expect(out).toContain("separate successful shell");
+    expect(out).toMatch(/Read code and dpek guidelines show [^\n]+ in one shell call/);
+    expect(out).toContain("Check Git status, staged and unstaged diffs together.");
     expect(out).not.toMatch(/private text|Keywords:|Done: story|tests passed|\{tests\}/);
     expect(t.storyReads()).toHaveLength(1);
     expect(t.prReads()).toHaveLength(3);
@@ -130,6 +358,9 @@ describe("dpek story start --context", () => {
     expect(await t.run(["--work", "--json"])).toBe(0);
     const j = JSON.parse(t.lines[0]);
     expect(j.context.work).toEqual({ onStoryBranch: true });
+    const text = storyContext.formatStoryContext({ context: j.context, description: "", language: "nl", multi: false }, { branches: [BRANCH] });
+    expect(text).toContain("verify the test heading with the pr skill");
+    expect(text).not.toMatch(/dpek commit|--body-file|secret-string/);
     expect(t.lines[0]).not.toMatch(/secret-string|custom-task/);
     expect(j.context.description).toContain("Behoud het planning-contract.");
     expect(j.context.acceptanceCriteria).toContain("Toon de planning in volgorde.");
@@ -164,6 +395,20 @@ describe("dpek story start --context", () => {
     sh(t.dir, ["push", "origin", "main"]);
     expect(await t.run(["--work", "--base", "main", "--json"])).toBe(0);
     expect(JSON.parse(t.lines[0]).context.work.testHeading).toBe("Validatie");
+    const details = { context: JSON.parse(t.lines[0]).context, description: "", language: "nl", multi: false };
+    const start = { branches: [BRANCH] };
+    const output = storyContext.formatStoryContext(details, start);
+    expect(output).toContain('start with "## Validatie"');
+    expect(output).toContain("dpek commit --pr");
+    for (const other of [
+      storyContext.formatStoryContext({ ...details, multi: true }, start),
+      storyContext.formatStoryContext(details, { branches: [BRANCH, "feature/other"] }),
+      storyContext.formatStoryContext(details, { branches: [] }),
+      storyContext.formatStoryContext(details),
+    ]) {
+      expect(other).toContain("verify the test heading with the pr skill");
+      expect(other).not.toMatch(/dpek commit|--body-file/);
+    }
     expect(t.prReads()).toHaveLength(3);
     expect(t.storyReads()).toHaveLength(1);
   });
@@ -180,6 +425,7 @@ describe("dpek story start --context", () => {
     const out = t.lines.join("\n");
     expect(out).toContain("verify the test heading");
     expect(out).not.toContain('start with "## Tests"');
+    expect(out).not.toMatch(/dpek commit|--body-file/);
     expect(t.prReads()).toHaveLength(3);
   });
 

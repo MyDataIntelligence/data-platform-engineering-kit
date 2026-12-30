@@ -157,42 +157,40 @@ export function syncReviewTodos(ctx: Ctx, pr: number, threads: ReviewThread[], r
   return out;
 }
 
-/** What the agent does with the points, in one line; empty when nothing changed. */
+/** Only the user's request can authorize changes in response to feedback. */
+export const reviewScope = "Report only unless asked to address feedback.";
+
+/** Off-list numbers are thread IDs. On the list they are task numbers. */
 export function reviewLine(s: ReviewSync): string {
   const parts: string[] = [];
   const isSonar = new Set(s.sonar ?? []);
-  if (s.off) {
-    // no to-do list: one short line per kind, with the thread ids
-    const no = new Set((s.declined ?? []).map((d) => d.n));
-    const todo = [...isSonar].filter((n) => !no.has(n));
-    if (todo.length) parts.push(`sonar: ${todo.length} Sonar finding(s) on PR !${s.pr} (thread ${todo.join(", ")}). Without asking: a small fix, dpek commit --type fix --subject "<what>" --push, then dpek comments reply --pr ${s.pr} --reply "<thread>:fixed:fixed in <sha>: <what changed>". A false positive stays open: one line to the user (only on their word: "<thread>:wontFix:<reason>").`);
-    for (const d of s.declined ?? []) parts.push(`sonar: thread ${d.thread} (${d.rule}): the user declined this rule before${d.reason ? ` (${d.reason})` : ""}: dpek comments reply --pr ${s.pr} --reply "${d.thread}:wontFix:${d.reason || "<reason>"}"`);
-    if (s.gate) parts.push(`sonar: Quality Gate ${s.gate} on PR !${s.pr}`);
-    const people = s.added.filter((n) => !isSonar.has(n));
-    if (people.length) parts.push(`review: ${people.length} open thread(s) on PR !${s.pr} (thread ${people.join(", ")}): dpek comments get, then fix, commit, reply and resolve them without asking (skill review).`);
-    return parts.join("\n");
+  const declined = new Set((s.declined ?? []).map((d) => d.n));
+  const findings = [...isSonar].filter((n) => !declined.has(n));
+  if (findings.length) {
+    const ids = s.off ? `(thread ${findings.join(", ")})` : `(points ${findings.join(", ")})`;
+    parts.push(`sonar: ${findings.length} Sonar finding(s) on PR !${s.pr} ${ids}. Leave suspected false positives open. ${reviewScope}`);
   }
-  if (isSonar.size) {
-    const no = new Set((s.declined ?? []).map((d) => d.n));
-    const todo = [...isSonar].filter((n) => !no.has(n));
-    if (todo.length)
-      parts.push(
-        `sonar: ${todo.length} Sonar finding(s) of PR !${s.pr} are to-do point(s) ${todo.join(", ")}. Without asking: a small fix on this branch, dpek commit --type fix --subject "<what>" --push, then reply and resolve: dpek comments reply --pr ${s.pr} --reply "<thread>:fixed:fixed in <sha>: <what changed>". A false positive: do not close it; tell the user in one line why and let them decide (only on their word: --reply "<thread>:wontFix:<reason>").`,
-      );
-    for (const d of s.declined ?? []) parts.push(`sonar: point ${d.n} (${d.rule}): the user declined this rule before${d.reason ? ` (${d.reason})` : ""}: dpek comments reply --pr ${s.pr} --reply "${d.thread}:wontFix:${d.reason || "<reason>"}"`);
+  for (const d of s.declined ?? []) {
+    const id = s.off ? `thread ${d.thread}` : `point ${d.n}`;
+    const reason = d.reason ? ` (${d.reason})` : "";
+    parts.push(`sonar: ${id} (${d.rule}): previous exception${reason}. ${reviewScope}`);
   }
   if (s.gate) parts.push(`sonar: Quality Gate ${s.gate} on PR !${s.pr}`);
+
   const added = s.added.filter((n) => !isSonar.has(n));
   const people = [...added, ...s.reopened.filter((n) => !isSonar.has(n))];
   if (people.length) {
     const ns = people.join(", ");
-    const reopenedWithoutReply = people.some((n) => s.reopenedWithoutReply?.includes(n));
-    const reopenLabel = reopenedWithoutReply ? "reopened review point(s)" : "new reply";
-    parts.push(
-      `review: ${added.length ? `${added.length} open thread(s) of PR !${s.pr} are to-do point(s)` : `${reopenLabel} on PR !${s.pr}`} ${ns} (the reviewer's words; dpek todo list). Work them down without asking: fix and commit, then reply with what changed and the commit and resolve: dpek comments reply --pr ${s.pr} --reply "<thread>:fixed:<what changed> (commit <sha>)". A question or disagreement: answer and leave it open (--reply "<thread>::<answer>"), or ask the user in one line. Take the reviewer's choice unless it clashes with the story or an earlier choice of the user.`,
-    );
+    if (s.off) {
+      parts.push(`review: ${people.length} open thread(s) on PR !${s.pr} (thread ${ns}): dpek comments get. ${reviewScope}`);
+    } else {
+      const reopenedWithoutReply = people.some((n) => s.reopenedWithoutReply?.includes(n));
+      const reopenLabel = reopenedWithoutReply ? "reopened review point(s)" : "new reply";
+      const label = added.length ? `${added.length} open thread(s) of PR !${s.pr} are to-do point(s)` : `${reopenLabel} on PR !${s.pr}`;
+      parts.push(`review: ${label} ${ns} (dpek todo list). ${reviewScope}`);
+    }
   }
-  if (s.closed.length) parts.push(`review: thread(s) resolved on PR !${s.pr}: point(s) ${s.closed.join(", ")} done`);
+  if (!s.off && s.closed.length) parts.push(`review: thread(s) resolved on PR !${s.pr}: point(s) ${s.closed.join(", ")} done`);
   return parts.join("\n");
 }
 

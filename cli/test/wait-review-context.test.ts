@@ -55,7 +55,8 @@ describe("review feedback in the last PR observation", () => {
     expect(text).toContain("Monitoring is read-only");
     expect(text.indexOf(prefix)).toBeGreaterThan(text.indexOf("Monitoring is read-only"));
     expect(text).toContain("reuse the reply references shown");
-    expect(text).toContain("Run tests and show exact example inputs and results in one call. Publish separately.");
+    expect(text).not.toMatch(/Run tests|Publish separately|dpek commit|--push/);
+    expect(text).toContain("Following a PR after fixing CI means reporting new feedback, then stopping.");
     expect(text).not.toContain("comments reply");
     expect(text.split(prefix)).toHaveLength(2);
     expect(reviewText({ ...observation, threads: [ids[0], active.threads[1]] })).not.toContain(prefix);
@@ -73,6 +74,8 @@ describe("review feedback in the last PR observation", () => {
     for (const result of [active, { ...active, threads }, { ...active, more: "dpek comments get --pr 7" }]) {
       const text = reviewText(result);
       expect(text.endsWith(end)).toBe(true);
+      expect(text).toContain("Following a PR after fixing CI means reporting new feedback, then stopping.");
+      expect(text).not.toContain("Publish separately.");
       expect(text.split(end)).toHaveLength(2);
       expect(JSON.stringify(result)).not.toContain(end);
     }

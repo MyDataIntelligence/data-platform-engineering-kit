@@ -1,10 +1,38 @@
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
-import { markReplied, syncReviewTodos } from "../src/lib/reviewTodos.js";
+import { markReplied, reviewLine, syncReviewTodos } from "../src/lib/reviewTodos.js";
 import { ctxFor, fakeFetch, makeRepo, sh, type Route } from "./helpers.js";
 
 /** Without a to-do list the threads are named in one line; on a list the user asked for they are points a reply closes or parks. */
 describe("review threads and the to-do list", () => {
+  it.each([true, false])("reports feedback without granting permission to publish (list off: %s)", (off) => {
+    const base = { pr: 5, off, added: [11], reopened: [], closed: [] };
+    const people = reviewLine(base);
+    const sonar = reviewLine({ ...base, sonar: [11], gate: "failed" });
+    const past = reviewLine({ ...base, sonar: [11], declined: [{ n: 11, thread: 17, rule: "S1", reason: "generated" }] });
+    for (const text of [people, sonar, past]) {
+      expect(text).toContain("Report only unless asked to address feedback.");
+      expect(text).not.toMatch(/without asking|dpek commit|--push|dpek comments reply|:wontFix:/i);
+    }
+    expect(sonar).toContain(off ? "(thread 11)" : "(points 11)");
+    expect(past).toContain(off ? "thread 17" : "point 11");
+    expect(sonar).toContain("Quality Gate failed");
+    expect(past).toContain("S1");
+    expect(past).toContain("generated");
+    expect(past).toContain("previous exception");
+    expect(past).not.toContain("the user declined");
+    expect(past).not.toContain("Sonar finding(s)");
+    expect(reviewLine({ ...base, added: [] })).toBe("");
+  });
+
+  it("reports a reopened thread without treating it as permission to act", () => {
+    const text = reviewLine({ pr: 5, added: [], reopened: [3], reopenedWithoutReply: [3], closed: [4] });
+    expect(text).toContain("reopened review point(s) on PR !5 3");
+    expect(text).toContain("Report only unless asked to address feedback.");
+    expect(text).toContain("point(s) 4 done");
+    expect(text).not.toContain("without asking");
+  });
+
   it("no list: status and wait name the open threads, nothing is kept; a list the user asked for: status adds them in the reviewer's words, a reply resolves one and parks the question", async () => {
     const { dir } = makeRepo();
     sh(dir, ["checkout", "-b", "feature/7-csv"]);
@@ -34,9 +62,10 @@ describe("review threads and the to-do list", () => {
     ctx.env = { ...ctx.env, OPENCODE_SESSION_ID: "ses_1" };
     const plain = await run(["status"]);
     expect(plain).toContain("Open threads: 2");
-    expect(plain).toContain("process 2 open review thread(s) (dpek comments get): fix, commit, reply and resolve (skill review)");
+    expect(plain).toContain("2 open review thread(s) (dpek comments get). Report only unless asked to address feedback.");
+    expect(plain).not.toContain("fix, commit, reply");
     expect(plain).not.toContain("to-do");
-    expect(await run(["pr", "threads", "--todo"])).toContain("review: 2 open thread(s) on PR !5 (thread 11, 12): dpek comments get, then fix, commit, reply and resolve them without asking (skill review).");
+    expect(await run(["pr", "threads", "--todo"])).toContain("review: 2 open thread(s) on PR !5 (thread 11, 12): dpek comments get. Report only unless asked to address feedback.");
     expect(await run(["todo", "list"])).toMatch(/^to-do: off/);
 
     // the user asked for a list in this chat: from now on the threads are points
@@ -44,7 +73,7 @@ describe("review threads and the to-do list", () => {
     await run(["todo", "done", "1"]);
     const status = await run(["status"]);
     expect(status).toContain("Open threads: 2");
-    expect(status).toMatch(/review: 2 open thread\(s\) of PR !5 are to-do point\(s\) 2, 3 .*without asking/);
+    expect(status).toMatch(/review: 2 open thread\(s\) of PR !5 are to-do point\(s\) 2, 3 .*Report only unless asked to address feedback/);
     const list = await run(["todo", "list"]);
     expect(list).toContain("[ ] 2 review PR !5 thread 11 /src/export.py:12: Anna Test: Gebruik ; als scheidingsteken.");
     expect(list).toContain("[ ] 3 review PR !5 thread 12 (general): Ben Test: Waarom geen kopregel?");

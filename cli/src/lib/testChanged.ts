@@ -725,7 +725,10 @@ function selectAndRun(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: s
     if (plan.wide.length) stop("Tests for shared configuration were deferred. Run them in CI before continuing.");
     if (skipLine) stop("The local selection is incomplete. Check dpek test skip-here list and run on a machine that supports every selected test.");
     if (notRunHere.length || dbt.some((d) => !d.command && (d.changed.length || d.selector.length))) stop("A dbt change cannot run locally. Check the project and run the selection in its target environment.");
-    if (!runnable.length && !whole) stop("No tests selected. Check --base and tests.map or add a relevant test before retrying.");
+    if (!runnable.length && !whole) {
+      if (!changed.length) stop("No tests selected. Empty diff. Check the base. For a requested edit, verify the change is present before retesting.");
+      stop("No tests selected. Check --base and tests.map or add a relevant test before retrying.");
+    }
   }
   // A fixed team command need not include {tests}. Match the actual selection and checkout too.
   const selection = o.run && (whole || runnable.length) ? createHash("sha256").update(JSON.stringify([root, plan.tests, plan.commands, dbt.map((d) => [d.project, d.selector, d.command])])).digest("hex") : "";

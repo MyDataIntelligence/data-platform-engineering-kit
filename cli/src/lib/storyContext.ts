@@ -52,7 +52,7 @@ export interface StoryContext {
  * or arbitrary instructions from a template. Creation resolves the live target again. */
 export function localWorkHints(root: string, team: TeamConfig, started?: Record<string, unknown>): NonNullable<StoryContext["work"]> {
   const hints: NonNullable<StoryContext["work"]> = { onStoryBranch: false };
-  if (!started || typeof started.base !== "string") return hints;
+  if (!started || (started.resumed !== true && typeof started.base !== "string")) return hints;
   try {
     if (currentBranch(root) !== started.branch) return hints;
     hints.onStoryBranch = true;
@@ -61,7 +61,7 @@ export function localWorkHints(root: string, team: TeamConfig, started?: Record<
     if (runner) hints.runner = runner[0];
     // A reused branch can already have a PR to another target. Do not fetch it
     // or infer the template from the base that would apply to a new branch.
-    if (started.created !== true || typeof started.repo !== "string" || typeof started.branch !== "string") return hints;
+    if (started.created !== true || typeof started.base !== "string" || typeof started.repo !== "string" || typeof started.branch !== "string") return hints;
     const target = teamTargetFor(team, started.repo, started.branch) ?? started.base;
     const tpl = resolvePrTemplate(target, refTemplateSource(root), team);
     if (tpl) {
@@ -337,10 +337,18 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
       // Only chain on a known summary format. A wrapper such as npm test can run any test tool.
       const strict = runner && /^(?:python3? -m (?:unittest|pytest)|pytest|node --test|vitest)$/.test(runner);
       const tests = runner ? `dpek test changed --run --brief${strict ? " --require-pass" : ""} (configured runner: ${runner})` : "focused tests";
-      L.push(`Implement locally. Read code and ${guidance} together.`,
-        `Keep existing tests. Test boundary behavior separately. Run ${tests}. Verify tests ran, fix failures and retest. Print exact examples in a separate successful shell before publishing.`,
-        'Only on request for a PR with local changes: dpek commit --pr --subject "<what>" --summary-text "<why>" --body-file <tmp>',
-        `File outside repo: ${testHeading ? `start with "## ${testHeading}"` : "verify the test heading with the pr skill"}, then observed inputs and outputs only. Omit unit tests and logs. Separate comments need an explicit request.`);
+      const sequence = "Run the example in a separate successful shell.";
+      L.push(`Implement locally. Read code and ${guidance} in one shell call.`,
+        `Keep existing tests. Test boundary behavior separately. Run ${tests}. Verify required tests ran. Fix failures and retest. Run exact examples inline on final code. Print inputs and results. Check Git status, staged and unstaged diffs together. ${sequence}`);
+      if (testHeading && !multi && start?.branches.length === 1) {
+        L.push("Only on request for a PR with local changes. Use these steps for one repo, same branch and target, all edits tested and in scope. Otherwise, or for dbt or custom options, use the pr skill.",
+          `In one shell call, first write a regular file outside the repo. For its content, start with "## ${testHeading}", then reuse observed inputs and outputs only for unchanged code. Redact secrets. Omit unit tests and logs.`,
+          'Only if writing succeeded, run dpek commit --pr --subject "<what>" --summary-text "<why>" --body-file <path>',
+          "Exit 5? Ask for an explicit choice per the pr skill. Unclear result? Check before retrying.");
+      } else {
+        L.push("Only on request for a PR, verify the test heading with the pr skill.");
+      }
+      L.push("Separate comments need an explicit request.");
     }
     return L.join("\n");
   }

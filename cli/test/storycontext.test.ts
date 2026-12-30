@@ -45,6 +45,33 @@ const wiBody = {
 };
 
 describe("dpek story context", () => {
+  it("reads criteria for local work without starting a branch or writing to the story", async () => {
+    const { dir, bare } = makeRepo();
+    sh(dir, ["checkout", "-b", "feature/local"]);
+    write(dir, "pending.txt", "staged\n");
+    sh(dir, ["add", "pending.txt"]);
+    write(dir, "pending.txt", "another edit\n");
+    const state = () => ({
+      branch: sh(dir, ["branch", "--show-current"]),
+      local: sh(dir, ["for-each-ref"]),
+      remote: sh(bare, ["for-each-ref"]),
+      staged: sh(dir, ["diff", "--cached"]),
+      work: sh(dir, ["diff"]),
+    });
+    const before = state();
+    const api = fakeFetch([{
+      match: /_apis\/wit\/workitems\/7\?/,
+      respond: () => ({ body: { ...wiBody, fields: { ...wiBody.fields, "System.State": "New" }, relations: [] } }),
+    }]);
+    const { ctx, lines, errs } = ctxFor(dir, api.fn);
+    ctx.env.DPEK_AGENT = "opencode";
+    expect(await main(["story", "context", "--id", "7"], ctx)).toBe(0);
+    expect(errs).toEqual([]);
+    expect(lines.join("\n")).toContain("CSV has a total column");
+    expect(api.calls.map(call => call.method)).toEqual(["GET"]);
+    expect(state()).toEqual(before);
+  });
+
   it("prints the story, linked items and at most 15 relevant files without bodies", async () => {
     const { dir } = makeRepo();
     write(dir, "src/export/invoice_csv.py", "def build_csv(total): return total\n");

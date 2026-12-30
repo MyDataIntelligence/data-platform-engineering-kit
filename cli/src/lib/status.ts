@@ -4,7 +4,7 @@ import { NOT_SIGNED_IN_PREFIX } from "./auth.js";
 import { reviewersOf, type Reviewer } from "./prList.js";
 import { matchesPrRepository } from "./prRef.js";
 import { getThreads } from "./comments.js";
-import { isOpenThread, reviewLine, syncReviewTodos } from "./reviewTodos.js";
+import { isOpenThread, reviewLine, reviewScope, syncReviewTodos } from "./reviewTodos.js";
 import { repoClientAt, type Ctx } from "./context.js";
 import { rememberCommonDir } from "./dpekDir.js";
 import { workItemFromBranch } from "./git.js";
@@ -110,7 +110,7 @@ export function nextStep(s: StepInput): { done: string[]; next: string } {
   if (s.checks === "partial") return { done, next: "inspect the partially successful build: dpek pipeline status" };
   if (s.checks === "red") return { done, next: "fix the failing pipeline: dpek pipeline follow shows the failed step (skill pipeline)" };
   if (s.checks === "green") done.push("pipeline green");
-  if (s.openThreads > 0) return { done, next: `process ${s.openThreads} open review thread(s) (dpek comments get): fix, commit, reply and resolve (skill review)` };
+  if (s.openThreads > 0) return { done, next: `${s.openThreads} open review thread(s) (dpek comments get). ${reviewScope}` };
   if (s.checks === "none") return { done, next: "no pipeline run found yet: check dpek pipeline status, or ask for review" };
   return { done, next: "green and no open threads: report to the user; completing the PR is story-finish and their call" };
 }

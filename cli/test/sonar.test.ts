@@ -41,7 +41,10 @@ describe("Sonar comments in a pull request", () => {
 
     // dpek status: the two Sonar findings by their thread, the gate named; the person's thread is the status's own next step
     const status = await run(["status"]);
-    expect(status).toMatch(/sonar: 2 Sonar finding\(s\) on PR !5 \(thread 21, 22\)\. Without asking: a small fix, dpek commit .*--push.*fixed in <sha>.*A false positive stays open: one line to the user/);
+    expect(status).toContain("sonar: 2 Sonar finding(s) on PR !5 (thread 21, 22).");
+    expect(status).toContain("Leave suspected false positives open.");
+    expect(status).toContain("Report only unless asked to address feedback.");
+    expect(status).not.toMatch(/without asking|dpek commit|--push|dpek comments reply/i);
     expect(status).toContain("sonar: Quality Gate failed on PR !5");
     expect(status).not.toContain("to-do");
     expect(await run(["todo", "list"])).toMatch(/^to-do: off/);
@@ -55,7 +58,10 @@ describe("Sonar comments in a pull request", () => {
     // a new finding of that rule later: the agent is told the earlier decision instead of a fix
     threads = [{ ...dup, status: "fixed" }, { ...todoRule, status: "wontFix" }, gate, person, { ...todoRule, id: 25, threadContext: { filePath: "/src/other.py", rightFileStart: { line: 9 } } }];
     const again = await run(["status"]);
-    expect(again).toContain('sonar: thread 25 (python:S1135): the user declined this rule before (the TODO names its work item): dpek comments reply --pr 5 --reply "25:wontFix:the TODO names its work item"');
+    expect(again).toContain('sonar: thread 25 (python:S1135): previous exception (the TODO names its work item). Report only unless asked to address feedback.');
+    // The local journal can show the previous reply. No new reply is proposed or sent.
+    expect(again.split("\n").filter((line) => !line.startsWith("Last time: ")).join("\n")).not.toMatch(/wontFix:|dpek comments reply/);
+    expect(writes).toEqual(["reply 21", "status 21 fixed", "reply 22", "reply 22", "status 22 wontFix"]);
     expect(again).not.toMatch(/Sonar finding\(s\) on PR !5/);
 
     // learning: the duplicate-literal rule came back in PR 3 too, so it reaches the guidelines of Python files

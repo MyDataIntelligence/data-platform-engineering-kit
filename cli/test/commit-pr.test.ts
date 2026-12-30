@@ -147,6 +147,7 @@ describe("dpek commit --pr: from a fix to a filled PR in one call", () => {
       const fixture = ctxFor(dir, fakeFetch([]).fn);
       expect(await main(["commit", "--subject", "nieuwe export", ...extra], fixture.ctx, commands)).toBe(1);
       expect(fixture.errs.join(" ")).toContain("--body-file");
+      if (extra.includes(join(temp, "missing.md"))) expect(fixture.errs.join(" ")).toContain("Write a regular file outside the repository first");
       expect(sh(dir, ["branch", "--show-current"])).toBe("staging");
       expect(sh(dir, ["status", "--porcelain"])).toBe(before);
       expect(sh(bare, ["show-ref"])).toBe(refs);
