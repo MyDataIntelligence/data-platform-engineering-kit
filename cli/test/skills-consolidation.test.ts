@@ -143,6 +143,9 @@ it("keeps daily checks in the existing skills and links the detailed read-only p
   expect(skill("pr")).toContain("general observation or plain text");
   expect(skill("pr")).toContain("Run a safe local check for requested proof.");
   expect(skill("pr")).toContain("Missing image? Ask.");
+  expect(skill("review").split("## Steps")[0]).toContain("PR proof only? Use `pr`.");
+  expect(skill("review")).toContain("Save `result.md`");
+  expect(skill("review")).toContain("--evidence-file result.md --verify-head");
   for (const [name, file, needles] of [
     ["code", "impact", ["--references", "--keep", "--only"]],
     ["test", "preflight", ["baseline", "temporary", "restore"]],
