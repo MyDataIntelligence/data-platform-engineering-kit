@@ -5,13 +5,13 @@ description: "Runs Fabric, Robot, local and deploy tests. Compares JSON exports 
 # Test and deploy
 
 ## When
+Choose one unless asked for both. Components together? Run the chain. Never guess paths.
+Use existing local checks. One component's output or export? Run its test. Stop at that component. No chain.
 Failure? Run that test before edits, even on a clean tree. Fix the cause and rerun. Push if asked with `dpek commit --type fix --subject "<what>" --push`.
 
 ## Steps
-### Checks
-Match proof to scope. CD only? `dpek criteria plan --id 123 --only cd`. `dpek pipeline verify --run 123 --step "<task>"` checks HEAD. Restore temporary edits per [preflight](references/preflight.md).
-Use existing local checks. One component's output or export? Run its test. Stop at that component. Components together? Run the chain. Never guess paths.
-Record input and commit. Omit sensitive data. Keep short, safe output intact with version. Save only requested I/O in a regular temp file outside the repo. Copy it verbatim. Only for requested PR evidence use `dpek pr update --pr 42 --evidence-file <f>`. Only observed I/O. No headings, counts or logs. Add `--verify-head` after pushing a fix. For `AC-12:` add `--evidence-for AC-12` with one proof line. Omit for plain text. Keep prior proof. Never invent links.
+CD only? `dpek criteria plan --id 123 --only cd`. `dpek pipeline verify --run 123 --step "<task>"` checks HEAD. Restore temporary edits per [preflight](references/preflight.md).
+Record input and commit. Omit sensitive data. Keep short, safe output intact with version. Save only requested I/O in a regular file outside the repo. Copy it verbatim. Only for requested PR evidence use `dpek pr update --pr 42 --evidence-file <f>`. Only observed I/O. No headings, counts or logs. Add `--verify-head` after pushing a fix. For `AC-12:` add `--evidence-for AC-12` with one proof line. Omit for plain text. Keep prior proof. Never invent links.
 
 ### Preflight
 1. Offline: `dpek preflight`. Fix and rerun.

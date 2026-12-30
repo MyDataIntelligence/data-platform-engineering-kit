@@ -136,6 +136,9 @@ it("keeps daily checks in the existing skills and links the detailed read-only p
   expect(skill("test")).toContain("Copy it verbatim.");
   expect(skill("pipeline").split("## Steps")[0]).toContain("For a requested push use `dpek commit");
   expect(skill("test")).toContain("Run its test. Stop at that component.");
+  const scope = skill("test").split("## Steps")[0];
+  expect(scope).toContain("Choose one unless asked for both.");
+  expect(scope).toContain("Stop at that component. No chain.");
   expect(skill("test")).toContain("Omit for plain text.");
   expect(skill("pr")).toContain("general observation or plain text");
   for (const [name, file, needles] of [
