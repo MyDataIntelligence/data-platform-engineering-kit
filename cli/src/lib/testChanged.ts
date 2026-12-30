@@ -693,7 +693,7 @@ function selectAndRun(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: s
     }
     for (const w of plan.wide) lines.push(`not chosen: ${w.file} is named by ${w.tests} test files (more than ${MAX_CONFIG_TESTS}: a shared file); the pipeline runs them`);
     if (plan.unmapped.length) {
-      lines.push(`no test found for: ${plan.unmapped.join(", ")}`, "Run a focused example if allowed. Show the result or report what remains untested.");
+      lines.push(`no test found for: ${plan.unmapped.join(", ")}`, "Run a focused example if allowed. For one output test the component. For integration test the chain. Show the result or report what remains untested.");
     }
   }
   // more than half of the suite is the pipeline's job, not a local check; only when the user asks (--all)

@@ -141,6 +141,8 @@ it("keeps daily checks in the existing skills and links the detailed read-only p
   expect(scope).toContain("Stop at that component. No chain.");
   expect(skill("test")).toContain("Omit for plain text.");
   expect(skill("pr")).toContain("general observation or plain text");
+  expect(skill("pr")).toContain("Run a safe local check for requested proof.");
+  expect(skill("pr")).toContain("Missing image? Ask.");
   for (const [name, file, needles] of [
     ["code", "impact", ["--references", "--keep", "--only"]],
     ["test", "preflight", ["baseline", "temporary", "restore"]],
