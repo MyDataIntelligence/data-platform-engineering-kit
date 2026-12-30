@@ -458,6 +458,8 @@ describe("error handling, logging and reuse: in guidelines show, and as notes in
       const line = formatGuidelines(rules, compact).split("\n").find((s) => s.startsWith("- Reuse first:"));
       expect(line).toContain("for a rename");
       expect(line).toContain("Extend the nearest test suite when it fits");
+      expect(line).toContain("Asked to preserve existing tests?");
+      expect(line).toContain("a separate test file if allowed");
     }
     sh(dir, ["switch", "-q", "-c", "feature/123-validation"]);
     write(dir, paths[0], "def is_valid(name):\n    return bool(name)\n");

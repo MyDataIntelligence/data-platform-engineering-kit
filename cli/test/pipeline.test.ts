@@ -734,6 +734,8 @@ describe("pipeline logs --failed: branch history is optional only for an explici
     const { ctx, errs, f } = ctxWith([prList, history]);
     expect(await main(["pipeline", "logs", "--failed"], ctx, commands)).toBe(1);
     expect(errs.join("\n")).toMatch(/repository.*local.*log.*--run/i);
+    expect(errs.join("\n")).toContain("##[error]");
+    expect(errs.join("\n")).toContain("case-insensitive");
     expect(f.calls.some(c => /timeline|\/logs\//.test(c.url))).toBe(false);
   });
 

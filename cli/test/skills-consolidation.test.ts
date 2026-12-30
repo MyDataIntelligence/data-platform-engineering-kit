@@ -132,6 +132,8 @@ it("keeps daily checks in the existing skills and links the detailed read-only p
     story: "--dry-run", test: "dpek pipeline verify",
   })) expect(skill(name), name).toContain(needle);
   expect(skill("pipeline")).toContain("exact error code and failing line, redacted");
+  expect(skill("pipeline")).toContain("grep -inC2 error");
+  expect(skill("test")).toContain("Copy it verbatim.");
   expect(skill("pipeline").split("## Steps")[0]).toContain("For a requested push use `dpek commit");
   expect(skill("test")).toContain("Run its test. Stop at that component.");
   expect(skill("test")).toContain("Omit for plain text.");

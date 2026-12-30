@@ -18,7 +18,7 @@ Check status/diff/index in one call. Commit stages all. Mixed? Add `--only <file
 Proof? `dpek pipeline verify --run 123 --step "<task>"`. 401/403? Compare identities.
 ### Failures
 CI logs alone do not prove local failure. On green, save privately via `dpek insights remember --error <id> --cause "<why>" --fix "<change>" --proof "<test>"`. Share only if asked. Include the cause in requested PR proof.
-1. CI without logs? `dpek pipeline logs --failed` (or `--run 123` or link). Lookup failed? Check supplied local logs, build and timeline. Cite the source. Tests: `dpek pipeline tests --run 123 --history 1`. Robot: `dpek robot logs --run 123`. Follow wrapper to child. [Details](references/diagnose.md).
+1. CI without logs? `dpek pipeline logs --failed` (or `--run 123` or link). Lookup failed? Check local build, timeline and full logs (`grep -inC2 error`). Cite source. Tests: `dpek pipeline tests --run 123 --history 1`. Robot: `dpek robot logs --run 123`. Follow wrapper to child. [Details](references/diagnose.md).
 2. Compare working code. Probe real input, runtime and identity. Remote only? `dpek pipeline since-green --run <id>`. Fabric: `dpek fabric failures --workspace W --since-green`. Protected? Topic branch and PR only on request. A push alone excludes PR edits.
 3. Wait for automatic CI. Before queuing see `dpek pipeline run-again --run 123 --plan`. Verify repos, branch, SHA, parameters and scope. Log each checkout SHA.
 4. Authorized new run? `dpek pipeline run-again --run 123 --commit latest`. Same revision? Use `--commit same`. Retry transient infrastructure once without code changes.

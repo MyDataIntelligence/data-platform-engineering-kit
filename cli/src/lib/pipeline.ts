@@ -1213,7 +1213,7 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
     selection.builds = scoped.builds;
     build = selection.builds.find((b) => b.status === "completed" && b.result === "failed");
     if (!build && scoped.uncertain)
-      throw new DpekError("cannot confirm the repository of every run. First check any supplied local build records, timeline and logs in the checkout. Report their source. For a confirmed run use dpek pipeline logs --failed --run <id>.");
+      throw new DpekError("cannot confirm the repository of every run. Check supplied local build records, timeline and logs. Search the full log for ##[error] (case-insensitive). Quote the first underlying error with its code and source, redacting secrets. For a confirmed run use dpek pipeline logs --failed --run <id>.");
     if (!build) return "no failed run on this branch";
   }
   const branch = shortBranch(build.sourceBranch ?? "");

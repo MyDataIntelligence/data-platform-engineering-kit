@@ -350,7 +350,7 @@ export function formatCodeRules(r: CodeRules, paths: string[], compact = false):
   const example = compact ? `"prefix '_orders' starts with '_': use orders instead"` : `"pipeline_name '_orders' starts with '_': set file_name_prefix to a name starting with a letter"`;
   const messageStyle = compact && r.messageStyle === DEFAULT_MESSAGE_STYLE ? "what broke + value, and fix (file, key or parameter, valid example)" : r.messageStyle;
   out.push(`- Error messages and error logs: ${messageStyle}, ${LANGUAGE[r.messageLanguage.toLowerCase()] ?? `in ${r.messageLanguage}`}. E.g. ${example}. Never a bare raise.`);
-  if (r.preferExistingFiles) out.push("- Reuse first: extend existing code. New source files only for a rename or if none fit. Extend the nearest test suite when it fits. Keep existing checks.");
+  if (r.preferExistingFiles) out.push("- Reuse first: extend existing code. New source files only for a rename or if none fit. Extend the nearest test suite when it fits. Keep existing checks. Asked to preserve existing tests? Use a separate test file if allowed.");
   return out;
 }
 
