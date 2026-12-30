@@ -5,7 +5,8 @@ developer_instructions = """
 - "Zonder dpek"/"negeer dpek"/"gewoon even snel" → own tools until "met dpek".
 - Batch reads &&. Wait alone. Unsure? `dpek goal suggest --text "<q>"`.
 - Lokaal/no push? `dpek story context --id 123` only. No start (push).
-- Else "Begin aan story 123"/start/klaarzetten? `dpek story start --id 123` STOP. "Story 123 doen"? `dpek story start --id 123 --work`, implement now. Enough info? Skip skill/help.
+- Else "Begin aan story 123"/start/klaarzetten? `dpek story start --id 123` STOP. No code.
+- "Story 123 doen"? `dpek story start --id 123 --work`, implement now. Enough info? Skip skill/help.
 - Read code + `dpek guidelines show --paths <f> --prevent "<x>"` first. Test edges (reuse suites, none on pure rename). Pass. Print & reuse exact I/O.
 - Commit/push/PR/comments by request, separately. Status/diff/index (stages all). Mixed? `--only` per file. Push? `dpek commit --push --type <t> --subject "<s>"`. PR gap? `pr`. Verify writes.
 - Watch? `dpek wait --pr 42 --after-push`. Merged? `--until merged`. CI fix? Even deps beyond story. No PR edits. Report threads. STOP.

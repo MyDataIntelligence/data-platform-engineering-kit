@@ -133,6 +133,7 @@ it("keeps daily checks in the existing skills and links the detailed read-only p
   })) expect(skill(name), name).toContain(needle);
   expect(skill("pipeline")).toContain("exact error code and failing line, redacted");
   expect(skill("pipeline")).toContain("grep -inC2 error");
+  expect(skill("pipeline")).toContain("Match local builds to branch and commit.");
   expect(skill("test")).toContain("Copy it verbatim.");
   expect(skill("pipeline").split("## Steps")[0]).toContain("For a requested push use `dpek commit");
   expect(skill("test")).toContain("Run its test. Stop at that component.");
@@ -143,7 +144,7 @@ it("keeps daily checks in the existing skills and links the detailed read-only p
   expect(skill("research")).toContain("Separate support from live verification");
   expect(skill("test")).toContain("Omit for plain text.");
   expect(skill("pr")).toContain("general observation or plain text");
-  expect(skill("pr")).toContain("Run a safe local check for requested proof.");
+  expect(skill("pr").split("## Steps")[0]).toContain("Run a safe local check for requested proof.");
   expect(skill("pr")).toContain("Missing image? Ask.");
   expect(skill("review").split("## Steps")[0]).toContain("PR proof only? Use `pr`.");
   expect(skill("review")).toContain("Save `result.md`");

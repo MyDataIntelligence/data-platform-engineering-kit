@@ -85,7 +85,7 @@ describe("OpenCode 2 skill catalogue", () => {
       expect(text.indexOf("dpek story context --id 123")).toBeLessThan(text.indexOf("dpek story start --id 123"));
     }
     expect(story).toContain("“Begin aan”, “start” or “klaarzetten” alone? Use Start and stop.");
-    expect(implementation).toContain("“Begin aan” or “start” alone? Use `story` and stop after branch setup.");
+    expect(implementation.split("## Steps")[0]).toContain("“Begin aan” or “start” alone? Use `story` and stop after branch setup.");
     expect(implementation).toContain("Keep original tests. Add boundary cases to the nearest suite.");
     expect(implementation).toContain("dpek impact --scope");
     expect(implementation.split("## Steps")[0]).toContain("Do not ask again for a requested commit, push or PR.");

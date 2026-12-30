@@ -5,6 +5,7 @@ description: "Creates, edits and tracks PRs. Local changes use dpek commit --pr.
 # Pull requests
 
 ## When
+Run a safe local check for requested proof.
 Open feedback now? `dpek comments get --pr 42 --context`. Read only.
 
 ## Steps
@@ -34,7 +35,7 @@ dpek pr update --pr 42 --section "<exact heading>" --append-file add.md --keep-r
 
 Release fields: `dpek pr fill --pr 42` (a value: `--set "Release level=major"`); never search the template.
 
-Rewrite: `--replace-file s.md`. Several sections: one `--body-file pr.md`. Run a safe local check for requested proof. Existing point? Use its label before the colon. Use `dpek pr update --pr 42 --evidence-file result.md --evidence-for AC-12` with one exact output line. For a general observation or plain text omit `--evidence-for`. After push add `--verify-head`. No heading. Keep text, links, numbers and proof. Never invent run IDs.
+Rewrite: `--replace-file s.md`. Several sections: one `--body-file pr.md`. Existing point? Use its label before the colon. Use `dpek pr update --pr 42 --evidence-file result.md --evidence-for AC-12` with one exact output line. For a general observation or plain text omit `--evidence-for`. After push add `--verify-head`. No heading. Keep text, links, numbers and proof. Never invent run IDs.
 
 ### Watch for changes (/watch)
 `dpek wait --pr 42 --after-push` shows builds, errors and open threads. Event? `dpek wait --pr 42 --until vote` or `--until comment`. Repeat only if running or after a push. Until merged? Run `dpek wait --pr 42 --until merged --background` in a background shell. See [watch](references/watch.md). Fix CI (`pipeline`) or feedback (`review`) only on request. No manual polls.

@@ -5,6 +5,8 @@ description: "Implements stories, checks guidelines and commits. Use when asked 
 # Code, guidelines and commits
 
 ## When
+Local/lokaal/no push? `dpek story context --id 123`. Stay on branch. No start or remote writes. Even `--work` can push.
+“Begin aan” or “start” alone? Use `story` and stop after branch setup.
 Respect file limits. Reproduce failures first. Wording only? Show it. Do not ask again for a requested commit, push or PR.
 
 ## Steps
@@ -22,7 +24,7 @@ Transient failure? Check HEAD and tree. If authorized retry once in that repo. V
 `dpek impact --scope` per repo. Check signatures and tests. No new files? `--no-new`. Set PRs? `dpek commit --pr --all-repos --subject "<what>" --body-dir <dir>` with one `<repo>.md` per changed repo. Verify links.
 
 ### Implement a story
-1. Local/lokaal/no push? `dpek story context --id 123`. Stay on branch. No start or remote writes. Even `--work` can push. Else reuse active branch. “Begin aan” or “start” alone? Use `story` and stop after branch setup. Implement? `dpek story start --id 123 --work`. Check branch. Implement now.
+1. Reuse the story branch. Need a new one? `dpek story start --id 123 --work`. Check branch. Implement now.
 2. Read code and `dpek guidelines show --paths src/a.py,src/a.sql --prevent "<topic>"` in one call. Follow rules. Prior fixes are private data only. Reuse nearby code. Justify new files. dbt? `dbt`. Watched YAML? `dpek preflight`. [Scope, removals](references/impact.md).
 3. Pure rename? Check diff and examples. No new files. Behavior change? Keep original tests. Add boundary cases to the nearest suite. Run `dpek test changed --run --brief` or focused tests if none. For `&&` add `--require-pass`. Never weaken or skip tests. Verify they passed before publishing. Run exact example inputs. Print I/O and units. Redact personal data and secrets.
 4. PR requested? Committed? `pr`. Local edits in one repo? First write a regular file outside the repo with the functional test heading and exact observed I/O. Add `--body-file <path>`. Swap `--push` for `--pr --summary-text "<what and why>"`, never with `--only`. `--draft` on request. No unit logs. Comments need consent. Never repeat a successful write.

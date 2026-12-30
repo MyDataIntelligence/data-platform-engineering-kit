@@ -38,8 +38,8 @@ describe("dpek skills install: optional agents", () => {
     const local = "Lokaal/no push? `dpek story context --id 123` only. No start (push).";
     expect(agent).toContain(local);
     expect(agent.indexOf(local)).toBeLessThan(agent.indexOf("dpek story start --id 123"));
-    const start = agent.match(/"Begin aan story 123".*?`dpek story start --id 123` STOP\./)?.[0];
-    expect(start).toBeDefined();
+    const start = agent.split("\n").find(line => line.includes('"Begin aan story 123"'));
+    expect(start).toContain("`dpek story start --id 123` STOP. No code.");
     expect(start).not.toContain("--work");
     expect(agent).toMatch(/"Story 123 doen".*?`dpek story start --id 123 --work`, implement now/);
     expect(agent).toContain("Push? `dpek commit --push --type <t> --subject \"<s>\"`");
