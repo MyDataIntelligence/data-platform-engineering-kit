@@ -10,6 +10,8 @@ const branch = "feature/report";
 const teamPath = ".agents/skills/_shared/references/team.yaml";
 const push = ["commit", "--type", "fix", "--subject", "report", "--push"];
 const pr = ["commit", "--pr", "--subject", "report", "--draft"];
+// A worktree can have CRLF even when the file in the commit and the original fixture use LF.
+const checkReadme = String.raw`if (fs.readFileSync("README.md", "utf8").replace(/\r\n/g, "\n") !== "x\n") process.exit(1);`;
 const clean = { secrets: { issues: [] }, agentic: { files: [{ path: "report.py", issues: [] }] } };
 const issue = { ...clean, agentic: { files: [{ path: "report.py", issues: [{ ruleKey: "python:S1481", line: 2, message: "Unused variable" }] }] } };
 const secret = { secrets: { issues: [{ file: "report.py", ruleKey: "secrets:S6706", description: "Private key", maskedSecret: "private-value" }] }, agentic: null };
@@ -94,7 +96,7 @@ describe("Sonar before publication", () => {
   it("checks --only in the tested checkout before installing its commit on the user's branch", async () => {
     const python = process.platform === "win32" ? "python" : "python3";
     const t = setup(issue, `tests:\n  command: "${python} -B -m unittest -q {tests}"\n`,
-      'if (fs.readFileSync("README.md", "utf8") !== "x\\n" || !fs.readFileSync("report.py", "utf8").includes("return 2")) process.exit(1);');
+      checkReadme + 'if (!fs.readFileSync("report.py", "utf8").includes("return 2")) process.exit(1);');
     write(t.dir, "tests/__init__.py", "");
     write(t.dir, "tests/test_report.py", "import unittest\nfrom report import report\nclass TestReport(unittest.TestCase):\n    def test_return(self): self.assertEqual(report(), 2)\n");
     sh(t.dir, ["add", "tests"]);
@@ -186,9 +188,10 @@ describe("Sonar before publication", () => {
     expect(t.refs()).toBe(before);
   });
 
-  it.each([false, true])("isolates untracked files even when hidden, additional tracked edits = %s", async tracked => {
-    const t = setup(issue, "", 'if (fs.existsSync("local.txt") || fs.readFileSync("README.md", "utf8") !== "x\\n") process.exit(1);');
+  it.each([[false, false], [false, true], [true, false], [true, true]])("isolates untracked files even when hidden, tracked edits = %s, autocrlf = %s", async (tracked, crlf) => {
+    const t = setup(issue, "", checkReadme + 'if (fs.existsSync("local.txt")) process.exit(1);');
     commitReport(t.dir);
+    sh(t.dir, ["config", "core.autocrlf", String(crlf)]);
     sh(t.dir, ["config", "status.showUntrackedFiles", "no"]);
     write(t.dir, "local.txt", "untracked\n");
     if (tracked) {

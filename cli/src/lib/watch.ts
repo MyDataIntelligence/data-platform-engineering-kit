@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "./proc.js";
 import { deliver } from "./notifyPolicy.js";
 import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { uptime } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { branchRef, findActivePr, type AdoClient, type AdoRemote } from "./ado.js";
 import { getRequestedPr, matchesPrRepository, prIdIn, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
 import { sawActivePr } from "./prTarget.js";
@@ -791,7 +791,7 @@ export type Spawner = (root: string, id: string) => number | undefined;
 
 /** Starts `dpek watch _run --id ID` detached; no daemon stays behind (the process ends with the watch). */
 export const spawnDetached: Spawner = (root, id) => {
-  const child = spawn(process.execPath, [process.argv[1], "watch", "_run", "--id", id], { cwd: root, detached: true, stdio: "ignore", windowsHide: true });
+  const child = spawn(process.execPath, [process.argv[1], "watch", "_run", "--id", id], { cwd: resolve(root), detached: true, stdio: "ignore", windowsHide: true });
   child.unref();
   return child.pid;
 };

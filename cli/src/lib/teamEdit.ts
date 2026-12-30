@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { repoRoot } from "./git.js";
@@ -57,7 +57,7 @@ export function editTarget(ctx: Ctx, o: { template?: PreviewKind; repo?: string;
     if (matches.length > 1) throw new DpekError(`'${requested}' names more than one repository in this set`);
     local = matches[0].path;
   } else if (requested) {
-    local = repoRoot(ctx.cwd);
+    local = resolve(repoRoot(ctx.cwd));
   } else {
     local = set?.repos.find((r) => existsSync(join(r.path, TEAM_FILE)))?.path ?? ctx.cwd;
   }

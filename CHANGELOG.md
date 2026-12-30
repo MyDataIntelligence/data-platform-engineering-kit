@@ -7,6 +7,7 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 - DPEK automatically checks the committed change against the target branch with the SonarQube CLI before pushing code or opening a pull request. The same check applies when an agent or subagent runs the command.
 - Sonar findings stop publication and show what to fix. Team exceptions apply to code findings only. The staged secret check still runs before a commit.
 - DPEK reports missing or incomplete analysis in Sonar projects. The SonarCloud Quality Gate still runs in CI.
+- On Windows, `dpek team edit --repo` and the background watcher now use native paths for local repositories.
 
 ## 1.5.0
 
