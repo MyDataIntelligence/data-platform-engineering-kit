@@ -338,7 +338,9 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
       const strict = runner && /^(?:python3? -m (?:unittest|pytest)|pytest|node --test|vitest)$/.test(runner);
       const tests = runner ? `dpek test changed --run --brief${strict ? " --require-pass" : ""} (configured runner: ${runner})` : "focused tests";
       const sequence = "Run the example in a separate successful shell.";
-      L.push(`Implement locally. Read code and ${guidance} in one shell call.`,
+      // --work requests context. A start-only request still ends at branch setup.
+      L.push('Setup only ("begin aan", "start", "klaarzetten")? STOP. Report branch and state. No file edits.',
+        `Implement locally only if the user requested code changes. Read code and ${guidance} in one shell call.`,
         `Keep existing tests. Test boundary behavior separately. Run ${tests}. Verify required tests ran. Fix failures and retest. Run exact examples inline on final code. Print inputs and results. Check Git status, staged and unstaged diffs together. ${sequence}`);
       if (testHeading && !multi && start?.branches.length === 1) {
         L.push("Only on request for a PR with local changes. Use these steps for one repo, same branch and target, all edits tested and in scope. Otherwise, or for dbt or custom options, use the pr skill.",
