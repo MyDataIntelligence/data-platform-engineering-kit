@@ -79,7 +79,7 @@ export const SUBS: Record<string, string[]> = {
   standup: [],
   handoff: [],
   resume: [],
-  budget: ["show", "monthly", "convert", "set", "raise", "off"],
+  budget: ["show", "monthly", "convert", "set", "edit", "raise", "off"],
   jobs: ["add", "start", "update", "done", "answer", "card", "list", "clear"],
   chat: ["start", "send", "status", "result", "wait", "open", "list", "requests"],
   chats: ["close-idle", "list"],

@@ -5,7 +5,7 @@ import { configHome } from "../lib/configHome.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import type { JobQuestion } from "../lib/jobs.js";
-import { budgetFile, dollarLine, type Budget } from "../lib/budget.js";
+import { budgetFile, dollarLine, storedBudget } from "../lib/budget.js";
 import { folderKey } from "../lib/newChat.js";
 import { answerSession } from "../lib/opencodeApi.js";
 import { answerValue } from "./jobs.js";
@@ -88,13 +88,9 @@ function readStatus(env: NodeJS.ProcessEnv, folder: string): AgentStatus | undef
 }
 
 /** The budget note of the chat in `folder` (`<config home>/sessions/<key>.budget.json`), when a budget is set. */
-function readBudgetNote(env: NodeJS.ProcessEnv, folder: string) {
-  try {
-    const b = JSON.parse(readFileSync(budgetFile(env, folder), "utf8")) as Budget;
-    return b.state ? { ...b.state, limit: b.limit } : undefined;
-  } catch {
-    return undefined;
-  }
+function readBudgetNote(env: NodeJS.ProcessEnv, folder: string, session?: string) {
+  const b = storedBudget(budgetFile(env, folder), session);
+  return b?.state ? { ...b.state, limit: b.limit } : undefined;
 }
 
 /**
@@ -122,7 +118,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const st = readStatus(ctx.env, folder);
   if (sub === "status") {
     // the chat budget of the folder (no request: what the last reading of the chat noted), so the bar can show it next to the status
-    const budget = readBudgetNote(ctx.env, folder);
+    const budget = readBudgetNote(ctx.env, folder, st?.session);
     // the to-do list of the chat of this folder's window, and only that one (a chat without a list shows none): local files only
     const point = readPointer(ctx.env, st?.session);
     const todoList = point ? readList({ key: point.key, label: point.label, file: point.file }) : undefined;

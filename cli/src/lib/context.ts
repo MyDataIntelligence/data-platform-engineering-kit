@@ -7,6 +7,8 @@ import { clientReadsFor } from "./prTarget.js";
 export interface Ctx {
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** A budget command from a specific OpenCode tab, even before its first turn. */
+  budgetSession?: string;
   fetch: FetchFn;
   exec?: Exec;
   /** Token cache file override (tests). */

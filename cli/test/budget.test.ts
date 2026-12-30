@@ -384,6 +384,85 @@ describe("personal monthly USD budget and dollar limits", () => {
     return w;
   }
 
+  it("edits a dollar limit in place, even when a different tab last ran in the same folder", async () => {
+    const { ctx, dir, lines, state, later } = credits(8000);
+    const command = async (id: string, ...args: string[]) => {
+      expect(await main(["budget", ...args, "--session", id, "--json"], ctx)).toBe(0);
+      return JSON.parse(lines.at(-1)!);
+    };
+    await main(["budget", "monthly", "200"], ctx);
+    size(ctx.env.DPEK_CONFIG_HOME!, dir, { sessionID: "ses_a" });
+    await main(["budget", "set", "--usd", "10"], ctx);
+    state.used += 420;
+    later();
+    expect((await command("ses_b", "edit", "--usd", "4")).state).toMatchObject({ chatUsedUsd: 0, limitUsd: 4 });
+    size(ctx.env.DPEK_CONFIG_HOME!, dir, { sessionID: "ses_b" });
+    const a = await command("ses_a", "edit", "--usd", "12,50");
+    expect(a.budget).toMatchObject({ sessionID: "ses_a", base: { used: 8000 }, stepUsd: 12.5 });
+    expect(a.state).toMatchObject({ limitUsd: 12.5, chatUsedUsd: 4.2, limit: 6.25 });
+    expect((await command("ses_b", "show")).state).toMatchObject({ chatUsedUsd: 0, limitUsd: 4 });
+    expect((await command("ses_a", "off")).budget.off).toBe(true);
+    await main(["budget", "show", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!).state).toMatchObject({ off: false, limitUsd: 4 });
+    expect((await command("ses_a", "show")).budget.off).toBe(true);
+    expect((await command("ses_a", "set", "--usd", "8")).state.chatUsedUsd).toBe(0);
+  });
+
+  it("keeps the original allowance reading on an edit and leaves it alone on invalid input or dry-run", async () => {
+    const { ctx, dir, lines, state } = world();
+    size(ctx.env.DPEK_CONFIG_HOME!, dir, { sessionID: "ses_x" });
+    await main(["budget", "set", "5%"], ctx);
+    state.used += 40;
+    const before = readFileSync(budgetFile(ctx.env, dir), "utf8");
+    for (const args of [["0"], ["1", "--session", "../bad"], ["2", "--session", "manual"], ["--usd", "1.555"], ["5%", "--usd", "1"]])
+      expect(await main(["budget", "edit", ...args], ctx)).not.toBe(0);
+    expect(await main(["budget", "monthly", "300", "--session", "ses_x"], ctx)).not.toBe(0);
+    expect(await main(["budget", "edit", "5", "--dry-run"], ctx)).toBe(0);
+    expect(readFileSync(budgetFile(ctx.env, dir), "utf8")).toBe(before);
+    expect(await main(["budget", "edit", "4,5%", "--json"], ctx)).toBe(0);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ budget: { step: 4.5, state: { level: "warning" } }, state: { limit: 4.5, chatPercent: 4 } });
+  });
+
+  it("keeps an earlier timestamp during an offline edit, and resumes measuring from the same first credit", async () => {
+    const { ctx, dir, lines, state, later } = credits(8000);
+    await main(["budget", "monthly", "200"], ctx);
+    ctx.env.OPENCODE_SESSION_ID = "ses_own";
+    size(ctx.env.DPEK_CONFIG_HOME!, dir, { sessionID: "ses_other", costUsd: 99 });
+    await main(["budget", "set", "--usd", "10"], ctx);
+    state.used += 420;
+    later();
+    await main(["budget", "show", "--json"], ctx);
+    const previous = JSON.parse(lines.at(-1)!).budget.state;
+    expect(previous.chatUsedUsd).toBe(4.2);
+    state.status = 503;
+    later();
+    await main(["budget", "edit", "--usd", "5", "--json"], ctx);
+    const edited = JSON.parse(lines.at(-1)!);
+    expect(edited.budget).toMatchObject({ sessionID: "ses_own", state: { chatUsedUsd: 4.2, level: "warning", at: previous.at, limitUsd: 5 } });
+    expect(edited.state.chatUsedUsd).toBeUndefined();
+    state.status = 200;
+    state.used += 30;
+    await main(["budget", "show", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!).state).toMatchObject({ chatUsedUsd: 4.5 });
+  });
+
+  it("retains a folder-only budget on upgrade and never displays it in another session's status", async () => {
+    const { ctx, dir, lines } = credits(8000);
+    const f = budgetFile(ctx.env, dir);
+    mkdirSync(dirname(f), { recursive: true });
+    const old = { sessionID: "ses_old", limit: 6, step: 6, state: { chatPercent: 4.2, level: "ok", at: "before" } };
+    writeFileSync(f, JSON.stringify(old));
+    await main(["budget", "edit", "5", "--session", "ses_new"], ctx);
+    const status = join(dirname(f), `${folderKey(dir)}.agent.json`);
+    for (const id of ["ses_old", "ses_new", "ses_blank"]) {
+      writeFileSync(status, JSON.stringify({ schema: 1, directory: dir, session: id, state: "working" }));
+      await main(["session", "status", "--folder", dir, "--json"], ctx);
+      const note = JSON.parse(lines.at(-1)!).budget;
+      if (id === "ses_blank") expect(note).toBeUndefined();
+      else expect(note.limit).toBe(id === "ses_old" ? 6 : 5);
+    }
+  });
+
   it("saves the month in the personal settings, preserving other options, without a chat limit or a usage call", async () => {
     const { ctx, dir, lines, calls } = world();
     const settings = join(ctx.env.DPEK_CONFIG_HOME!, "settings.json");

@@ -336,11 +336,35 @@ export interface Budget {
 /** The chat that runs here: the folder of the opencode 2.0 size file, else this folder. */
 function chatOf(ctx: Ctx): { sessionID: string; dir: string; costUsd?: number } {
   const s = sessionSize(ctx);
+  const own = ctx.env.OPENCODE_SESSION_ID?.trim();
+  const id = ctx.budgetSession ?? (!ctx.env.DPEK_JOB && own && validBudgetSession(own) ? own : undefined);
+  if (id && id !== s?.sessionID) return { sessionID: id, dir: ctx.cwd };
   return s ? { sessionID: s.sessionID, dir: s.directory, costUsd: (s.costUsd || 0) + (s.subagentCostUsd || 0) } : { sessionID: "manual", dir: ctx.cwd };
 }
 
 /** `<config home>/sessions/<folder key>.budget.json`: the budget of the chat in that folder (never in a work folder). */
 export const budgetFile = (env: NodeJS.ProcessEnv, dir: string) => join(configHome(env), "sessions", `${folderKey(dir)}.budget.json`);
+
+export const validBudgetSession = (id: string) => typeof id === "string" && /^[\w-][\w.-]{0,79}$/.test(id) && id !== "manual";
+
+// Keep the folder note for older clients. A tab owns its budget even after another tab runs in the same folder.
+const sessionFile = (file: string, id: string) => validBudgetSession(id) ? join(dirname(file), `budget-${id}.json`) : undefined;
+
+function stored(file?: string): Budget | undefined {
+  if (!file) return;
+  try {
+    const b = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as Budget;
+    if (typeof b?.sessionID === "string" && Number.isFinite(b.limit) && b.limit > 0) return b;
+  } catch {
+    /* no reading yet */
+  }
+}
+
+/** Only use the folder note when it belongs to this session or the caller has no session ID. */
+export function storedBudget(file: string, id?: string): Budget | undefined {
+  const b = (id ? stored(sessionFile(file, id)) : undefined) ?? stored(file);
+  return !id || b?.sessionID === id ? b : undefined;
+}
 
 /** Updating the personal month changes the displayed share, never the dollar limit or which warnings were sent. */
 function reprice(b: Budget, month?: number): void {
@@ -356,13 +380,7 @@ function reprice(b: Budget, month?: number): void {
 function readBudget(ctx: Ctx): { file: string; chat: ReturnType<typeof chatOf>; b?: Budget } {
   const chat = chatOf(ctx);
   const file = budgetFile(ctx.env, chat.dir);
-  let b: Budget | undefined;
-  try {
-    b = JSON.parse(readFileSync(file, "utf8")) as Budget;
-  } catch {
-    /* none yet */
-  }
-  if (b && b.sessionID !== chat.sessionID) b = undefined; // another chat: its own budget
+  let b = storedBudget(file, chat.sessionID);
   if (b?.limitUsd) reprice(b, monthlyBudget(ctx.env));
   if (!b) {
     const limit = defaultLimit(ctx.env);
@@ -386,15 +404,18 @@ const saveBudget = (file: string, b: Budget) => {
  */
 function updateBudget<T>(file: string, mine: Budget, fn: (cur: Budget) => T): T {
   return withFileLock(`${file}.lock`, "the chat budget", () => {
-    let cur: Budget | undefined;
-    try {
-      cur = JSON.parse(readFileSync(file, "utf8")) as Budget;
-    } catch {
-      /* none yet */
+    const previous = stored(file);
+    if (previous && previous.sessionID !== mine.sessionID) {
+      // Preserve a pre-upgrade folder-only budget before replacing the compatibility note.
+      const legacy = sessionFile(file, previous.sessionID);
+      if (legacy && !existsSync(legacy)) saveBudget(legacy, previous);
     }
-    if (!cur || cur.sessionID !== mine.sessionID) cur = { ...mine };
+    const scoped = sessionFile(file, mine.sessionID);
+    const saved = stored(scoped) ?? previous;
+    const cur = saved?.sessionID === mine.sessionID ? saved : { ...mine };
     reprice(cur, mine.monthlyBudgetUsd);
     const out = fn(cur);
+    if (scoped) saveBudget(scoped, cur);
     saveBudget(file, cur);
     return out;
   });
@@ -490,12 +511,13 @@ function dollarFields(s: BudgetState): DollarUsage {
 }
 
 /** Where the budget of this chat stands; takes the first reading of the chat when there is none. Notes it in the budget file. */
-export async function budgetState(ctx: Ctx, o: { fresh?: boolean } = {}): Promise<{ file: string; b?: Budget; s?: BudgetState }> {
+export async function budgetState(ctx: Ctx, o: { fresh?: boolean; keepLast?: boolean } = {}): Promise<{ file: string; b?: Budget; s?: BudgetState }> {
   const { file, b, chat } = readBudget(ctx);
   if (!b) return { file };
   const r = await readUsage(ctx, o);
   const opencodeCostUsd = chat.costUsd && Number.isFinite(chat.costUsd) && chat.costUsd > 0 ? chat.costUsd : undefined;
   const note = (s: BudgetState) => {
+    if (o.keepLast && s.chatPercent === undefined && b.state?.chatPercent !== undefined) return { file, b, s };
     b.state = {
       level: levelOf(b, s), ...dollarFields(s), measuredBy: s.measuredBy,
       chatPercent: s.limitUsd ? s.chatPercent : round2(s.chatPercent),
@@ -539,10 +561,10 @@ export async function budgetState(ctx: Ctx, o: { fresh?: boolean } = {}): Promis
     return note({ limit: b.limit, off: !!b.off, why: r.why, opencodeCostUsd, method: "not measured" });
   }
   const u = r.usage;
-  if (!b.base || b.base.quota !== u.quota || u.used < b.base.used) {
+  if (!b.base || b.base.quota !== u.quota || u.used < b.base.used || (b.base.resetAt && u.resetAt && b.base.resetAt !== u.resetAt)) {
     // the first reading of this chat (or a new month): from here the chat counts
-    b.base = { used: u.used, total: u.total, quota: u.quota, at: u.at };
-  }
+    b.base = { used: u.used, total: u.total, quota: u.quota, at: u.at, resetAt: u.resetAt };
+  } else if (u.resetAt && !b.base.resetAt) b.base.resetAt = u.resetAt;
   const chatUsed = Math.max(0, u.used - b.base.used);
   return note({
     limit: b.limit,
@@ -592,17 +614,35 @@ export function budgetLine(s: BudgetState | undefined, nl: boolean): string {
     : `this chat: ${fmt(s.chatPercent, nl)}% of your monthly allowance (${fmt(s.chatUsed!, nl)} of ${fmt(u.total, nl, 0)} ${unitOf(u.quota, nl)}), ${limit} · month: ${fmt(s.monthPercent!, nl)}% used${reset} · method: ${s.method}${via}${oc}`;
 }
 
-export async function setBudget(ctx: Ctx, input: number | { amountUsd: number; monthlyBudgetUsd: number }) {
+export async function setBudget(ctx: Ctx, input: number | { amountUsd: number; monthlyBudgetUsd: number }, edit = false) {
   const { file, chat } = readBudget(ctx);
   const limit = typeof input === "number" ? input : percentOfMonth(input.amountUsd, input.monthlyBudgetUsd);
   const b: Budget = { sessionID: chat.sessionID, limit, step: limit };
   if (typeof input !== "number") Object.assign(b, { limitUsd: input.amountUsd, stepUsd: input.amountUsd, monthlyBudgetUsd: input.monthlyBudgetUsd });
   updateBudget(file, b, (cur) => {
+    // The edit action changes the ceiling, never the starting credit count. A set still starts over.
+    if (edit && cur.base) b.base = cur.base;
+    // Keep an earlier reading (including its original timestamp) if a refresh during an edit fails.
+    if (edit && cur.state?.chatPercent !== undefined && (cur.limitUsd === undefined) === (b.limitUsd === undefined)) {
+      const prev = cur.state;
+      const chatPercent = prev.chatUsedUsd !== undefined && b.monthlyBudgetUsd ? prev.chatUsedUsd * 100 / b.monthlyBudgetUsd : prev.chatPercent;
+      const cached = { ...prev, limitUsd: b.limitUsd, monthlyBudgetUsd: b.monthlyBudgetUsd, chatPercent };
+      if (b.monthlyBudgetUsd && prev.monthUsedUsd !== undefined) {
+        cached.monthRemainingUsd = b.monthlyBudgetUsd - prev.monthUsedUsd;
+        cached.monthPercent = prev.monthUsedUsd * 100 / b.monthlyBudgetUsd;
+      }
+      cached.level = levelOf(b, { ...cached, limit: b.limit, off: false, method: "last reading", chatUsed: prev.chatUsedUsd === undefined ? undefined : prev.chatUsedUsd * 100 });
+      b.state = cached;
+    }
+    if (edit && !cur.off && cur.limit === b.limit && cur.limitUsd === b.limitUsd) {
+      b.warned = cur.warned;
+      b.reached = cur.reached;
+    }
     for (const k of Object.keys(cur)) delete (cur as unknown as Record<string, unknown>)[k];
     Object.assign(cur, b);
   });
-  clearRunWait(ctx);
-  return budgetState(ctx, { fresh: true });
+  if (!edit || b.reached === undefined) clearRunWait(ctx, b.sessionID);
+  return budgetState(ctx, { fresh: true, keepLast: edit });
 }
 
 function raised(b: Budget): Pick<Budget, "limit" | "limitUsd"> {
@@ -623,7 +663,7 @@ export async function changeBudget(ctx: Ctx, how: "raise" | "off") {
     delete cur.reached;
     delete cur.warned;
   });
-  clearRunWait(ctx);
+  clearRunWait(ctx, b.sessionID);
   return budgetState(ctx);
 }
 
@@ -644,8 +684,9 @@ function markRun(ctx: Ctx, budget: Record<string, unknown>, wait: boolean): void
   if (!f) return;
   try {
     const run = readState<RunState & Record<string, unknown>>(f, {} as RunState & Record<string, unknown>);
+    if (run.waitingBy === "budget" && run.budgetSession && run.budgetSession !== budget.sessionID) return;
     run.budget = budget;
-    if (wait && !run.planFile) Object.assign(run, { waiting: true, waitingFor: "input", waitingBy: "budget" });
+    if (wait && !run.planFile) Object.assign(run, { waiting: true, waitingFor: "input", waitingBy: "budget", budgetSession: budget.sessionID });
     run.updatedAt = new Date((ctx.now ?? Date.now)()).toISOString();
     writeState(f, run);
   } catch {
@@ -653,12 +694,13 @@ function markRun(ctx: Ctx, budget: Record<string, unknown>, wait: boolean): void
   }
 }
 
-function clearRunWait(ctx: Ctx): void {
+function clearRunWait(ctx: Ctx, sessionID: string): void {
   const f = runFile(ctx);
   if (!f) return;
   try {
     const run = readState<RunState & Record<string, unknown>>(f, {} as RunState & Record<string, unknown>);
-    if (run.waitingBy !== "budget") return;
+    if (run.waitingBy !== "budget" || (run.budgetSession && run.budgetSession !== sessionID)) return;
+    delete run.budgetSession;
     delete run.waiting;
     delete run.waitingFor;
     delete run.waitingBy;
@@ -677,7 +719,7 @@ export async function budgetHint(ctx: Ctx): Promise<string[]> {
   const nl = lang(ctx);
   const at = new Date((ctx.now ?? Date.now)()).toISOString();
   const est = s.measuredBy === "opencode" ? (nl ? " (schatting)" : " (estimate)") : "";
-  const info = { limit: b.limit, ...dollarFields(s), chatPercent: b.state?.chatPercent, monthPercent: b.state?.monthPercent, measuredBy: s.measuredBy, at };
+  const info = { sessionID: b.sessionID, limit: b.limit, ...dollarFields(s), chatPercent: b.state?.chatPercent, monthPercent: b.state?.monthPercent, measuredBy: s.measuredBy, at };
   const usd = s.limitUsd !== undefined ? dollarLine(s, nl) + est : undefined;
   const reached = usd ? `${nl ? "Budget bereikt" : "Budget reached"}: ${usd}.`
     : nl ? `Budget bereikt: deze chat heeft ${fmt(s.chatPercent, nl)}%${est} van je maandelijkse Copilot-tegoed gebruikt (grens ${fmt(b.limit, nl)}%).`
