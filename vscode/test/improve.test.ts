@@ -175,3 +175,31 @@ it("navigates from a linked note to the error and back in the same read-only tab
   expect(html()).toContain(note.detail);
   expect(sendText).not.toHaveBeenCalled();
 });
+it("offers the one exact hit first after searching across pages and keeps the full ID below the title", async () => {
+  run.mockResolvedValueOnce(reply(failure, fixed)).mockResolvedValueOnce(reply(fixed));
+  ui.pick.mockResolvedValueOnce("Fouten").mockImplementationOnce(first).mockImplementationOnce(first);
+  ui.input.mockResolvedValueOnce("rerun 4 passed");
+  await ui.handlers.get("dpek.recall")!();
+  expect(ui.pick.mock.calls[1][0][0].label).toContain("alle pagina’s");
+  expect(ui.pick.mock.calls[1][0][0].detail).toContain("oplossing");
+  expect(ui.pick.mock.calls[2][1].title).toContain("1 resultaat · pagina 1");
+  expect(ui.pick.mock.calls[2][0][0].detail).toContain(fixed.errorId);
+  expect(ui.pick.mock.calls[2][0][0].entry).toEqual(fixed);
+  expect(html()).toContain(fixed.detail);
+});
+it("distinguishes notes about the same error by save time and change, without showing paths in the list", async () => {
+  const firstNote = { ...note, detail: "Cause: invalid input\nFix: quote text\nVerified: passed\n\n2026-12-29T10-30-02 · /private/one.md" };
+  const secondNote = { ...note, detail: "Fix: change type\n\n2026-12-30T14-15-01 · /private/two.md" };
+  run.mockResolvedValueOnce(reply({ ...fixed, notes: 2 })).mockResolvedValueOnce(reply(secondNote, firstNote));
+  ui.pick.mockResolvedValueOnce("Fouten").mockImplementationOnce(entry).mockImplementationOnce(first);
+  await ui.handlers.get("dpek.recall")!();
+  await click("related");
+  const rows = ui.pick.mock.calls[2][0];
+  expect(rows[0].detail).toContain("2026-12-30 14:15:01 UTC");
+  expect(rows[0].detail).toContain("change type");
+  expect(rows[1].detail).toContain("quote text");
+  expect(rows[0].detail).not.toContain("/private/");
+  expect(html()).toContain("Bestand op deze pc");
+  expect(html()).toContain("change type");
+  expect(sendText).not.toHaveBeenCalled();
+});

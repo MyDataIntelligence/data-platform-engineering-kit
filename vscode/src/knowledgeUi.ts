@@ -12,7 +12,18 @@ export type Entry = {
 };
 
 const validId = (id?: string): id is string => !!id && /^[a-f0-9]{10}$/.test(id);
+const noteFooter = /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d) · .+\.md$/;
 export function knowledgeChoice(row: Entry) {
+  if (row.source === "private" && validId(row.errorId)) {
+    const time = noteFooter.exec(row.detail.split("\n\n").at(-1) ?? "");
+    const date = time && `${time[1]} ${time[2]}:${time[3]}:${time[4]} UTC`;
+    const change = /^Fix:[ \t]+(.+)$/m.exec(row.detail)?.[1];
+    return {
+      label: `$(lock) ${row.title.replace(/^[a-f0-9]{10} · /, "").slice(0, 160)}`,
+      detail: [`Fout ${row.errorId}`, date, change?.slice(0, 100)].filter(Boolean).join(" · "),
+      entry: row,
+    };
+  }
   if (!row.resolution || !validId(row.errorId)) return { label: row.title.slice(0, 160), description: row.source, entry: row };
   const icon = { open: "circle-outline", note: "note", private: "lock", local: "lightbulb", team: "organization" }[row.resolution];
   return {
@@ -67,7 +78,7 @@ function render(entry: Entry, nonce: string): string {
   let extra = "";
   if (entry.resolution && linked && entry.notes && last.endsWith(`dpek insights recall ${entry.errorId} --kind private`)) {
     extra = `<details><summary>Via de CLI · ${entry.notes} ${entry.notes === 1 ? "privénotitie" : "privénotities"}</summary><p>${esc(blocks.pop()!)}</p></details>`;
-  } else if (note && blocks.length > 1 && /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d · .+\.md$/.test(last)) {
+  } else if (note && blocks.length > 1 && noteFooter.test(last)) {
     extra = `<details><summary>Bestand op deze pc</summary><p>${esc(blocks.pop()!)}</p></details>`;
   }
   const paragraphs = blocks.map((p, index) => {

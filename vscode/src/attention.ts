@@ -49,11 +49,22 @@ export function registerAttention(ctx:vscode.ExtensionContext, bar:{runnerNow():
         while(!e){
           const args=["insights","recall","--page",String(page),...(kind?["--kind",kind]:[]),...(query?["--query="+query]:[])];
           const r=await readJson<{entries:Entry[];total:number}>(run,args,cwd);
-          const choices:{label:string;description?:string;detail?:string;entry?:Entry;step?:number}[]=[{label:"$(search) Zoek in alle pagina’s"}];
+          const search = {
+            label: r.total ? "$(search) Zoek in alle pagina’s" : "$(search) Geen resultaten · Zoek opnieuw",
+            detail: kind === "error" ? "Zoek op fout, oorzaak, oplossing of testbewijs" : undefined,
+          };
+          const choices:{label:string;description?:string;detail?:string;entry?:Entry;step?:number}[]=[];
+          const singleHit = query && r.total === 1;
+          if (!singleHit) choices.push(search);
           if(page>1)choices.push({label:"$(arrow-left) Vorige pagina",step:-1});
           if(page*50<r.total)choices.push({label:"$(arrow-right) Volgende pagina",step:1});
           for (const row of r.entries) choices.push(knowledgeChoice(row));
-          const pick=await vscode.window.showQuickPick(choices,{title:"Mijn kennis · "+selected+" · "+r.total+" resultaten · pagina "+page,matchOnDetail:true,matchOnDescription:true,placeHolder:query||"Bekijk een registratie"});
+          if (singleHit) choices.push(search);
+          const count = r.total === 1 ? "1 resultaat" : r.total + " resultaten";
+          const pick=await vscode.window.showQuickPick(choices,{
+            title: `Mijn kennis · ${selected} · ${count} · pagina ${page}`,
+            matchOnDetail: true, matchOnDescription: true, placeHolder: query || "Filter deze pagina of zoek in alle pagina’s",
+          });
           if(!pick)return;
           if(pick.entry)e=pick.entry;
           else if(pick.step)page+=pick.step;
