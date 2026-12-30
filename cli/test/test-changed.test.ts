@@ -255,6 +255,30 @@ describe("dpek test changed", () => {
     expect(plan).toMatchObject({ ran: false, changed: [], tests: [], commands: [] });
   });
 
+  it("keeps a strict run red and explains an empty diff before the requested edit", async () => {
+    const dir = repo();
+    const args = ["changed", "--run", "--brief", "--require-pass"];
+    const r = await run(dir, args);
+    expect(r.code).toBe(1);
+    expect(r.errs.join("\n")).toContain("Empty diff. Check the base.");
+    expect(r.errs.join("\n")).toContain("verify the change is present before retesting");
+    expect(r.out).toContain("run the affected test directly");
+    expect(r.out).not.toContain("running: ");
+    const json = await run(dir, [...args, "--json"]);
+    expect(json.code).toBe(1);
+    expect(JSON.parse(json.out)).toMatchObject({
+      ran: false, failed: true, runs: [], tests: [], changed: [], commands: [],
+      reason: expect.stringContaining("Empty diff."),
+    });
+    write(dir, "src/orders/new_item.py", "v = 1\n");
+    const unmapped = await run(dir, [...args, "--json"]);
+    expect(unmapped.code).toBe(1);
+    expect(JSON.parse(unmapped.out)).toMatchObject({
+      ran: false, failed: true, runs: [], unmapped: ["src/orders/new_item.py"],
+      reason: expect.stringContaining("Check --base and tests.map"),
+    });
+  });
+
   it("does not point an agent to tests excluded from this machine when the diff is empty", async () => {
     const dir = repo();
     const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);

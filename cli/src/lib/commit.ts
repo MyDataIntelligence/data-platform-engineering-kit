@@ -785,7 +785,7 @@ function preparePrBody(root: string, cwd: string, path: string): string {
     const rel = relative(base, file);
     return rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel);
   };
-  if (!existsSync(full) || !lstatSync(full).isFile()) throw new DpekError("--body-file must name a readable text file");
+  if (!existsSync(full) || !lstatSync(full).isFile()) throw new DpekError("--body-file must name a readable text file. Write a regular file outside the repository first, then pass its path.");
   // A file in the checkout could be swept up by git add -A, including when a retry keeps left-out files.
   if (!outside(root, full) || !outside(realpathSync(root), realpathSync(full)))
     throw new DpekError("save --body-file outside this repository so it cannot be committed together with the code");

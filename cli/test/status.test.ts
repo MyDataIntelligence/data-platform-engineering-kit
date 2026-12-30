@@ -48,7 +48,7 @@ describe("nextStep follows the story-run flow", () => {
     ["no PR", {}, /implement the story/],
     ["running", { ...withPr, checks: "running" }, /wait for the pipeline/],
     ["red", { ...withPr, checks: "red" }, /fix the failing pipeline/],
-    ["threads", { ...withPr, checks: "green", openThreads: 2 }, /process 2 open review thread/],
+    ["threads", { ...withPr, checks: "green", openThreads: 2 }, /^2 open review thread.*Report only unless asked to address feedback\.$/],
     ["green", { ...withPr, checks: "green" }, /green and no open threads/],
     ["completed", { prCompleted: true }, /story-finish/],
   ])("%s", (_n, over, re) => {
@@ -88,7 +88,7 @@ describe("dpek status", () => {
     expect(out).toContain("PR: !5 7 CSV [active]");
     expect(out).toContain("Pipeline: ci succeeded");
     expect(out).toContain("Open threads: 1");
-    expect(out).toContain("Next step: process 1 open review thread(s)");
+    expect(out).toContain("Next step: 1 open review thread(s) (dpek comments get). Report only unless asked to address feedback.");
 
     write(dir, "wip.txt", "x");
     lines.length = 0;

@@ -178,6 +178,23 @@ Azure DevOps remote. The PR and pipeline columns show `?` for unknown. If even t
 from all cached `origin` branches. None of these checks fetches from the remote. Check `message` and use the optional
 `retry` in that repository only if you intend to publish those commits.
 
+## Starting work on an existing story
+
+`dpek story start --id 123 --work --json` can create a branch at its published base, link the story and change its state.
+For local work only, use `dpek story context --id 123 --json`. This reads the context and leaves the branch alone.
+
+An agent resuming the current story branch with `--work` alone gets `readOnly: true` and `repos[0].resumed: true`
+when the remote tip is missing, different or cannot be confirmed. Local commits and edits stay local and the story
+keeps its state. If the published tip matches, DPEK can finish linking the branch without repeating the push.
+
+From another checkout, `--work` can also find an existing local branch. If publishing it would send local commits,
+DPEK stops before the push. Check the commits and get approval to publish before naming the branch with `--branch`.
+An explicit setup still runs the applicable Sonar check.
+
+When creating a remote branch, DPEK pushes the checked commit and refuses to advance an unexpected
+remote branch. A local change or tracking failure after a successful push stops the remaining setup.
+Check the remote branch and the local upstream before resuming.
+
 ## Sonar before a push or pull request
 
 With `--json`, `dpek commit --push`, `dpek commit --pr` and `dpek pr create` keep the existing success document on stdout.

@@ -77,7 +77,8 @@ export function reviewText(r: NonNullable<ReturnType<typeof reviewSummary>>): st
   if (r.status === "active" && r.open) {
     lines.push("Monitoring is read-only. A build repair does not authorize review changes or replies.");
     if (!r.more && r.open === r.threads.length && r.threads.every(t => t.replyRef))
-      lines.push("For an authorized review fix, reuse the reply references shown. Run tests and show exact example inputs and results in one call. Publish separately.");
+      lines.push("For an authorized review fix, reuse the reply references shown.");
+    lines.push("Following a PR after fixing CI means reporting new feedback, then stopping.");
     lines.push("No user request to handle reviews? Report the feedback and stop. No edits, replies or resolution.");
   } else if (r.status === "active" && r.pipeline === "failed") {
     lines.push("Monitoring is read-only. Report findings unless the user requested action.");

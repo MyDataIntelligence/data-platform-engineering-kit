@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.6.1
+
+- An agent resuming work on the current story branch keeps unpublished commits local. When the exact commit is already on origin, DPEK can finish linking the branch without pushing again.
+- `dpek story start --work` checks for local commits even when it discovers the branch from a different checkout. Review those commits before explicitly requesting publication.
+- The story context explains how to verify examples and add observed results to a requested pull request. Empty test selections and missing PR body files now include a recovery step.
+- Following a build reports new review and Sonar feedback. Editing code or posting replies needs a request to address that feedback.
+
 ## 1.6.0
 
 - DPEK automatically checks the committed change against the target branch with the SonarQube CLI before pushing code or opening a pull request. The same check applies when an agent or subagent runs the command.

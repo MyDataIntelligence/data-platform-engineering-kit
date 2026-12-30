@@ -450,6 +450,24 @@ describe("error handling, logging and reuse: in guidelines show, and as notes in
     expect(text).toContain("- Reuse first:");
   });
 
+  it("allows separate tests while keeping the reuse rule for production code in both formats", async () => {
+    const dir = loggerWorld("guidelines:\n  builtin:\n    enabled: false\n");
+    const paths = ["scripts/validation.py", "scripts/test_validators.py"];
+    const rules = collectGuidelines(dir, paths);
+    for (const compact of [false, true]) {
+      const line = formatGuidelines(rules, compact).split("\n").find((s) => s.startsWith("- Reuse first:"));
+      expect(line).toContain("for a rename");
+      expect(line).toContain("Put new cases in a separate test file");
+    }
+    sh(dir, ["switch", "-q", "-c", "feature/123-validation"]);
+    write(dir, paths[0], "def is_valid(name):\n    return bool(name)\n");
+    write(dir, paths[1], "from scripts.validators import check_name\n\ndef test_empty():\n    assert not check_name('')\n");
+    const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+    expect(await main(["guidelines", "check", "--base", "main", "--json"], ctx, commands)).toBe(0);
+    const reuse = JSON.parse(lines[0]).notes.filter((n: { source: string }) => n.source === "reuse");
+    expect(reuse).toEqual([expect.objectContaining({ file: paths[0] })]);
+  });
+
   it("show with team.yaml: its logger, levels, message style and reuse switch win; a non-Python file gets the generic logging line", () => {
     const dir = loggerWorld(
       'guidelines:\n  logging:\n    sharedLoggerModule: common/log.py\n    sharedLoggerImport: "from common.log import get_logger"\n    levels:\n      info: "start and end of every step"\n  errors:\n    messageStyle: "what failed + which key in config.yaml to set"\n  reuse:\n    preferExistingFiles: false\n',
@@ -469,12 +487,14 @@ describe("error handling, logging and reuse: in guidelines show, and as notes in
         reuse: { preferExistingFiles: false },
       },
     };
-    const py = formatGuidelines(collectGuidelines(dir, ["scripts/load_orders.py"], team as never));
+    const rules = collectGuidelines(dir, ["scripts/load_orders.py"], team as never);
+    const py = formatGuidelines(rules);
     expect(py).toContain("`from common.log import get_logger` (common/log.py, team.yaml)");
     expect(py).toContain('- Logger setup: `log = get_logger(__name__)` per module (a logging.getLogger line you change becomes this); `setup_logs(level_from_env())` only in main() or if __name__ == "__main__", never at module level; debug on with PIPELINE_DEBUG=true, never a fixed level.');
     expect(py).toContain("info = start and end of every step");
     expect(py).toContain("what failed + which key in config.yaml to set");
     expect(py).not.toContain("Reuse first");
+    expect(formatGuidelines(rules, true)).not.toContain("Reuse first");
     const sql = formatGuidelines(collectGuidelines(dir, ["models/orders.sql"], team as never));
     expect(sql).toContain("- Log through the logger the repository already uses");
   });

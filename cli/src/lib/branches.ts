@@ -1,6 +1,8 @@
 import { DpekError } from "./errors.js";
 import { mustGit, refSha, tryGit } from "./gitx.js";
-import { workItemFromBranch } from "./git.js";
+import { freshRefSha, trackOrigin, workItemFromBranch } from "./git.js";
+import { bindOrigin, checkPrPushTarget } from "./prPushTarget.js";
+import { trace } from "./trace.js";
 import type { Ctx } from "./context.js";
 import { sonarBeforePublish } from "./sonar.js";
 
@@ -28,7 +30,7 @@ export interface EnsureResult {
 }
 
 /** Creates `branch` locally when it does not exist yet. Never touches the working tree. */
-export function ensureLocalBranch(dir: string, branch: string, base: string) {
+export function ensureLocalBranch(dir: string, branch: string, base: string, options?: { baseOnly?: boolean }) {
   const hasLocal = refSha(dir, `refs/heads/${branch}`) !== "";
   const hasRemote = refSha(dir, `refs/remotes/origin/${branch}`) !== "";
   let created = false;
@@ -39,6 +41,9 @@ export function ensureLocalBranch(dir: string, branch: string, base: string) {
       from = `origin/${branch}`;
     } else {
       from = refSha(dir, `refs/remotes/origin/${base}`) ? `origin/${base}` : base;
+      if (options?.baseOnly && from === base) {
+        throw new DpekError(`No published base 'origin/${base}' found. Check the target before starting from local work.`);
+      }
       if (!refSha(dir, from)) throw new DpekError(`base branch '${base}' not found in ${dir}; pass --base <branch>`);
       mustGit(dir, ["branch", branch, from]);
       created = true;
@@ -48,12 +53,32 @@ export function ensureLocalBranch(dir: string, branch: string, base: string) {
 }
 
 /** A new branch at origin/<base> publishes no code. A reused local branch can have unpublished commits. */
-export async function ensureBranch(ctx: Ctx, dir: string, branch: string, base: string): Promise<EnsureResult> {
-  const { created, from, hasRemote } = ensureLocalBranch(dir, branch, base);
+export async function ensureBranch(ctx: Ctx, dir: string, branch: string, base: string, options?: { baseOnly?: boolean }): Promise<EnsureResult> {
+  const { created, from, hasRemote } = ensureLocalBranch(dir, branch, base, options);
   if (hasRemote) return { created, pushed: false, from };
   const sourceRef = `refs/heads/${branch}`;
-  if (from !== `origin/${base}` && refSha(dir, sourceRef) !== refSha(dir, `refs/remotes/origin/${base}`))
-    await sonarBeforePublish(ctx, { root: dir, branch, target: base, sourceRef });
-  mustGit(dir, ["push", "--set-upstream", "origin", `${sourceRef}:${sourceRef}`]);
+  // Another checkout can advance the branch between inspection and transport.
+  // Give Git the checked object itself, as we do for a pull request.
+  const tip = freshRefSha(dir, `refs/remotes/origin/${base}`);
+  const head = created && trace.dryRun ? tip : freshRefSha(dir, sourceRef);
+  if (options?.baseOnly && (!tip || head !== tip))
+    throw new DpekError(`Not pushed: '${branch}' may contain local work. Check it first. To publish, confirm and use --branch explicitly.`);
+  if (!head && !trace.dryRun) throw new DpekError(`Cannot verify the commit of '${branch}'. Nothing pushed.`);
+  const target = trace.dryRun ? undefined : bindOrigin(dir);
+  if (head !== tip) {
+    await sonarBeforePublish(ctx, { root: dir, branch, target: base, sourceRef, head });
+    if (target) checkPrPushTarget(dir, target);
+  }
+  // This is a new remote branch. Reject even a fast-forward of an unseen one.
+  mustGit(dir, ["push", `--force-with-lease=${sourceRef}:`, "origin", `${head ?? sourceRef}:${sourceRef}`]);
+  if (!trace.dryRun) {
+    if (freshRefSha(dir, sourceRef) !== head)
+      throw new DpekError(`Pushed the checked commit of '${branch}', but the local branch changed. Inspect it before resuming.`);
+    try {
+      mustGit(dir, trackOrigin(branch));
+    } catch {
+      throw new DpekError(`Pushed '${branch}', but could not set its upstream. Check the remote tracking configuration before resuming.`);
+    }
+  }
   return { created, pushed: true, from };
 }
