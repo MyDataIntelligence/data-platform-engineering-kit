@@ -1,10 +1,12 @@
 import * as vscode from "vscode";
 import { readJson, type Runner } from "./cli";
+import { knowledgeChoice, KnowledgeViewer, type Entry } from "./knowledgeUi";
 
-type Entry = {title:string; detail:string; source:string};
 type Story = {id:number;branch:string;next:string;reason:string;checks:{text:string;status:string;evidence?:string}[]};
 
 export function registerAttention(ctx:vscode.ExtensionContext, bar:{runnerNow():Runner;cwdNow():string|undefined;sendText(text:string):Promise<void>}) {
+  const viewer = new KnowledgeViewer();
+  ctx.subscriptions.push(viewer);
   const item=vscode.window.createStatusBarItem("dpek.knowledge",vscode.StatusBarAlignment.Left,85);
   item.text="$(book) Mijn kennis";
   item.tooltip="Lokale oplossingen, fouten en werkgeschiedenis";
@@ -47,11 +49,11 @@ export function registerAttention(ctx:vscode.ExtensionContext, bar:{runnerNow():
         while(!e){
           const args=["insights","recall","--page",String(page),...(kind?["--kind",kind]:[]),...(query?["--query="+query]:[])];
           const r=await readJson<{entries:Entry[];total:number}>(run,args,cwd);
-          const choices:{label:string;description?:string;entry?:Entry;step?:number}[]=[{label:"$(search) Zoek in alle pagina’s"}];
+          const choices:{label:string;description?:string;detail?:string;entry?:Entry;step?:number}[]=[{label:"$(search) Zoek in alle pagina’s"}];
           if(page>1)choices.push({label:"$(arrow-left) Vorige pagina",step:-1});
           if(page*50<r.total)choices.push({label:"$(arrow-right) Volgende pagina",step:1});
-          for(const row of r.entries)choices.push({label:row.title.slice(0,160),description:row.source,entry:row});
-          const pick=await vscode.window.showQuickPick(choices,{title:"Mijn kennis · "+selected+" · "+r.total+" resultaten · pagina "+page,placeHolder:query||"Bekijk een registratie"});
+          for (const row of r.entries) choices.push(knowledgeChoice(row));
+          const pick=await vscode.window.showQuickPick(choices,{title:"Mijn kennis · "+selected+" · "+r.total+" resultaten · pagina "+page,matchOnDetail:true,matchOnDescription:true,placeHolder:query||"Bekijk een registratie"});
           if(!pick)return;
           if(pick.entry)e=pick.entry;
           else if(pick.step)page+=pick.step;
@@ -60,12 +62,7 @@ export function registerAttention(ctx:vscode.ExtensionContext, bar:{runnerNow():
             if(value!==undefined){query=value.trim();page=1;}
           }
         }
-        await show(e.title+"\n\n"+e.detail);
-        const choice=await vscode.window.showQuickPick(["Keep private","Prepare team guideline","Prepare wiki draft"],{title:"Review before sharing · remove private information"});
-        if(choice && choice!=="Keep private") {
-          const text=await vscode.window.showInputBox({title:"Write the approved summary for chat",prompt:"Only this text goes to chat. Do not include secrets."});
-          if(text?.trim()) await bar.sendText((choice==="Prepare team guideline"?"Draft an AGENTS.md team guideline":"Draft a wiki page with symptoms, cause, solution and verification")+" for review. Do not publish. Summary: "+text.trim().replace(/[\r\n]/g," "));
-        }
+        viewer.open(e, run, cwd, bar);
       } catch(e){void vscode.window.showErrorMessage("DPEK: "+String(e));}
     }));
   }

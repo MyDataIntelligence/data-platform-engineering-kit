@@ -2,6 +2,7 @@
 
 A thin shell over the [`dpek` CLI](../README.md). Publisher `FerronHooi`, name `dpek`.
 
+- **Mijn kennis → Fouten** lists the solution status, count and source with CLI 1.7.0. Select a failure to inspect the cause, fix and recorded retest. Choose **Privéoplossing vastleggen** to save those three details locally against that failure. Follow a linked note back to its failure with **Bijbehorende fout bekijken**.
 - **Status bar** (the main entry): story and branch, pull request with votes, pipeline, open review threads, Fabric runs of the branch's workspace, and events from `dpek watch --mine`. Quiet repositories show one item.
 - **Panel** ("DPEK" next to Problems/Terminal): the same chips, the next step, action buttons, the Fabric run table and the events.
 - **[Personal preferences](../docs/preferences.md)** are available from the person icon or **DPEK: Persoonlijke voorkeuren (Preferences)**. Review a proposed change, edit a rule or change learning mode. The bar uses its existing read. Opening the picker runs `dpek prefs profile --json` once. The selected `/voorkeuren` action goes to the chat input for you to send.
