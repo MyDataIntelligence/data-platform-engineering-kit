@@ -1,6 +1,6 @@
 ---
 name: explain
-description: "Explains changes, PRs and repos, creates iDiagram Learn lessons. Use when a change must be understood: 'leg deze wijziging uit', 'leg deze PR uit', 'wat doet deze branch', 'wat is er veranderd', 'leer me deze repo', 'explain this change', 'walk me through it', '/leer'; 'check of ik het snap', '/check'; a PR: 'leg PR 42 uit', 'explain this PR', 'waar gaat deze PR over', 'samenvatting van de PR', '/explain'."
+description: "Explains changes, PRs and repos. Makes iDiagram Learn lessons. Use when asked 'leg deze wijziging uit', 'leg deze PR uit', 'wat doet deze branch', 'wat is er veranderd', 'leer me deze repo', 'explain this change', 'walk me through it', '/leer', 'check of ik het snap', '/check', 'leg PR 42 uit', 'explain this PR', 'waar gaat deze PR over', 'samenvatting van de PR', '/explain'."
 ---
 # Explain: a change, a PR, the repository
 

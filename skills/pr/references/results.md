@@ -1,18 +1,33 @@
 # Results in the pull request
 
-Every result goes into the PR through the CLI, not only into the chat.
+Put requested results in the PR description. A request to create or update a PR does not authorize a separate comment. If space runs out, shorten your additions while preserving existing sections and evidence. To move long text into a separate comment, get permission first. If the user already requested that comment, use `--yes-comment` directly on the intended command.
+
+## Where the explanation goes
+
+Keep the PR description short and functional, in the requested language. A separate comment goes in the discussion.
+If the request names files, use the exact paths from the diff. Add `--line N` only for a specific line on the right.
+Never fall back to a general thread, a line in source code or a new file. For a reply on an existing thread use the review skill.
+
+```sh
+dpek pr comment --pr 42 --file src/orders.py --title "Order totals" --body-file c.md --dry-run
+```
+
+After explicit authorization replace `--dry-run` with `--yes-comment`. To link it in the PR as well, add
+`--link-section "<heading>"` when requested. Give the thread URL. Check any uncertain write before retrying.
+Use `dpek status --delivery` to compare the live branch, PR source and published criteria counts. A missing or
+inconsistent count needs investigation. Never change evidence just to make the count green.
 
 ## Tests
 - Unit tests and lint (pytest, ruff, vitest, mypy, YAML checks) never go in the PR: the test table holds only functional tests the team really did, with evidence; none yet: "Not run yet: <which functional test>" (pr create/update name it). Never counts of tests, lint, format or files, Ruff, guidelines notes or module names, also not in Context or a note. `pr tests add` refuses a unit or lint row unless the user asks (`--unit`).
 - Per test what was checked and the REAL outcome (rows before/after, values, deviations), never only "passed + link":
 
 ```sh
-dpek pr tests add --from-fabric-job ws/item/job --checked "<what>" --expected "<should>" --actual "<real>" --details-file q.md
-dpek pr tests add --from-run 123 --checked "<what>" --expected "<should>" --actual "<real numbers or values>" --details-file q.md
+dpek pr tests add --from-fabric-job ws/item/job --checked "<what>" --expected "<should>" --actual "<real>"
+dpek pr tests add --from-run 123 --checked "<what>" --expected "<should>" --actual "<real numbers or values>"
 ```
 
-  Or `--link <url> --name <test>`. `q.md`: the query and its outcome (a closed comment linked from the row).
-- A detail: `dpek pr comment --title "<what>" --body-file d.md --closed --link-section "<test heading>"`.
+  Or `--link <url> --name <test>`. For a requested closed comment with the query and result, add `--details-file q.md --yes-comment`. The test row links to it.
+- To post a separate detail when requested, use `dpek pr comment --title "<what>" --body-file d.md --closed --link-section "<test heading>" --yes-comment`. Check whether the comment already exists before retrying a failed link.
 
 ## Data and dbt
 - Data before/after: `dpek pr data-diff --write`; with `dataChecks`, after a data-changing push.
@@ -27,7 +42,7 @@ The CLI writes it for the reader of the pull request and keeps it fresh with eve
 
 ## Template rules
 - A branch template's block ("Release metadata") stays last: fill its lines, never empty them. Follow the notes the template gives per field.
-- User actions, user impact that asks something of users, communication to users: only when the users of the product notice something or must act. A change only developers notice (CI/CD, tests, tooling): "None" (or the template's empty value); developer steps go in the result or a closed comment. `pr create`/`pr update` say it when user actions are filled while only CI, test or tooling files changed.
+- User actions, user impact that asks something of users, communication to users: only when the users of the product notice something or must act. A change only developers notice (CI/CD, tests, tooling): "None" (or the template's empty value); developer steps go in the result. `pr create`/`pr update` say it when user actions are filled while only CI, test or tooling files changed.
 - A well filled description (shape): summary in 2-3 sentences, what changes functionally and why; context with a short paragraph per situation (what happens when two runs start, when a step is skipped and when not, what a developer sees locally), branch and pipeline names in `code`; release metadata: change type, a one-sentence release summary, the impact in behaviour, "Required user actions: None" for a technical change; tests: "Nog niet uitgevoerd: <the functional test, e.g. an integration run on the feature branch with two runs at once>" until it ran.
 - `--as-is` (skip the checks on the text) only when requested.
 

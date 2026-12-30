@@ -85,6 +85,8 @@ export interface WorkshopState {
   seriesPage?: string;
   /** the text dpek last published or pulled (normalized, sha256): a live page that differs was changed by someone else */
   publishedHash?: string;
+  /** Local markdown at that point. On the wiki, icons and image paths have been replaced. */
+  sourceHash?: string;
   /** what the last retest ran with */
   testedWith?: { dbt?: string };
   /** the day of the last retest that held (ISO): a lesson shows no date of its own, so it is kept here */
@@ -598,6 +600,41 @@ export const hasRoute = (md: string, lang: Lang): boolean => new RegExp(`^\\|\\s
 
 /** An explanation behind a word: the info icon with the text in its title. */
 const TIP = /<span title="[^"]*[^"\s][^"]*">\s*<img\b[^>]*\bsrc="icons\/info\.png"/;
+
+/** Only visible structure of the sample is compared. The subject, wording and number of assignments may differ. */
+export function lessonPattern(md: string, lang: Lang) {
+  let fence = "";
+  const visible = md.split("\n").map(line => {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker && !fence) fence = marker;
+    else if (fence && marker?.startsWith(fence)) fence = "";
+    return marker || fence ? "" : line;
+  }).join("\n");
+  return stepsOf(visible, lang).map(s => {
+    const present: string[] = [];
+    if (s.folded && !s.open) present.push("collapsed");
+    if (TIP.test(s.body.replace(/`[^`]*`/g, ""))) present.push("tooltip");
+    if (expectedOf(s.body, lang)) present.push("expected result");
+    if (imagesOf(s.body).some(i => !i.ref.startsWith("icons/"))) present.push("image");
+    if (foldsOf(s.body).some(f => /\b(?:antwoord|uitwerking|oplossing|answer|solution)\b/i.test(f.summary) && f.body.trim())) present.push("answer");
+    return { label: s.label, present };
+  });
+}
+
+type Pattern = ReturnType<typeof lessonPattern>;
+
+/** A feature used on every assignment is checked on every assignment, an occasional one once per lesson. */
+export function lessonGaps(reference: Pattern, lesson?: Pattern): string[] {
+  if (!lesson) return ["page unavailable"];
+  if (!lesson.length) return ["no assignments"];
+  const gaps: string[] = [];
+  for (const part of new Set(reference.flatMap(s => s.present))) {
+    if (reference.every(s => s.present.includes(part))) {
+      for (const s of lesson) if (!s.present.includes(part)) gaps.push(`${s.label}: ${part}`);
+    } else if (!lesson.some(s => s.present.includes(part))) gaps.push(part);
+  }
+  return gaps;
+}
 
 /** A concept in a tooltip: "Een seed is een CSV-bestand ..." names it; one that only explains the line beside it does not. */
 const NAMED: Record<Lang, RegExp> = { nl: /^(?:(?:een|de|het)\s+)?([\p{L}\p{N}_.()-]+(?:\s[\p{L}\p{N}-]+){0,2}?)\s+(?:is|zijn)\s+(?:een|de|het)\s/iu, en: /^(?:(?:an?|the)\s+)?([\p{L}\p{N}_.()-]+(?:\s[\p{L}\p{N}-]+){0,2}?)\s+(?:is|are)\s+(?:an?|the)\s/iu };

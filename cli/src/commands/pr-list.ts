@@ -11,8 +11,8 @@ export const PR_LIST_SUBS = ["list", "show", "data-diff", "comment", "tests", "c
 
 export const PR_LIST_USAGE =
   "dpek pr list [--mine|--reviewer] [--branch <b>] [--status active|completed|abandoned|all] [--repo <r>] [--builds] [--json]\n" +
-  "dpek pr show [--pr <n|url>] [--json]   (no --pr: the open PR of the current branch)\n" +
-  "dpek pr comment [--pr <n|url>] --title \"<what>\" (--text <markdown>|--body-file f) [--closed] [--link-section <section>] [--yes-comment] [--json]\n" +
+  "dpek pr show [--pr <n|url> | --id <n|url>] [--after-merge] [--json]   (no --pr: the open PR of the current branch. --after-merge reads checks in the PR description)\n" +
+  "dpek pr comment [--pr <n|url>] --title \"<what>\" (--text <markdown>|--body-file f) [--file <path> [--line <n>]] [--closed] [--link-section <section>] [--yes-comment] [--json]\n" +
   "    Posts a new thread, active by default or closed with --closed. An agent adds --yes-comment only when the user explicitly requested this separate comment.\n" +
   "dpek pr tests add [--pr <n|url>] (--from-run <build> | --from-robot <build> | --from-fabric-job <ws>/<item>/<job> | --link <url> --name <test> [--result pass|fail|partial]) --checked \"<what>\" --actual \"<real outcome>\" [--expected \"<what should>\"] [--criterion <n>] [--details-file q.md] [--name <n>] [--as-is] [--unit] [--yes-comment] [--json]\n" +
   "    Adds a test row. --details-file posts a separate closed comment. An agent adds --yes-comment only if the user explicitly requested that comment.\n" +
@@ -24,6 +24,7 @@ export const PR_LIST_USAGE =
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   const v = parse(rest, {
+    ...(sub === "show" ? { "after-merge": { type: "boolean" as const } } : {}),
     mine: { type: "boolean" },
     builds: { type: "boolean" },
     reviewer: { type: "boolean" },
@@ -37,6 +38,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     title: { type: "string" },
     text: { type: "string" },
     "body-file": { type: "string" },
+    ...(sub === "comment" ? { file: { type: "string" as const }, line: { type: "string" as const } } : {}),
     closed: { type: "boolean" },
     "link-section": { type: "string" },
     "from-run": { type: "string" },
@@ -58,13 +60,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     json: { type: "boolean" },
   }, true).values;
   if (sub === "list") return void ctx.out(await prList(ctx, { mine: v.mine, reviewer: v.reviewer, branch: v.branch, status: v.status, repo: v.repo, json: v.json, builds: v.builds }));
-  if (sub === "show") return void ctx.out(await prShow(ctx, { pr: await prRefOrBranch(ctx, v.pr), json: v.json }));
+  if (sub === "show") return void ctx.out(await prShow(ctx, { pr: await prRefOrBranch(ctx, v.pr), json: v.json, afterMerge: v["after-merge"] === true }));
   ctx = withCommentChoice(ctx, v);
   if (sub === "copy") {
     if (!v.from || !v.to) throw new DpekError("usage: dpek pr copy --from <n|url> --to <n|url> (e.g. --from 41 --to 57)");
     return void ctx.out(await prCopy(ctx, { from: v.from, to: v.to, json: v.json }));
   }
-  if (sub === "comment") return void ctx.out(await prComment(ctx, { pr: v.pr, title: v.title, text: v.text, bodyFile: v["body-file"], closed: v.closed, linkSection: v["link-section"], json: v.json }));
+  if (sub === "comment") return void ctx.out(await prComment(ctx, { pr: v.pr, title: v.title, file: v.file as string | undefined, line: v.line as string | undefined, text: v.text, bodyFile: v["body-file"], closed: v.closed, linkSection: v["link-section"], json: v.json }));
   if (sub === "tests") {
     if (rest[0] !== "add") throw new DpekError(`usage: ${PR_LIST_USAGE.split("\n").find((l) => l.startsWith("dpek pr tests add"))}`);
     return void ctx.out(

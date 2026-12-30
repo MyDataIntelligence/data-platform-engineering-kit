@@ -4,7 +4,9 @@ import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { editSection, evidenceMarkup, headingsMatch, isEmptyText, overflowTitle, parseSections, splitOverflow, tableStarts } from "./templates.js";
 import { atCommit, columnRole, testSectionOf, UNIT_OR_LINT, type Outcome, type Role } from "./prTestRows.js";
-import { resolvePr } from "./pr.js";
+import { resolvePr, resolvePrForWrite } from "./pr.js";
+import { withLiveReads } from "./adoCache.js";
+import { commentPosition, samePosition } from "./prCommentPosition.js";
 import { fullDescription, linkNotAdded, postOverflow, requireYesComment, threadUrl, writeDescription } from "./prWrite.js";
 import { getThreads } from "./comments.js";
 import { shellSafeText } from "./prNoise.js";
@@ -68,6 +70,8 @@ export interface CommentOpts {
   text?: string;
   bodyFile?: string;
   closed?: boolean;
+  file?: string;
+  line?: string;
   linkSection?: string;
   json?: boolean;
 }
@@ -75,13 +79,15 @@ export interface CommentOpts {
 export { postOverflow, threadUrl };
 
 /** Only link a confirmed thread. A lost response can mean the comment is already there. */
-async function postDetail(client: AdoClient, id: number, content: string, status: "active" | "closed"): Promise<number | undefined> {
+async function postDetail(client: AdoClient, id: number, content: string, status: "active" | "closed", at?: Awaited<ReturnType<typeof commentPosition>>): Promise<number | undefined> {
   const path = `${client.repoPath()}/pullrequests/${id}/threads`;
   try {
-    const thread = await client.post<{ id: number }>(path, { comments: [{ parentCommentId: 0, content, commentType: 1 }], status });
+    const thread = await client.post<Parameters<typeof samePosition>[0]>(path, { comments: [{ parentCommentId: 0, content, commentType: 1 }], status, ...at?.body });
     if (trace.dryRun) return undefined;
     if (!Number.isSafeInteger(thread?.id) || thread.id <= 0)
       throw new AdoWriteUncertain("Azure DevOps did not return the new thread id", "POST", path);
+    if (at && !samePosition(thread, at.file, at.line))
+      throw new AdoWriteUncertain(`Azure DevOps did not confirm the requested location of thread ${thread.id}`, "POST", path);
     return thread.id;
   } catch (e) {
     if (e instanceof AdoWriteUncertain)
@@ -94,23 +100,35 @@ export async function prComment(ctx: Ctx, o: CommentOpts): Promise<string> {
   if (!o.title?.trim()) throw new DpekError('dpek pr comment needs --title "<what the detail is about>"');
   const body = o.bodyFile ? readUtf8(o.bodyFile) : (o.text ?? "");
   if (!body.trim()) throw new DpekError("dpek pr comment needs --text <markdown> or --body-file <file>");
+  if (o.line !== undefined && o.file === undefined) throw new DpekError("--line needs --file");
   requireYesComment(ctx, "detail");
   const { root, client } = repoClient(ctx);
-  const pr = await resolvePr(ctx, client, root, o.pr);
+  const content = `**${o.title.trim()}**\n\n${stripSignature(body.trim())}`;
+  const at = o.file === undefined ? undefined : await withLiveReads(async () =>
+    commentPosition(client, await resolvePrForWrite(ctx, client, root, o.pr), o.file!, o.line, content));
+  const pr = at?.current ?? await resolvePr(ctx, client, root, o.pr);
   const id = pr.pullRequestId;
   const status = o.closed ? "closed" : "active";
-  const threadId = await postDetail(client, id, `**${o.title.trim()}**\n\n${stripSignature(body.trim())}`, status);
+  const threadId = at?.existing ?? await postDetail(client, id, content, status, at);
+  const where = at ? ` on ${at.file}${at.line ? ":" + at.line : ""}` : "";
+  const position = at ? { file: at.file, line: at.line, existing: !!at.existing } : undefined;
+  if (threadId !== undefined && trace.dryRun) {
+    if (o.linkSection) trace.plan(`would check the link to thread ${threadId} in the '${o.linkSection}' section`);
+    return o.json ? JSON.stringify({ dryRun: true, pr: id, threadId, wouldComment: false, linkSection: o.linkSection, ...position })
+      : `PR !${id}: thread ${threadId} already present${where}. No changes.`;
+  }
   if (threadId === undefined) {
     if (o.linkSection) trace.plan(`would link the new PR comment from the '${o.linkSection}' section`);
-    return o.json ? JSON.stringify({ dryRun: true, pr: id, status, wouldComment: true, linkSection: o.linkSection })
-      : `PR !${id}: would post a separate PR comment (${status})`;
+    return o.json ? JSON.stringify({ dryRun: true, pr: id, status, wouldComment: true, linkSection: o.linkSection, ...position })
+      : `PR !${id}: would post a separate PR comment${where} (${status})`;
   }
   const url = threadUrl(client.prUrl(id), threadId);
   const answer = (linked?: string) =>
     o.json
-      ? JSON.stringify({ pr: id, threadId, status, url, linkedSection: linked })
-      : `PR !${id}: ${o.closed ? "closed " : ""}thread ${threadId} posted: ${url}${linked ? `\nlinked from the '${linked}' section` : ""}`;
+      ? JSON.stringify({ pr: id, threadId, status: at?.existing ? undefined : status, url, linkedSection: linked, ...position })
+      : `PR !${id}: ${o.closed && !at?.existing ? "closed " : ""}thread ${threadId} ${at?.existing ? "already present" : "posted"}${where}: ${url}${linked ? `\nlinked from the '${linked}' section` : ""}`;
   if (!o.linkSection) return answer();
+  if (at?.existing && parseSections(pr.description ?? "").sections.some(s => headingsMatch(s.heading, o.linkSection!) && s.body.includes(url))) return answer(o.linkSection);
   const link = `Details: [${o.title.trim()}](${url})`;
   try {
     await (await import("./prTldr.js")).changeWithTldr(ctx.env, client, loadTeam(root), pr, (d) => editSection(d, o.linkSection!, { append: link }), root);

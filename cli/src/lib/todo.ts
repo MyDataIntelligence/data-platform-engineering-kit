@@ -142,7 +142,7 @@ export function readPointer(env: NodeJS.ProcessEnv, sessionID: string | undefine
   return p?.key?.startsWith("chat-") && p.file ? p : undefined;
 }
 
-export function summaryOf(l: TodoList): { total: number; done: number; open: number; waiting: number; current?: { n: number; text: string } } {
+export function summaryOf(l: Pick<TodoList, "items">): { total: number; done: number; open: number; waiting: number; current?: { n: number; text: string } } {
   const live = l.items.filter((i) => i.state !== "dropped");
   const cur = l.items.find((i) => i.state === "doing" && !i.job) ?? l.items.find((i) => i.state === "open") ?? l.items.find(handed);
   return {
@@ -277,11 +277,24 @@ export const SUBAGENT_HAS_NO_LIST = "a subagent has no to-do list (the list is t
 export const LIST_OFF = 'the to-do list is off: the user did not ask for one in this chat ("maak een takenlijst", "zet dit op een lijst", "plan dit eerst"). Nothing was added. One request is one task: do it now; a later message of the user steers it';
 
 /** The messages of the user in the chat of this run, word for word, oldest first (the opencode plugin keeps the last ones). */
-function askEntries(ctx: Ctx): { session?: string; asks: Ask[] } {
-  const session = callerSession(ctx);
+function askEntries(ctx: Ctx, exact = false): { session?: string; asks: Ask[] } {
+  const session = exact ? ctx.env.OPENCODE_SESSION_ID?.trim() : callerSession(ctx);
   if (!session) return { asks: [] };
-  const asks = readJson<{ asks?: Ask[] }>(join(sessionsDir(ctx.env), `asks-${safe(session)}.json`))?.asks;
+  const record = readJson<{ sessionID?: string; asks?: Ask[] }>(join(sessionsDir(ctx.env), `asks-${safe(session)}.json`));
+  if (exact && record?.sessionID !== session) return { asks: [] };
+  const asks = record?.asks;
   return { session, asks: Array.isArray(asks) ? asks.filter((a) => typeof a?.text === "string" && a.text.trim() && typeof a.at === "string").map((a) => ({ ...a, text: a.text.trim() })) : [] };
+}
+/** Private recall must never fall back to the last command of a different session in this folder. */
+export const currentChatAsks = (ctx: Ctx) => askEntries(ctx, true).asks.slice(-12);
+export function currentChatItems(ctx: Ctx): TodoItem[] {
+  const id = ctx.env.OPENCODE_SESSION_ID?.trim();
+  if (!id || ctx.env.DPEK_JOB?.trim()) return [];
+  const ref = chatList(ctx.env, id);
+  const l = readList(ref);
+  return l.sessionID === id && l.key === ref.key ? l.items.filter(i =>
+    Number.isInteger(i?.n) && typeof i.text === "string" && TODO_STATES.includes(i.state)
+    && [i.note, i.job, i.check].every(s => s === undefined || typeof s === "string")) : [];
 }
 export const userAsks = (ctx: Ctx): string[] => askEntries(ctx).asks.map((a) => a.text);
 /** When the user last wrote in the chat of this run (ISO), from the plugin's asks file; undefined when unknown. */

@@ -35,6 +35,60 @@ function world() {
   return { ...t, repo, resultFile, stateFile, run, state, itemReads };
 }
 
+describe("criteria plan", () => {
+  it("only CD means one deployment check; CI, unknown methods and the integration suite remain visible", async () => {
+    const t = world();
+    t.items[101].fields["Microsoft.VSTS.Common.AcceptanceCriteria"] = mdToHtml([
+      "1. Orders are published\n   How tested: CD: deploy to the feature workspace\n   Proof: order count in the target",
+      "2. An invalid order fails\n   How tested: CI: open a temporary PR\n   Proof: failed validation",
+      "3. The next job sees the orders\n   How tested: Integration test: run the chain",
+      "4. Correct total in Fabric",
+    ].join("\n\n"));
+    expect(await main(["criteria", "plan", "--id", "101", "--only", "cd", "--json"], t.ctx), t.errs.join()).toBe(0);
+    const plan = JSON.parse(t.lines[0]);
+    expect(plan).toMatchObject({
+      id: 101, total: 4, proven: 0, selected: [1], scope: "cd",
+      revisions: [{ repo: "repo-a", commit: sh(t.repo, ["rev-parse", "HEAD"]).trim(), branch: sh(t.repo, ["branch", "--show-current"]).trim() }],
+      criteria: [
+        { route: "cd", action: "check", proof: "order count in the target" },
+        { route: "ci", action: "outside" },
+        { route: "integration", action: "outside" },
+        { route: null, action: "clarify" },
+      ],
+    });
+    expect(t.itemReads()).toHaveLength(1);
+    expect(t.calls.every(c => c.method === "GET")).toBe(true);
+    expect(existsSync(t.stateFile)).toBe(false);
+  });
+
+  it("does not retest current evidence or treat stale evidence as passed", async () => {
+    const t = world();
+    t.items[101].fields["Microsoft.VSTS.Common.AcceptanceCriteria"] = mdToHtml("1. Header present\n   How tested: Unit-test: test_header\n   Proof: CSV header");
+    expect(await t.run([{ criterion: 1, result: "pass", evidence: "test_header" }])).toBe(0);
+    t.lines.length = 0;
+    const args = ["criteria", "plan", "--id", "101"];
+    expect(await main([...args, "--json"], t.ctx)).toBe(0);
+    expect(JSON.parse(t.lines[0])).toMatchObject({ selected: [], criteria: [{ route: "local", action: "proven" }] });
+    writeFileSync(join(t.repo, "local.txt"), "pending edits");
+    t.lines.length = 0;
+    expect(await main([...args, "--json"], t.ctx)).toBe(0);
+    expect(JSON.parse(t.lines[0])).toMatchObject({ revisions: null, selected: [1], criteria: [{ action: "check", recheck: "dirty", result: "notrun" }] });
+    t.lines.length = 0;
+    expect(await main(args, t.ctx)).toBe(0);
+    expect(t.lines.join()).toContain("CSV header");
+    expect(t.lines.join()).toContain("test_header");
+    expect(t.lines.join()).toContain("dirty");
+  });
+
+  it("rejects unknown scopes and never records from the plan", async () => {
+    const t = world();
+    for (const extra of [["--only", "all"], ["--result", "pass"], ["--criterion", "2"], ["--only", ""]]) {
+      expect(await main(["criteria", "plan", "--id", "101", ...extra], t.ctx)).not.toBe(0);
+    }
+    expect(existsSync(t.stateFile)).toBe(false);
+  });
+});
+
 describe("criteria record --results-file", () => {
   it("uses one work item GET, the item's own project, and one state revision; keeps earlier and replaces selected results", async () => {
     const t = world();

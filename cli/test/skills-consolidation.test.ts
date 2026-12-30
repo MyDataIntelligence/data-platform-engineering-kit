@@ -48,10 +48,11 @@ export const MOVED: Record<string, string> = {
   "terraform": "research",
 };
 
-/** A trigger phrase two old skills shared lives in one description now: phrase -> the skill that holds it. */
+/** Keep a single owner when a trigger was shared or moved to another workflow. */
 export const MOVED_PHRASES: Record<string, string> = {
   "waar was ik gebleven": "start-here",
   "werk story 123 uit": "story",
+  "start met de story": "story",
 };
 
 const skillsDir = path.join(root, "skills");
@@ -121,4 +122,43 @@ describe("skills consolidation: nothing gets lost", () => {
     }
     expect(hits).toEqual([]);
   });
+});
+
+it("keeps daily checks in the existing skills and links the detailed read-only paths", () => {
+  const skill = (name: string, file = "SKILL.md") => fs.readFileSync(path.join(root, "skills", name, file), "utf8");
+  for (const [name, needle] of Object.entries({
+    "start-here": "dpek budget convert", code: "--no-new", pipeline: "dpek pipeline verify",
+    workshop: "--like", pr: "--after-merge", admin: "one field", fabric: "dpek fabric auth status",
+    story: "--dry-run", test: "dpek pipeline verify",
+  })) expect(skill(name), name).toContain(needle);
+  expect(skill("pipeline")).toContain("exact error code and failing line, redacted");
+  expect(skill("pipeline")).toContain("grep -inC2 error");
+  expect(skill("pipeline")).toContain("Match local builds to branch and commit.");
+  expect(skill("test")).toContain("Copy it verbatim.");
+  expect(skill("pipeline").split("## Steps")[0]).toContain("For a requested push use `dpek commit");
+  expect(skill("test")).toContain("Run its test. Stop at that component.");
+  const scope = skill("test").split("## Steps")[0];
+  expect(scope).toContain("Choose one unless asked for both.");
+  expect(scope).toContain("Stop at that component. No chain.");
+  expect(scope).toContain("Run the component directly");
+  expect(skill("research")).toContain("Separate support from live verification");
+  expect(skill("test")).toContain("Omit for plain text.");
+  expect(skill("pr")).toContain("general observation or plain text");
+  expect(skill("pr").split("## Steps")[0]).toContain("Run a safe local check for requested proof.");
+  expect(skill("pr")).toContain("Missing image? Ask.");
+  expect(skill("review").split("## Steps")[0]).toContain("PR proof only? Use `pr`.");
+  expect(skill("review")).toContain("Save `result.md`");
+  expect(skill("review")).toContain("--evidence-file result.md --verify-head");
+  for (const [name, file, needles] of [
+    ["code", "impact", ["--references", "--keep", "--only"]],
+    ["test", "preflight", ["baseline", "temporary", "restore"]],
+    ["story", "details", ["--dry-run", "revision", "attachment"]],
+    ["pr", "watch", ["--after-merge", "verified"]],
+    ["pipeline", "diagnose", ["401", "403", "dpek pipeline permissions", "service connection"]],
+    ["fabric", "fabric-commands", ["dpek fabric workspace roles", "401", "403"]],
+  ] as const) {
+    const ref = `references/${file}.md`;
+    expect(skill(name)).toContain(ref);
+    for (const needle of needles) expect(skill(name, ref), name).toContain(needle);
+  }
 });

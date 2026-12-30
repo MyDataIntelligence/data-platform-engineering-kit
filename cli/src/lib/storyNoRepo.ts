@@ -52,18 +52,19 @@ export async function storyShowNoRepo(ctx: Ctx, o: NoRepoOpts & { id: number; js
   const sections = item.sections.map((x) => ({ heading: x.heading, body: x.markdown }));
   // a Bug: its system info is a field of its own (its repro steps are the sections above)
   const sysInfo = /^bug$/i.test(item.type.trim()) && item.systemInfo?.markdown.trim() ? [{ heading: "System info", body: item.systemInfo.markdown.trim() }] : [];
-  if (o.json) return JSON.stringify({ id: item.id, type: item.type, state: item.state, title: item.title, parent: item.parentItem?.id, url: item.url, project: s.project, sections, draftFile: o.draftFile, ...(sysInfo.length ? { bug: sysInfo } : {}), template: item.template });
+  if (o.json) return JSON.stringify({ id: item.id, rev: item.rev, type: item.type, state: item.state, title: item.title, parent: item.parentItem?.id, url: item.url, project: s.project, sections, draftFile: o.draftFile, ...(sysInfo.length ? { bug: sysInfo } : {}), template: item.template });
   const head = `${labelOf(await core.storyTypeOf(s), item.type)} ${item.id} [${item.type}, ${item.state}] ${item.title}\n${item.url}${item.parentItem ? `\nparent: ${item.parentItem.id}` : ""}`;
   return `${head}${refinementPath(o.draftFile)}\n\n${renderSections([...sections.map((x) => ({ heading: x.heading, body: x.body || "(empty)" })), ...sysInfo])}`.trimEnd();
 }
 
-export async function storyRefineNoRepo(ctx: Ctx, o: NoRepoOpts & { id: number; body?: string; json?: boolean }): Promise<string> {
+export async function storyRefineNoRepo(ctx: Ctx, o: NoRepoOpts & { id: number; body?: string; rev?: number; json?: boolean }): Promise<string> {
   const s = await noRepoStories(ctx, o, o.id);
   const { readItem } = await import("./stories/read.js");
   const core = await import("./stories/core.js");
-  const { inTemplateHeadings, isGap } = await import("./story.js");
+  const { checkReviewedRevision, inTemplateHeadings, isGap } = await import("./story.js");
   const { DEFAULT_EMPTY } = await import("./templates.js");
   const item = await readItem(s, o.id, core.me(s));
+  checkReviewedRevision(o.id, o.rev, item);
   const label = labelOf(await core.storyTypeOf(s), item.type);
   if (o.body === undefined) {
     const gaps = item.sections.filter((x) => isGap(x.markdown, DEFAULT_EMPTY)).map((x) => x.heading);

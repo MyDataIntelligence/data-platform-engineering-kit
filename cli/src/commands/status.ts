@@ -11,7 +11,9 @@ import { weeklyOn, weeklyTick } from "../lib/insightsWeekly.js";
 import { idleChatsLine } from "../lib/idleChats.js";
 
 export function statusArgs(argv: string[]) {
-  return parse(argv, { json: { type: "boolean" }, resume: { type: "boolean" } }).values;
+  const flags = parse(argv, { json: { type: "boolean" }, resume: { type: "boolean" }, delivery: { type: "boolean" } }).values;
+  if (flags.resume && flags.delivery) throw new DpekError("--resume reads the local journal only. Use --delivery separately for live branch and PR status");
+  return flags;
 }
 
 function localStatus(ctx: Ctx, json?: boolean) {
@@ -44,6 +46,7 @@ export function resumeSet(ctx: Ctx, json: boolean, dirs: { name: string; dir: st
 /** dpek status [--json]: where this branch stands and the next step. --resume: the same from the local journal, without network (after a compaction or in a new chat). */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const v = statusArgs(argv);
+  if (v.delivery) return (await import("../lib/delivery.js")).showDelivery(ctx, !!v.json, [{ name: "checkout", dir: ctx.cwd }]);
   if (v.resume) {
     const { text, data } = localStatus(ctx, v.json);
     ctx.out(v.json ? JSON.stringify(data) : text);

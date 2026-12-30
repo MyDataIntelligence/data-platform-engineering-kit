@@ -186,11 +186,18 @@ describe("a fix saved under the id an older dpek gave is still offered", () => {
     const notes = join(w.env.DPEK_CONFIG_HOME!, "insights", "private-notes");
     mkdirSync(notes, { recursive: true });
     writeFileSync(join(notes, `${old}-2026-12-01T08-00-00.000Z-note-a.md`), "Renew the PAT of the service connection, then run the pipeline again.\n", "utf8");
-    expect(noteWorkErrorsNow({ env: w.env, now: () => NOW }, [{ source: "pipeline", message: URL_401, ref: "run 9" }])).toContain(`Private solution notes available: dpek insights recall ${id}`);
+    expect(noteWorkErrorsNow({ env: w.env, now: () => NOW }, [{ source: "pipeline", message: URL_401, ref: "run 9" }])).toContain(`Private note available: dpek insights recall ${id}`);
     const ctx = { cwd: join(w.env.DPEK_HOME!, ".."), env: w.env } as Ctx;
     expect(knowledge(ctx, "recall", id).entries[0]).toMatchObject({ source: "private", title: `${old} · Renew the PAT of the service connection, then run the pipeline again.` });
     knowledge(ctx, "remember", "", undefined, old, { cause: "The PAT expired.", fix: "Make a new PAT.", proof: "run 10 passed" });
     expect(readdirSync(notes).filter((f) => f.startsWith(`${id}-`))).toHaveLength(1);
+    expect(knowledge(ctx, "recall", old, undefined, undefined, { kind: "error" }).entries[0]).toMatchObject({
+      errorId: id, resolution: "local", notes: 2, detail: expect.stringContaining("run 10 passed"),
+    });
+    writeFileSync(teamIndexFile(w.env), JSON.stringify({ version: 1, entries: [teamEntry(id, URL_401)] }), "utf8");
+    expect(knowledge(ctx, "recall", id, undefined, undefined, { kind: "error" }).entries[0]).toMatchObject({
+      errorId: id, resolution: "team", notes: 2, title: expect.stringContaining("Teamoplossing"), detail: expect.stringContaining("run 10 passed"),
+    });
   });
 
   it("a log rebuilt after damage has one entry per error, also from raw lines written under the old id", () => {

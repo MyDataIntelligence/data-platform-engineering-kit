@@ -532,3 +532,101 @@ describe("a run outside every repository: --project (and --org)", () => {
     expect(w.f.calls.find((c) => c.method === "PATCH" && /2049/.test(c.url))!.url).toContain("ferron-org/test-project/_apis/build/builds/2049");
   });
 });
+
+describe("dpek pipeline verify", () => {
+  const sha = build(2046).sourceVersion;
+  const args = ["pipeline", "verify", "--run", "2046", "--step", "Build wheel", "--commit", sha, "--json"];
+
+  it("binds a single task to the exact source, links its log and makes only two reads", async () => {
+    const w = world(baseRoutes(build(2046)));
+    const report = await json([...args, "--branch", "feature/4711-orderexport"], w);
+    expect(report).toMatchObject({
+      verified: true, reasons: [], run: 2046, repo: "test-repo", pipeline: "orders-ci", sourceCommit: sha, builtCommit: sha,
+      branch: "feature/4711-orderexport", step: { name: "Build wheel", state: "succeeded", webUrl: expect.stringContaining("&j=jB&t=tB1") },
+    });
+    expect(w.f.calls.map(c => c.method)).toEqual(["GET", "GET"]);
+    expect(w.lines.join("")).not.toMatch(/DB_PASSWORD|variables|requestedFor/);
+  });
+
+  it.each([
+    [{ result: "skipped" }, "skipped"], [{ result: "succeededWithIssues" }, "partiallySucceeded"],
+    [{ state: "inProgress" }, "running"], [{ result: "failed" }, "failed"], [{ result: "canceled" }, "canceled"],
+  ])("rejects a green run when its task is %o", async (change, state) => {
+    const records = TL.map(r => r.id === "tB1" ? { ...r, ...change } : r);
+    const w = world([{ match: /\/timeline/, respond: () => ({ body: { records } }) }, ...baseRoutes(build(2046))]);
+    expect(await main(args, w.ctx)).toBe(1);
+    expect(JSON.parse(w.lines[0])).toMatchObject({ verified: false, step: { state } });
+  });
+
+  it("refuses a substring, an ambiguous task and an inaccessible timeline, allows the unique id", async () => {
+    const duplicate = [...TL, { ...TL[3], id: "another" }];
+    for (const [step, records, reason] of [
+      ["wheel", TL, "missing"], ["Build wheel", duplicate, "ambiguous"], ["Build wheel", null, "unavailable"],
+    ] as const) {
+      const w = world([{ match: /\/timeline/, respond: () => records ? { body: { records } } : { status: 403 } }, ...baseRoutes(build(2046))]);
+      expect(await main(args.map(a => a === "Build wheel" ? step : a), w.ctx)).toBe(1);
+      expect(JSON.parse(w.lines[0])).toMatchObject({ verified: false, step: null, reasons: [expect.stringContaining(reason)] });
+    }
+    const w = world([{ match: /\/timeline/, respond: () => ({ body: { records: duplicate } }) }, ...baseRoutes(build(2046))]);
+    expect((await json(args.map(a => a === "Build wheel" ? "tB1" : a), w)).verified).toBe(true);
+  });
+
+  it.each([
+    ["jB", { result: "skipped" }], ["sB", { result: "failed" }], ["pB", { parentId: "pB" }],
+    ["tB1", { parentId: "not-a-job" }], ["tB1", { id: "" }], ["tB1", { id: "t&j=other" }],
+  ])("rejects inconsistent timeline data at %s", async (id, patch) => {
+    const records = TL.map(r => r.id === id ? { ...r, ...patch } : r);
+    const w = world([{ match: /\/timeline/, respond: () => ({ body: { records } }) }, ...baseRoutes(build(2046))]);
+    expect(await main(args, w.ctx)).toBe(1);
+    expect(JSON.parse(w.lines[0]).verified).toBe(false);
+  });
+
+  it("does not mistake an unidentifiable PR build for the source revision", async () => {
+    const w = world(baseRoutes(build(2046, { reason: "pullRequest", sourceBranch: undefined })));
+    expect(await main(args, w.ctx)).toBe(1);
+    expect(JSON.parse(w.lines[0])).toMatchObject({ verified: false, sourceCommit: null });
+  });
+
+  it("returns all mismatches, including a different branch and source, without retrying the run", async () => {
+    const w = world(baseRoutes(build(2046, { result: "failed", sourceVersion: "b".repeat(40) })));
+    expect(await main([...args, "--branch", "main"], w.ctx)).toBe(1);
+    const r = JSON.parse(w.lines[0]);
+    expect(r.verified).toBe(false);
+    expect(r.reasons.join(" ")).toMatch(/commit/);
+    expect(r.reasons.join(" ")).toMatch(/branch/);
+    expect(r.reasons.join(" ")).toMatch(/failed/);
+    expect(w.f.calls.every(c => c.method === "GET")).toBe(true);
+  });
+
+  it("checks a PR's source via its immutable second parent, never via today's PR head or the merge SHA alone", async () => {
+    const merge = "a".repeat(40);
+    const b = build(2046, { sourceBranch: "refs/pull/42/merge", sourceVersion: merge, reason: "pullRequest" });
+    const w = world([{ match: /\/commits\/a+/, respond: () => ({ body: { parents: ["c".repeat(40), sha] } }) }, ...baseRoutes(b)]);
+    expect(await json(args, w)).toMatchObject({ verified: true, sourceCommit: sha, builtCommit: merge, branch: null });
+    const unknown = world(baseRoutes(b));
+    expect(await main(args.map(a => a === sha ? merge : a), unknown.ctx)).toBe(1);
+    expect(JSON.parse(unknown.lines[0])).toMatchObject({ verified: false, sourceCommit: null });
+  });
+
+  it("checks local HEAD by default and refuses the same hash on another repository", async () => {
+    const b = build(2046);
+    const w = world(baseRoutes(b));
+    b.sourceVersion = sh(w.dir, ["rev-parse", "HEAD"]).trim();
+    b.sourceBranch = "refs/heads/" + sh(w.dir, ["branch", "--show-current"]).trim();
+    expect(await main(args.slice(0, 6), w.ctx)).toBe(0);
+    expect(w.lines.join(" ")).toContain("Build wheel");
+    b.repository.name = "other";
+    w.lines.length = 0;
+    expect(await main([...args.slice(0, 6), "--json"], w.ctx)).toBe(1);
+    expect(JSON.parse(w.lines[0]).reasons.join(" ")).toMatch(/repository/);
+  });
+
+  it("rejects missing, duplicate and unsupported selectors before calling the provider", async () => {
+    for (const a of [args.slice(0, 4), [...args, "--step", "other"], [...args, "--commit", sha],
+      args.map(a => a === sha ? "3f9a2c1" : a), [...args, "--stage", "Dev"], [...args, "--branch", ""]]) {
+      const w = world(baseRoutes(build(2046)));
+      expect(await main(a, w.ctx)).toBe(1);
+      expect(w.f.calls).toEqual([]);
+    }
+  });
+});

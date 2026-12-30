@@ -5,9 +5,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { isBareDir, mainGitDir, workTreeFor } from "./bareClone.js";
 import { resolveOrg } from "./browse/core.js";
 import { cloneOutsideRepo, clonesOnThisPc, knownPlaces } from "./cloneOutside.js";
-import type { Ctx } from "./context.js";
+import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { repoList } from "./cliargs.js";
+import { posInt, repoList } from "./cliargs.js";
 import { findSet } from "./setInfo.js";
 
 /**
@@ -32,6 +32,26 @@ export function parseStoryRef(s: string | undefined): { id: number; org?: string
   if (m) return { org: decodeURIComponent(m[1]), project: decodeURIComponent(m[2]), id: Number(m[3]) };
   m = /^(?:AB#|!)?(\d+)$/i.exec(t);
   return m ? { id: Number(m[1]) } : undefined;
+}
+
+/** A read may take a full link. Keep its scope, even when the checkout has a different default board. */
+export function storyReadTarget(ctx: Ctx, input: string | undefined, rest: string[], project?: string, localOnly = false) {
+  if (rest.length > (input === undefined ? 1 : 0)) throw new DpekError("give one story number or link");
+  const raw = (input ?? rest[0] ?? "").trim();
+  if (!/^https?:/i.test(raw)) return { id: posInt(raw, "--id"), project };
+  let ref: ReturnType<typeof parseStoryRef>;
+  try {
+    if (/\/_workitems\/edit\/\d+\/?(?:[?#].*)?$/i.test(raw) && !/[?#]/.test(raw.split(/\/_workitems\//i)[0])) ref = parseStoryRef(raw);
+  } catch { /* malformed URL escape */ }
+  if (!ref?.org || !ref.project || !Number.isSafeInteger(ref.id) || ref.id < 1 ||
+      [ref.org, ref.project].some(x => /[\\/?#\x00-\x1f]/.test(x) || /^\.\.?$/.test(x)))
+    throw new DpekError("give a complete Azure DevOps work item link ending in /_workitems/edit/<number>");
+  const { remote } = repoClient(ctx).client;
+  if (ref.org.toLowerCase() !== remote.org.toLowerCase()) throw new DpekError("the work item link names another organisation");
+  const expected = localOnly ? remote.project : project;
+  if (expected !== undefined && ref.project.toLowerCase() !== expected.toLowerCase())
+    throw new DpekError(localOnly ? "run story recall in a checkout of the linked project" : "the work item link and --project name different projects");
+  return { id: ref.id, project: ref.project };
 }
 
 /** `story start|open <link>`: the link becomes `--id <n>` (the commands take a number). */
@@ -114,7 +134,13 @@ export function placeOf(cwd: string): { kind: "worktree" } | { kind: "bare"; clo
 export function placeInArgs(args: string[]): { org: string; project: string } | undefined {
   for (const a of args) {
     const m = /^https?:\/\/(?:[^@/]+@)?(?:dev\.azure\.com\/([^/]+)|([^./]+)\.visualstudio\.com(?:\/DefaultCollection)?)\/([^/?#]+)\//i.exec(a.trim());
-    if (m) return { org: decodeURIComponent(m[1] ?? m[2]).toLowerCase(), project: decodeURIComponent(m[3]).toLowerCase() };
+    if (!m) continue;
+    try {
+      const org = decodeURIComponent(m[1] ?? m[2]).toLowerCase();
+      const project = decodeURIComponent(m[3]).toLowerCase();
+      if (![org, project].some(x => !x.trim() || /[\\/?#\x00-\x1f]/.test(x) || /^\.\.?$/.test(x))) return { org, project };
+    } catch { /* malformed URL escape */ }
+    throw new DpekError("invalid Azure DevOps link: check the organisation and project");
   }
   return undefined;
 }

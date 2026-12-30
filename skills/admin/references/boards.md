@@ -23,3 +23,9 @@ the feed hosts, paging.
 403 on test plans: the account needs the Test Plans license. Not signed in: `dpek doctor`. Never delete what you did not create.
 
 Rules: prose goes in files; `--json` when you parse.
+
+## One field at a time
+For “wat vul ik hier in?” use the current screen or screenshot. Give the visible field label, the value supported by
+the story or settings, and how to check it. Mark a synthetic example as an example. If the screen is unclear, request
+only the missing label or a redacted crop. Wait for the next screen. “Done” advances the explanation only.
+Do not ask for credentials, submit the form or change access while giving directions.

@@ -5,7 +5,7 @@ import { configHome } from "../lib/configHome.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import type { JobQuestion } from "../lib/jobs.js";
-import { budgetFile } from "../lib/budget.js";
+import { budgetFile, dollarLine, storedBudget } from "../lib/budget.js";
 import { folderKey } from "../lib/newChat.js";
 import { answerSession } from "../lib/opencodeApi.js";
 import { answerValue } from "./jobs.js";
@@ -88,13 +88,9 @@ function readStatus(env: NodeJS.ProcessEnv, folder: string): AgentStatus | undef
 }
 
 /** The budget note of the chat in `folder` (`<config home>/sessions/<key>.budget.json`), when a budget is set. */
-function readBudgetNote(env: NodeJS.ProcessEnv, folder: string): { level: string; limit: number; chatPercent?: number; monthPercent?: number; at: string } | undefined {
-  try {
-    const b = JSON.parse(readFileSync(budgetFile(env, folder), "utf8")) as { limit: number; state?: { level: string; chatPercent?: number; monthPercent?: number; at: string } };
-    return b.state ? { ...b.state, limit: b.limit } : undefined;
-  } catch {
-    return undefined;
-  }
+function readBudgetNote(env: NodeJS.ProcessEnv, folder: string, session?: string) {
+  const b = storedBudget(budgetFile(env, folder), session);
+  return b?.state ? { ...b.state, limit: b.limit } : undefined;
 }
 
 /**
@@ -122,7 +118,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const st = readStatus(ctx.env, folder);
   if (sub === "status") {
     // the chat budget of the folder (no request: what the last reading of the chat noted), so the bar can show it next to the status
-    const budget = readBudgetNote(ctx.env, folder);
+    const budget = readBudgetNote(ctx.env, folder, st?.session);
     // the to-do list of the chat of this folder's window, and only that one (a chat without a list shows none): local files only
     const point = readPointer(ctx.env, st?.session);
     const todoList = point ? readList({ key: point.key, label: point.label, file: point.file }) : undefined;
@@ -130,10 +126,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     // "zonder dpek" in the chat of this window: said so, for the bar
     const off = chatMode(ctx.env, st?.session);
     if (v.json) return void ctx.out(JSON.stringify({ ...(st ?? { schema: 1, directory: folder, state: null }), ...(budget ? { budget } : {}), ...(todo ? { todo } : {}), ...(off ? { dpek: "off" } : {}) }));
+    const budgetNote = budget?.limitUsd
+      ? `${dollarLine(budget, false)}${budget.measuredBy === "opencode" ? " (estimate)" : ""}`
+      : budget ? `${budget.chatPercent !== undefined ? `${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance, ` : ""}limit ${budget.limit}%` : "";
     const extra = [
       ...(off ? [`dpek: off for this chat (the user said: "${off.words.slice(0, 80)}"; "met dpek" switches it on again)`] : []),
       ...(todoList && todo && todo.done < todo.total ? [`${headLine(todoList)}${todo.current ? `; now ${todo.current.n}: ${todo.current.text}` : ""}`] : []),
-      ...(budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}${budget.chatPercent !== undefined ? `: ${budget.chatPercent.toFixed(1)}% of the monthly Copilot allowance` : ""}, limit ${budget.limit}%`] : []),
+      ...(budget && budget.level !== "ok" && budget.level !== "off" ? [`budget ${budget.level}: ${budgetNote}`] : []),
       // the chat is big and still growing: the plugin's note (no model turn, nothing in the chat)
       ...(st?.newChat ? [st.newChat.line.replace(/^dpek: /, "new chat: ")] : []),
     ];

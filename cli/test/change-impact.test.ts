@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -42,9 +42,30 @@ it("combines committed, staged, unstaged, deleted and untracked paths, preservin
   const before = git("status","--porcelain");
   const r = changeImpact(ctx(root), { base: "main" });
   expect(r.repos[0].files).toEqual(["a.py","new file.md","old.sql","readme.md"]);
+  expect(r.repos[0].added).toEqual(["new file.md","readme.md"]);
+  expect(r.repos[0].deleted).toEqual(["old.sql"]);
   expect(r.repos[0].tests).toContainEqual({file:"tests/test_a.py",for:["a.py"]});
   expect(r.risk).toBe("high");
   expect(git("status","--porcelain")).toEqual(before);
+});
+it("shows new paths and docs alongside existing edits before a commit, with a matching read-only JSON view", async () => {
+  const root = folder();
+  const {git} = repo(root, {"a.py":"a","docs/scope.md":"text","old.py":"v"});
+  put(root,"a.py","b"); put(root,"b.py"); git("add", "b.py");
+  rmSync(join(root,"old.py"));
+  put(root,"docs/scope.md","new"); put(root,"docs/new file.md");
+  const lines: string[] = [];
+  const c = { ...ctx(root), out: (s: string) => lines.push(s) };
+  const status = git("status","--porcelain");
+  await run(["--base","main","--scope"],c);
+  expect(lines[0]).toContain("2 existing, 2 new, 1 removed");
+  expect(lines[0]).toContain("2 documentation");
+  expect(lines[0]).toContain("+ docs/new file.md");
+  expect(lines[0]).toContain("- old.py");
+  expect(lines[0]).toContain("~ a.py");
+  await run(["--base","main","--scope","--json"],c);
+  expect(JSON.parse(lines[1]).repos[0]).toMatchObject({added:["b.py","docs/new file.md"], existing:["a.py","docs/scope.md"],deleted:["old.py"],documentation:["docs/new file.md","docs/scope.md"]});
+  expect(git("status","--porcelain")).toBe(status);
 });
 it("orders mapped repositories and reports missing worktrees and public contracts", () => {
   const cwd = folder();
@@ -145,4 +166,99 @@ it("distinguishes documentation from an unresolved dbt project", () => {
   expect(changeImpact(ctx(cwd)).risk).toBe("low");
   put(cwd,"models/a.sql");
   expect(changeImpact(ctx(cwd)).unknown.join(" ")).toContain("manifest.json");
+});
+
+it("reports every file outside agreed boundaries, including untracked files and deleted documentation", async () => {
+  const root = folder();
+  const {git,commit} = repo(root, {"a.py":"a","docs/scope.md":"text","old.py":"v"});
+  put(root,"b.py","new"); commit();
+  put(root,"a.py","edit"); git("add", "a.py");
+  rmSync(join(root,"docs/scope.md")); put(root,"more/new file.md");
+  const lines: string[] = [];
+  const c = { ...ctx(root), out: (s: string) => lines.push(s) };
+  const status = git("status","--porcelain");
+  const flags = ["--base","main","--scope","--no-new","--no-docs","--keep","a.py","--keep","docs/**","--max-files","3"];
+  await expect(run([...flags, "--json"],c)).rejects.toThrow("scope");
+  const r = JSON.parse(lines[0]);
+  expect(r.check).toMatchObject({ ok: false, files: 4, maxFiles: 3 });
+  expect(r.check.violations.map((v: {path:string; rules:string[]}) => [v.path, v.rules])).toEqual([
+    ["a.py", ["keep"]], ["b.py", ["no-new"]], ["docs/scope.md", ["no-docs", "keep"]], ["more/new file.md", ["no-new", "no-docs"]],
+  ]);
+  await expect(run(flags,c)).rejects.toThrow("scope");
+  expect(lines[1]).toContain("more/new file.md");
+  expect(lines[1]).toContain("4 > 3");
+  expect(git("status","--porcelain")).toBe(status);
+});
+
+it("checks an allowlist relative to each repository and never passes an unresolved comparison", async () => {
+  const root = folder();
+  repo(root, {"src/a.py":"a","docs/readme.md":"text"});
+  put(root,"src/a.py","b");
+  const lines: string[] = [];
+  const c = { ...ctx(root), out: (s: string) => lines.push(s) };
+  const flags = ["--base","main","--scope","--only","src/**","--only","tests/**","--no-new","--max-files","1","--json"];
+  await run(flags,c);
+  expect(JSON.parse(lines[0]).check).toMatchObject({ ok: true, files: 1, violations: [] });
+  put(root,"docs/readme.md","new");
+  await expect(run(flags,c)).rejects.toThrow("scope");
+  expect(JSON.parse(lines[1]).check.violations[0]).toMatchObject({path:"docs/readme.md",rules:["only"]});
+  await expect(run(["--scope","--base","missing","--no-new","--json"],c)).rejects.toThrow("scope");
+  expect(JSON.parse(lines[2]).check.ok).toBe(false);
+  for (const bad of [["--no-new"], ["--scope","--only",""], ["--scope","--keep","../a"], ["--scope","--max-files","1.5"]])
+    await expect(run(bad,c)).rejects.toThrow();
+});
+
+it("finds lingering YAML references to removed scripts and renamed templates, with line numbers but no source text", async () => {
+  const root = folder();
+  const {git} = repo(root, {
+    "scripts/clean.py":"pass", "ci/jobs/run.yml":"steps: []",
+    "ci/main.yml":["# ignore scripts/clean.py","extends:","  template: jobs/run.yml", "steps:", "- script: python $(Build.SourcesDirectory)/scripts/clean.py --password private-value", "- script: python scripts/clean.py.backup"].join("\n"),
+  });
+  rmSync(join(root,"scripts/clean.py")); git("mv","ci/jobs/run.yml","ci/jobs/build.yml");
+  put(root,"test.yaml","steps:\n- template: /ci/jobs/run.yml\n");
+  put(root,"ci/caller.yaml","steps:\n- script: python ..\\scripts\\clean.py");
+  const lines: string[] = [];
+  const c = { ...ctx(root), out: (s: string) => lines.push(s) };
+  const status = git("status","--porcelain");
+  await run(["--base","main","--references","--json"],c);
+  const hits = JSON.parse(lines[0]).references.hits;
+  expect(hits.map((h: { file: string; line: number; removed: string }) => [h.file, h.line, h.removed])).toEqual([
+    ["ci/caller.yaml",2,"scripts/clean.py"], ["ci/main.yml",3,"ci/jobs/run.yml"],
+    ["ci/main.yml",5,"scripts/clean.py"], ["test.yaml",2,"ci/jobs/run.yml"],
+  ]);
+  expect(lines[0]).not.toContain("private-value");
+  await run(["--base","main","--scope","--references"],c);
+  expect(lines[1]).toContain("ci/main.yml:3");
+  expect(git("status","--porcelain")).toBe(status);
+});
+
+it("checks YAML in other checked-out repositories and never reads a symlink target", async () => {
+  const cwd = folder();
+  const a = join(cwd,"producer"), b = join(cwd,"consumer");
+  repo(a,{"jobs/check.yml":"steps: []"}); repo(b,{"ci.yaml":"extends:\n  template: jobs/check.yml@producer"});
+  put(cwd,".dpek-set.json",JSON.stringify({story:42,branch:"feature/42-demo",repos:["producer","consumer"].map(name=>({name,source:join(cwd,name),path:join(cwd,name)}))}));
+  rmSync(join(a,"jobs/check.yml"));
+  if (process.platform !== "win32") {
+    put(cwd,"outside.txt","template: jobs/check.yml");
+    symlinkSync(join(cwd,"outside.txt"),join(b,"link.yml"));
+  }
+  const lines: string[] = [];
+  await run(["--base","main","--references","--json"],{...ctx(cwd), out: (s: string) => lines.push(s)});
+  const found = JSON.parse(lines[0]).references;
+  expect(found.hits).toEqual([{ repo: "consumer", file: "ci.yaml", line: 2, from: "producer", removed: "jobs/check.yml" }]);
+  if (process.platform !== "win32") expect(found.skipped).toContain("consumer/link.yml");
+});
+
+it("checks quoted scripts, including shell commands and paths containing spaces, once per line", async () => {
+  const root = folder();
+  repo(root, {
+    "scripts/clean.py":"pass", "scripts/clean data.py":"pass",
+    "ci.yml":['- script: "python scripts/clean.py"', "- script: python 'scripts/clean data.py'",
+      "- script: 'python scripts/clean.py && python scripts/clean.py'"].join("\n"),
+  });
+  for (const name of ["clean.py", "clean data.py"]) rmSync(join(root, "scripts", name));
+  const lines: string[] = [];
+  await run(["--base","main","--references","--json"],{...ctx(root), out: (s: string) => lines.push(s)});
+  expect(JSON.parse(lines[0]).references.hits.map((h: { removed: string }) => h.removed))
+    .toEqual(["scripts/clean.py","scripts/clean data.py","scripts/clean.py"]);
 });

@@ -102,7 +102,7 @@ describe("dpek <command> [<sub>] --help", () => {
   it("init --help is the usage, not 'Unknown option'; a sub shows only its own lines", async () => {
     expect((await run("init", "--help")).out).toMatch(/^dpek init \[--repo \.\]/);
     expect((await run("story", "refine", "--help")).out).toBe(
-      'dpek story refine --id <n> --body-file story.md [--title "<t>"] [--attachment <file>]... [--comment-file <file>]... [--replace]\ndpek story refine with --attachment/--comment-file: {{attachment:<file name>}} and {{comment:<name without extension>}} in the text become their links; a check of the stored work item follows\ndpek story refine with the nu-straks build-up: a comment with the same heading is updated in place; someone else\'s story gets the text as a comment, --replace writes it and keeps the old text in a comment',
+      'dpek story refine --id <n> --body-file story.md [--rev N] [--title "<t>"] [--attachment <file>]... [--comment-file <file>]... [--replace]\ndpek story refine with --attachment/--comment-file: {{attachment:<file name>}} and {{comment:<name without extension>}} in the text become their links; a check of the stored work item follows\ndpek story refine with the nu-straks build-up: a comment with the same heading is updated in place; someone else\'s story gets the text as a comment, --replace writes it and keeps the old text in a comment',
     );
     // the nu-straks build-up: one usage line per action
     expect((await run("story", "check", "--help")).out).toMatch(/^dpek story check --id <n> \[--json\]/);
@@ -126,7 +126,7 @@ describe("dpek <command> [<sub>] --help", () => {
     expect(a.err).toBe("dpek: unknown command 'wrkitem'; did you mean: workitem? (dpek --help lists them all)");
     const b = await run("story", "refin");
     expect(b.code).toBe(1);
-    expect(b.err).toBe("dpek: unknown subcommand 'refin' of dpek story; did you mean: refine, refine-facts?\nusage: dpek story refine --id <n> --body-file story.md [--title \"<t>\"] [--attachment <file>]... [--comment-file <file>]... [--replace]");
+    expect(b.err).toBe("dpek: unknown subcommand 'refin' of dpek story; did you mean: refine, refine-facts?\nusage: dpek story refine --id <n> --body-file story.md [--rev N] [--title \"<t>\"] [--attachment <file>]... [--comment-file <file>]... [--replace]");
     expect((await run("pr", "creat", "--help")).out.split("\n")[0]).toContain("no subcommand 'creat'; did you mean: create?");
     // the placeholder of a usage text is no subcommand
     const c = await run("stories", "zzz-nope");

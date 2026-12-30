@@ -151,7 +151,9 @@ describe("goal suggest: the task, then the approach (a package, or the form with
     const g = goalFromChoice(facts({ story: 12, bug: true }), { kind: "bug", with: ["pr", "minimal", "reproduce", "plan-first"], extra: ["niet aan de tests komen"] }, true);
     // in the order of the work, whatever order the ticks came in; the own text last
     expect(g.slash).toBe("/goal Bug #12 gefixt (feature/12-x). Klaar als: 1) bug gereproduceerd en weg; 2) minimale diff; 3) PR met testbewijs; 4) niet aan de tests komen; check: dpek goal check");
-    expect(g.criteria[1]).toMatch(/^Minimale wijziging: .*geen nieuwe tests/);
+    expect(g.criteria[1]).toMatch(/^Minimale wijziging: .*hergebruik/);
+    expect(g.criteria[1]).not.toContain("geen nieuwe tests");
+    expect(g.criteria).toContain("niet aan de tests komen");
     const out = formatChoiceIntake(g, { kind: "bug", with: ["pr", "minimal", "reproduce", "plan-first"] }, true);
     expect(out).toContain("daarna, na het OK op het plan, werk door tot het doel bereikt is");
     expect(out).toContain("PR maken: de doelbranch staging bestaat op origin");

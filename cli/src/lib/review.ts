@@ -61,6 +61,25 @@ export async function changesOf(c: AdoClient, id: number, it: Iteration | undefi
     .map((e) => ({ path: e.item!.path!, type: String(e.changeType ?? "edit").split(",")[0].trim() }));
 }
 
+interface IterationChange {
+  item?: { path?: string; isFolder?: boolean };
+  changeType?: string;
+  changeTrackingId?: number;
+}
+
+/** All changes against the target, including those past Azure DevOps' first page. */
+export async function* changePages(c: AdoClient, id: number, iteration: number) {
+  let skip = 0;
+  for (let page = 0; page < 25; page++) {
+    const r = await c.get<{ changeEntries?: IterationChange[]; nextSkip?: number }>(`${c.repoPath()}/pullrequests/${id}/iterations/${iteration}/changes`, { $top: 2000, $skip: skip });
+    yield r.changeEntries ?? [];
+    if (!r.nextSkip) return;
+    if (!Number.isSafeInteger(r.nextSkip) || r.nextSkip <= skip) break;
+    skip = r.nextSkip;
+  }
+  throw new DpekError(`could not read all changes of PR !${id}`);
+}
+
 /**
  * Every file of the PR's last iteration, lower case, page by page (Azure DevOps gives 100 changes per call unless asked for
  * more); undefined when the list could not be read whole.
@@ -70,20 +89,15 @@ async function allChangedPaths(c: AdoClient, id: number): Promise<Set<string> | 
     const it = await latestIteration(c, id);
     if (!it) return undefined;
     const out = new Set<string>();
-    let skip = 0;
-    for (let page = 0; page < 25; page++) {
-      const r = await c.get<{ changeEntries?: { item?: { path?: string; isFolder?: boolean } }[]; nextSkip?: number }>(`${c.repoPath()}/pullrequests/${id}/iterations/${it.id}/changes`, { $top: 2000, $skip: skip });
-      for (const e of r.changeEntries ?? []) if (e.item?.path && !e.item.isFolder) out.add(e.item.path.toLowerCase());
-      if (!r.nextSkip || r.nextSkip <= skip) return out;
-      skip = r.nextSkip;
-    }
-    return undefined;
+    for await (const entries of changePages(c, id, it.id))
+      for (const e of entries) if (e.item?.path && !e.item.isFolder) out.add(e.item.path.toLowerCase());
+    return out;
   } catch {
     return undefined;
   }
 }
 
-async function fileAt(c: AdoClient, path: string, commit: string): Promise<string | undefined> {
+export async function fileAt(c: AdoClient, path: string, commit: string): Promise<string | undefined> {
   try {
     return await c.getText(`${c.repoPath()}/items`, { path, "versionDescriptor.version": commit, "versionDescriptor.versionType": "commit", $format: "text" });
   } catch {

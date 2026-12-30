@@ -15,7 +15,7 @@ export const PROMPT_USAGE = `usage: dpek prompt render <action> --id N [--json] 
   render without --json: the steps of the prompt (its "- [ ] <step> | <check>" lines) go onto the story's to-do list, once, and the list is printed in their place`;
 
 export const CRITERIA_USAGE = `usage: dpek criteria show|status --id N [--json] | record --id N --criterion K --result pass|fail|notrun [--evidence <link>] [--reason <text>]
-       dpek criteria record --id N --results-file results.yaml [--json]
+       dpek criteria plan --id N [--only local|ci|cd|fabric|integration|manual] [--json]   (read only: open checks by method, expected proof, current commits)\n       dpek criteria record --id N --results-file results.yaml [--json]
   YAML list or JSON array of {criterion: 1, result: pass|fail|notrun, evidence: "<proof>", reason: "<text>"}.
   Pass needs evidence and fail needs reason. One row per criterion.
   Work items only. Keep the file outside the worktrees or ignored (pass needs clean committed code).
@@ -58,13 +58,13 @@ async function answer(ctx: Ctx, json: boolean, work: () => Promise<{ data: unkno
   }
 }
 
-async function stories(ctx: Ctx, v: V) {
+async function stories(ctx: Ctx, v: V, lookup = true) {
   const core = await import("../lib/stories/core.js");
   const id = str(v, "id");
   // with an id no project is needed up front: the item's own project is read (no git, no saved choice needed)
   const s = core.storiesOf(ctx, { org: str(v, "org"), project: str(v, "project"), team: str(v, "team"), refresh: !!v.refresh }, !id);
   // with an id: the item's own project (its link, area, iteration, template), never the saved or default project
-  return id && /^(AB#)?\d+$/i.test(id) ? core.storiesForItem(ctx, s, Number(id.replace(/^AB#/i, ""))) : s;
+  return lookup && id && /^(AB#)?\d+$/i.test(id) ? core.storiesForItem(ctx, s, Number(id.replace(/^AB#/i, ""))) : s;
 }
 
 export async function runPrompt(argv0: string[], ctx: Ctx): Promise<void> {
@@ -102,7 +102,14 @@ export async function runPrompt(argv0: string[], ctx: Ctx): Promise<void> {
 
 export async function runCriteria(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
-  if (!["show", "status", "record", "proposal-file", "proposal", "apply"].includes(sub ?? "")) throw new DpekError(CRITERIA_USAGE);
+  if (!["show", "status", "plan", "record", "proposal-file", "proposal", "apply"].includes(sub ?? "")) throw new DpekError(CRITERIA_USAGE);
+  if (sub === "plan") {
+    const flags = parse(rest, { ...COMMON, only: { type: "string" } }).values;
+    return answer(ctx, !!flags.json, async () => {
+      const { criteriaPlan } = await import("../lib/e2e/criteriaPlan.js");
+      return criteriaPlan(ctx, await stories(ctx, flags, false), idOf(flags), flags.only);
+    });
+  }
   const v = parse(rest, { ...COMMON, "results-file": { type: "string" }, criterion: { type: "string" }, result: { type: "string" }, evidence: { type: "string" }, reason: { type: "string" }, rev: { type: "string" }, take: { type: "string" } }).values as V;
   const json = !!v.json;
   if (v["results-file"] !== undefined) {
@@ -113,8 +120,7 @@ export async function runCriteria(argv: string[], ctx: Ctx): Promise<void> {
       const w = await import("../lib/e2e/workitem.js");
       const results = w.parseCriteriaResults(fileText(need(v, "results-file")));
       const id = idOf(v);
-      const { storiesOf } = await import("../lib/stories/core.js");
-      const s = storiesOf(ctx, { org: str(v, "org"), project: str(v, "project"), team: str(v, "team"), refresh: !!v.refresh }, false);
+      const s = await stories(ctx, v, false);
       const st = await w.criteriaRecordBatch(ctx, s, id, results);
       return { data: st, text: `story ${id}: recorded ${results.length} result${results.length === 1 ? "" : "s"}; ${st.proven}/${st.total} proven` };
     });

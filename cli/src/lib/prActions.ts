@@ -1,5 +1,8 @@
 import { DpekError } from "./errors.js";
-import { headingsMatch, parseSections } from "./templates.js";
+import { redact } from "./fabric-redact.js";
+import type { TeamConfig } from "./team.js";
+import { cleanUntrusted } from "./untrusted.js";
+import { emptyFor, headingsMatch, parseSections } from "./templates.js";
 
 /** Exit code of a refused description: a section for the reader's actions is vague. Fix the text, or pass --as-is. */
 export const VAGUE_ACTIONS_EXIT = 4;
@@ -98,4 +101,40 @@ function templateHint(template: string, heading: string): string {
   const m = sec && /<!--([\s\S]*?)-->/.exec(sec.body);
   const t = m?.[1].replace(/\s+/g, " ").trim();
   return t ? ` Template says: ${t.length > 90 ? t.slice(0, 87) + "..." : t}` : "";
+}
+
+/** Checkbox state is a claim in a PR, never evidence of a deployment. Quoted examples and fenced code are not tasks. */
+export function afterMergeChecks(description: string, team: TeamConfig) {
+  const checks: { heading: string; text: string; checked: boolean }[] = [];
+  for (const { heading, body } of parseSections(cleanUntrusted(description).text).sections) {
+    const configured = team.pullRequest?.actionSections ?? [];
+    const explicit = /\b(?:na (?:de )?(?:merge|release|deploy(?:ment)?|samenvoeging)|(?:after|post)[ -](?:the )?(?:merge|deployment|deploy|release))\b/i.test(heading);
+    if (!explicit && !configured.some(h => headingsMatch(h, heading))) continue;
+    let fence = "";
+    let inList = false;
+    for (const raw of body.split("\n")) {
+      const line = raw.trim();
+      const marker = /^(`{3,}|~{3,})/.exec(line)?.[1];
+      if (marker && !fence) fence = marker;
+      else if (fence && marker?.startsWith(fence)) fence = "";
+      if (marker || fence || !line || /^[>#|]/.test(line)) {
+        inList = false;
+        continue;
+      }
+      const bullet = /^(?:[-*+]|\d+[.)]|\[[ xX]\])\s+/.test(line);
+      if (inList && !bullet && /^\s+/.test(raw)) {
+        const previous = checks.at(-1)!;
+        previous.text = redact(`${previous.text} ${line}`);
+        continue;
+      }
+      inList = false;
+      const task = /^(?:(?:[-*+]|\d+[.)])\s+)?(?:\[([ xX])\]\s+)?(.+)$/.exec(line);
+      const text = task?.[2].trim();
+      if (!text || isNothing(text, emptyFor(team))) continue;
+      inList = bullet;
+      checks.push({ heading: redact(heading), text: redact(text), checked: task?.[1]?.toLowerCase() === "x" });
+    }
+  }
+  const checked = checks.filter(c => c.checked).length;
+  return { checks, open: checks.length ? checks.length - checked : null, checked: checks.length ? checked : null };
 }

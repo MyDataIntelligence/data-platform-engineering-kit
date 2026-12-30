@@ -44,3 +44,18 @@ Then put the job on waiting with one question, so the bar shows it to the user:
 ```sh
 dpek jobs update --job <job> --state waiting --reason "ruled out: <cause> (<evidence line>); likely: <A> or <B>; choose or give: <what you need>"
 ```
+
+## Which test ran
+Use `dpek pipeline show --run 123` to identify the actual task. Run `dpek pipeline verify --run 123 --step "Build wheel"`
+in the source checkout. Give the run link, source commit, built commit and exact result. For a known historical revision
+supply `--commit <full-source-sha>` and, if required, `--branch <source>`. Use the timeline task id for duplicate names.
+An unknown PR source branch cannot satisfy a branch check. A skipped task or different commit leaves proof open.
+A successful task still needs its output or assertions to demonstrate the requested behaviour. Never rerun just to answer.
+
+## Works locally but the pipeline gets 401 or 403
+Identify the failed request, target, job and authentication route first. Compare the local caller, build identity and
+service connection principal. A connection name alone does not identify its principal.
+- Check `dpek pipeline permissions --pipeline P --resource endpoint:NAME` for the build's access to the connection.
+- `dpek pipeline connections show --name NAME` shows the scheme and readiness. Inspect safe identity metadata only.
+- For Fabric check the exact workspace and principal separately. Report unresolved identities or inaccessible roles as
+  unknown. State one next check and who owns it. Never print tokens, change permissions or retry a deploy for diagnosis.

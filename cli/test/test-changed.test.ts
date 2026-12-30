@@ -311,6 +311,7 @@ describe("dpek test changed", () => {
     const r = await run(dir, args);
     expect(r.code).toBe(1);
     expect(r.out).toContain("Run a focused example");
+    expect(r.out).toContain("For one output test the component. For integration test the chain.");
     expect(r.out).not.toMatch(/run no tests now|running: /);
     expect(r.errs.join("\n")).toContain("No tests selected.");
     const j = await run(dir, [...args, "--json"]);

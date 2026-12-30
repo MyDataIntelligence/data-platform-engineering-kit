@@ -33,6 +33,12 @@ team writes; where they and `example.md` differ, the team's pages win.
 
 ## One workshop or a series
 
+When the user picks a model lesson, finish that lesson first. Approval of a sample covers only that sample. For an
+explicit series request, list the targets and check each lesson against the chosen example with
+`dpek workshop check --series <slug> --like 01`. Add `--live` to compare published content. Report local, published
+and unchecked pages separately. Verify meaning, screenshots, links and working steps yourself. Matching structure alone
+does not show that they work. Never publish other pages solely because an example was accepted.
+
 One page when it fits in 6 assignments. More: `dpek workshop series --title "<the series>"` makes the overview page; then each
 lesson `dpek workshop start --series <slug> --title "<lesson>"` (numbered 01, 02, ...; a lesson that is only the
 preparation: `--nr 00`), and at most one `dpek workshop start --series <slug> --guide` (terms, how the parts connect,

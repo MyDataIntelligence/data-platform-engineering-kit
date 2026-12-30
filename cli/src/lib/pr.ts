@@ -33,7 +33,7 @@ import {
 } from "./git.js";
 import { refTemplateSource, resolvePrTemplate, type RefTemplateMemo } from "./prTemplate.js";
 import { compose, DEFAULT_EMPTY, emptyFor, codeKindOf, LAST_MARK, LOOSE_TEXT, looseText, splitOverflow, editSection, editSectionInPlace, sameSectionInPlace, appendEvidenceInPlace, sectionInput, hasOverflowPointer, keepMarkedLast, markLast, headingsMatch, normHeading, resultKindOf, mergeSections, parseSections, removeSection, renderSections, resolveTemplate, templateSourceText, type CodeValues } from "./templates.js";
-import { CRITERIA_PROPERTY, TITLE_NOTE_PROPERTY, TITLE_PROPERTY } from "./prTitleCurrent.js";
+import { CRITERIA_PROPERTY, readPrProps, TITLE_NOTE_PROPERTY, TITLE_PROPERTY } from "./prTitleCurrent.js";
 import { notesHeading, notesText, readNotes, unwovenNotes, weaveNotes, type Note } from "./notes.js";
 import { isProtected, loadTeam, protectedRefusal, readUtf8, teamOrStop } from "./team.js";
 import { prTitle } from "./prTitle.js";
@@ -970,16 +970,16 @@ async function updateSelectedPr(ctx: Ctx, o: UpdateOpts, { root, client }: RepoC
   let ownTitle: string | undefined;
   let stored: Record<string, string> | undefined;
   if (!o.keepRest && !o.asIs && edited && !o.title) try {
-    const { titleForPr } = await import("./prFillRun.js");
     const source = shortBranch(pr.sourceRefName);
     const storyId = workItemFromBranch(source);
     // three reads side by side: the PR's commits from Azure DevOps (one HTTP call, oldest first: no extra git process per
     // update, pr-update-speed), the story's title and the title dpek stored on the PR
-    const { readPrProps } = await import("./prTitleCurrent.js");
-    const [commitList, storyTitle, snapshot] = await Promise.all([
+    // Load the title formatter alongside those reads. A cold import must not delay them until after the policy response.
+    const [commitList, storyTitle, snapshot, { titleForPr }] = await Promise.all([
       client.list<{ comment?: string }>(`${client.repoPath()}/pullRequests/${pr.pullRequestId}/commits`).catch(() => []),
       storyId ? getWorkItemTitle(client, storyId).catch(() => undefined) : undefined,
       readPrProps(client, pr.pullRequestId),
+      import("./prFillRun.js"),
     ]);
     stored = snapshot.stored;
     const commits = commitList.map((c) => String(c.comment ?? "").split("\n")[0]).filter(Boolean).reverse();

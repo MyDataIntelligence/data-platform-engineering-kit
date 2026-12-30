@@ -165,8 +165,8 @@ function rowOf(name: string, dir: string, s: Status | undefined, local: RepoStat
   return {
     repo: name,
     changed: n ? `${n} file(s)` : "no",
-    pushed: s ? (s.unpushed > 0 ? `${s.unpushed} ahead` : "yes") : "?",
-    pr: s?.pr ? `!${s.pr.id} ${s.pr.status}${s.pr.draft ? " (draft)" : ""}` : s?.activePrIds ? "ambiguous" : s ? "none" : "?",
+    pushed: s?.unpushed ? `${s.unpushed} ahead` : local?.tracking?.ref === `origin/${s?.branch}` ? (local.tracking.behind ? `${local.tracking.behind} behind` : "tracked") : "?",
+    pr: s?.pr ? `!${s.pr.id} ${s.pr.status}${s.pr.draft ? " (draft)" : ""}` : s?.activePrIds ? "ambiguous" : s?.signedIn && s.reachable !== false && !s.warnings.some(w => w.startsWith("pull request:")) ? "none" : "?",
     pipeline: s && !s.activePrIds ? s.checks : "?",
     result,
     failed,
@@ -195,6 +195,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
   if (name === "status") {
     const { statusArgs, resumeSet } = await import("../commands/status.js");
     const flags = statusArgs(rest);
+    if (flags.delivery) return (await import("./delivery.js")).showDelivery(ctx, !!flags.json, dirs, set, story);
     if (flags.resume) return resumeSet(ctx, !!flags.json, dirs, set, story);
   }
   const hasBodies = (name === "commit" || creating) && rest.some((arg) => arg === "--body-dir" || arg.startsWith("--body-dir="));

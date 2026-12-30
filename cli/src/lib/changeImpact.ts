@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, posix } from "node:path";
 import { targetHere } from "./baseBranch.js";
 import type { Ctx } from "./context.js";
 import { crossRepoConfig, findRepoEntry, mapPaths } from "./crossRepo.js";
@@ -25,6 +25,7 @@ export interface RepoImpact {
   target: string;
   base: string;
   files: string[];
+  added: string[];
   deleted: string[];
   contracts: string[];
   /** Changed paths that are documentation only: they raise no risk and need no test. */
@@ -135,12 +136,16 @@ function analyse(ctx: Ctx, root: string, name: string, baseRef: string | undefin
   const { target } = targetHere(ctx, root, { flag: baseRef, branch, team });
   const base = mergeBase(root, target);
   if (!base) throw new DpekError(`cannot resolve merge base with ${target}, specify --base <local ref>`);
-  const diff = (filter: string) => split(git(root, ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", "--diff-filter=" + filter, base, "--"]));
-  const deleted = diff("D");
+  // One NUL-delimited diff gives us both the path and its status. A move remains a deletion plus a new path.
+  const entries = split(git(root, ["diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", base, "--"]));
   const untracked = split(git(root, ["ls-files", "-z", "--others", "--exclude-standard"]));
-  const files = unique([...diff("d"), ...deleted, ...untracked]);
+  const changes = new Map<string, string>();
+  for (let i = 0; i < entries.length; i += 2) changes.set(entries[i + 1], entries[i]);
+  const deleted = [...changes].filter(([, status]) => status === "D").map(([path]) => path);
+  const added = unique([...changes].filter(([, status]) => status === "A").map(([path]) => path).concat(untracked.filter(f => !changes.has(f))));
+  const files = unique([...changes.keys(), ...untracked]);
   const contracts = files.filter(f => anyGlob(team.pullRequest?.userImpact?.contractPaths ?? [], f));
-  const r: RepoImpact = { name, root, branch, head, target, base, files, deleted, contracts, documentation: [], mapped: [], tests: [], fabric: [], dbt: [] };
+  const r: RepoImpact = { name, root, branch, head, target, base, files, added, deleted, contracts, documentation: [], mapped: [], tests: [], fabric: [], dbt: [] };
   if (!files.length) return r;
   const all = unique([...split(git(root, ["ls-files", "-z", "--cached"])), ...untracked]).filter(f => !deleted.includes(f) && existsSync(join(root, f)));
   // a removed dbt_project.yml still makes its folder a dbt project for the files removed with it
@@ -269,4 +274,120 @@ export function formatChangeImpact(i: ChangeImpact, lang: "nl" | "en" = "en"): s
   for (const b of i.blocking) out.push(L.blocking + ": " + b);
   for (const u of i.unknown.filter(u => !i.blocking.includes(u))) out.push(L.unknown + ": " + u);
   return out.join("\n");
+}
+
+export interface ScopeRules {
+  noNew?: boolean;
+  noDocs?: boolean;
+  keep?: string[];
+  only?: string[];
+  maxFiles?: number;
+}
+
+/** Explicit, local boundaries. Report all deviations without discarding changes or altering a commit. */
+function checkScope(i: ChangeImpact, rules: ScopeRules) {
+  const violations: { repo: string; path: string; rules: string[] }[] = [];
+  let files = 0;
+  for (const repo of i.repos) {
+    const added = new Set(repo.added);
+    const docs = new Set(repo.documentation);
+    files += repo.files.length;
+    for (const path of repo.files) {
+      const broken: string[] = [];
+      if (rules.noNew && added.has(path)) broken.push("no-new");
+      if (rules.noDocs && docs.has(path)) broken.push("no-docs");
+      if (rules.keep && anyGlob(rules.keep, path)) broken.push("keep");
+      if (rules.only && !anyGlob(rules.only, path)) broken.push("only");
+      if (broken.length) violations.push({ repo: repo.name, path, rules: broken });
+    }
+  }
+  const ok = !i.blocking.length && !violations.length && (rules.maxFiles === undefined || files <= rules.maxFiles);
+  return { ok, files, maxFiles: rules.maxFiles, violations };
+}
+
+/** A small, read-only view before committing: scope is relative to the same merge base as the impact report. */
+export function changeScope(i: ChangeImpact, lang: "nl" | "en", rules?: ScopeRules) {
+  const nl = lang === "nl";
+  const lines: string[] = [];
+  const repos = i.repos.map(({ name, branch, target, base, head, files, added, deleted, documentation }) => {
+    const changedPaths = new Set([...added, ...deleted]);
+    const existing = files.filter(path => !changedPaths.has(path));
+    const docs = new Set(documentation);
+    const counts = nl
+      ? `${existing.length} bestaand, ${added.length} nieuw, ${deleted.length} verwijderd (${docs.size} documentatie)`
+      : `${existing.length} existing, ${added.length} new, ${deleted.length} removed (${docs.size} documentation)`;
+    lines.push(`${name} (${branch} vs ${target} at ${base.slice(0, 8)}): ${counts}`);
+    for (const [mark, paths] of [["+", added], ["~", existing], ["-", deleted]] as const)
+      for (const path of paths) lines.push(`  ${mark} ${path}${docs.has(path) ? " [docs]" : ""}`);
+    return { name, branch, target, base, head, added, existing, deleted, documentation };
+  });
+  for (const error of i.blocking) lines.push(`${LABELS[lang].blocking}: ${error}`);
+  const check = rules && checkScope(i, rules);
+  if (check) {
+    lines.push(check.ok ? (nl ? "Binnen de afgesproken grenzen" : "Within scope") : (nl ? "Controleer de afbakening" : "Check the scope"));
+    if (check.maxFiles && check.files > check.maxFiles) lines.push(`  ! ${check.files} > ${check.maxFiles} (${nl ? "bestanden" : "files"})`);
+    for (const v of check.violations) lines.push(`  ! ${v.repo}/${v.path} (${v.rules.join(", ")})`);
+  }
+  return { data: { story: i.story, repos, blocking: i.blocking, check }, text: lines.join("\n") };
+}
+
+/** Literal YAML paths only. Dynamic paths, repository aliases and expressions still need human review.
+ * Look only at files known to Git in the checked-out set. Never include a source line or follow an embedded link. */
+export function yamlReferences(i: ChangeImpact) {
+  type Reference = { repo: string; file: string; line: number; from: string; removed: string };
+  const hits: Reference[] = [];
+  const skipped: string[] = [];
+  const removed = new Map<string, { from: string; removed: string }[]>();
+  for (const r of i.repos) for (const path of r.deleted) {
+    const key = path.toLowerCase();
+    removed.set(key, [...(removed.get(key) ?? []), { from: r.name, removed: path }]);
+  }
+  let scanned = 0;
+  if (removed.size) for (const r of i.repos) {
+    const root = realpathSync(r.root);
+    const files = unique(split(git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])));
+    for (const file of files) {
+      if (!/\.ya?ml$/i.test(file) || r.deleted.includes(file)) continue;
+      const path = join(root, file);
+      let text: string;
+      try {
+        const info = lstatSync(path);
+        if (!info.isFile() || info.size > 2 * 1024 * 1024 || realpathSync(path) !== path) {
+          skipped.push(`${r.name}/${file}`);
+          continue;
+        }
+        text = readFileSync(path, "utf8");
+      } catch {
+        skipped.push(`${r.name}/${file}`);
+        continue;
+      }
+      scanned++;
+      for (const [at, raw] of text.split("\n").entries()) {
+        const line = raw.replace(/(?:^|\s)#.*$/, "").replace(/\\/g, "/");
+        const candidates = new Set<string>();
+        // Both template paths relative to this YAML and paths rooted at the checkout appear in pipeline scripts.
+        const add = (word: string) => {
+          const value = word.replace(/^\$\((?:Build\.SourcesDirectory|System\.DefaultWorkingDirectory)\)\//i, "")
+            .replace(/@[\w.-]+$/, "");
+          const path = value.replace(/^\/+/, "").toLowerCase();
+          candidates.add(posix.normalize(path));
+          if (!value.startsWith("/")) candidates.add(posix.join(posix.dirname(file).toLowerCase(), path));
+        };
+        // A quoted value can be one path with spaces or a whole shell command.
+        for (const token of line.matchAll(/"([^"]+)"|'([^']+)'/g)) add(token[1] ?? token[2]);
+        for (const token of line.matchAll(/[^\s"',:;=[\]{}|&]+/g)) add(token[0]);
+        for (const candidate of candidates) for (const old of removed.get(candidate) ?? [])
+          hits.push({ repo: r.name, file, line: at + 1, ...old });
+      }
+    }
+  }
+  return { hits, skipped, scanned };
+}
+
+export function referenceLines(r: ReturnType<typeof yamlReferences>): string[] {
+  return [
+    `YAML: ${r.scanned} scanned, ${r.hits.length} possible reference(s) to removed paths. Check expressions and aliases separately.`,
+    ...r.hits.map(h => `  ? ${h.repo}/${h.file}:${h.line} -> ${h.from}/${h.removed}`),
+    ...r.skipped.map(f => `  ! skipped ${f}`),
+  ];
 }

@@ -8,8 +8,14 @@ export const DATA_USAGE = "dpek data compare --before FILE --after FILE --key id
 
 // the metric and check names are fixed identifiers (the same in the JSON report); only the sentences follow the team
 const TEXT = {
-  en: { title: "Data comparison", passed: "passed", failed: "failed", identical: "identical", changed: "changed", error: "data comparison failed" },
-  nl: { title: "Datavergelijking", passed: "geslaagd", failed: "mislukt", identical: "identiek", changed: "gewijzigd", error: "datavergelijking mislukt" },
+  en: {
+    title: "Data comparison", passed: "passed", failed: "failed", identical: "identical", changed: "changed", error: "data comparison failed",
+    columns: "Distinct affected columns", pairs: "Key/column pairs with a higher null share",
+  },
+  nl: {
+    title: "Datavergelijking", passed: "geslaagd", failed: "mislukt", identical: "identiek", changed: "gewijzigd", error: "datavergelijking mislukt",
+    columns: "Verschillende getroffen kolommen", pairs: "Combinaties van sleutel en kolom met een hoger aandeel nulls",
+  },
 } as const;
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -34,5 +40,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       .filter(([name, count]) => name === "beforeRows" || name === "afterRows" || count > 0)
       .map(([name, count]) => name + ": " + count),
   ].join("\n"));
-  if (!report.passed) throw new DpekError(T.error + ": " + report.failures.join(", "));
+  if (!report.passed) {
+    const { nullRegressions, nullRegressionPairs } = report.metrics;
+    if (nullRegressionPairs > nullRegressions)
+      ctx.err(`dpek: ${T.columns} (nullRegressions) = ${nullRegressions}. ${T.pairs} (nullRegressionPairs) = ${nullRegressionPairs}.`);
+    throw new DpekError(T.error + ": " + report.failures.join(", "));
+  }
 }

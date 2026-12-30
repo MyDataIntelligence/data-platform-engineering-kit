@@ -42,3 +42,14 @@
   merges when they pass. Another state: `dpek workitem state --id 123 --to Resolved`.
 - A branch is kept with the reason (not merged, uncommitted changes, extra commits): show it and do not force anything. No
   questions.
+
+## Preview a refinement
+For a preview, first read `dpek story show --id 123 --json`. Keep the revision and the full starting text locally.
+Prepare the draft and run `dpek story refine --id 123 --body-file refined.md --rev 4 --dry-run` with the proposed title,
+attachment and comment flags. Present the entire draft in template order. Show which text goes into which field,
+which comment is added or updated, every attachment and what stays unchanged. Include the project, item link and
+open decisions. A proposal comment on someone else's story leaves the original fields alone.
+Replace 4 with the reviewed revision. Keep `--rev` when applying. It checks the starting revision. Comments, fields and
+attachments are separate writes. A short approval covers just that proposal. Re-read affected comments before applying.
+If the revision, destinations or content changed, show the differences first. Read the stored fields and comments
+back after the write. A partial write needs inspection before a retry. Never publish a preview or treat it as a receipt.

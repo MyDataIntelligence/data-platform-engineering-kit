@@ -25,6 +25,18 @@ describe("dpek sidebar: what opencode's dpek sidebar shows, from local files", (
     expect(row.files).toHaveLength(30);
   });
 
+  it("links a story before a PR exists without exposing credentials or calling Azure", async () => {
+    const { dir } = makeRepo();
+    git(dir, ["checkout", "-b", "feature/482-export"]);
+    git(dir, ["remote", "set-url", "origin", "https://local-login@dev.azure.com/ferron-test/test%20project/_git/orders"]);
+    const network = fakeFetch([]);
+    const { ctx, lines } = ctxFor(dir, network.fn);
+    expect(await main(["sidebar", "--live", "--json"], ctx)).toBe(0);
+    expect(JSON.parse(lines.at(-1)!).storyUrl).toBe("https://dev.azure.com/ferron-test/test%20project/_workitems/edit/482");
+    expect(lines.join("")).not.toContain("local-login");
+    expect(network.calls).toHaveLength(0);
+  });
+
   it("outside a repository: repo false; in one: the branch, the next step and the PR this branch made (the journal)", async () => {
     const out = ctxFor(tmp(), fakeFetch([]).fn);
     expect(await main(["sidebar", "--json"], out.ctx)).toBe(0);

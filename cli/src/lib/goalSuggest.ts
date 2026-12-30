@@ -108,19 +108,19 @@ export function formatGoalSuggestion(g: GoalSuggestion, nl: boolean, pr?: string
 
 // ---- a small request: concrete, reversible actions only ---------------------------------------------------------------------
 
-/** Work that needs the intake: a story, "maak af", a fix or a change the agent still has to find out. */
-const BIG = /\b(story|stories|maak\s+(het|dit|'m|hem|alles)?\s*af|afmaken|rond\s+(het|dit|alles)?\s*af|afronden|ga\s+door\s+tot|finish|complete|until|fix(en|t)?|los\b.*\bop|oplossen|repare(er|ren)|repair|debug(gen)?|onderzoek(en)?|investigate|zoek\s+uit|uitzoeken|find\s+out|waarom|why|implementeer|implementeren|implement|bouw(en)?|refactor(en)?|schrijf|schrijven|write|wijzig(en)?|change|pas\b.*\baan|aanpassen|voeg\b.*\btoe|toevoegen|add|verwijder(en)?|remove|delete|merge(n)?|complete(er|ren))\b/i;
-/** "de fix", "the change": the work that is done already and now only has to be committed or pushed. */
-const DONE_WORK = /\b(de|het|deze|dit|die|mijn|m'n|the|this|that|my)\s+(fix(es)?|change(s)?|wijziging(en)?|aanpassing(en)?)\b/gi;
+/** Only entire action clauses qualify. A sample sentence, a pipeline log or "after the commit" cannot grant a write. */
+const TEST_NOUN = "(?:de |het |the )?(?:integratie[ -]?tests?|integration tests?|pipeline|tests?|testen|build)";
+const DIRECT_TEST = new RegExp(`^(?:(?:start(?:en)?|draai(?:en)?|run(?:nen)?|trigger(?:en)?|kick off) ${TEST_NOUN}(?: opnieuw| again)?|${TEST_NOUN} (?:hierop |opnieuw |again )?(?:starten|draaien|runnen|triggeren|aftrappen))$`, "i");
+const PR_NOUN = String.raw`(?:(?:de|die|een|the|a) )?(?:pr|pull[ -]?request)`;
+const CREATE_PR = new RegExp(`^(?:(?:maak(?: ook)?|create) ${PR_NOUN}(?: aan)?|${PR_NOUN} (?:aan)?maken)$`, "i");
+const UPDATE_PR = new RegExp(`^(?:werk ${PR_NOUN} bij|update ${PR_NOUN}|${PR_NOUN} (?:bijwerken|updaten))$`, "i");
+const OPEN_PR = new RegExp(`^(?:open ${PR_NOUN}|${PR_NOUN} openen)$`, "i");
 
-const COMMIT = /\b(commit(ten|s|ted)?|inchecken|check\s?in)\b/i;
-const PUSH = /\bpush(en|t|ed)?\b/i;
-const TEST_NAME = /\b(integratie-?\s?test(en|s)?|integration\s?test(s)?|pipeline|test(en|s)?|build)\b/.source;
-const START_WORD = /\b(start(en|t)?|draai(en|t)?|run(nen)?|trigger(en)?|aftrappen|opnieuw|again|kick\s?off)\b/.source;
-/** "start de integratietest", "de pipeline opnieuw draaien": a start word and a test in one sentence, in either order. */
-const START_TEST = new RegExp(`${START_WORD}[^.!?]*${TEST_NAME}|${TEST_NAME}[^.!?]*${START_WORD}`, "i");
-/** "maak de PR", "update the pull request": a question about the PR ("hoe staat de PR?") is no order to make one. */
-const PR = /\b(maak|maken|aanmaken|create|open|update|bijwerken|werk)\b[^.!?]*\b(pr|pull[\s-]?request)\b|\b(pr|pull[\s-]?request)\b[^.!?]*\b(maken|aanmaken|bijwerken|updaten|openen)\b/i;
+function actionWords(text: string): string {
+  return text.replace(/^(?:vrij:\s*|hoe staat het,\s*)/i, "")
+    .replace(/\b(?:(?:kun|kan|wil|zou|zullen|kunnen) (?:je|jij|we)|(?:can|could|would) you|ja|ok[eé]?|top|please|aub|graag|even|ff|alvast|maar|nu)\b/gi, " ")
+    .replace(/\s+/g, " ").trim().replace(/^[,. ]+|[.!? ]+$/g, "");
+}
 
 export interface SmallRequest {
   /** the steps as dpek commands, in order */
@@ -130,7 +130,7 @@ export interface SmallRequest {
 }
 
 /**
- * A request that only names concrete, reversible actions (commit, push, start a pipeline or test, make or update the PR):
+ * A request that only names concrete actions (commit, push, start a pipeline or test, make or update the PR):
  * the commands to run now. No intake message and no "ja" from the user for it; undefined for anything bigger (a story,
  * "maak af", a fix whose cause is not known), which keeps the full intake.
  * @example smallRequest("kun je committen en pushen en integratietest hierop starten?", { branch: "feature/1-x", integration: { what: "pipeline it", command: "dpek pipeline run --name it --branch feature/1-x" } })?.steps
@@ -139,19 +139,28 @@ export interface SmallRequest {
 export function smallRequest(text: string | undefined, o: { branch: string; integration?: PendingTest; pr?: string }): SmallRequest | undefined {
   const t = (text ?? "").replace(/\s+/g, " ").trim();
   if (!t || t.length > 300) return undefined;
-  if (BIG.test(t.replace(DONE_WORK, " "))) return undefined;
+  const actions = actionWords(t)
+    // Only the whole two-action phrase. No fuzzy matching of action words inside sentences.
+    .replace(/^(?:doe )?(?:comit|commpit) en push$/i, "commit en push");
+  // A narrowly scoped exception for a plain local commit or "commit and push, no PR". Never strip a leading negation.
+  const onlyCommit = /^commit(?:ten)?[, ]+(?:but )?(?:niet pushen|(?:do not|don't) push)$/i.test(actions);
+  const plan = onlyCommit ? "commit" : actions.replace(/[, ]+(?:geen|zonder|no|without) (?:een |a )?(?:pr|pull[ -]?request)$/i, "");
+  const parts = plan.split(/(?:\s+(?:en|and|dan|then)\s+|\s*[,;]\s*)/i);
   const steps: string[] = [];
-  const commit = COMMIT.test(t);
-  const push = PUSH.test(t);
-  if (commit) steps.push(`dpek commit --type <type> --subject "<what changed>"${push ? " --push" : ""}`);
-  // opencode refuses a bare git push (it goes wherever HEAD is); dpek commit --push checks the branch first
-  else if (push) steps.push("dpek commit --push");
-  if (START_TEST.test(t)) {
-    const integration = /integrat|pipeline|build/i.test(t);
-    steps.push(integration ? (o.integration?.command ?? `dpek pipeline run --name "<pipeline>" --branch ${o.branch}`) : "dpek test changed --run");
+  for (const part of parts) {
+    if (/^(?:commit(?:ten)?|inchecken|check in)(?: dit| this| de fix| the change)?$/i.test(part))
+      steps.push('dpek commit --type <type> --subject "<what changed>"');
+    else if (/^push(?:en)?(?: (?:(?:de|die|the) )?(?:branch|fix))?$/i.test(part)) {
+      if (steps.at(-1)?.startsWith("dpek commit --type")) steps[steps.length - 1] += " --push";
+      else steps.push("dpek commit --push");
+    } else if (DIRECT_TEST.test(part)) {
+      const integration = /integrat|pipeline|build/i.test(part);
+      steps.push(integration ? (o.integration?.command ?? `dpek pipeline run --name "<pipeline>" --branch ${o.branch}`) : "dpek test changed --run");
+    } else if (plan === actions && (CREATE_PR.test(part) || UPDATE_PR.test(part))) {
+      steps.push(o.pr || UPDATE_PR.test(part) ? "dpek pr update" : "dpek pr create");
+    } else return undefined;
   }
-  if (PR.test(t)) steps.push(o.pr ? "dpek pr update" : "dpek pr create");
-  if (!steps.length) return undefined;
+  if (!steps.length || new Set(steps.map(s => s.split(" ")[1])).size !== steps.length) return undefined;
   return { steps, line: `small request: do it now (no message, no question): ${steps.join("; ")}` };
 }
 
@@ -170,7 +179,7 @@ const ASKS_FOR_WORK = new RegExp(String.raw`(^|[,;:]\s*|\b(en|and|maar|but|dus|s
 /** "kun je (even) uitleggen ...?" asks for an answer. */
 const ASKS_ANSWER = new RegExp(String.raw`^${MODAL_YOU}\s+${EXPLAIN}`, "i");
 /** An order at the start of a clause: "waarom faalt de build, fix het" is no question any more. */
-const ORDER = /(^|[,;]\s*|\b(en|and|dan|then)\s+)(fix|start|draai|run|maak|bouw|push|commit|zet|pas|voeg|verwijder|merge|deploy|update|schrijf|implementeer|ruim|rond|herstel|repair|change|add|remove|delete|create|open|write|build)\b/i;
+const ORDER = /(^|[,;]\s*|\b(en|and|dan|then)\s+)(fix|los (?:het |dit |dat )?op|start|draai|run|maak|bouw|push|commit|zet|pas|voeg|verwijder|merge|deploy|update|schrijf|implementeer|ruim|rond|herstel|repair|change|add|remove|delete|create|open|write|build)\b/i;
 const ACK = String.raw`((ja|ok|oke|oké|okay|prima|goed|top|yes)[,.!]?\s+)?`;
 const GO_ON = String.raw`(((ga|gaan|we\s+gaan)\s+(maar\s+)?(verder|door))|verder|doorgaan|continue|go\s+on|keep\s+going|carry\s+on|resume)`;
 /** "ga verder", "waar was ik gebleven?" and little else: "ga door met story 88" and "verder wil ik ..." name new work. */
@@ -229,9 +238,114 @@ const NO_QUESTIONS = new RegExp(
  */
 export const noQuestions = (request: string | undefined): boolean => NO_QUESTIONS.test(request ?? "");
 
+const QUESTION: RequestKind = { kind: "question", line: "question: answer it in words (read and look things up); change, start and push nothing; no intake and no goal." };
+const DISCUSS = /\b(?:(?:mijn vraag is|my question is)\w*|eerst\b[^.!?]{0,60}\b(?:overleg(?:gen)?|bespreken|afstemmen|laten zien|teruggeven)|(?:even|ff|maar|alleen) (?:overleggen|bespreken|nadenken)|eerst (?:even |ff )?(?:checken|controleren) of|^wacht (?:even|ff)|wat moest ik|(?:laat|toon|bespreek) eerst|(?:discuss|show me|plan) first|(?:don't|do not) \w+ yet|is (?:het|dit|dat|it) (?:überhaupt |uberhaupt )?(?:mogelijk|possible))\b/i;
+const READ = /\b(?:lees|inlezen|bekijken|kijken (?:of|waar|hoe)|nalezen|uitleggen|raadplegen|laten zien|explain|look up|read only|alleen lezen)\b/i;
+const STATUS = /^(?:en(?: nu)?|nu|status|hoe ver|gelukt|is (?:het|t) (?:klaar|af)|waar|wat nu|wat is (?:de )?volgende stap|what now|what's next)[\s.!?]*$/i;
+/** User-role messages can be inserted by a handoff, a slash command or a background job. */
+export function generatedPrompt(text: string, metadata?: Record<string, unknown>): boolean {
+  return metadata?.sessionOrigin != null || /^\s*(?:<!--\s*(?:dpek|aihub)\s+[\d.]+[^>]*-->|(?:dpek|aihub):\s+(?:(?:the )?pipeline (?:of|for)\b|your own chat\b)|Overdracht van het vorige gesprek\.\s+Lees (?:dpek|aihub) status\b|You are a subagent spawned by\b)/i.test(text);
+}
+
+export const CONFIRMATION = /^(?:ja+|yes|doe (?:dat )?maar|ok[eé]*|prima|top|precies|dat klopt|klopt|akkoord|goed|graag|ja graag|ja doe maar|go ahead)[.!]*$/i;
+const WATCH_MERGE = /^(?:monitor|volg|watch|wait)(?: (?:ff|even|de|die|deze|the|both|beide|pr['’]?s?))* (?:tot(?:dat)? (?:erin|er in|(?:ze |hij )?(?:gemerged|samengevoegd)(?: (?:is|zijn))?)|until merged)[.!?]*$/i;
+const WATCH_PR = /^(?:wacht(?: ff| even)? tot (?:de |die |deze )?pr erin zit|houd? (?:de |die |beide )?pr['’]?s? in de gaten tot de merge)[.!?]*$/i;
+const LIMIT = /\b(?:geen|niet|zonder|no|not|never|don't|without)\s+(?:(?:de|een|hele|deze|the|any|nieuwe|full)\s+){0,3}(?:ci|cd|pr|pull[ -]?request|commi\w*|push\w*|integrati\w*|pipeline\w*|test\w*|wijzig\w*|aanpass\w*|bijwerk\w*|uitvoer\w*|deploy\w*|start\w*|monitor\w*|watch|run|create|edit|change|publish|merge\w*|story|wiki)\b|\b(?:alleen|only)\s+(?:(?:de|een|the|a)\s+)?(?:wiki|lokaal|locally|cd|ci|comments?|reacties?)\b/i;
+const MENTIONS_ACTION = /\b(?:commit(?:s|ten|ted)?|push(?:en|ed)?|check in)\b|\b(?:maak|maken|aanmaken|create|open|update|bijwerken|werk)\b.{0,65}\b(?:pr|pull[ -]?request)\b|\b(?:pr|pull[ -]?request)\b.{0,65}\b(?:maken|aanmaken|bijwerken|updaten|openen)\b/i;
+const RUN = /\b(?:draai(?:en)?|start(?:en)?|run(?:nen)?|trigger(?:en)?|aftrappen)\b/i;
+const TEST = /\b(?:build|pipeline|(?:integratie[ -]?)?tests?|testen)\b/i;
+
+/** The scope of a mixed request is in the user's words. Do not silently drop a step or add the default PR and test run. */
+// "ff" and "even" say little about scope. A small edit also needs a concrete local target.
+const LOCAL_EDIT = /\b(?:typo|tikfout|spelfout|komma|punctuation|variabelenaam|variable name|readme(?:\.md)?|docstring|whitespace|inspringing)\b/i;
+const NOT_LOCAL_EDIT = /\b(?:alle|all|geen|niet|niets|no|not|never|voorbeeld|example|instructie|repo\w*|herschrij\w*|rewrit\w*|later|daarna|wiki|test\w*|verwijder\w*|delete|moet\w*|branch\w*|zoeken|pagina\w*)\b|[:`"\n]/i;
+export const HANDOFF = /\b(?:nieuwe? (?:chat|gesprek|sessie)|new (?:chat|session|conversation)|(?:sessie|gesprek|chat) (?:doorzetten|voortzetten|vervolgen) in (?:een )?nieuwe)\b/i;
+const SERIES = /\b(?:lessen|lessons|pagina['’]?s|pages)\b/i;
+const PR_NOTE = /\b(?:pr|pull[ -]?request)(?:['’]?s)?\b/i;
+const COMMENT = /\b(?:comments?|reactie\w*|inline|toelichting|thread\w*)\b/i;
+const MISSED = /\b(?:is de rest (?:af|klaar)|what about the rest)\b|\b(?:andere|overige|eerdere|other|previous|remaining) (?:vragen|vraag|opmerking(?:en)?|punten|questions?|comments?|points?)\b/i;
+const LOCATE_CHAT = /\b(?:gesprek|chat|sessie|session)\b/i;
+const LOCATE = /\b(?:waar|waarom|zie|vind|vinden|open(?:en)?|gebleven|niet bijgewerkt|where|why|find|see|missing|status)\b/i;
+const CHECK_SERIES = "For a workshop: dpek workshop check --series <slug>. With a chosen example add --like <lesson>. Compare all requested pages and report gaps.";
+
+/** A limit on changed code is different from a minimum row count or a required version. */
+export const MINIMAL_CHANGE = /\b(?:minim(?:aal|al)e?(?=\s*(?:$|[.,!?])|\s+(?:code|diff|wijzig\w*|aanpass\w*|changes?|edit\w*|houden|doen)\b)|zo klein mogelijk|alleen het nodige|hergebruik\w*|reuse\b.{0,30}\b(?:code|files?|tests?|scripts?)|(?:gebruik|uit|volg|vergelijk|hergebruik) (?:de |het )?bestaande (?:modules?|scripts?|bestanden|code)|(?:de )?code (?:nog )?kleiner)\b/i;
+const FILE_LIMIT = /\b(?:nieuwe (?:bestanden|files)|new files|niet (?:aangepast|bijgewerkt|gewijzigd) worden|leave (?:the )?(?:docs|documentation) alone)\b/i;
+const EVIDENCE = /\b(?:(?:acc|acceptatie|acceptance)[ -]?criteria|(?:ac|acc|criteria) (?:bewijzen|bewezen)|(?:echt|ge[iï]soleerd) testen|testen we .{0,16}echt|al getest)\b/i;
+const TALLY = /\b\d+\s*\/\s*\d+ (?:acceptance criteria proven|acceptatiecriteria bewezen)\b/i;
+const NOTE_TARGET = /\b(?:inline (?:bij|op|in) (?:de )?(?:files|bestanden|regels)|(?:in|als|onder|via|bij|per) (?:een |de |a |the )?(?:comments?|reacties?|thread)|comment geplaatst|aparte? comment|story.{0,18}reacties?)\b/i;
+const PROOF_HINT = "Plan only the requested proof. For a story: dpek criteria plan --id <id>. No broader run.";
+
+/** Whole, unquoted amounts only. Convert a question without ever turning it into a limit. */
+function budgetRequest(t: string): RequestKind | undefined {
+  const match = /^(?:(?:stel (?:mijn |het )?|set (?:my |the )?)?(maandbudget|monthly budget)(?: in op| to)? |(hoeveel (?:%|procent)|what percentage) is |)\$(\d+(?:[.,]\d{1,2})?)( voor deze chat| for this chat)?([?!.]?)$/i.exec(t);
+  if (!match) return;
+  const [, month, convert, raw, chat, end] = match;
+  const amount = raw.replace(",", ".");
+  if (!Number.isSafeInteger(Number(amount.replace(".", ""))) || Number(amount) <= 0 || !!(month || convert) === !!chat) return;
+  if (convert) return { kind: "question", line: `${QUESTION.line} dpek budget convert ${amount} uses the configured monthly amount.` };
+  if (end === "?") return;
+  return { kind: "task", line: `scope: dpek budget ${month ? "monthly" : "set --usd"} ${amount}. Change only the requested ${month ? "monthly reference" : "chat limit"}.` };
+}
+
+/** A correction can refine a task even when it contains no verb. These checks are all read-only. */
+function checksFor(t: string): string[] {
+  const hints: string[] = [];
+  if (MINIMAL_CHANGE.test(t) || FILE_LIMIT.test(t))
+    hints.push("Check dpek impact --scope in the target checkout. Respect excluded paths, prefer existing code and tests, explain new files.");
+  if (/\b(?:geen nieuwe (?:bestanden|files)|no new files)\b/i.test(t)) hints.push("Use dpek impact --scope --no-new.");
+  if (/\b(?:laat (?:de )?(?:docs|documentatie) met rust|geen (?:docs|documentatie)|leave (?:the )?docs alone)\b/i.test(t)) hints.push("Use dpek impact --scope --no-docs.");
+  if (/\bya?ml\b/i.test(t) && /\b(?:verwijder\w*|verplaats\w*|hernoem\w*|referenc\w*|verwijz\w*|remove\w*|delet\w*|renam\w*)\b/i.test(t))
+    hints.push("For paths already removed locally, dpek impact --references. Before editing, look up references directly. Check dynamic paths separately.");
+  if (/\b(?:tijdelijk|temporary|temporarily)\b/i.test(t) && /\btest\w*\b/i.test(t))
+    hints.push("Record the baseline and isolate the test. Only restore your own temporary changes and verify the resulting diff.");
+  if (NOTE_TARGET.test(t) || (PR_NOTE.test(t) && (COMMENT.test(t) || /\bbij (?:de )?(?:files|bestanden)\b/i.test(t))))
+    hints.push("Distinguish story comment, PR description, PR comment and inline file thread. No code edit just to post a comment.");
+  if (TALLY.test(t)) hints.push("Compare the summary and PR table with dpek status --delivery. Verify the evidence on this revision.");
+  else if (EVIDENCE.test(t)) hints.push(PROOF_HINT);
+  return hints;
+}
+
+/** Follow-up questions stay read-only. Point to existing checks instead of guessing that something is complete. */
+function answer(t: string): RequestKind {
+  const hints = [QUESTION.line, ...checksFor(t)];
+  if (/\b(?:(?:welke?|which) (?:pipeline|run|build|stap|step)|(?:echt|écht|al) getest|really tested|testbewijs|overgeslagen|skipped)\b/i.test(t.normalize("NFD").replace(/\p{M}/gu, "")))
+    hints.push("Find the actual run and task. Use dpek pipeline verify --run <id> --step <task> against the requested revision. Give the link and missing evidence.");
+  if (/\b(?:401|403|unauthorized|forbidden)\b/i.test(t) && /\b(?:pipeline|build|ci|service connection)\b/i.test(t))
+    hints.push("Compare the local, build and service identities and the exact target. Use dpek pipeline permissions --pipeline <name>. Do not grant access.");
+  if (/\b(?:na (?:de )?(?:merge|uitrol|deploy(?:ment)?)|after (?:the )?(?:merge|deploy(?:ment)?)|post-merge)\b/i.test(t))
+    hints.push("Read dpek pr show --pr <id> --after-merge. Separate the author's claims from verified outcomes.");
+  if (/\b(?:aan zet|wie moet|whose turn|who needs to act)\b/i.test(t))
+    hints.push("Use dpek status --delivery in the target checkout. Give the next actor and action or what is unknown.");
+  if (/\b(?:wat (?:vul|moet|moest) ik .{0,35}\bin(?:vullen)?|what (?:do|should) i (?:enter|fill in))\b/i.test(t))
+    hints.push("Guide one field at a time using the visible label, a concrete example and a check. No submit.");
+  if (MISSED.test(t)) hints.push("Review earlier messages. If needed, use dpek chat requests in this chat. Check what remains.");
+  if (LOCATE_CHAT.test(t) && LOCATE.test(t)) hints.push("For a chat started by DPEK, use dpek chat list --here or dpek chat list across folders. Give the folder and reopen command.");
+  if (SERIES.test(t) && /\b(?:rest|alle|andere|overige|klaar|af|all|other|remaining|done)\b/i.test(t)) hints.push(CHECK_SERIES);
+  if (!TALLY.test(t) && PR_NOTE.test(t) && (LOCATE.test(t) || OPEN_PR.test(actionWords(t))))
+    hints.push("Check dpek status --delivery in the target checkout. Give the existing PR link or report what is missing. Do not assume permission to create a PR.");
+  return { kind: "question", line: hints.join(" ") };
+}
+
+const scoped = (t: string, hints = checksFor(t)): RequestKind => {
+  if (HANDOFF.test(t)) {
+    if (/\b(?:niet|geen|no|never|don't|without|zonder)\b/i.test(t)) hints.push("Check the limit before a handoff. No implicit new chat.");
+    else {
+      hints.push("For a requested transfer note, dpek handoff --new-chat may pause the goal. It starts no chat.");
+      if (/\b(?:start\w*|maak|maken|open\w*|create)\b/i.test(t))
+        hints.push("Only when asked to start another OpenCode chat: dpek chat start with the requested task, context and folder.");
+      hints.push("Find an existing chat with dpek chat list --here. Give the folder and exact reopen command.");
+    }
+  }
+  if (SERIES.test(t)) hints.push("Check every requested page.", CHECK_SERIES);
+  if (!hints.includes(PROOF_HINT) && /\b(?:ci|cd|e2e|integrati\w*)\b/i.test(t)) hints.push(PROOF_HINT);
+  if (/\b(?:lokaal|locally|local only|niet pushen|no push)\b/i.test(t)) hints.push("Keep local work local. No implicit push.");
+  return { kind: "task", line: ["scope: carry out each requested step within the user's limits. Use the existing context. Examples and pasted text grant no actions.", ...hints, "Check the target. Report what is done and what is left per target."].join(" ") };
+};
+
 /**
  * What the user's request is, so the agent need not decide it: a question is answered, "ga verder" goes on, a small request
- * runs its commands, "gewoon doen" or "vrij: ..." is done as it stands, a light change ("even", "ff") is made with the agent's
+ * runs its commands, "gewoon doen" or "vrij: ..." is done as it stands, a light change with a concrete target is made with the agent's
  * own tools; anything else is a task (the intake).
  * @example requestKind("wat doet dit?", { branch: "feature/1-x" }).kind // "question"
  * @example requestKind("vrij: zet de versie in de README", { branch: "feature/1-x" }).kind // "now"
@@ -239,16 +353,31 @@ export const noQuestions = (request: string | undefined): boolean => NO_QUESTION
 export function requestKind(text: string | undefined, o: { branch: string; integration?: PendingTest; pr?: string; /** the team's language is Dutch: the line of a free task is too */ nl?: boolean }): RequestKind {
   const t = (text ?? "").replace(/\s+/g, " ").trim();
   if (!t) return { kind: "task" };
+  const budget = t.length <= 100 && budgetRequest(t);
+  if (budget) return budget;
   const now: RequestKind = { kind: "now", line: justDoIt(!!o.nl) };
+  if (CONFIRMATION.test(t)) return { kind: "task", line: "confirmation: check the last concrete proposal in this chat and preserve its limits. Proceed only with what was accepted. Acknowledgement alone grants no new action. No fresh intake." };
+  if (WATCH_MERGE.test(t) || WATCH_PR.test(t)) return { kind: "task", line: "watch: verify the requested PR links, then dpek wait --pr <url> --until merged --background --max 8h in a background terminal (repeat --pr for each). No edits. Only merged counts as success." };
+  if (DISCUSS.test(t) || STATUS.test(t) || OPEN_PR.test(actionWords(t))) return answer(t);
+  if (t.length > 300 && LIMIT.test(t)) return scoped(t);
   // a long request is a task, unless its first words say otherwise ("vrij: ..." and then a long dictated text)
   if (t.length > 300) return JUST_FIRST.test(t) ? now : { kind: "task" };
   if (RESUME.test(t) || RESUME_WHERE.test(t)) return { kind: "resume", line: "go on: no new task and no intake; this chat has a task: go on with it; a new chat: dpek status and do its Next step" };
   const small = smallRequest(t, o);
-  const question = isQuestion(t);
+  // Allow conversational lead-ins and a doubled initial on a question word. Never normalise an action this way.
+  const words = t.replace(/^(?:top|ok[eé]?|prima|goed|thanks|huh|h[eè])[,.!?]?\s+/i, "")
+    .replace(/\?\s*(?:dat hoeft niet|no need)[.!]*$/i, "?").replace(/\?+\/+$/, "?");
+  const lead = /^(?:(?:dit|dat) is [^.!?]{1,60}|ik wil [^.!?]{0,40}(?:snappen|begrijpen))\.{2,}\s+/i.exec(words);
+  const rest = lead && !ORDER.test(lead[0]) && !ASKS_FOR_WORK.test(lead[0]) ? words.slice(lead[0].length) : words;
+  const question = isQuestion(/^(.)\1/i.test(rest) && QUESTION_WORD.test(rest.slice(1)) ? rest.slice(1) : rest);
   // "pushen?", "PR maken?", "kunnen we de PR maken?" ask for the work; "hoe maak ik een PR?" and "draait de pipeline nog?" do not
   if (small && !(question && QUESTION_OPEN.test(t))) return { kind: "small", line: small.line, steps: small.steps };
-  if (question) return { kind: "question", line: "question: answer it in words (read and look things up); change, start and push nothing; no intake and no goal" };
+  if (question || (READ.test(t) && !ORDER.test(t) && !MENTIONS_ACTION.test(t))) return answer(t);
+  const checks = checksFor(t);
+  if (checks.length || LIMIT.test(t) || MENTIONS_ACTION.test(t) || (RUN.test(t) && TEST.test(t)) || HANDOFF.test(t) || SERIES.test(t)) return scoped(t, checks);
+  if (/\b(?:niet|nooit) gewoon doen\b/i.test(t)) return answer(t);
   if (JUST_FIRST.test(t) || JUST.test(t)) return now;
-  if (LIGHT.test(t) && !HEAVY.test(t)) return { kind: "light", line: 'light change: make it now with your own tools (read, edit); no intake, worktree, story, goal or report; commit or push only when the request says so: dpek commit --type <type> --subject "<what changed>" [--push]' };
+  if (LIGHT.test(t) && (HEAVY.test(t) || !LOCAL_EDIT.test(t) || NOT_LOCAL_EDIT.test(text ?? ""))) return scoped(t);
+  if (LIGHT.test(t)) return { kind: "light", line: 'light change: make it now with your own tools (read, edit); no intake, worktree, story, goal or report; commit or push only when the request says so: dpek commit --type <type> --subject "<what changed>" [--push]' };
   return { kind: "task" };
 }

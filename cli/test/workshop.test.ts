@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runner } from "../src/commands/workshop.js";
@@ -470,6 +470,104 @@ describe("dpek workshop", () => {
     expect(pages["/Workshops/CSV"]).toContain("# Workshop: ");
   });
 
+  it("checks a whole local series, keeps going past missing drafts and includes skipped numbers and the register", async () => {
+    const w = world();
+    const series = W.startWorkshop(w.ctx.env, "Teams", "nl", 1, { kind: "overview" });
+    const first = W.startWorkshop(w.ctx.env, "Start", "nl", 2, { kind: "lesson", series });
+    const third = W.startWorkshop(w.ctx.env, "End", "nl", 3, { kind: "lesson", series, nr: "03" });
+    W.startWorkshop(w.ctx.env, "", "nl", 4, { kind: "guide", series });
+    W.startWorkshop(w.ctx.env, "", "nl", 5, { kind: "extras", series });
+    W.startWorkshop(w.ctx.env, "Elsewhere", "nl", 6);
+    rmSync(first.pageFile);
+    expect((await w.go(["shot", "--id", third.slug, "--shot", "03-01", "--step", "open"])).code).toBe(0);
+    const r = await w.go(["check", "--series", series.slug, "--json"]);
+    expect(r.code).not.toBe(0);
+    const result = JSON.parse(r.out);
+    expect(result.gaps).toEqual(["02"]);
+    expect(result.pages.map((x: W.WorkshopState) => x.kind)).toEqual(["overview", "lesson", "lesson", "guide", "extras"]);
+    expect(result.pages[1]).toMatchObject({ id: first.slug, source: "missing", errors: 1 });
+    expect(result.pages[2]).toMatchObject({ id: third.slug, live: "unchecked", report: { open: ["03-01 (gepland)"] } });
+    expect(result.pages[2].lines.length).toBeGreaterThan(0);
+    expect((await w.go(["check", "--series", series.slug])).out).toContain("03-01 (gepland)");
+    expect((await w.go(["check", "--series", first.slug])).err).toContain("not a series");
+    expect((await w.go(["check", "--series", series.slug, "--id", third.slug])).err).toContain("--id or --series");
+    expect((await w.go(["check", "--live", "--id", first.slug])).err).toContain("--series");
+    expect(w.calls).toEqual([]);
+  });
+
+
+  it("compares the other lessons with one chosen sample and flags specific gaps without publishing", async () => {
+    const w = world();
+    const series = W.startWorkshop(w.ctx.env, "Practice", "nl", 1, { kind: "overview" });
+    const lessons = ["Intro", "Build", "Test"].map((title, i) => W.startWorkshop(w.ctx.env, title, "nl", 2+i, { kind: "lesson", series }));
+    const sample = [
+      "Een korte les.", "", "<details>", "<summary><strong>Opdracht 1 · Lees de bron</strong></summary>", "",
+      '<span title="Een seed is een bestand"><img src="icons/info.png" /></span>', "![Invoer](images/a.png)",
+      "<details>", "<summary>Bekijk het antwoord</summary>", "", "Het antwoord is 3.", "</details>", "",
+      "**Verwacht resultaat:** Drie rijen.", "</details>",
+    ];
+    writeFileSync(lessons[0].pageFile, sample.join("\n"));
+    writeFileSync(lessons[1].pageFile, sample.join("\n").replace("Lees de bron", "Lees iets anders"));
+    const bad = sample.slice(0, 5).concat(["```html", ...sample.slice(5, -1), "```", "</details>"]).join("\n");
+    writeFileSync(lessons[2].pageFile, bad);
+    const args = ["check", "--series", series.slug, "--like"];
+    const result = await w.go([...args, "01", "--json"]);
+    const r = JSON.parse(result.out);
+    expect(r.comparison).toMatchObject({ reference: lessons[0].slug, compared: 2, matching: 1 });
+    expect(r.comparison.lessons[0]).toMatchObject({ id: lessons[1].slug, gaps: [] });
+    expect(r.comparison.lessons[1]).toMatchObject({ id: lessons[2].slug,
+      gaps: expect.arrayContaining(["Opdracht 1: tooltip", "Opdracht 1: answer", "Opdracht 1: expected result", "Opdracht 1: image"]) });
+    expect(r.incomplete).toBe(true);
+    const plain = await w.go([...args, lessons[0].slug]);
+    expect(plain.out).toContain("1/2");
+    expect(plain.out).toContain("Opdracht 1: answer");
+    expect(readFileSync(lessons[2].pageFile, "utf8")).toEqual(bad);
+    expect(w.calls).toEqual([]);
+  });
+
+  it("refuses an unknown or unusable reference, and never skips an unreadable lesson", async () => {
+    const w = world();
+    const series = W.startWorkshop(w.ctx.env, "Practice", "en", 1, { kind: "overview" });
+    const one = W.startWorkshop(w.ctx.env, "One", "en", 2, { kind: "lesson", series });
+    const two = W.startWorkshop(w.ctx.env, "Two", "en", 3, { kind: "lesson", series });
+    const args = ["check", "--series", series.slug, "--like"];
+    expect((await w.go([...args, "other", "--live"])).err).toContain("--like");
+    expect((await w.go(["check", "--id", one.slug, "--like", "02"])).err).toContain("--series");
+    writeFileSync(one.pageFile,"No tasks here.");
+    expect((await w.go([...args, "01"])).err).toContain("no assignments");
+    writeFileSync(one.pageFile, "## Step 1: Read\n\n**Expected result:** Yes");
+    rmSync(two.pageFile);
+    const r = JSON.parse((await w.go([...args, one.slug, "--json"])).out);
+    expect(r.comparison).toMatchObject({ matching: 0, compared: 1, lessons: [{ id: two.slug, gaps: ["page unavailable"] }] });
+    expect(w.calls).toEqual([]);
+  });
+
+  it("compares the live tree with the series, flags local edits, wiki edits, new pages and unknown reads, never publishes", async () => {
+    const pages = { "/Team/Data": "## Data", "/Team/Data/A": "## Lesson", "/Team/Data/Extra": "# Extra" };
+    const read = wiki(pages);
+    const w = world((a) => a[1] === "pages" ? { out: JSON.stringify({ pages: Object.keys(pages) }) }
+      : a.includes("/Team/Data/Denied") ? { code: 1, err: "403" } : read(a));
+    const series = W.startWorkshop(w.ctx.env, "Data", "en", 1, { kind: "overview", page: "/Team/Data" });
+    const a = W.startWorkshop(w.ctx.env, "One", "en", 2, { kind: "lesson", series, page: "/Team/Data/A" });
+    W.startWorkshop(w.ctx.env, "Two", "en", 3, { kind: "lesson", series, page: "/Team/Data/Denied" });
+    W.startWorkshop(w.ctx.env, "Three", "en", 4, { kind: "lesson", series, page: "/Team/Data/Gone" });
+    for (const id of [series.slug, a.slug]) expect((await w.go(["pull", "--id", id])).code).toBe(0);
+    writeFileSync(a.pageFile, "local edit");
+    pages["/Team/Data"] = "changed";
+    const r = await w.go(["check", "--series", series.slug, "--live", "--wiki", "sample", "--json"]);
+    expect(r.code).not.toBe(0);
+    const j = JSON.parse(r.out);
+    expect(j.wikiOnly).toEqual(["/Team/Data/Extra"]);
+    expect(j.pages[0]).toMatchObject({ source: "unchanged", live: "changed" });
+    expect(j.pages[1]).toMatchObject({ source: "changed", live: "matches" });
+    expect(j.pages[2].live).toBe("unknown");
+    expect(j.pages[3].live).toBe("missing");
+    expect(readFileSync(a.pageFile, "utf8")).toBe("local edit");
+    expect(w.calls.slice(2)).toHaveLength(5);
+    expect(w.calls.slice(2).every(a => a[0] === "wiki" && ["read", "pages"].includes(a[1]) && a.includes("sample"))).toBe(true);
+    expect(w.calls.slice(2).filter(a => a.includes("--out")).every(a => !existsSync(a[a.indexOf("--out") + 1]))).toBe(true);
+  });
+
   it("a lesson is published below its series, after the series page, and puts its row in the route of the series", async () => {
     const pages: Record<string, string> = {};
     const w = world(wiki(pages));
@@ -485,6 +583,8 @@ describe("dpek workshop", () => {
     expect(pages["/Workshops/dbt in Fabric/01 Maak je eerste tabel"]).toContain("# 01 · Maak je eerste tabel");
     const row = "| [01 · Maak je eerste tabel](/Workshops/dbt%20in%20Fabric/01%20Maak%20je%20eerste%20tabel) | 30 min | Een pipeline die een CSV in bronze laadt. |";
     expect(pages["/Workshops/dbt in Fabric"]).toContain(row);
+    const seriesCheck = JSON.parse((await w.go(["check", "--series", series.slug, "--json"])).out);
+    expect(seriesCheck.pages.map((p: { source: string }) => p.source)).toEqual(["unchanged", "unchanged"]);
     // the solution goes along as one zip; publishing again without a change in it gives the same name
     mkdirSync(join(lesson.folder, "solution"), { recursive: true });
     writeFileSync(join(lesson.folder, "solution", "orders.sql"), "select 1");

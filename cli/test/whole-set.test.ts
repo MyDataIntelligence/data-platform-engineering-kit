@@ -189,6 +189,23 @@ describe("worktree set: --all-repos", () => {
     }
   });
 
+  it("delivery names both repos and which branch has local work; missing worktrees are reported", async () => {
+    const s = makeSet(true);
+    write(s.b, "local.txt", "pending");
+    const result = await run(s.a, ["status", "--delivery", "--all-repos", "--json"]);
+    expect(result.code, result.errs).toBe(0);
+    expect(JSON.parse(result.out)).toMatchObject({ command: "status", mode: "delivery", story: 5, repos: [
+      { repo: "repo-a", remote: "unknown", changed: 0 },
+      { repo: "repo-b", remote: "unknown", changed: 1 },
+    ] });
+    const meta = JSON.parse(readFileSync(join(s.folder, ".dpek-set.json"), "utf8"));
+    meta.repos.push({ name: "lost", source: join(s.folder, "source"), path: join(s.folder, "lost") });
+    write(s.folder, ".dpek-set.json", JSON.stringify(meta));
+    const partial = await run(s.a, ["status", "--delivery", "--all-repos", "--json"]);
+    expect(partial.code).not.toBe(0);
+    expect(JSON.parse(partial.out).notes.join()).toContain("Missing 1");
+  });
+
   it("returns one JSON document for set status and preserves the text table by default", async () => {
     const s = makeSet();
     const json = await run(s.a, ["status", "--all-repos", "--json"]);
@@ -651,6 +668,12 @@ describe("journal and resume", () => {
     expect(nextHint("pipeline", ["follow"], true, "PR !1: all 1 pipeline run(s) finished green")).toContain("comments get");
     expect(nextHint("pipeline", ["follow"], true, "failed: build")).toContain("skill pipeline");
     expect(isJournaled("status", [])).toBe(false);
+    for (const [cmd, ...args] of [
+      ["chat", "requests"], ["chat", "send", "--text", "private"], ["goal", "suggest", "--text", "private"],
+      ["criteria", "plan"], ["impact", "--scope"], ["workshop", "check", "--series", "data"], ["wiki", "read"], ["wiki", "pages"],
+    ]) expect(isJournaled(cmd, args)).toBe(false);
+    expect(isJournaled("wiki", ["update", "--publish"])).toBe(true);
+    expect(isJournaled("criteria", ["record"])).toBe(true);
     expect(isJournaled("commit", ["--type", "x"])).toBe(true);
     expect(isJournaled("pr", ["changes"])).toBe(false);
     expect(isJournaled("story", ["recall", "--id", "5"])).toBe(false);

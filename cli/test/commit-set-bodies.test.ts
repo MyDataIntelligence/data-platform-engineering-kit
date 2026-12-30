@@ -425,7 +425,7 @@ describe("the text table after PR publication", () => {
     for (const r of t.repos) {
       const state = response === "closed" ? "completed" : "active";
       expect(t.lines.find(line => line.startsWith(r.name + " "))).toMatch(
-        new RegExp(`^${r.name}\\s+no\\s+yes\\s+!${r.id} ${state} \\(draft\\)\\s+running\\s+`),
+        new RegExp(`^${r.name}\\s+no\\s+tracked\\s+!${r.id} ${state} \\(draft\\)\\s+running\\s+`),
       );
     }
     const gets = t.calls.filter(c => c.method === "GET");

@@ -174,6 +174,16 @@ const FILLED = [
 ].join("\n");
 
 describe("dpek research save", () => {
+  it("separates feasibility from live verification and still rejects placeholders in older reports", async () => {
+    const t = await go([], ["research", "template"]);
+    expect(t.out).toContain("Ja als de bron de gevraagde functie bevestigt");
+    expect(t.out).toContain("Deels bij gedeeltelijke ondersteuning");
+    expect(t.out).toContain("Vermeld apart wat je in de eigen omgeving hebt getest");
+    const f = join(tmp(), "report.md");
+    writeFileSync(f, FILLED.replace("Verdict: Ja", "Ja / Nee / Deels, en de workaround in een zin."));
+    expect((await go([], ["research", "save", "--file", f])).errs).toContain('"## Verdict"');
+  });
+
   it("refuses the template as it comes, or a report with sections still as the template wrote them, naming them", async () => {
     const f = join(tmp(), "report.md");
     writeFileSync(f, REPORT_TEMPLATE);

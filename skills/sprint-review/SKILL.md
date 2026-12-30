@@ -1,6 +1,6 @@
 ---
 name: sprint-review
-description: "Shows finished stories to users, as a PowerPoint without technology. Use when users see finished work: 'maak de sprint review', '/sprint-review'."
+description: "Shows users finished work in nontechnical PowerPoints. Use when asked 'maak de sprint review', '/sprint-review'."
 ---
 # Sprint review: show finished stories to users
 

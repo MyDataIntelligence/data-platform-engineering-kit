@@ -229,6 +229,29 @@ describe("rechecking a goal after new information arrives", () => {
     expect(await w.check()).toMatchObject({ reached: false, state: "active" });
   });
 
+  it.each(["Push maar geen PR", "Commit and push, no pull request", "Verify totals without a PR", "Testen zonder een PR aan te maken"])("does not require or suggest a PR for %s", async text => {
+    const w = await prepared(makeRepo().dir, text);
+    expect(await w.check()).toMatchObject({ reached: true, state: "done" });
+    expect(w.calls).toEqual([]);
+  });
+
+  it.each(["Update the PR without a PR comment", "Open a PR, no PR comments", "Check PR, no push"])("still checks a required PR for %s", async text => {
+    const w = await prepared(makeRepo().dir, text, [{ match: /\/pullrequests\?/i, respond: () => ({ body: { value: [] } }) }]);
+    expect(await w.check()).toMatchObject({ reached: false, state: "active", missing: ["no open pull request for this branch"] });
+    expect(w.calls).toHaveLength(1);
+  });
+
+  it("does not suggest a push or auto-close on ambiguous scope, even when the criteria are recorded", async () => {
+    const { dir } = makeRepo();
+    const w = await prepared(dir, "Alleen lokaal committen, niet pushen");
+    sh(dir, ["commit", "--allow-empty", "-m", "Local"]);
+    w.lines.length = 0;
+    expect(await main(["goal", "check", ...id], w.ctx)).toBe(0);
+    expect(w.lines[0]).toContain("goal not reached");
+    expect(w.lines[0]).not.toContain("--push");
+    expect(w.lines[0]).toContain("dpek goal done");
+  });
+
   it("does not turn denied access into a verified PR or a request for a new one", async () => {
     let allowed = false;
     const w = await prepared(makeRepo().dir, "Open a PR", [{

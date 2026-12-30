@@ -1,11 +1,11 @@
 ---
 name: start-here
-description: "Routes an Azure DevOps team task, resumes earlier work, gives a standup or a handover. Use when the user starts an Azure DevOps team task and it is unclear which workflow applies, or sends a dev.azure.com link, a slash command, or says 'where do I start', 'waar begin ik', 'wat kan dpek', 'help met mijn story/PR'. Also where they left off: 'waar was ik', 'waar was ik gebleven', 'wat was de vorige keer', 'ga verder', 'continue', a new chat, after a compaction, 'welke story was dat', 'zoek de story over ...'; and a standup or handover: '/standup', 'wat heb ik gisteren gedaan', 'what did I do', 'standup', '/handoff', 'draag mijn werk over', 'handoff note for <name>'."
+description: "Routes and resumes DevOps work, with standups and handoffs. Use when unsure of the workflow, given a dev.azure.com link or slash command, or asked 'where do I start', 'waar begin ik', 'wat kan dpek', 'help met mijn story/PR', on a new chat or after compaction, 'waar was ik', 'waar was ik gebleven', 'wat was de vorige keer', 'ga verder', 'continue', 'welke story was dat', 'zoek de story over ...', '/standup', 'wat heb ik gisteren gedaan', 'what did I do', 'standup', '/handoff', 'draag mijn werk over', 'handoff note for <name>'."
 ---
 # Start here
 
 ## When
-Azure DevOps tasks. Clear? Act directly. Small? Own tools. Unclear? `dpek goal suggest --text "<request>"`.
+Clear? Act directly. "Ja" covers only the last proposal. Keep limits. Unclear? `dpek goal suggest --text "<request>"`.
 
 ## Steps
 Committed? "maak een PR" -> `dpek pr create --summary-text "..."`. Only pending story edits? `dpek commit --pr`. "voeg onder <sectie> toe" with PR link -> `dpek pr update --pr <url> --section "<heading>" --append-file add.md`. Otherwise:
@@ -28,15 +28,16 @@ Committed? "maak een PR" -> `dpek pr create --summary-text "..."`. Only pending 
 | "kan dit?", Terraform | research |
 
 ## Where was I (new chat, compaction, "ga verder")
-One call: `dpek status` (story, PR, pipeline, threads, working tree, `Last time:` = the last dpek step on THIS branch, note, `Next step:`). Nothing else first. Give branch, state and next step in 2-3 lines. Then stop; "ga verder": do that step.
-- Pasted `dpek resume --id N`: run that. Only on the user's "nieuw gesprek": `dpek handoff --new-chat`, its line. "budget 5%" (of my Copilot month): `dpek budget set 5%`; its "Budget bereikt" question: ask it, "ga door" = `dpek budget raise`, "zonder grens" = `dpek budget off`.
+`dpek status` first. Branch, state and next step in 2-3 lines. Stop. "Ga verder" resumes that step within scope.
+- Run pasted `dpek resume --id N`. Handoff? `dpek handoff --new-chat`, its line. Explicit new chat? `dpek chat start`, give folder and reopen command.
+- Month? `dpek budget monthly 100`. Share? `dpek budget convert 5`. Chat? `dpek budget set --usd 5` or `dpek budget set 5%`. Ask its limit question. "ga door" = `dpek budget raise`, "zonder grens" = `dpek budget off`.
 - Offline or not signed in: `dpek status --resume` (local journal). A worktree set: `dpek status --all-repos`.
 - Only the story id: `dpek story recall --id 123`; only words: `dpek story search "<words>"`, then recall the fitting one.
-- Park a decision: `dpek note add "<why>"`; the next status shows it.
-Never read or edit the journal (`<git dir>/dpek/journal.md`). Nothing recorded yet: the live state is the answer. Never invent earlier work.
+- Park a decision: `dpek note add "<why>"`. Save a requested preference with `dpek prefs add "<rule>"`. Verify `dpek prefs list`.
+Missed a point? `dpek chat requests` for this chat's requests, limits and tasks. Verify earlier claims. No notes? Use live facts. Leave the journal alone.
 
 ## Standup and handoff
-`dpek standup` (since yesterday, on a Monday since Friday; `--since today`, `--since 3d`): show its 3 to 5 lines as they are, add nothing. `dpek handoff --to <name>` (open PRs with votes, threads, builds, stories, unpushed branches, watches, failing runs); `--clipboard`, `--wiki` (`--wiki-page <path>`) only on request, the one write. A part the CLI cannot read is left out; Fabric runs are not in it.
+`dpek standup` (since yesterday, on a Monday since Friday; `--since today`, `--since 3d`): show its 3 to 5 lines verbatim. `dpek handoff --to <name>` (open PRs with votes, threads, builds, stories, unpushed branches, watches, failing runs); `--clipboard`, `--wiki` (`--wiki-page <path>`) only on request, the one write. A part the CLI cannot read is left out; Fabric runs are not in it.
 
 ## What the CLI fills
 The CLI applies `team.yaml` (templates, target, links); never read it or ask for these. `missing team setting`: ask it, run its `dpek team set`, repeat. Code rules: `dpek guidelines show --paths` once.
@@ -44,4 +45,4 @@ The CLI applies `team.yaml` (templates, target, links); never read it or ask for
 ## If it fails
 Show `dpek doctor`. `dpek team setup` only on request.
 
-Rules: direct commands at once, 0 questions. Unreadable skill: `dpek <command> --help`. No closing question. Local git: own tools. Team language. Never invent ids.
+Direct commands at once, 0 questions. Unreadable skill: `dpek <command> --help`. No closing question. Local git via own tools. Team language. No invented ids.

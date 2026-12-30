@@ -318,6 +318,12 @@ describe("dpek story start --context", () => {
     expect(out).toContain("src/planning/zoekresultaten.py");
     expect(out).toContain("src/legacy.py");
     expect(out).toContain("python3 -m unittest");
+    const setupOnly = 'Setup only ("begin aan", "start", "klaarzetten")? STOP. Report branch and state. No file edits.';
+    const implement = "Implement locally only if the user requested code changes. Read code and dpek guidelines show";
+    expect(out).toContain(setupOnly);
+    expect(out).toContain(implement);
+    expect(out.indexOf(setupOnly)).toBeLessThan(out.indexOf(implement));
+    expect(out).not.toContain("Implement locally.");
     expect(out).toContain("dpek test changed --run --brief --require-pass");
     expect(out).toContain("Fix failures and retest");
     expect(out).toContain("## Functionele tests");

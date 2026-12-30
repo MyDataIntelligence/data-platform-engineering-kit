@@ -2,6 +2,34 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.7.0
+
+- Mijn kennis shows each error's linked private notes, cause, fix and recorded retest. Find a failure by solution text or save a private solution from the selected error with VS Code extension 1.1.1.
+- OpenCode 2 shows the current task, next step, criteria and budget. Click the run, PR or story to open it. Start a blank tab with `/dpek-nieuw` or carry a summary into the next chat with `/dpek-verder`.
+- Click the budget or use `/dpek-budget` to change it. `dpek budget edit --usd 5` keeps the first reading. Separate tabs in one directory retain their own limits.
+- A sidebar refresh reads PR checks and open threads once and leaves the PR description unchanged.
+- `dpek budget monthly 100` saves a personal monthly USD amount. `dpek budget convert 5` shows its share locally. `dpek budget set --usd 5` tracks this chat in dollars, with the percentage, source and warnings. Percentage limits still use the Copilot allowance.
+- `dpek chat requests` brings together recent requests, corrections and existing task progress in the current OpenCode chat. A completion note is a claim to verify.
+- `dpek pipeline verify --run 123 --step "Build wheel"` checks the run, exact task, parent jobs and source commit. A missing, ambiguous or skipped step leaves evidence open.
+- `dpek impact --scope` lists existing, new and deleted paths, marks documentation and accepts explicit limits with `--no-new`, `--no-docs`, `--only`, `--keep` and `--max-files`. Add `--references` to look for YAML references to removed paths.
+- `dpek pr show --pr 42 --after-merge` reads the author's checklist, including completed PRs.
+- `dpek story show --json` includes the revision when available. `dpek story refine --rev N` checks the reviewed starting revision before applying the proposal.
+- The existing skills guide one field at a time, compare callers on permission failures and check the baseline after temporary tests.
+- `dpek goal suggest` keeps discussion, confirmation and scoped requests separate. A short approval retains the limits of the previous proposal. The minimal option encourages reuse of code and tests.
+- `dpek criteria plan --id 123 --only cd` selects outstanding checks by test method without starting a run.
+- `dpek status --delivery --all-repos` compares each checkout to its live branch and PR, shows checks, threads and conflicting evidence counts, and suggests who can act next.
+- `dpek pr comment --file src/orders.py` can target a changed file or a specific line with `--line`. The CLI verifies the source revision, checks for a matching thread, and refuses an uncertain location.
+- `dpek wait --pr 42 --pr 43 --until merged` follows completion in one process. It distinguishes a merge from abandonment without updating the PRs.
+- `dpek chat list --here` gives the folder and reopen commands. Story context and recall accept work item links, and PR show accepts `--id`.
+- `dpek workshop check --series <slug>` checks the whole local series and its screenshot registers. Add `--like 01` to compare the lesson structure to a chosen example and `--live` to compare the wiki tree and saved page text.
+- `dpek update` offers the stable release to a release candidate when available. Only `-next.N` builds follow the next channel.
+- Story and PR guidance reuses observed results for unchanged code. Review guidance checks the edit before testing and keeps unrelated files out of a scoped commit.
+- `dpek guidelines show` recommends extending the nearest suitable test suite and preserving its existing assertions.
+- A failed `dpek data compare` now explains when several keys in one column have a higher share of nulls. The message shows both the number of affected columns and the number of key and column pairs.
+- Shorter agent instructions and skill descriptions cover starting a story, local edits, review requests and build monitoring.
+- `dpek pr update` loads title formatting alongside the PR reads. A missing evidence label now explains when to add a general observation instead.
+- After npm accepts a release, verification allows up to fifteen minutes for the exact version and archive to appear. Only missing reads are retried.
+
 ## 1.6.1
 
 - An agent resuming work on the current story branch keeps unpublished commits local. When the exact commit is already on origin, DPEK can finish linking the branch without pushing again.

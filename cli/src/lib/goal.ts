@@ -352,8 +352,13 @@ export function criterionLines(id: GoalId, criteria: GoalCriterion[]): string[] 
   });
 }
 
+// Suppress an invented delivery step only for an explicit, standalone exclusion. A separate PR request still counts.
+const EXCLUDE_PR = /\b(?:geen|zonder|no|without) (?:een |a )?(?:pr|pull[ -]request)(?: (?:aanmaken|te maken|aan te maken|maken|yet))?(?=\s*(?:$|[.,;!]))/gi;
+const NO_PUSH = /\b(?:alleen lokaal|local only|locally only|(?:niet|zonder|geen|no|without|don't|do not) (?:te )?push(?:en|ing)?)\b/i;
+
 /** What to run for a thing `taskCheck` misses (one command), when there is one. */
-export function missingHint(m: string): string {
+export function missingHint(m: string, goal = ""): string {
+  if (NO_PUSH.test(goal)) return "";
   if (/commit\(s\) not pushed$/.test(m)) return " -> dpek commit --push";
   if (/uncommitted changes$/.test(m)) return ' -> dpek commit --type <type> --subject "<what changed>" --push';
   if (/^no open pull request for this branch$/.test(m)) return " -> dpek pr create";
@@ -408,7 +413,9 @@ export async function taskCheck(ctx: Ctx, g: Goal): Promise<{ reached: boolean; 
     else if (Number(ahead.out) > 0) missing.push(`${r}: ${ahead.out} commit(s) not pushed`);
     if (lines.some((l) => l && !l.startsWith("#"))) missing.push(`${r}: uncommitted changes`);
   }
-  if (/\b(pr|pull request|pull-request)\b/i.test(g.text)) {
+  if (NO_PUSH.test(g.text) && missing.length)
+    facts.push("No automatic push advice for a local goal. Once the requested scope is verified, close it explicitly with dpek goal done.");
+  if (/\b(pr|pull request|pull-request)\b/i.test(g.text.replace(EXCLUDE_PR, ""))) {
     try {
       if (!branch) throw new DpekError("run the check in the repository of the PR on its source branch");
       const { repoClient, repoClientAt } = await import("./context.js");

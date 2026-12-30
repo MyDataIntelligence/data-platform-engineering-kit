@@ -132,7 +132,8 @@ export interface Checks {
   canComplete: boolean;
 }
 
-export async function prChecks(ctx: Ctx, o: { pr?: string; json?: boolean }): Promise<string> {
+/** A passive view must never edit a PR description. Reuse the open threads read for the checks. */
+export async function readPrChecks(ctx: Ctx, o: { pr?: string }) {
   // a full link: the PR of the repository it names (any project of the organisation); a number: of this repository
   const place = prClient(ctx, o.pr);
   const { client } = place;
@@ -158,6 +159,13 @@ export async function prChecks(ctx: Ctx, o: { pr?: string; json?: boolean }): Pr
     blockers,
     canComplete: blockers.length === 0,
   };
+  return { place, pr, result, threads };
+}
+
+export async function prChecks(ctx: Ctx, o: { pr?: string; json?: boolean }): Promise<string> {
+  const { place, pr, result, threads } = await readPrChecks(ctx, o);
+  const { client } = place;
+  const { pr: id, policies, blockers } = result;
   // the TL;DR on top of the description is made fresh here (also for the editor, which asks with --json). It says nothing
   // of these checks: what can change is the commit its integration test ran on, and a block of an older dpek loses its
   // verdict and pipeline state. Only a block that is there, only a PR of this repository, written only when it changed;

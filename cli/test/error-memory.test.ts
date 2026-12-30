@@ -115,3 +115,88 @@ describe("the error memory says what it keeps", () => {
     expect(out.join("\n")).toContain("no logged error matches (this PC, the team's approved errors and known-fixes.md were searched)");
   });
 });
+
+describe("Mijn kennis · Fouten", () => {
+  const local = () => {
+    const e = env();
+    const out: string[] = [];
+    const ctx: Ctx = { cwd: mkdtempSync(join(tmpdir(), "knowledge-")), env: e, fetch: async () => { throw new Error("local only"); }, out: line => out.push(line), err: line => out.push(line), now: () => NOW };
+    const seen = (ref: string, message = ERR) => recordErrors(e, [{ source: "pipeline", message, branch: "feature/12-orders", ref }], NOW)[0];
+    const recall = async (term = "", kind = "error") => {
+      expect(await main(["insights", "recall", "--kind", kind, "--query", term, "--json"], ctx, commands)).toBe(0);
+      return JSON.parse(out.at(-1)!);
+    };
+    return { ctx, e, seen, recall };
+  };
+
+  it("shows a private solution on its error after a retest without copying it to the error log or commit output", async () => {
+    const { ctx, e, seen, recall } = local();
+    const n = seen("build-1");
+    seen("build-2");
+    const path = join(errorsDir(e), "index.json");
+    const before = readFileSync(path, "utf8");
+    expect(await main(["insights", "remember", "--error", n.id, "--cause", "Missing schema", "--fix", "Refresh staging metadata", "--proof", "Test 3 passed"], ctx, commands)).toBe(0);
+    const result = await recall();
+    expect(result.total).toBe(1);
+    const entry = result.entries[0];
+    expect(entry.detail).toContain("Refresh staging metadata");
+    expect(entry.detail).toContain("Test 3 passed");
+    expect(entry.detail).toContain("Missing schema");
+    expect(entry).toMatchObject({ errorId: n.id, resolution: "private", count: 2, notes: 1 });
+    expect(entry.source).toContain("2x");
+    expect(entry.title).toContain("Privéoplossing");
+    expect((await recall("staging metadata")).entries[0]).toEqual(entry);
+    expect((await recall(n.id, "private")).entries[0].errorId).toBe(n.id);
+    expect(readFileSync(path, "utf8")).toBe(before);
+    const lines = [...openErrorLines(e, "feature/12-orders", NOW), ...noteWorkErrorsNow(ctx, [{ source: "pipeline", message: ERR, ref: "build-3" }])].join("\n");
+    expect(lines).not.toContain("Refresh staging metadata");
+    expect(lines).not.toContain("no fix");
+    expect(lines).toContain("recall " + n.id);
+  });
+
+  it("accepts a private solution file for just the selected error, including when a similar error is on the same branch", async () => {
+    const { ctx, e, seen, recall } = local();
+    const unauthorized = seen("build-1", "Request failed with status 401 while reading the deployment settings");
+    const forbidden = seen("build-2", "Request failed with status 403 while reading the deployment settings");
+    expect(unauthorized.id).not.toBe(forbidden.id);
+    const file = join(ctx.cwd, "solution.json");
+    const proof = { cause: "Wrong account", fix: "Select the service account", proof: "Read step 11 succeeded" };
+    const args = ["insights", "remember", "--error", forbidden.id, "--solution-file", file, "--json"];
+    for (const invalid of ["{", "null", JSON.stringify({ ...proof, proof: "" }), JSON.stringify({ ...proof, fix: "a\nb" })]) {
+      write(ctx.cwd, "solution.json", invalid);
+      expect(await main(args, ctx, commands)).not.toBe(0);
+    }
+    expect((await recall("", "private")).total).toBe(0);
+    write(ctx.cwd, "solution.json", JSON.stringify(proof));
+    expect(await main([...args, "--query", "other"], ctx, commands)).not.toBe(0);
+    expect(await main(args, ctx, commands)).toBe(0);
+    expect(await main(args, ctx, commands)).toBe(0);
+    expect((await recall(forbidden.id)).entries[0]).toMatchObject({ resolution: "private", notes: 1, detail: expect.stringContaining(proof.proof) });
+    expect((await recall(unauthorized.id)).entries[0]).toMatchObject({ resolution: "open", notes: 0, detail: expect.not.stringContaining(proof.fix) });
+    expect(openErrorLines(e, "feature/12-orders", NOW)).toEqual([expect.stringContaining(unauthorized.id)]);
+  });
+
+  it("keeps a plain note separate from proof, even when it mentions a change", async () => {
+    const { ctx, e, seen, recall } = local();
+    const n = seen("job-1");
+    write(ctx.cwd, "note.md", "Cause: missing package\nFix: install the optional extra");
+    expect(await main(["insights", "remember", "--from", join(ctx.cwd, "note.md"), "--error", n.id], ctx, commands)).toBe(0);
+    expect((await recall()).entries[0]).toMatchObject({ resolution: "note", notes: 1, detail: expect.stringContaining("Nog geen oplossing") });
+    expect(openErrorLines(e, "feature/12-orders", NOW)).toEqual([expect.stringContaining(n.id)]);
+    expect((await recall(n.id, "private")).entries[0].detail).toContain("Gekoppeld aan fout " + n.id);
+    const lines = noteWorkErrorsNow(ctx, [{ source: "pipeline", message: ERR, ref: "job-2" }]).join("\n");
+    expect(lines).toContain("Private note available");
+    expect(lines).not.toContain("optional extra");
+  });
+
+  it("ignores colour codes and generic script exits, and keeps the real error with its previous ID", async () => {
+    const { seen, recall } = local();
+    expect(seen("job-1", "\x1b[31m\x1b[0m\x1b[0m")).toBeUndefined();
+    expect(seen("job-1", "Script failed with exit code: 1")).toBeUndefined();
+    const first = seen("job-1", "\x1b[31m" + ERR + "\x1b[0m");
+    expect(seen("job-2").id).toBe(first.id);
+    const row = (await recall()).entries[0];
+    expect(row.count).toBe(2);
+    expect(row.title).not.toContain("[31m");
+  });
+});

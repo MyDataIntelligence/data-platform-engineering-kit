@@ -39,11 +39,11 @@ The user's "with subagents" on a small task: 1 cheap subagent (you read no code)
 | "eigen sessie", "eigen gesprek", "own chat", "nieuw gesprek hiervoor", "a new session for this" | a chat of its own |
 | nothing about it | no chat of its own: yourself, or a subagent in the three cases above |
 
-A new, loose topic in a running chat, or a chat that is big (summarised more than once): propose a new chat in one line ("nieuw onderwerp: een nieuw gesprek scheelt kosten, zeg 'nieuw gesprek'") and go on with the work. The user proposes a new chat himself: never advise against it; `dpek handoff --new-chat` and give its line.
+A new, loose topic in a running chat, or a chat that is big (summarised more than once): propose a new chat in one line ("nieuw onderwerp: een nieuw gesprek scheelt kosten, zeg 'nieuw gesprek'") and go on with the work. If the user requests a transfer note, use `dpek handoff --new-chat` and give its line. This may pause the goal. Only `dpek chat start` actually starts another chat when asked.
 
 - The part goes on the board first, as always (`dpek jobs add`, then `--job T1`; `--id <story>` or `--board <name>` adds the job for you). The task is the user's words, word for word; criteria and context go as files (`--criteria-file`, `--context-file`); `--model provider/model` for a cheaper model on simple work.
-- After the start: one line to the user (what runs, and where: its title in opencode's session list; `dpek chat open` puts it in a VS Code window when the user asks), then end your turn. Its outcome, an error or a question comes into your chat by itself: report it at once, never poll. Blocking instead: `dpek chat wait` (exit 6: again).
-- Steer it or answer its question with the user's words: `dpek chat send --text "<message>"`. Look: `dpek chat status`, `dpek chat result`, `dpek chat list`.
+- After the start give the task, folder and exact reopen command returned by the CLI. To locate it later use `dpek chat list --here` in that folder. Open it in VS Code when requested. Then end your turn. Its outcome, an error or a question comes into your chat by itself: report it at once, never poll. Blocking instead: `dpek chat wait` (exit 6: again).
+- Steer it or answer its question with the user's words: `dpek chat send --session <id> --text "<message>"`. Look: `dpek chat status`, `dpek chat result`, `dpek chat list`.
 - The same limits as for subagents: one writer per repository, the brakes of the board. A chat of its own sends its whole context itself at every step (nothing shared with you): never for short parts.
 
 ## The board

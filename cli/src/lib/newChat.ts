@@ -177,12 +177,13 @@ export function growthSteps(s: SessionSize, t: Thresholds): number {
 const toldFile = (ctx: Ctx, s: SessionSize) => join(sessionsDir(ctx.env), `${folderKey(s.directory)}.told.json`);
 
 /** The user's corrections and prohibitions in the chat of this run, word for word (plugins/opencode2/dpek-session-size.js). */
-export function userSaid(ctx: Ctx): string[] {
-  const id = sessionSize(ctx)?.sessionID;
+export function userSaid(ctx: Ctx, exact = false): string[] {
+  const id = exact ? ctx.env.OPENCODE_SESSION_ID?.trim() : sessionSize(ctx)?.sessionID;
   if (!id) return [];
   try {
     const f = join(sessionsDir(ctx.env), `said-${id.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`);
-    const said = (JSON.parse(readFileSync(f, "utf8")) as { said?: unknown }).said;
+    const { sessionID, said } = JSON.parse(readFileSync(f, "utf8")) as { sessionID?: string; said?: unknown };
+    if (exact && sessionID !== id) return [];
     return Array.isArray(said) ? said.filter((l): l is string => typeof l === "string") : [];
   } catch {
     return [];

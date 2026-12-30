@@ -1,4 +1,5 @@
 import * as admin from "./pipeline-admin.js";
+import { withLiveReads } from "../lib/adoCache.js";
 import { num, parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
@@ -7,7 +8,7 @@ import { loadTeam } from "../lib/team.js";
 import { LOGS_BYTES, parseRunAddress, singleRunFlags, pipelineFailed, pipelineFollow, pipelineLogs, pipelineRerun, pipelineRetry, pipelineRun, pipelineRunMany, pipelineRuns, pipelineStatus } from "../lib/pipeline.js";
 import { ensureProtocol } from "../lib/open.js";
 import { startWatch } from "../lib/watch.js";
-import { pipelineList, pipelineLog, pipelinePoll, pipelineRunAgain, pipelineShow } from "../lib/pipelineView.js";
+import { pipelineList, pipelineLog, pipelinePoll, pipelineRunAgain, pipelineShow, pipelineVerify } from "../lib/pipelineView.js";
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
@@ -45,6 +46,23 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     "allow-apply": { type: "boolean" },
   }).values;
   if (v.run !== undefined) singleRunFlags(rest);
+  if (sub === "verify") {
+    const allowed = ["run", "step", "branch", "commit", "repo-dir", "project", "org", "json"];
+    if (!v.run || !v.step?.trim() || Object.keys(v).some(k => !allowed.includes(k)))
+      throw new DpekError("dpek pipeline verify --run <id|link> --step <exact task name or id> [--commit HEAD|sha] [--branch B] [--json]");
+    for (const flag of ["branch", "step", "commit"])
+      if (rest.filter(a => a === `--${flag}` || a.startsWith(`--${flag}=`)).length > 1)
+        throw new DpekError(`give --${flag} only once`);
+    const { run, place } = parseRunAddress(v.run, { repoDir: v["repo-dir"]?.[0], org: v.org, project: v.project });
+    const r = await withLiveReads(() => pipelineVerify(ctx, { run, ...place, step: v.step!, branch: v.branch, commit: v.commit }));
+    ctx.out(v.json ? JSON.stringify(r) : [
+      `${r.verified ? "verified" : "unverified"} · ${r.pipeline ?? "pipeline"} #${run} (${r.state})`,
+      `${r.repo ?? "?"} @ ${r.branch ?? "?"} ${r.sourceCommit?.slice(0, 10) ?? "?"}`,
+      `${r.step?.name ?? v.step} (${r.step?.state ?? "?"})`, ...r.reasons, r.step?.webUrl ?? r.webUrl,
+    ].join(" · "));
+    if (!r.verified) throw Object.assign(new DpekError("pipeline task not verified"), { quiet: true });
+    return;
+  }
   // after a pushed fix: the new run of the failed pipeline (started by the push, or queued now), followed in the background
   if (sub === "rerun") {
     if (v.project !== undefined || v.org !== undefined || v["repo-dir"] !== undefined ||
@@ -101,7 +119,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     if (!sel.run) throw new DpekError("dpek pipeline retry needs --run <id> (see 'dpek pipeline runs')");
     return void ctx.out(await pipelineRetry(ctx, { run: sel.run, stage: v.stage, json: v.json, ...place, allowApply: v["allow-apply"] }));
   }
-  throw new DpekError("usage: dpek pipeline follow|status|runs|logs|since-green|run|rerun|retry|list|show|log|poll|run-again [flags]");
+  throw new DpekError("usage: dpek pipeline follow|status|runs|logs|since-green|run|rerun|retry|list|show|verify|log|poll|run-again [flags]");
 }
 
 /** The team's protected branches; outside a repository (a run link from anywhere) only the defaults. */

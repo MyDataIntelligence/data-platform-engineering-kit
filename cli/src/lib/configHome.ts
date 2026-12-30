@@ -51,13 +51,14 @@ export function writeUserSetting(env: NodeJS.ProcessEnv, key: string, value: unk
   let text = "";
   try {
     text = readFileSync(file, "utf8").replace(/^﻿/, "");
-  } catch {
-    /* a new file */
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
   let o: Record<string, unknown> = {};
   if (text.trim()) {
     try {
       o = JSON.parse(text) as Record<string, unknown>;
+      if (!o || typeof o !== "object" || Array.isArray(o)) throw new Error("expected a JSON object");
     } catch {
       throw new Error(`${file} has comments or is not plain JSON: set "${key}": ${JSON.stringify(value ?? null)} in it yourself`);
     }

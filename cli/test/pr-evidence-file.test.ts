@@ -183,6 +183,16 @@ describe("PR local functional evidence file", () => {
     expect(appendEvidenceInPlace(more, observation, generic, "AC-12").description).toBe(more);
   });
 
+  it("distinguishes plain text from a labelled point without falling back to an unrequested edit", () => {
+    const old = "## Tests\nExport check\n";
+    expect(() => appendEvidenceInPlace(old, observation, generic, "Export check"))
+      .toThrow(/found 0.*nothing written.*whole bullet.*general observation.*omit --evidence-for/i);
+    const next = appendEvidenceInPlace(old, observation, generic).description;
+    expect(next).toContain(old);
+    expect(next).toContain(observation);
+    expect(next).not.toContain("Export check:");
+  });
+
   it("does not interpret the same label inside protected markup as a test line", () => {
     const protectedText = "```md\nAC-12: Example\n```\n<!--\nAC-12: Hidden\n-->\n";
     const old = "## Tests\n\n" + protectedText + "\nAC-12: Original\n";

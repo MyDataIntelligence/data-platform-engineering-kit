@@ -165,7 +165,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const lines = [head, ...(own.length ? criterionLines(id, own) : [])];
     if (g.state === "paused") lines.push(`paused${g.pausedForNewChat ? " by dpek handoff --new-chat" : ""}: nothing goes on by itself. To go on in this chat: ${next}`);
     else if (reached) lines.push(by ? "the goal is reached and closed (the same as dpek goal done): report the result to the user; nothing left to run for it" : "the goal is closed (dpek goal done): nothing left to run for it");
-    else for (const m of others) lines.push(`missing: ${m}${missingHint(m)}`);
+    else for (const m of others) lines.push(`missing: ${m}${missingHint(m, g.text)}`);
     return void ctx.out([...lines, ...facts.map((f) => `note: ${f}`)].join("\n"));
   }
 
@@ -183,12 +183,28 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
  */
 async function suggest(ctx: Ctx, id: string | undefined, json: boolean, text?: string, menu: { kind?: string; with?: string; package?: string; form?: boolean; extra?: string[] } = {}): Promise<string> {
   const { basename } = await import("node:path");
-  const { currentBranch, git, workItemFromBranch } = await import("../lib/git.js");
+  const { currentBranch, freshRefSha, git, workItemFromBranch } = await import("../lib/git.js");
   const { loadTeam } = await import("../lib/team.js");
   const { targetHere } = await import("../lib/baseBranch.js");
   const { teamLanguage } = await import("../lib/language.js");
   const { pendingFunctionalTest } = await import("../lib/prPendingTest.js");
-  const { suggestGoal, formatGoalSuggestion } = await import("../lib/goalSuggest.js");
+  const { suggestGoal, formatGoalSuggestion, requestKind, noQuestions } = await import("../lib/goalSuggest.js");
+  // A question or link can arrive before selecting a clone, or before the first commit in it.
+  const plain = !id && !menu.kind && !menu.package && !menu.with && !menu.form && !menu.extra?.length ? text?.trim() : undefined;
+  const place = plain && (await import("../lib/repoHere.js")).placeOf(ctx.cwd).kind;
+  if (plain && (place === "none" || (place === "worktree" && !freshRefSha(ctx.cwd, "HEAD")))) {
+    const request = plain;
+    const k = requestKind(request, { branch: "" });
+    const kind = k.kind === "question" ? "question" : "task";
+    const next = /\/pullrequest\/\d+/i.test(request) ? "dpek pr explain --pr <url>"
+      : /\bwiki\b|\/_wiki\//i.test(request) ? "dpek wiki read --page <link>"
+      : /\/_workitems\/edit\/\d+/i.test(request) ? "dpek story context --id <url>"
+      : /\/_build\//i.test(request) ? "dpek pipeline status --run <url>"
+      : "dpek repos local";
+    const reason = place === "none" ? "No repository selected." : "No commit could be verified in this checkout.";
+    const line = kind === "question" ? k.line : `scope: respect the request and its exclusions. ${reason} Check the target first with ${next}. Choose the matching checkout before planning repository changes.`;
+    return json ? JSON.stringify({ story: null, target: null, branch: null, pr: null, request, kind, line, next }) : line!;
+  }
   const root = repoRoot(ctx.cwd);
   const team = loadTeam(root);
   const branch = currentBranch(root);
@@ -213,12 +229,11 @@ async function suggest(ctx: Ctx, id: string | undefined, json: boolean, text?: s
   const { allLinks, matchLinks } = await import("../lib/wikiLinks.js");
   const wiki = matchLinks(allLinks(ctx.env, root), { files, repo: basename(root) }).map((m) => ({ title: m.title, page: m.page }));
   const integration = pendingFunctionalTest(root, team, { files, branch, storyId: story, nl });
-  // a request that only names concrete, reversible actions ("kun je committen en pushen en de integratietest starten?"): the
+  // a request that only names concrete actions ("kun je committen en pushen en de integratietest starten?"): the
   // commands, no intake message and no "ja" (the user had to answer "ja" to an intake for a commit and a push). A question,
   // "ga verder", a free task ("gewoon doen", "vrij: ...") or a light change gets its own one line instead of the intake
-  const { requestKind, noQuestions } = await import("../lib/goalSuggest.js");
   const { lastUserAsk } = await import("../lib/todo.js");
-  const request = text?.trim() || lastUserAsk(ctx)?.text;
+  const request = text?.trim() || (id ? undefined : lastUserAsk(ctx)?.text);
   const kind = requestKind(request, { branch, integration, pr, nl });
   if (kind.kind === "small" && !menu.kind) return json ? JSON.stringify({ story: story ?? null, branch, target, pr: pr ?? null, small: true, request, steps: kind.steps }) : kind.line!;
   // --id without --text asks for that story's goal (the story run): the chat's last question does not change that

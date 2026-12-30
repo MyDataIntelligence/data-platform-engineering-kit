@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { defaultExec } from "./auth.js";
 import { opencodeData } from "./clients.js";
-import { configHome } from "./configHome.js";
+import { configHome, readUserSettings as readSettings, writeUserSetting } from "./configHome.js";
 import type { Ctx } from "./context.js";
 import { readState, stateFile, writeState, type RunState } from "./e2e/state.js";
 import { DpekError } from "./errors.js";
@@ -10,7 +10,7 @@ import { renameInPlace, withFileLock } from "./fileLock.js";
 import { folderKey, sessionSize, where, writeHandoff } from "./newChat.js";
 
 /**
- * A budget per chat as a percentage of the monthly GitHub Copilot allowance ("this chat at most 5%"). At 80% of the limit one
+ * A budget per chat in USD against a personal month, or as a percentage of the monthly Copilot allowance. At 80% of the limit one
  * warning (chat, run state and the folder's budget file for the bar); at 100% the agent finishes the step, the handoff is written
  * and the agent asks whether it may go on: "ga door" raises the limit once by the same step, "zonder grens" switches it off for
  * this chat.
@@ -26,13 +26,31 @@ import { folderKey, sessionSize, where, writeHandoff } from "./newChat.js";
 
 const settingsFile = (env: NodeJS.ProcessEnv) => join(configHome(env), "settings.json");
 
-function readSettings(env: NodeJS.ProcessEnv): Record<string, unknown> {
-  try {
-    return JSON.parse(readFileSync(settingsFile(env), "utf8").replace(/^﻿/, "")) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
+/** A personal dollar amount has at most two decimal places. A bare chat limit still means percent. */
+export function parseDollars(text: string, plain = false): number {
+  const amount = plain ? text.trim() : text.trim().replace(/^(?:\$|usd)\s*|\s*(?:\$|usd)$/i, "");
+  const m = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(amount);
+  const cents = m ? Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0")) : NaN;
+  if (!Number.isSafeInteger(cents) || cents <= 0 || Math.round((cents / 100) * 100) !== cents)
+    throw new DpekError("give a positive amount in USD with at most two decimal places, e.g. 2.50");
+  return cents / 100;
 }
+
+export function monthlyBudget(env: NodeJS.ProcessEnv): number | undefined {
+  const value = readSettings(env).monthlyBudgetUsd;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
+  const cents = Math.round(value * 100);
+  return Number.isSafeInteger(cents) && cents / 100 === value ? value : undefined;
+}
+
+export function setMonthlyBudget(env: NodeJS.ProcessEnv, amount: number | undefined): void {
+  withFileLock(`${settingsFile(env)}.lock`, "personal settings", () => writeUserSetting(env, "monthlyBudgetUsd", amount));
+}
+
+/** Keep cents intact, especially when 1% is less than a dollar. Round only for display. */
+export const percentOfMonth = (amount: number, month: number) => (Math.round(amount * 100) * 100) / Math.round(month * 100);
+export const dollars = (amount: number, nl: boolean) => `$${fmt(amount, nl, 2)}`;
+export const percentText = (n: number, nl: boolean) => `${String(Number(n.toPrecision(6))).replace(".", nl ? "," : ".")}%`;
 
 /** `chatBudgetPercentOfMonthlyCopilot` in settings.json: the limit of every chat (0 or absent: off). */
 export function defaultLimit(env: NodeJS.ProcessEnv): number {
@@ -302,34 +320,68 @@ export interface Budget {
   sessionID: string;
   limit: number;
   step: number;
+  /** A dollar limit keeps its amount and step, even when the personal month changes. */
+  limitUsd?: number;
+  stepUsd?: number;
+  monthlyBudgetUsd?: number;
   off?: boolean;
   /** the first reading of this chat */
-  base?: { used: number; total: number; quota: string; at: number };
+  base?: { used: number; total: number; quota: string; at: number; resetAt?: string };
   warned?: number;
   reached?: number;
   /** for the bar (read with the folder's key, no command needed): where the chat stands at the last reading */
-  state?: { level: BudgetLevel; chatPercent?: number; monthPercent?: number; at: string };
+  state?: { level: BudgetLevel; chatPercent?: number; monthPercent?: number; at: string; measuredBy?: BudgetState["measuredBy"] } & DollarUsage;
 }
 
 /** The chat that runs here: the folder of the opencode 2.0 size file, else this folder. */
 function chatOf(ctx: Ctx): { sessionID: string; dir: string; costUsd?: number } {
-  const s = sessionSize(ctx) as (ReturnType<typeof sessionSize> & { subagentCostUsd?: number }) | undefined;
+  const s = sessionSize(ctx);
+  const own = ctx.env.OPENCODE_SESSION_ID?.trim();
+  const id = ctx.budgetSession ?? (!ctx.env.DPEK_JOB && own && validBudgetSession(own) ? own : undefined);
+  if (id && id !== s?.sessionID) return { sessionID: id, dir: ctx.cwd };
   return s ? { sessionID: s.sessionID, dir: s.directory, costUsd: (s.costUsd || 0) + (s.subagentCostUsd || 0) } : { sessionID: "manual", dir: ctx.cwd };
 }
 
 /** `<config home>/sessions/<folder key>.budget.json`: the budget of the chat in that folder (never in a work folder). */
 export const budgetFile = (env: NodeJS.ProcessEnv, dir: string) => join(configHome(env), "sessions", `${folderKey(dir)}.budget.json`);
 
+export const validBudgetSession = (id: string) => typeof id === "string" && /^[\w-][\w.-]{0,79}$/.test(id) && id !== "manual";
+
+// Keep the folder note for older clients. A tab owns its budget even after another tab runs in the same folder.
+const sessionFile = (file: string, id: string) => validBudgetSession(id) ? join(dirname(file), `budget-${id}.json`) : undefined;
+
+function stored(file?: string): Budget | undefined {
+  if (!file) return;
+  try {
+    const b = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as Budget;
+    if (typeof b?.sessionID === "string" && Number.isFinite(b.limit) && b.limit > 0) return b;
+  } catch {
+    /* no reading yet */
+  }
+}
+
+/** Only use the folder note when it belongs to this session or the caller has no session ID. */
+export function storedBudget(file: string, id?: string): Budget | undefined {
+  const b = (id ? stored(sessionFile(file, id)) : undefined) ?? stored(file);
+  return !id || b?.sessionID === id ? b : undefined;
+}
+
+/** Updating the personal month changes the displayed share, never the dollar limit or which warnings were sent. */
+function reprice(b: Budget, month?: number): void {
+  if (!month || !b.limitUsd || !b.stepUsd || month === b.monthlyBudgetUsd) return;
+  const limit = percentOfMonth(b.limitUsd, month);
+  b.warned = b.warned === b.limit ? limit : undefined;
+  b.reached = b.reached === b.limit ? limit : undefined;
+  b.monthlyBudgetUsd = month;
+  b.limit = limit;
+  b.step = percentOfMonth(b.stepUsd, month);
+}
+
 function readBudget(ctx: Ctx): { file: string; chat: ReturnType<typeof chatOf>; b?: Budget } {
   const chat = chatOf(ctx);
   const file = budgetFile(ctx.env, chat.dir);
-  let b: Budget | undefined;
-  try {
-    b = JSON.parse(readFileSync(file, "utf8")) as Budget;
-  } catch {
-    /* none yet */
-  }
-  if (b && b.sessionID !== chat.sessionID) b = undefined; // another chat: its own budget
+  let b = storedBudget(file, chat.sessionID);
+  if (b?.limitUsd) reprice(b, monthlyBudget(ctx.env));
   if (!b) {
     const limit = defaultLimit(ctx.env);
     if (limit) b = { sessionID: chat.sessionID, limit, step: limit };
@@ -352,14 +404,18 @@ const saveBudget = (file: string, b: Budget) => {
  */
 function updateBudget<T>(file: string, mine: Budget, fn: (cur: Budget) => T): T {
   return withFileLock(`${file}.lock`, "the chat budget", () => {
-    let cur: Budget | undefined;
-    try {
-      cur = JSON.parse(readFileSync(file, "utf8")) as Budget;
-    } catch {
-      /* none yet */
+    const previous = stored(file);
+    if (previous && previous.sessionID !== mine.sessionID) {
+      // Preserve a pre-upgrade folder-only budget before replacing the compatibility note.
+      const legacy = sessionFile(file, previous.sessionID);
+      if (legacy && !existsSync(legacy)) saveBudget(legacy, previous);
     }
-    if (!cur || cur.sessionID !== mine.sessionID) cur = { ...mine };
+    const scoped = sessionFile(file, mine.sessionID);
+    const saved = stored(scoped) ?? previous;
+    const cur = saved?.sessionID === mine.sessionID ? saved : { ...mine };
+    reprice(cur, mine.monthlyBudgetUsd);
     const out = fn(cur);
+    if (scoped) saveBudget(scoped, cur);
     saveBudget(file, cur);
     return out;
   });
@@ -367,8 +423,17 @@ function updateBudget<T>(file: string, mine: Budget, fn: (cur: Budget) => T): T 
 
 /** One AI credit is $0.01 (GitHub's usage-based billing); opencode prices a Copilot model with the provider's list price. */
 export const USD_PER_CREDIT = 0.01;
+const creditsToUsd = (credits: number) => credits / (1 / USD_PER_CREDIT);
 
-export interface BudgetState {
+interface DollarUsage {
+  limitUsd?: number;
+  monthlyBudgetUsd?: number;
+  chatUsedUsd?: number;
+  monthUsedUsd?: number;
+  monthRemainingUsd?: number;
+}
+
+export interface BudgetState extends DollarUsage {
   limit: number;
   off: boolean;
   /** % of the monthly allowance this chat used (undefined: not measured) */
@@ -387,24 +452,106 @@ export interface BudgetState {
 
 const round2 = (n: number | undefined) => (n === undefined ? undefined : Math.round(n * 100) / 100);
 const fmt = (n: number, nl: boolean, d = 1) => n.toFixed(d).replace(".", nl ? "," : ".");
-const levelOf = (b: Budget, s: BudgetState): BudgetLevel => (b.off ? "off" : s.chatPercent === undefined ? "unmeasured" : s.chatPercent >= b.limit ? "reached" : s.chatPercent >= 0.8 * b.limit ? "warning" : "ok");
+function levelOf(b: Budget, s: BudgetState): BudgetLevel {
+  if (b.off) return "off";
+  if (s.chatPercent === undefined) return "unmeasured";
+  if (s.chatUsedUsd === undefined || b.limitUsd === undefined)
+    return s.chatPercent >= b.limit ? "reached" : s.chatPercent >= 0.8 * b.limit ? "warning" : "ok";
+  // Compare before rounding for display. A cent can be a tiny fraction of the month.
+  const used = s.measuredBy === "endpoint" ? s.chatUsed! : s.chatUsedUsd * 100;
+  const limit = Math.round(b.limitUsd * 100);
+  // A floating-point sum of two session costs can fall a fraction of a bit below a whole cent.
+  const atLeast = (cents: number) => used >= cents || cents - used <= Number.EPSILON * cents * 4;
+  return atLeast(limit) ? "reached" : atLeast((limit * 4) / 5) ? "warning" : "ok";
+}
+
+interface DollarMonth {
+  monthlyBudgetUsd: number;
+  monthUsedUsd?: number;
+  monthRemainingUsd?: number;
+  monthPercent?: number;
+  why?: string;
+}
+
+/** Only an AI credit balance can be priced. Premium requests and chat messages have no dollar conversion. */
+export function monthUsage(monthlyBudgetUsd: number, r: Reading): DollarMonth {
+  if (!r.ok || !/credit/i.test(r.usage.quota))
+    return { monthlyBudgetUsd, why: r.ok ? "Copilot reports requests or messages, not AI credits" : r.why };
+  const cents = r.usage.used;
+  return {
+    monthlyBudgetUsd,
+    monthUsedUsd: creditsToUsd(cents),
+    monthRemainingUsd: creditsToUsd(Math.round(monthlyBudgetUsd * 100) - cents),
+    monthPercent: (cents * 100) / Math.round(monthlyBudgetUsd * 100),
+  };
+}
+
+export function monthLine(m: DollarMonth, nl: boolean): string {
+  const total = dollars(m.monthlyBudgetUsd, nl);
+  if (m.monthUsedUsd === undefined || m.monthPercent === undefined || m.monthRemainingUsd === undefined)
+    return `${nl ? "maandbudget" : "monthly budget"} ${total} · ${nl ? "maandverbruik onbekend" : "monthly use unknown"}${m.why ? ` (${m.why})` : ""}`;
+  const left = m.monthRemainingUsd < 0 ? (nl ? "te veel" : "over budget") : (nl ? "over" : "left");
+  return `${nl ? "maand" : "month"} ${dollars(m.monthUsedUsd, nl)} / ${total} (${percentText(m.monthPercent, nl)}) · ${dollars(Math.abs(m.monthRemainingUsd), nl)} ${left}`;
+}
+
+/** One compact line for the command, warnings and the cached session status. */
+export function dollarLine(s: DollarUsage & { chatPercent?: number; limit: number; off?: boolean }, nl: boolean): string {
+  const used = s.chatUsedUsd === undefined || s.chatPercent === undefined
+    ? (nl ? "niet gemeten" : "not measured")
+    : `${dollars(s.chatUsedUsd, nl)} (${percentText(s.chatPercent, nl)})`;
+  const limit = s.off ? (nl ? "grens uit" : "limit off")
+    : `${nl ? "grens" : "limit"} ${dollars(s.limitUsd!, nl)} (${percentText(s.limit, nl)} ${nl ? "van" : "of"} ${dollars(s.monthlyBudgetUsd!, nl)})`;
+  return `${nl ? "deze chat" : "this chat"} ${used}, ${limit}`;
+}
+
+function dollarFields(s: BudgetState): DollarUsage {
+  if (s.limitUsd === undefined) return {};
+  const { limitUsd, monthlyBudgetUsd, chatUsedUsd, monthUsedUsd, monthRemainingUsd } = s;
+  return { limitUsd, monthlyBudgetUsd, chatUsedUsd, monthUsedUsd, monthRemainingUsd };
+}
 
 /** Where the budget of this chat stands; takes the first reading of the chat when there is none. Notes it in the budget file. */
-export async function budgetState(ctx: Ctx, o: { fresh?: boolean } = {}): Promise<{ file: string; b?: Budget; s?: BudgetState }> {
+export async function budgetState(ctx: Ctx, o: { fresh?: boolean; keepLast?: boolean } = {}): Promise<{ file: string; b?: Budget; s?: BudgetState }> {
   const { file, b, chat } = readBudget(ctx);
   if (!b) return { file };
   const r = await readUsage(ctx, o);
-  const opencodeCostUsd = chat.costUsd && chat.costUsd > 0 ? chat.costUsd : undefined;
+  const opencodeCostUsd = chat.costUsd && Number.isFinite(chat.costUsd) && chat.costUsd > 0 ? chat.costUsd : undefined;
   const note = (s: BudgetState) => {
-    b.state = { level: levelOf(b, s), chatPercent: round2(s.chatPercent), monthPercent: round2(s.monthPercent), at: new Date((ctx.now ?? Date.now)()).toISOString() };
+    if (o.keepLast && s.chatPercent === undefined && b.state?.chatPercent !== undefined) return { file, b, s };
+    b.state = {
+      level: levelOf(b, s), ...dollarFields(s), measuredBy: s.measuredBy,
+      chatPercent: s.limitUsd ? s.chatPercent : round2(s.chatPercent),
+      monthPercent: s.limitUsd ? s.monthPercent : round2(s.monthPercent),
+      at: new Date((ctx.now ?? Date.now)()).toISOString(),
+    };
     // only what this reading knows: the chat's first reading and where it stands; limit, off and the flags stay as the file has them
     const { state, base } = b;
     updateBudget(file, b, (cur) => {
+      if (cur.off !== b.off || cur.limit !== b.limit || cur.limitUsd !== b.limitUsd) return;
       cur.state = state;
       if (base) cur.base = base;
     });
     return { file, b, s };
   };
+  if (b.limitUsd !== undefined && b.monthlyBudgetUsd !== undefined) {
+    const month = monthUsage(b.monthlyBudgetUsd, r);
+    const common = { limit: b.limit, off: !!b.off, limitUsd: b.limitUsd, ...month, opencodeCostUsd };
+    if (r.ok && month.monthUsedUsd !== undefined) {
+      const u = r.usage;
+      if (!b.base || b.base.quota !== u.quota || u.used < b.base.used || b.base.resetAt !== u.resetAt)
+        b.base = { used: u.used, total: u.total, quota: u.quota, at: u.at, resetAt: u.resetAt };
+      const chatUsed = Math.max(0, u.used - b.base.used);
+      return note({
+        ...common, chatUsed, chatUsedUsd: creditsToUsd(chatUsed), chatPercent: (chatUsed * 100) / Math.round(b.monthlyBudgetUsd * 100),
+        usage: u, since: b.base.at, measuredBy: "endpoint",
+        method: "Copilot AI credits since the first reading, including other use of this account",
+      });
+    }
+    if (opencodeCostUsd !== undefined)
+      return note({ ...common, chatUsedUsd: opencodeCostUsd, chatPercent: (opencodeCostUsd * 100) / b.monthlyBudgetUsd,
+        measuredBy: "opencode", method: "OpenCode cost of this session including subagents, estimated" });
+    return note({ ...common, method: "not measured" });
+  }
   if (!r.ok) {
     // the endpoint cannot be read now: opencode's cost of the session, against the allowance of the chat's first reading (credits only)
     if (opencodeCostUsd && b.base && /credit/i.test(b.base.quota)) {
@@ -414,10 +561,10 @@ export async function budgetState(ctx: Ctx, o: { fresh?: boolean } = {}): Promis
     return note({ limit: b.limit, off: !!b.off, why: r.why, opencodeCostUsd, method: "not measured" });
   }
   const u = r.usage;
-  if (!b.base || b.base.quota !== u.quota || u.used < b.base.used) {
+  if (!b.base || b.base.quota !== u.quota || u.used < b.base.used || (b.base.resetAt && u.resetAt && b.base.resetAt !== u.resetAt)) {
     // the first reading of this chat (or a new month): from here the chat counts
-    b.base = { used: u.used, total: u.total, quota: u.quota, at: u.at };
-  }
+    b.base = { used: u.used, total: u.total, quota: u.quota, at: u.at, resetAt: u.resetAt };
+  } else if (u.resetAt && !b.base.resetAt) b.base.resetAt = u.resetAt;
   const chatUsed = Math.max(0, u.used - b.base.used);
   return note({
     limit: b.limit,
@@ -446,6 +593,12 @@ const unitOf = (quota: string, nl: boolean) => (/credit/i.test(quota) ? "credits
 /** `dpek budget`: where this chat stands, how it is measured and how exact that is. */
 export function budgetLine(s: BudgetState | undefined, nl: boolean): string {
   if (!s) return nl ? "geen budget voor deze chat (dpek budget set 5%, of chatBudgetPercentOfMonthlyCopilot in de dpek-settings)" : "no budget for this chat (dpek budget set 5%, or chatBudgetPercentOfMonthlyCopilot in the dpek settings)";
+  if (s.limitUsd !== undefined && s.monthlyBudgetUsd !== undefined) {
+    const how = s.measuredBy === "opencode" ? (nl ? "schatting van OpenCode inclusief subagents" : s.method)
+      : s.measuredBy === "endpoint" ? (nl ? "Copilot-credits sinds de eerste meting, inclusief ander gebruik van dit account" : s.method) : undefined;
+    const month = monthLine({ ...s, monthlyBudgetUsd: s.monthlyBudgetUsd }, nl);
+    return [dollarLine(s, nl), how, month].filter(Boolean).join(" · ");
+  }
   const limit = s.off ? (nl ? "grens uit" : "limit off") : `${nl ? "grens" : "limit"} ${fmt(s.limit, nl)}%`;
   const oc = s.opencodeCostUsd ? (nl ? ` · opencode: $${fmt(s.opencodeCostUsd, nl, 2)} voor deze sessie incl. subagents (schatting, ≈ ${fmt(s.opencodeCostUsd / USD_PER_CREDIT, nl, 0)} credits)` : ` · opencode: $${fmt(s.opencodeCostUsd, nl, 2)} for this session incl. subagents (estimate, ≈ ${fmt(s.opencodeCostUsd / USD_PER_CREDIT, nl, 0)} credits)`) : "";
   if (s.chatPercent === undefined) return `${nl ? "deze chat: niet gemeten" : "this chat: not measured"} (${s.why}), ${limit}${oc}`;
@@ -461,31 +614,57 @@ export function budgetLine(s: BudgetState | undefined, nl: boolean): string {
     : `this chat: ${fmt(s.chatPercent, nl)}% of your monthly allowance (${fmt(s.chatUsed!, nl)} of ${fmt(u.total, nl, 0)} ${unitOf(u.quota, nl)}), ${limit} · month: ${fmt(s.monthPercent!, nl)}% used${reset} · method: ${s.method}${via}${oc}`;
 }
 
-export async function setBudget(ctx: Ctx, percent: number): Promise<string> {
+export async function setBudget(ctx: Ctx, input: number | { amountUsd: number; monthlyBudgetUsd: number }, edit = false) {
   const { file, chat } = readBudget(ctx);
-  const b: Budget = { sessionID: chat.sessionID, limit: percent, step: percent };
+  const limit = typeof input === "number" ? input : percentOfMonth(input.amountUsd, input.monthlyBudgetUsd);
+  const b: Budget = { sessionID: chat.sessionID, limit, step: limit };
+  if (typeof input !== "number") Object.assign(b, { limitUsd: input.amountUsd, stepUsd: input.amountUsd, monthlyBudgetUsd: input.monthlyBudgetUsd });
   updateBudget(file, b, (cur) => {
+    // The edit action changes the ceiling, never the starting credit count. A set still starts over.
+    if (edit && cur.base) b.base = cur.base;
+    // Keep an earlier reading (including its original timestamp) if a refresh during an edit fails.
+    if (edit && cur.state?.chatPercent !== undefined && (cur.limitUsd === undefined) === (b.limitUsd === undefined)) {
+      const prev = cur.state;
+      const chatPercent = prev.chatUsedUsd !== undefined && b.monthlyBudgetUsd ? prev.chatUsedUsd * 100 / b.monthlyBudgetUsd : prev.chatPercent;
+      const cached = { ...prev, limitUsd: b.limitUsd, monthlyBudgetUsd: b.monthlyBudgetUsd, chatPercent };
+      if (b.monthlyBudgetUsd && prev.monthUsedUsd !== undefined) {
+        cached.monthRemainingUsd = b.monthlyBudgetUsd - prev.monthUsedUsd;
+        cached.monthPercent = prev.monthUsedUsd * 100 / b.monthlyBudgetUsd;
+      }
+      cached.level = levelOf(b, { ...cached, limit: b.limit, off: false, method: "last reading", chatUsed: prev.chatUsedUsd === undefined ? undefined : prev.chatUsedUsd * 100 });
+      b.state = cached;
+    }
+    if (edit && !cur.off && cur.limit === b.limit && cur.limitUsd === b.limitUsd) {
+      b.warned = cur.warned;
+      b.reached = cur.reached;
+    }
     for (const k of Object.keys(cur)) delete (cur as unknown as Record<string, unknown>)[k];
     Object.assign(cur, b);
   });
-  const r = await budgetState(ctx, { fresh: true }); // the first reading of this chat now
-  return budgetLine(r.s, lang(ctx));
+  if (!edit || b.reached === undefined) clearRunWait(ctx, b.sessionID);
+  return budgetState(ctx, { fresh: true, keepLast: edit });
 }
 
-export async function changeBudget(ctx: Ctx, how: "raise" | "off"): Promise<string> {
+function raised(b: Budget): Pick<Budget, "limit" | "limitUsd"> {
+  if (b.limitUsd === undefined || !b.stepUsd || !b.monthlyBudgetUsd) return { limit: b.limit + b.step };
+  const limitUsd = (Math.round(b.limitUsd * 100) + Math.round(b.stepUsd * 100)) / 100;
+  return { limitUsd, limit: percentOfMonth(limitUsd, b.monthlyBudgetUsd) };
+}
+
+export async function changeBudget(ctx: Ctx, how: "raise" | "off") {
   const { file, b } = readBudget(ctx);
   if (!b) throw new DpekError("no budget for this chat: dpek budget set 5%");
   updateBudget(file, b, (cur) => {
     if (how === "off") cur.off = true;
     else {
-      cur.limit += cur.step;
+      Object.assign(cur, raised(cur));
       cur.off = false;
     }
     delete cur.reached;
+    delete cur.warned;
   });
-  clearRunWait(ctx);
-  const r = await budgetState(ctx);
-  return budgetLine(r.s, lang(ctx));
+  clearRunWait(ctx, b.sessionID);
+  return budgetState(ctx);
 }
 
 /** The run state of a story that runs here: the bar shows the budget; at the limit the run waits for the user. */
@@ -505,8 +684,9 @@ function markRun(ctx: Ctx, budget: Record<string, unknown>, wait: boolean): void
   if (!f) return;
   try {
     const run = readState<RunState & Record<string, unknown>>(f, {} as RunState & Record<string, unknown>);
+    if (run.waitingBy === "budget" && run.budgetSession && run.budgetSession !== budget.sessionID) return;
     run.budget = budget;
-    if (wait && !run.planFile) Object.assign(run, { waiting: true, waitingFor: "input", waitingBy: "budget" });
+    if (wait && !run.planFile) Object.assign(run, { waiting: true, waitingFor: "input", waitingBy: "budget", budgetSession: budget.sessionID });
     run.updatedAt = new Date((ctx.now ?? Date.now)()).toISOString();
     writeState(f, run);
   } catch {
@@ -514,12 +694,13 @@ function markRun(ctx: Ctx, budget: Record<string, unknown>, wait: boolean): void
   }
 }
 
-function clearRunWait(ctx: Ctx): void {
+function clearRunWait(ctx: Ctx, sessionID: string): void {
   const f = runFile(ctx);
   if (!f) return;
   try {
     const run = readState<RunState & Record<string, unknown>>(f, {} as RunState & Record<string, unknown>);
-    if (run.waitingBy !== "budget") return;
+    if (run.waitingBy !== "budget" || (run.budgetSession && run.budgetSession !== sessionID)) return;
+    delete run.budgetSession;
     delete run.waiting;
     delete run.waitingFor;
     delete run.waitingBy;
@@ -538,12 +719,16 @@ export async function budgetHint(ctx: Ctx): Promise<string[]> {
   const nl = lang(ctx);
   const at = new Date((ctx.now ?? Date.now)()).toISOString();
   const est = s.measuredBy === "opencode" ? (nl ? " (schatting)" : " (estimate)") : "";
-  const info = { limit: b.limit, chatPercent: Math.round(s.chatPercent * 100) / 100, monthPercent: Math.round((s.monthPercent ?? 0) * 100) / 100, measuredBy: s.measuredBy, at };
-  if (s.chatPercent >= b.limit) {
+  const info = { sessionID: b.sessionID, limit: b.limit, ...dollarFields(s), chatPercent: b.state?.chatPercent, monthPercent: b.state?.monthPercent, measuredBy: s.measuredBy, at };
+  const usd = s.limitUsd !== undefined ? dollarLine(s, nl) + est : undefined;
+  const reached = usd ? `${nl ? "Budget bereikt" : "Budget reached"}: ${usd}.`
+    : nl ? `Budget bereikt: deze chat heeft ${fmt(s.chatPercent, nl)}%${est} van je maandelijkse Copilot-tegoed gebruikt (grens ${fmt(b.limit, nl)}%).`
+    : `Budget reached: this chat used ${fmt(s.chatPercent, nl)}%${est} of your monthly Copilot allowance (limit ${fmt(b.limit, nl)}%).`;
+  if (b.state?.level === "reached") {
     if (b.reached === b.limit) return [];
     // said once per limit, also when two steps of the chat (a subagent's) finish at the same time
     const first = updateBudget(file, b, (cur) => {
-      if (cur.reached === b.limit || cur.off || cur.limit !== b.limit) return false;
+      if (cur.reached === b.limit || cur.off || cur.limit !== b.limit || cur.limitUsd !== b.limitUsd) return false;
       cur.reached = b.limit;
       cur.warned = b.limit;
       return true;
@@ -557,29 +742,31 @@ export async function budgetHint(ctx: Ctx): Promise<string[]> {
       markRun(ctx, { ...info, state: "reached", line: h.line, handoff: h.file }, false);
       return [
         nl
-          ? `Budget bereikt: deze chat heeft ${fmt(s.chatPercent, nl)}%${est} van je maandelijkse Copilot-tegoed gebruikt (grens ${fmt(b.limit, nl)}%). Het doel loopt door in dit gesprek; stoppen of een nieuw gesprek alleen als jij erom vraagt.`
-          : `Budget reached: this chat used ${fmt(s.chatPercent, nl)}%${est} of your monthly Copilot allowance (limit ${fmt(b.limit, nl)}%). The goal goes on in this chat; stopping or a new chat only when you ask for it.`,
+          ? `${reached} Het doel loopt door in dit gesprek; stoppen of een nieuw gesprek alleen als jij erom vraagt.`
+          : `${reached} The goal goes on in this chat; stopping or a new chat only when you ask for it.`,
         "(agent: the goal is active: give the line above in your next report and go on with the goal; no question, no stop, no new chat)",
       ];
     }
     markRun(ctx, { ...info, state: "reached", line: h.line, handoff: h.file }, true);
+    const next = raised(b);
+    const more = next.limitUsd ? `${dollars(next.limitUsd, nl)} (${percentText(next.limit, nl)})` : `${fmt(next.limit, nl)}%`;
     return [
       nl
-        ? `Budget bereikt: deze chat heeft ${fmt(s.chatPercent, nl)}%${est} van je maandelijkse Copilot-tegoed gebruikt (grens ${fmt(b.limit, nl)}%). Overdracht: ${h.file}. Nieuw gesprek: ${h.line} Mag ik hier doorgaan? "ga door" verhoogt de grens naar ${fmt(b.limit + b.step, nl)}%, "ga door zonder grens" zet hem uit voor deze chat.`
-        : `Budget reached: this chat used ${fmt(s.chatPercent, nl)}%${est} of your monthly Copilot allowance (limit ${fmt(b.limit, nl)}%). Handoff: ${h.file}. New chat: ${h.line} May I go on here? "go on" raises the limit to ${fmt(b.limit + b.step, nl)}%, "go on without a limit" switches it off for this chat.`,
+        ? `${reached} Overdracht: ${h.file}. Nieuw gesprek: ${h.line} Mag ik hier doorgaan? "ga door" verhoogt de grens naar ${more}, "ga door zonder grens" zet hem uit voor deze chat.`
+        : `${reached} Handoff: ${h.file}. New chat: ${h.line} May I go on here? "go on" raises the limit to ${more}, "go on without a limit" switches it off for this chat.`,
       "(agent: finish the step you are in, then ask the user the question above, word for word, and wait; the answer \"ga door\"/\"go on\": dpek budget raise; \"zonder grens\"/\"without a limit\": dpek budget off)",
     ];
   }
-  if (s.chatPercent >= 0.8 * b.limit && b.warned !== b.limit) {
+  if (b.state?.level === "warning" && b.warned !== b.limit) {
     const first = updateBudget(file, b, (cur) => {
-      if (cur.warned === b.limit || cur.off || cur.limit !== b.limit) return false;
+      if (cur.warned === b.limit || cur.off || cur.limit !== b.limit || cur.limitUsd !== b.limitUsd) return false;
       cur.warned = b.limit;
       return true;
     });
     if (!first) return [];
     markRun(ctx, { ...info, state: "warning" }, false);
     return [
-      nl
+      usd ? `Budget: ${usd}.` : nl
         ? `Budget: deze chat heeft ${fmt(s.chatPercent, nl)}%${est} van je maandelijkse Copilot-tegoed gebruikt, de grens is ${fmt(b.limit, nl)}%.`
         : `Budget: this chat used ${fmt(s.chatPercent, nl)}%${est} of your monthly Copilot allowance, the limit is ${fmt(b.limit, nl)}%.`,
       "(agent: tell the user the line above once at the end of your answer and go on)",
@@ -591,7 +778,7 @@ export async function budgetHint(ctx: Ctx): Promise<string[]> {
 /** Takes the chat's first reading early (any dpek command of a chat with a budget), so the chat counts from its start. */
 export async function budgetBaseline(ctx: Ctx): Promise<void> {
   const { b } = readBudget(ctx);
-  if (b && !b.base && !b.off) await budgetState(ctx);
+  if (b && !b.base && !b.off && !(b.limitUsd && b.state)) await budgetState(ctx);
 }
 
 export const BUDGET_SETTINGS = { settingsFile };

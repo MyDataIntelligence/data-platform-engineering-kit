@@ -92,6 +92,9 @@ describe("search all: helpers", () => {
   it("reads the kinds, with plain-word aliases", () => {
     expect(parseKinds(undefined)).toHaveLength(8);
     expect(parseKinds("repositories,stories,pr,wiki")).toEqual(["repos", "workitems", "prs", "wiki"]);
+    expect(parseKinds("files text, PR\tpr  repo")).toEqual(["files", "text", "prs", "repos"]);
+    expect(() => parseKinds("__proto__")).toThrow(/unknown kind/);
+    expect(() => parseKinds("constructor")).toThrow(/unknown kind/);
     expect(() => parseKinds("people")).toThrow(/unknown kind 'people'/);
   });
   it("knows a number and quotes WIQL text", () => {

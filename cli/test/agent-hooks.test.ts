@@ -160,6 +160,16 @@ describe("dpek hooks install|remove|status", () => {
 });
 
 describe("opencode plugin dpek-watch.js", () => {
+  it("an explicitly blank conversation skips only its initial project message", async () => {
+    const m = await import(pathToFileURL(plugin).href);
+    const blank = { dpekBlankChat: true };
+    const created = (data: object) => m.contextWanted({ type: "session.created", data: { sessionID: "s", ...data } });
+    expect(created({ metadata: blank })).toBe(false);
+    expect(created({ info: { metadata: blank } })).toBe(false);
+    expect(created({ metadata: { dpekBlankChat: false } })).toBe(true);
+    expect(m.contextWanted({ type: "session.compaction.ended", data: { sessionID: "s", metadata: blank } })).toBe(true);
+  });
+
   it("does not spawn for read-only commands or snippets in comments and arguments", async () => {
     const m = await import(pathToFileURL(plugin).href);
     for (const command of [

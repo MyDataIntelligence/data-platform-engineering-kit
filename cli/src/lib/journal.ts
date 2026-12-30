@@ -27,7 +27,10 @@ export function isJournaled(name: string, args: string[]): boolean {
   if (READ_ONLY.has(name) || (name === "commit" && args.includes("--preview"))) return false;
   const sub = args[0];
   // Client callbacks can run between any two commands. Recording their own context would hide the last work step.
-  if (name === "hook") return false;
+  // Requests and answers belong to a chat, never to the shared branch journal.
+  if (name === "hook" || name === "chat" || (name === "goal" && sub === "suggest")) return false;
+  if (name === "impact" || (name === "criteria" && sub === "plan") || (name === "workshop" && sub === "check")) return false;
+  if (name === "wiki" && (sub === "read" || sub === "pages")) return false;
   if (name === "note") return sub === "add";
   if (name === "session") return sub !== "status";
   if (name === "jobs") return !["list", "card"].includes(sub ?? "");

@@ -21,7 +21,7 @@ export const SUBS: Record<string, string[]> = {
   robot: ["needed", "run", "targets", "logs", "local", "result"],
   "cherry-pick": [],
   branch: ["update", "switch", "cleanup"],
-  pipeline: ["follow", "status", "runs", "logs", "run", "rerun", "retry", "list", "show", "log", "poll", "run-again", "since-green", "def", "validate", "expand", "cancel", "artifacts", "env", "approvals", "securefiles", "connections", "timeline", "tests", "coverage", "vars", "compare", "schedule", "trigger", "authorize", "permissions"],
+  pipeline: ["follow", "status", "runs", "logs", "run", "rerun", "retry", "list", "show", "verify", "log", "poll", "run-again", "since-green", "def", "validate", "expand", "cancel", "artifacts", "env", "approvals", "securefiles", "connections", "timeline", "tests", "coverage", "vars", "compare", "schedule", "trigger", "authorize", "permissions"],
   batch: [],
   work: [],
   impact: [], prevent: [], data: ["compare"],
@@ -54,7 +54,7 @@ export const SUBS: Record<string, string[]> = {
   browse: ["projects", "project", "repo", "items", "file", "branches", "history", "diff", "blame", "find", "search", "push", "related", "pr", "suggest-branch", "change", "ask", "pipelines", "pipeline", "run-plan", "run", "artifacts", "artifact-files", "artifact-open", "draft-create", "drafts", "draft-delete"],
   stories: ["settings", "projects", "teams", "areas", "iterations", "list", "board", "show", "activate", "move", "edit", "task", "add-task", "comment", "refine-ask", "refine", "refine-apply", "start", "form", "new", "draft-ask", "draft", "link", "fix-branch"],
   prompt: ["render", "list", "save", "reset"],
-  criteria: ["show", "status", "record", "proposal-file", "proposal", "apply"],
+  criteria: ["show", "status", "plan", "record", "proposal-file", "proposal", "apply"],
   open: ["vscode"],
   commit: [],
   boards: ["query", "sprint", "capacity", "areas", "iterations", "show", "backlog", "tags", "get", "update", "comment", "comments", "history", "link", "unlink", "tag", "untag", "attach", "attachments", "types", "delete", "restore"],
@@ -79,9 +79,9 @@ export const SUBS: Record<string, string[]> = {
   standup: [],
   handoff: [],
   resume: [],
-  budget: ["set", "raise", "off"],
+  budget: ["show", "monthly", "convert", "set", "edit", "raise", "off"],
   jobs: ["add", "start", "update", "done", "answer", "card", "list", "clear"],
-  chat: ["start", "send", "status", "result", "wait", "open", "list"],
+  chat: ["start", "send", "status", "result", "wait", "open", "list", "requests"],
   chats: ["close-idle", "list"],
   todo: ["add", "list", "show", "done", "wait", "drop", "take", "next", "start", "clear"],
   insights: ["show", "weekly", "inbox", "remember", "recall", "prevent", "improve", "effect"],
@@ -119,7 +119,7 @@ export const USAGES: Record<string, Load> = {
   "cherry-pick": async () => 'dpek cherry-pick --from <pr N|url|commit sha,...|story id> --to <branch> [--to <branch>...|--to-group <name>] [--summary-text "<1-2 sentences>"] [--pr|--no-pr|--direct] [--yes-comment]',
   branch: async () => (await import("../commands/branch.js")).USAGE.replace(/^usage: /, ""),
   pipeline: async () =>
-    join("dpek pipeline follow [--branch B] [--pr <n>] [--run <id|link>] [--definition D] [--timeout 30m] (one line per change until the run ends; text, no --json: list, show or poll give JSON) | status|runs [--name P] [--branch B] [--pr <n>] [--run <id|link>] [--json] | logs --run N [--failed] [--step S] [--search T]... [--context N] [--tail N] [--out F] [--json] (--search may repeat: one section per text, one read of the run; --context: lines around a match; over 8 KB the rest is cut and counted: --out F writes it all, --tail N prints N lines per step) | run --name P [--branch B] [--params-file f] [--allow-apply] | rerun [--run <id|link>] [--allow-apply] (after a pushed fix: the new run, followed in the background) | retry --run <id|link> [--allow-apply] | since-green --run <id|link> [--target <branch>] [--json] (the failed run against the last green run of its pipeline: the commits and pull requests in between, the ones the error names first) | list [--mine] [--today] [--status running|queued|failed|succeeded|canceled] [--branch B] [--top N] [--repo-dir D]... [--rows-repo-dir D] | show --run N [--step <step or job that is the test>] (its first field `phase` says whether the tests really started: queued, preparing, tests running, failed in <step> before the tests) | log --run N [--step id|name] [--tail N] [--from-line K] (a step that still runs: the lines there are and a `note`) | poll --run N | run-again --run <id|link> [--plan] [--commit same|latest] [--changes-file F] [--set name=value]... [--allow-apply] (--allow-apply: an agent, after the user's yes for this one start of a pipeline with a Terraform apply or destroy step; an agent never passes parameters to a Terraform pipeline) (--set overrides a parameter or settable variable of the copied run; an unknown name is refused with the run's parameters) (list/show/log/poll/run-again always print JSON)", (await import("../commands/pipeline-admin.js")).USAGE),
+    join("dpek pipeline follow [--branch B] [--pr <n>] [--run <id|link>] [--definition D] [--timeout 30m] (one line per change until the run ends; text, no --json: list, show or poll give JSON) | status|runs [--name P] [--branch B] [--pr <n>] [--run <id|link>] [--json] | logs --run N [--failed] [--step S] [--search T]... [--context N] [--tail N] [--out F] [--json] (--search may repeat: one section per text, one read of the run; --context: lines around a match; over 8 KB the rest is cut and counted: --out F writes it all, --tail N prints N lines per step) | run --name P [--branch B] [--params-file f] [--allow-apply] | rerun [--run <id|link>] [--allow-apply] (after a pushed fix: the new run, followed in the background) | retry --run <id|link> [--allow-apply] | since-green --run <id|link> [--target <branch>] [--json] (the failed run against the last green run of its pipeline: the commits and pull requests in between, the ones the error names first) | list [--mine] [--today] [--status running|queued|failed|succeeded|canceled] [--branch B] [--top N] [--repo-dir D]... [--rows-repo-dir D] | verify --run <id|link> --step <exact task name or id> [--commit HEAD|sha] [--branch B] [--json] (compare against local HEAD and branch by default, full source SHA for an explicit revision) | show --run N [--step <step or job that is the test>] (its first field `phase` says whether the tests really started: queued, preparing, tests running, failed in <step> before the tests) | log --run N [--step id|name] [--tail N] [--from-line K] (a step that still runs: the lines there are and a `note`) | poll --run N | run-again --run <id|link> [--plan] [--commit same|latest] [--changes-file F] [--set name=value]... [--allow-apply] (--allow-apply: an agent, after the user's yes for this one start of a pipeline with a Terraform apply or destroy step; an agent never passes parameters to a Terraform pipeline) (--set overrides a parameter or settable variable of the copied run; an unknown name is refused with the run's parameters) (list/show/log/poll/run-again always print JSON)", (await import("../commands/pipeline-admin.js")).USAGE),
   browse: async () => (await import("../commands/browse.js")).BROWSE_USAGE,
   stories: async () => (await import("../commands/stories.js")).STORIES_USAGE.replace(/^usage: /, ""),
   prompt: async () => (await import("../commands/e2e.js")).PROMPT_USAGE.replace(/^usage: /, ""),
@@ -132,7 +132,7 @@ export const USAGES: Record<string, Load> = {
   story: async () =>
     join(
       ...(await import("../commands/autopilot.js")).STORY_AUTOPILOT_USAGE,
-      "dpek story show --id <n> [--draft-file] [--json]   (also return a fresh refinement path outside the worktree) | create --title \"<title>\" --body-file story.md [--type T] [--parent N] [--project P] | refine --id <n> --body-file story.md [--title \"<t>\"] [--attachment <file>]... [--comment-file <file>]... [--replace] | template",
+      "dpek story show --id <n> [--draft-file] [--json]   (also return a fresh refinement path outside the worktree) | create --title \"<title>\" --body-file story.md [--type T] [--parent N] [--project P] | refine --id <n> --body-file story.md [--rev N] [--title \"<t>\"] [--attachment <file>]... [--comment-file <file>]... [--replace] | template",
       "dpek story refine with --attachment/--comment-file: {{attachment:<file name>}} and {{comment:<name without extension>}} in the text become their links; a check of the stored work item follows",
       "dpek story refine with the nu-straks build-up: a comment with the same heading is updated in place; someone else's story gets the text as a comment, --replace writes it and keeps the old text in a comment",
       "dpek story check --id <n> [--json]   (the nu-straks build-up read back: a line per part, what is too long, related stories; writes nothing, works on anyone's story)",
@@ -149,8 +149,8 @@ export const USAGES: Record<string, Load> = {
       "dpek story plan-file --id <story>   (where the plan of a run goes)",
       "dpek story yolo --on|--off [--folder <set>]   (opencode may do everything in the set folder except crossing the limits)",
       "dpek story answer --id <story> [--choice <n> | --text-file <file>] [--request-id <id from story progress --json>] [--json]   (answers what the run waits for in its own opencode chat)",
-      "dpek story context --id <n> [--repos a,b] [--top 15] [--json]",
-      'dpek story recall --id <n> [--json] | search "<words>" [--json]',
+      "dpek story context --id <n|url> [--repos a,b] [--top 15] [--json]",
+      'dpek story recall --id <n|url> [--json] | search "<words>" [--json]',
       "dpek story branches [--id <story>] [--json]",
       "dpek story branches link --id <story> [--branch a,b] [--repo <name>] [--current]",
       "dpek story branches unlink --id <story> --branch <b> [--repo <name>]",
@@ -177,11 +177,11 @@ export const USAGES: Record<string, Load> = {
   crossrepo: async () => "dpek crossrepo status --story N | impact --from <pr|sha> | link-prs --story N [--pr repo!42] [--yes-comment] | test-resources --from-repo A --to-repo B --target BRANCH --paths GLOB [--message-file F] [--run-pipeline NAME]",
   guidelines: async () => (await import("../commands/guidelines.js")).USAGE,
   note: async () => 'dpek note add "text" [--json] | add --file <file> | list [--json]   (private per-branch notes, never committed)',
-  status: async () => "dpek status [--json] [--resume]   (where this branch stands and the next step; --resume: from the local journal, no network)",
+  status: async () => "dpek status [--json] [--resume | --delivery] [--all-repos]   (where this branch stands and the next step; --resume: local journal, no network; --delivery: local edits, live branch, PR link and target, checks, threads and criteria from the PR table)",
   bar: async () => "dpek bar --json [--fabric] [--events N]   (everything the VS Code status bar shows, in one process)",
   token: async () => "dpek token refresh --resource <resource> --cache <file>   (started by dpek itself)",
   goal: async () =>
-    "dpek goal suggest [--id <story>] [--text '<the request>'] [--kind <k> [--package <p>] [--form] [--with <ids or labels>] [--extra <text>]...] [--json]   (a question gets 'question:', 'ga verder' 'go on:', 'gewoon doen' or 'vrij: ...' 'just do it:', 'even' or 'ff' 'light change:', only commit, push, a test or the PR 'small request: do it now', else the intake: the task; --kind: a package (standard, quick, thorough, fix); --form: every option; --package or --with: plan and goal; 'direct' or 'zonder vragen': the advice at once; --id alone: that story's intake; --json: { kind, request, line }) | set --text '<goal>' [--id <story>|task-<slug>] [--criterion '<c>']... [--criteria-file f] | show|check|done|pause|resume|clear [--id <story>|task-<slug>] [--json] | criterion --n <k> --result pass|fail [--evidence e]   (no --id: the goal of this folder, or a free task task-<slug>; check: every criterion with its state and the command to record an open one, all passed = reached)",
+    "dpek goal suggest [--id <story>] [--text '<the request>'] [--kind <k> [--package <p>] [--form] [--with <ids or labels>] [--extra <text>]...] [--json]   ('question:' answer, 'go on:' resume, 'just do it:' vrij, 'light change:' local edit, 'small request: do it now' explicit steps, 'confirmation:' last offer, 'scope:' keep limits, 'watch:' merge, else the intake. --kind then --package or --form, --with for the goal. 'direct' or 'zonder vragen' skips questions. --id alone for a story.) | set --text '<goal>' [--id <story>|task-<slug>] [--criterion '<c>']... [--criteria-file f] | show|check|done|pause|resume|clear [--id <story>|task-<slug>] [--json] | criterion --n <k> --result pass|fail [--evidence e]   (no --id: the goal of this folder, or a free task task-<slug>; check: every criterion with its state and the command to record an open one, all passed = reached)",
   // the rule of the 100 s first: it is what an agent needs when the help is cut
   hook: async () =>
     "dpek hook stop|start|prompt|watch --client claude|codex|copilot|opencode [--command '<shell command>'] [--delay <seconds>]   (run by the hooks of an agent client, not by hand: stop keeps the turn going while the goal is not reached; start gives a new chat where the work stands; prompt learns local style preferences; watch waits for the pipeline after a push and wakes the chat. DPEK_HOOKS=off: none of them)",
@@ -191,8 +191,9 @@ export const USAGES: Record<string, Load> = {
   wait: async () =>
     join(
       "dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n|link> | --branch <b> | --id <story> | --board <name>   (each may repeat)",
-      "  [--first | --all] [--until done|comment|vote] [--max 90m] [--background] [--tests] [--review [--failed-log] | --after-push] [--json]",
+      "  [--first | --all] [--until done|comment|vote|merged] [--max 90m] [--interval 30s] [--background] [--tests] [--review [--failed-log] | --after-push] [--json]",
       "    One call waits at most 100 s: 'still running' (exit 0) means run that command again; --background waits the whole --max.",
+      "    --until merged reads the named PRs until merged or abandoned. Use --background --max 8h in a background shell for one check per open PR every 5 min.",
       "    --review: read-only latest pipeline result and open review threads. JSON: review.pipeline, review.head, review.open. Future comments: --until comment.",
       "    --failed-log: with --review for PRs, include one compact redacted passage from a verified current failed run (JSON: review.failedLog).",
       "    --after-push reads the same PR review and failure log. If only older builds appear, check again after 10 s even in the background (at least 90 s left, no --interval).",
@@ -327,7 +328,7 @@ export const EXAMPLES: Record<string, string> = {
   wish: 'dpek wish add "bigger letters on the slides" --about demo',
   sonar: "dpek sonar check",
   resume: "dpek resume --id 4711",
-  budget: "dpek budget set 5%",
+  budget: "dpek budget set --usd 5",
   tf: "dpek tf plan --pr 412",
 };
 

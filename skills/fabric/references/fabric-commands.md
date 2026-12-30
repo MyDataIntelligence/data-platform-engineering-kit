@@ -47,3 +47,9 @@ The ACC/PRD refusal applies to a service principal exactly as to a user. Log out
 - "zet de regio op noord en draai opnieuw": `dpek fabric item edit --workspace DEV-test-project --item nb_load --set regio=noord --run --wait`
 - "lees de tabellen van lakehouse lh_test": `dpek fabric lakehouse tables --workspace DEV-test-project --lakehouse lh_test`
 - "pull de branch in mijn workspace": `dpek fabric git update --workspace DEV-test-project --dry-run`, then without `--dry-run`.
+
+## Local access and a failing job
+For a 401 or 403 use `dpek fabric auth status` for the local caller and `dpek fabric workspace roles --workspace W`
+for the exact workspace. Compare these with the failing job's tenant, principal, connection and requested operation.
+A local success says nothing about a job running as another principal. A visible role alone does not prove access to
+an item or its data. Report unknown identities and unreadable roles. Never include a token or change roles for diagnosis.

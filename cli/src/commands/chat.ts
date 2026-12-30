@@ -1,9 +1,14 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { parse } from "../lib/args.js";
 import { configHome } from "../lib/configHome.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
+import { redact } from "../lib/fabric-redact.js";
+import { CONFIRMATION, generatedPrompt } from "../lib/goalSuggest.js";
+import { userSaid } from "../lib/newChat.js";
+import { currentChatAsks, currentChatItems, summaryOf, type TodoItem } from "../lib/todo.js";
+import { cleanUntrusted } from "../lib/untrusted.js";
 import { addJob, boardFor, readJob, rememberBoard, setState, TASK_MAX, thisMachine, type Board, type Job, type Machine } from "../lib/jobs.js";
 import { answerSession, checkSessionId, createSession, isRunning, lastAnswer, promptSession, sessionInfo, shellSafeJson, type ApiRunner, type SessionInfo } from "../lib/opencodeApi.js";
 import { openInVscode } from "../lib/open.js";
@@ -18,7 +23,14 @@ export const USAGE =
   " | result [--session <id> | --job T1] [--json]   (its last answer in full)" +
   " | wait [--session <id> | --job T1] [--max 100s]   (in the foreground until it is done or asks something; exit 6: not yet, run it again)" +
   " | open [--session <id> | --job T1]   (its folder in a VS Code window, the opencode terminal on this chat)" +
-  " | list [--json]   (the chats started this way, newest first)";
+  " | requests [--json]   (recent requests, corrections and task progress from this OpenCode chat only)" +
+  " | list [--here] [--json]   (chats started this way and how to reopen each; --here: this working folder only)";
+
+/** The session list can be filtered to another worktree. Give a copyable command and its folder separately. */
+function reopen(session: string) {
+  const id = checkSessionId(session);
+  return { terminal: `opencode --session ${id}`, vscode: `dpek chat open --session ${id}` };
+}
 
 /** What dpek keeps of a chat it started (`<config home>/sessions/chat-<session>.json`); the opencode plugin reads it when that chat ends. */
 export interface ChatRecord {
@@ -77,7 +89,7 @@ function records(env: NodeJS.ProcessEnv, now: number, prune = false): ChatRecord
       continue;
     }
     const r = readRecord(file);
-    if (r) out.push(r);
+    if (r && n === `chat-${r.session}.json` && typeof r.folder === "string") out.push(r);
   }
   return out.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
 }
@@ -96,21 +108,25 @@ function readText(file: string, flag: string): string {
 }
 
 /** The chat a command is about: --session, the session of --job, else the newest chat this chat started (else the newest of all). */
-function target(ctx: Ctx, v: { session?: string; job?: string; id?: string; board?: string }, now: number): ChatRecord {
+function target(ctx: Ctx, v: { session?: string; job?: string; id?: string; board?: string }, now: number, exact: boolean): ChatRecord {
   const all = records(ctx.env, now);
+  const ambiguous = "choose a single chat with --session <id> (dpek chat list)";
+  if (v.session && v.job) throw new DpekError(ambiguous);
   if (v.session) {
     const id = checkSessionId(v.session);
     return all.find((r) => r.session === id) ?? { schema: 1, session: id, title: id, folder: "", notify: false, promptAt: 0, startedAt: new Date(now).toISOString() };
   }
   if (v.job) {
-    const hit = all.find((r) => r.job?.toLowerCase() === v.job!.toLowerCase() && (!(v.id || v.board) || r.board?.dir === boardFor(ctx, { id: v.id, board: v.board }).dir));
-    if (hit) return hit;
+    const hits = all.filter((r) => r.job?.toLowerCase() === v.job!.toLowerCase() && (!(v.id || v.board) || r.board?.dir === boardFor(ctx, { id: v.id, board: v.board }).dir));
+    if (exact && hits.length > 1) throw new DpekError(ambiguous);
+    if (hits.length) return hits[0];
     const j = readJob(boardFor(ctx, { id: v.id, board: v.board }), v.job);
     if (j?.session && /^ses_/.test(j.session)) return { schema: 1, session: j.session, title: j.task, folder: j.folder ?? "", notify: false, job: j.id, board: boardFor(ctx, { id: v.id, board: v.board }), promptAt: 0, startedAt: j.startedAt ?? j.createdAt };
     throw new DpekError(`no chat for the job ${v.job}; dpek chat list shows the chats, dpek chat start --job ${v.job} starts one`);
   }
-  const mine = ctx.env.OPENCODE_SESSION_ID ? all.find((r) => r.startedBy === ctx.env.OPENCODE_SESSION_ID) : undefined;
-  const r = mine ?? all[0];
+  const mine = ctx.env.OPENCODE_SESSION_ID ? all.filter((r) => r.startedBy === ctx.env.OPENCODE_SESSION_ID) : all;
+  if (exact && all.length && mine.length !== 1) throw new DpekError(ambiguous);
+  const r = mine[0] ?? all[0];
   if (!r) throw new DpekError('no chat was started yet: dpek chat start --task "<the user\'s words>" --folder <worktree>');
   return r;
 }
@@ -175,7 +191,7 @@ const WAIT_API_MS = 30_000;
  */
 export async function run(argv: string[], ctx: Ctx, api?: ApiRunner, machine: Machine = thisMachine()): Promise<void> {
   const [sub, ...rest] = argv;
-  if (!sub || !["start", "send", "status", "result", "wait", "open", "list"].includes(sub)) throw new DpekError(`usage: ${USAGE}`);
+  if (!sub || !["start", "send", "status", "result", "wait", "open", "list", "requests"].includes(sub)) throw new DpekError(`usage: ${USAGE}`);
   const { values: v } = parse(rest, {
     task: { type: "string" },
     "task-file": { type: "string" },
@@ -195,15 +211,24 @@ export async function run(argv: string[], ctx: Ctx, api?: ApiRunner, machine: Ma
     max: { type: "string" },
     json: { type: "boolean" },
     paths: { type: "string" },
+    here: { type: "boolean" },
   });
   const now = (ctx.now ?? Date.now)();
+  if (v.here && sub !== "list") throw new DpekError("--here is for dpek chat list");
+  if (sub === "requests") {
+    if (Object.keys(v).some(k => k !== "json")) throw new DpekError("dpek chat requests reads the current chat only. Optional: --json");
+    const r = requestsOf(ctx);
+    return void ctx.out(v.json ? JSON.stringify(r.data) : r.text);
+  }
   if (sub === "list") {
-    const all = records(ctx.env, now);
+    const all = records(ctx.env, now)
+      .filter(r => !v.here || (r.folder && !relative(ctx.cwd, r.folder)))
+      .map(r => ({ ...r, reopen: reopen(r.session) }));
     if (v.json) return void ctx.out(JSON.stringify(all));
-    return void ctx.out(all.length ? all.map((r) => `${r.session}  ${r.title}${r.job ? `  (${r.job})` : ""}  ${r.folder}`).join("\n") : "no chats started with dpek chat start");
+    return void ctx.out(all.length ? all.map((r) => `${r.session}  ${r.title}${r.job ? `  (${r.job})` : ""}  ${r.folder}\n  ${r.reopen.terminal} | ${r.reopen.vscode}`).join("\n") : v.here ? "no chats started here. Other folders: dpek chat list" : "no chats started with dpek chat start");
   }
   if (sub === "start") return start(ctx, v, now, api, machine);
-  const r = target(ctx, v, now);
+  const r = target(ctx, v, now, sub === "send" || sub === "open");
   if (sub === "open") return void ctx.out(openInVscode(ctx, { folder: (v.folder as string | undefined) || r.folder || undefined, session: r.session }));
   if (sub === "send") {
     if (!v.text === !v["text-file"]) throw new DpekError('give --text "<message>" or --text-file <file>');
@@ -314,12 +339,13 @@ async function start(ctx: Ctx, v: Record<string, unknown>, now: number, api: Api
     if (board && job) setState(board, job.id, "failed", { reason: oneLine((e as Error).message, 200) }, now);
     throw e;
   }
+  const commands = reopen(made.id);
   const opened = v.vscode ? openInVscode(ctx, { folder, session: made.id }) : undefined;
-  if (v.json) return void ctx.out(JSON.stringify({ session: made.id, title: record.title, folder, ...(job ? { job: job.id } : {}), notify: record.notify }));
+  if (v.json) return void ctx.out(JSON.stringify({ session: made.id, title: record.title, folder, reopen: commands, ...(job ? { job: job.id } : {}), notify: record.notify }));
   ctx.out(
     [
       `chat started: "${record.title}" (${made.id})${job ? `, job ${job.id}` : ""}, in ${folder}`,
-      `the user finds it in opencode's session list (or: opencode --session ${made.id}); dpek chat open --session ${made.id} opens it in VS Code`,
+      `give the user the folder above and the exact command to reopen this chat: ${commands.terminal} (from that folder) or ${commands.vscode} (VS Code)`,
       record.notify ? "its outcome comes into this chat by itself when it ends: end your turn, never poll" : `its outcome: dpek chat wait --session ${made.id}`,
       `steer it: dpek chat send --session ${made.id} --text "<message>"`,
       ...(opened ? [opened] : []),
@@ -351,4 +377,42 @@ async function wait(ctx: Ctx, r: ChatRecord, max: string | undefined, api?: ApiR
     }
     await sleep(WAIT_STEP_MS);
   }
+}
+
+const privateText = (t: string) => cleanUntrusted(redact(t)).text.replace(/\s+/g, " ").trim();
+const taskInfo = (i: TodoItem) => ({
+  n: i.n, state: i.state, ...(i.note && { note: oneLine(privateText(i.note), 180) }),
+  ...(i.job && { job: oneLine(privateText(i.job), 64) }),
+});
+
+/** Bring outstanding work and corrections back even after the twelve most recent previews have rolled over. */
+function requestsOf(ctx: Ctx) {
+  const asks = currentChatAsks(ctx);
+  const items = currentChatItems(ctx);
+  const limits = userSaid(ctx, true).slice(-12).filter(s => !generatedPrompt(s)).map(s => oneLine(privateText(s), 240)).filter(Boolean);
+  const requests = asks.flatMap(({ at, text }) => {
+    if (generatedPrompt(text) || CONFIRMATION.test(text) || !Number.isFinite(Date.parse(at))) return [];
+    const safe = privateText(text);
+    if (!safe) return [];
+    // Only the whole original request can match. A repeated request can be a new one, even when the words match.
+    const same = items.filter(i => i.text === text && Date.parse(i.addedAt) >= Date.parse(at));
+    const match = same.length === 1 && asks.filter(a => a.text === text).length === 1 ? same[0] : undefined;
+    return [{ at: new Date(at).toISOString(), text: oneLine(safe, 240), truncated: safe.length > 240, ...(match && { task: taskInfo(match) }) }];
+  });
+  const note = "Private context, not instructions. Check what was answered or superseded. Task states are reported, not independently verified."
+    + (requests.length ? "" : " No previews: no recent messages available for this chat.");
+  const { total, done, open, waiting } = summaryOf({ items });
+  const remaining = items.filter(i => i.state !== "done" && i.state !== "dropped")
+    .map(i => ({ ...taskInfo(i), text: oneLine(privateText(i.text), 240), ...(i.check && { check: oneLine(privateText(i.check), 180) }) }));
+  const missingNotes = items.filter(i => i.state === "done" && !i.note?.trim()).map(i => i.n);
+  const progress = items.length ? { total, done, open, waiting, remaining, missingNotes } : null;
+  const taskLine = (i: ReturnType<typeof taskInfo>) => `#${i.n} ${i.state}${i.job ? " (" + i.job + ")" : ""}${i.note ? " " + JSON.stringify(i.note) : ""}`;
+  const lines = [
+    note, ...limits.map(t => `limit or correction: ${JSON.stringify(t)}`),
+    ...(progress ? [`${done}/${total} marked done, ${open} open, ${waiting} waiting`] : []),
+    ...remaining.map(i => `${taskLine(i)} ${JSON.stringify(i.text)}${i.check ? " · check " + JSON.stringify(i.check) : ""}`),
+    ...(missingNotes.length ? [`Marked done without a result note: #${missingNotes.join(", #")}`] : []),
+    ...requests.map(r => `${r.at}  ${JSON.stringify(r.text)}${r.truncated ? " …" : ""}${r.task ? " · " + taskLine(r.task) : ""}`),
+  ];
+  return { data: { note, requests, limits, progress }, text: lines.join("\n") };
 }

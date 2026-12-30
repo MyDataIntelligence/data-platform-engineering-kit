@@ -15,7 +15,7 @@ export const REPORT_HEADINGS = ["Verdict", "Hoe", "Bewijs", "Waar hoort het: Fab
 export const REPORT_TEMPLATE = `# <de vraag, een regel>
 
 ## Verdict
-Ja / Nee / Deels, en de workaround in een zin.
+Ja als de bron de gevraagde functie bevestigt. Nee als de bron haar uitsluit. Deels bij gedeeltelijke ondersteuning. Onbekend bij onvoldoende bewijs. Vermeld apart wat je in de eigen omgeving hebt getest en wat nog openstaat.
 
 ## Hoe
 Genummerde stappen of de API-calls. Alleen stappen.
@@ -63,7 +63,10 @@ export function templateParts(text: string): string[] {
   };
   const norm = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
   const own = sections(text);
-  const left = [...sections(REPORT_TEMPLATE)].filter(([h, hint]) => norm(hint) && norm(own.get(h) ?? "") === norm(hint)).map(([h]) => `"## ${h}"`);
+  const hints = [...sections(REPORT_TEMPLATE)];
+  // A report started with an older CLI may still contain that version's placeholder.
+  hints.push(["Verdict", "Ja / Nee / Deels, en de workaround in een zin."]);
+  const left = hints.filter(([h, hint]) => norm(hint) && norm(own.get(h) ?? "") === norm(hint)).map(([h]) => `"## ${h}"`);
   return [...(/^#\s+<de vraag, een regel>\s*$/m.test(text) ? ["the title"] : []), ...left];
 }
 

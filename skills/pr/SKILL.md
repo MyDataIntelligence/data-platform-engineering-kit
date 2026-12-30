@@ -1,42 +1,47 @@
 ---
 name: pr
-description: "Creates, updates and follows pull requests and adds proof to them. Use when asked to work on a PR or its proof: 'maak een PR', 'create a PR', 'open a pull request', '/pr' (one command: dpek pr create --summary-text \"<1-2 sentences>\"); 'update de PR', 'werk de PR bij', 'voeg onder <sectie> toe', 'vul de release-template in', a dev.azure.com pullrequest link, '/pr-update'; 'watch the PR', 'volg de build', 'is de pipeline groen', '/watch', 'laat me weten als iets mijn reactie nodig heeft'; 'zet dit screenshot in de PR', 'voeg bewijs toe', 'attach the screenshot to PR 42'."
+description: "Creates, edits and tracks PRs. Local changes use dpek commit --pr. Tested? Include --body-file <tmp> with test heading and observed I/O. Use when asked 'maak een PR', 'create a PR', 'open a pull request', '/pr' (one command: dpek pr create --summary-text \"<summary>\" for committed work), 'update de PR', 'werk de PR bij', 'voeg onder <sectie> toe', 'vul de release-template in', a dev.azure.com pullrequest link, '/pr-update', 'watch the PR', 'volg de build', 'is de pipeline groen', '/watch', 'laat me weten als iets mijn reactie nodig heeft', 'zet dit screenshot in de PR', 'voeg bewijs toe', 'attach the screenshot to PR 42'."
 ---
-# Pull request: create, update, watch, evidence
+# Pull requests
 
 ## When
-Create, update or follow a PR; an image as proof.
+Run a safe local check for requested proof.
+Open feedback now? `dpek comments get --pr 42 --context`. Read only.
 
 ## Steps
-### Create ("maak een PR", /pr)
-Local edits: skill `code`, one `dpek commit --pr`. Already committed: `dpek learn change` if facts or language unknown. Non-dpek commits: `dpek guidelines check`. dbt: `dpek dbt impact --write` after creation.
+### Create (/pr)
+`--draft` only on request. Failed tests? Stop. Tested? First write a regular file outside the repo with the target's test heading and exact observed I/O for unchanged code. Add `--body-file <path>`. Else keep the not-run line. Redact sensitive data. For an explicitly requested set use `--all-repos --body-dir <dir>` instead, one `<repo>.md` per changed repo.
+
+Local edits? Check status/diff/index. Reuse current `--work` PR steps only if one repo, all edits tested and in scope, else `code`.
+
+Committed? `dpek learn change` if facts/language unknown. Non-dpek commits? `dpek guidelines check`. Add `--title` or `--work-item` only on request.
 
 ```sh
 dpek pr create --summary-text "<1-2 sentences: what and why, in the PR language>"
 ```
 
-Worktree set: add `--all-repos`. Only on request: `--title`, `--draft`, `--work-item`. Omit `--target` for the default. Functional test done? Add `--body-file pr.md` with heading, actual input and result. Keep exact fields and values. Redact sensitive data. Else keep the not-run line.
+dbt? `dpek dbt impact --write` after creation.
 
-Exit 5: end the turn with ONE plain chat question in the team language. Test first, draft (`--draft`) or publish anyway (`--anyway`)? No question tool. Wait for their explicit choice. Silence or cancellation never authorizes a retry.
+Exit 5: end with ONE team-language chat question. Test first, draft (`--draft`) or publish anyway (`--anyway`)? No question tool. Wait for their explicit choice. Silence or cancellation never authorizes a retry.
 
-Keep headings. Summarize what and why. User actions only for product users; CI, tests, tooling: "None" (or template equivalent). No counts, lint, Ruff, guidelines, module names or environment problems (refused); reviewer detail: closed linked comment. Fix `required and empty:` (its command), `technical detail` or `user actions filled` before showing the link. See [results](references/results.md).
+Keep headings. Short user impact. User actions for CI, tests, tooling? "None". No counts, lint, Ruff, module names or environment problems. Fix validation errors first. Extra comment only on explicit request (`--yes-comment`). Inline? `dpek pr comment --pr 42 --file <path>` per [results](references/results.md). Never edit code for a PR note. Link the requested thread, then read the updated description back.
 
-### Update (a section, a PR link, /pr-update)
-Pass the content without its heading. Keep everything else literally: add `--keep-rest`. Exact heading; unknown: `dpek pr explain --pr 42`.
+### Update (/pr-update)
+Omit the heading. Unsure? `dpek pr explain --pr 42`.
 
 ```sh
-dpek pr update --pr 42 --section "<exact heading>" --append-file add.md
+dpek pr update --pr 42 --section "<exact heading>" --append-file add.md --keep-rest
 ```
 
-Release/template fields, title level: `dpek pr fill --pr 42` (a value: `--set "Release level=major"`); never search the template.
+Release fields: `dpek pr fill --pr 42` (a value: `--set "Release level=major"`); never search the template.
 
-Rewrite: `--replace-file s.md`. Several sections: one `--body-file pr.md`. Existing point? Read the label before the colon (`dpek pr explain --pr 42`). Use `dpek pr update --pr 42 --evidence-file result.md --evidence-for AC-12` with one line of exact output. General proof: omit `--evidence-for`. No heading. Keep text, numbering, links and evidence. Never invent run IDs.
+Rewrite: `--replace-file s.md`. Several sections: one `--body-file pr.md`. Existing point? Use its label before the colon. Use `dpek pr update --pr 42 --evidence-file result.md --evidence-for AC-12` with one exact output line. For a general observation or plain text omit `--evidence-for`. After push add `--verify-head`. No heading. Keep text, links, numbers and proof. Never invent run IDs.
 
-### Watch (a PR link, "volg de build", /watch)
-`dpek wait --pr 42 --review --failed-log` returns the current build, first error if available and open threads. "Still running": repeat. Red: skill `pipeline`. Feedback: skill `review`. After each push verify the new commit and check threads again. For later alerts: [watch](references/watch.md). Never poll by hand.
+### Watch for changes (/watch)
+`dpek wait --pr 42 --after-push` shows builds, errors and open threads. Event? `dpek wait --pr 42 --until vote` or `--until comment`. Repeat only if running or after a push. Until merged? Run `dpek wait --pr 42 --until merged --background` in a background shell. See [watch](references/watch.md). Fix CI (`pipeline`) or feedback (`review`) only on request. No manual polls.
 
-### Evidence ("zet dit screenshot in de PR")
-No path: ask for the image. Per image:
+### Evidence
+Missing image? Ask. Per image:
 
 ```sh
 dpek evidence add --pr 42 --file shot.png --caption "<what it shows, in English>"
@@ -45,9 +50,9 @@ dpek evidence add --pr 42 --file shot.png --caption "<what it shows, in English>
 Report its section. Only synthetic, non-sensitive screens.
 
 ## What the CLI fills
-Push, target, title (kept current unless manual), story link, commits, empty sections, template fields, ids, failing step log, image upload.
+Target, title, story, template, IDs, images. `dpek status --delivery --all-repos` for a set. Give links and next actor per repo. Post-merge list? `dpek pr show --pr 42 --after-merge`.
 
 ## If it fails
-Login or team file problem: `dpek doctor`. Never invent links or ids, never guess a status; report what the CLI printed. Image refused: name the rule (type, 20 MB).
+`dpek doctor`. Facts only. Image refused? Name the rule (type, 20 MB).
 
-Direct command. No closing question unless blocked on unproven criteria.
+No closing question unless criteria block.

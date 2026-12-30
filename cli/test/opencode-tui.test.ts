@@ -51,8 +51,8 @@ describe("dpek in opencode's TUI: calm, each fact once, colour only on the mark"
     const running = new Set(["a", "b", "x"]);
     const jobs = [{ kind: "subagent", childSessionID: "b", agent: "dpek-tests", description: "AC 3", status: "running", time: { started: 7 }, progress: { message: "Robot draait" } }];
     expect(subagentsAtWork(sessions, "root", (id) => (running.has(id) ? "running" : "idle"), jobs)).toEqual([
-      { agent: "dpek-repo", task: "repo orders", since: 5 },
-      { agent: "dpek-tests", task: "Robot draait", since: 7 },
+      { sessionID: "a", agent: "dpek-repo", task: "repo orders", since: 5 },
+      { sessionID: "b", agent: "dpek-tests", task: "Robot draait", since: 7 },
     ]);
   });
 

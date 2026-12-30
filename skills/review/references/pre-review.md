@@ -12,7 +12,7 @@ Write the findings to the file `dpek review prepare` printed, as a numbered YAML
   suggestion: "Start at index 0."
 ```
 
-Then post:
+Post only the findings the user asked to share. For a private review, stop after showing them.
 
 ```sh
 dpek review post --pr 42 --pick all

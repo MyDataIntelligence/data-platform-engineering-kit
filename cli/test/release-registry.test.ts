@@ -67,6 +67,28 @@ describe("npm release read-back", () => {
     expect(elapsed).toBeLessThan(300_000);
   });
 
+  it("allows registry metadata to appear after six minutes and the archive to follow later", async () => {
+    let elapsed = 0;
+    let reads = 0;
+    const result = await awaitPublished(() => {
+      reads++;
+      if (elapsed < 425_000) return { missing: "metadata" };
+      return elapsed < 610_000 ? { missing: "tarball" } : { digest: sha256(bytes) };
+    }, { now: () => elapsed, pause: async (ms: number) => { elapsed += ms; } });
+    expect(result).toEqual({ digest: sha256(bytes) });
+    expect(reads).toBeLessThan(25);
+    expect(elapsed).toBeLessThan(660_000);
+  });
+
+  it("bounds a missing release even when npm keeps returning 404", async () => {
+    let elapsed = 0;
+    await expect(awaitPublished(() => ({ missing: "metadata" }), {
+      now: () => elapsed, pause: async (ms: number) => { elapsed += ms; },
+    })).rejects.toThrow("metadata missing");
+    expect(elapsed).toBeGreaterThanOrEqual(870_000);
+    expect(elapsed).toBeLessThanOrEqual(900_000);
+  });
+
   it("waits for both the version and the tarball without changing the exact version", async () => {
     const t = fixture((cmd, attempt, args) => {
       expect(args[1]).toBe(`${name}@${version}`);

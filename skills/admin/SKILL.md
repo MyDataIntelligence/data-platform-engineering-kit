@@ -1,6 +1,6 @@
 ---
 name: admin
-description: "Looks at and changes Azure DevOps itself and the team settings. Use when Azure DevOps itself must be looked at or changed, not code: 'welke branch policies', 'maak een variable group', 'zoek in de code', 'wiki pagina verplaatsen', 'sprint planning', 'test plan', 'wie mag hier mergen', 'welke feeds'; boards, test plans or artifacts beyond one story: update a work item field, comment, link, tag, attach, history, my work or a query, the sprint, capacity, board columns, test plans and test points, test results of a build, package feeds. Also team settings missing, unclear or to change: no team.yaml yet, a command stopped with 'missing team setting', 'pas team.yaml aan', 'andere branchnaam-regel', 'welke state bij start', 'change the PR template', 'add a release branch'."
+description: "Administers Azure DevOps and team settings. Use when asked about service data or policy beyond a single story, 'welke branch policies', 'maak een variable group', 'zoek in de code', 'wiki pagina verplaatsen', 'sprint planning', 'test plan', 'wie mag hier mergen', 'welke feeds', work item fields/comments/links/tags/attachments/history, my work, queries, sprint capacity, board columns, test plans/points, build test results and feeds. For team settings, absent team.yaml or 'missing team setting', 'pas team.yaml aan', 'andere branchnaam-regel', 'welke state bij start', 'change the PR template', 'add a release branch'."
 ---
 # Admin: Azure DevOps and the team settings
 
@@ -8,7 +8,8 @@ description: "Looks at and changes Azure DevOps itself and the team settings. Us
 Policies, variable groups, server-side branches, PR administration, search, wiki pages, permissions; work items, boards, test plans and feeds beyond one story; `team.yaml` and the templates.
 
 ## Steps
-Read first, write second. Reads run at once; writes take `--dry-run`, deletes need `--yes`, lists take `--json`. Show a dry-run before a write the user did not ask for literally.
+Read first. Lists take `--json`, writes `--dry-run`, deletes `--yes`. Preview unasked writes only.
+UI help? Guide one field with its label, example and check. Never submit for a question.
 
 | Need | Command |
 |---|---|
@@ -28,7 +29,7 @@ Example: "wie moet hier goedkeuren" is `dpek policy list --branch main`, then `d
 Never read or edit `team.yaml` yourself. Validate: `dpek team validate`. Explicitly asked to repair a typo: `dpek team validate --fix-typos` (one unambiguous local key, validates again). `dpek team show` prints the values dpek uses with their source (`--missing`: only the open ones). No `team.yaml`: `dpek team setup`, only when the user asks for it; a command stopped with `missing team setting <key>` (exit 3): ask that one question with the choices shown, never guess, then `dpek team set <key> <value>` and repeat the command. Setup, templates, sharing the change: [team](references/team.md).
 
 ## What the CLI fills
-Organisation, project, repository, team and the default branch from the remote and team.yaml; types and ids looked up by name; field names, link types, paging.
+Org, project, repo, team and default branch from remote and team.yaml. Types and ids by name, fields, links, paging.
 
 ## If it fails
 403: the account lacks the permission or, for Test Plans, the license. Not signed in: `dpek doctor`. ACC and PRD (names with acc, prd) are refused unless `--allow-env` and the developer asked. `team set` names the schema problem: fix that value only.
