@@ -57,7 +57,8 @@ export function startContext(directory, done, run = spawn) {
 export function contextWanted(event) {
   const data = (event && event.data) || {};
   if (!data.sessionID) return false;
-  if (event.type === "session.created") return !(data.parentID || (data.info && data.info.parentID));
+  // New via the DPEK composer explicitly starts empty. A later compaction still restores its own context.
+  if (event.type === "session.created") return !(data.parentID || data.info?.parentID || data.metadata?.dpekBlankChat === true || data.info?.metadata?.dpekBlankChat === true);
   return event.type === "session.compaction.ended";
 }
 

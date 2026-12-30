@@ -40,6 +40,7 @@ export interface Sidebar {
   }
   branch?: string
   story?: number | null
+  storyUrl?: string
   storyTitle?: string
   uncommitted?: number
   fileCount?: number
@@ -50,7 +51,7 @@ export interface Sidebar {
   jobs?: Job[]
   jobCounts?: Record<string, number>
   pr?: { id: number; url?: string } | null
-  checks?: { status?: string; openThreads?: number; canComplete?: boolean; policies?: Policy[] }
+  checks?: { status?: string; draft?: boolean; openThreads?: number; canComplete?: boolean; policies?: Policy[] }
   threads?: Thread[]
   /** changed files of this branch against its target, uncommitted ones marked */
   files?: FileChange[]
@@ -183,6 +184,7 @@ interface JobLike {
   progress?: { message?: string }
 }
 export interface AtWork {
+  sessionID: string
   agent: string
   task: string
   since?: number
@@ -207,17 +209,18 @@ export function subagentsAtWork(sessions: readonly SessionLike[], root: string, 
     if (status(s.id) !== "running" && job?.status !== "running") continue
     const named = s.title?.match(/@([\w-]+) subagent/)?.[1]
     const title = (s.title ?? "").replace(/ ?\(?@[\w-]+ subagent\)?/, "").trim()
-    out.push({ agent: s.agent ?? job?.agent ?? named ?? "subagent", task: job?.progress?.message || job?.description || title, since: s.time.busy ?? job?.time?.started })
+    out.push({ sessionID: s.id, agent: s.agent ?? job?.agent ?? named ?? "subagent", task: job?.progress?.message || job?.description || title, since: s.time.busy ?? job?.time?.started })
   }
   return out
 }
 
-const builds = (c: Sidebar["checks"]) => (c?.policies ?? []).filter((p) => p.kind === "build")
+const closed = (c: Sidebar["checks"]) => c?.status === "completed" || c?.status === "abandoned"
+const builds = (c: Sidebar["checks"]) => closed(c) ? [] : (c?.policies ?? []).filter((p) => p.kind === "build")
 const RED = /rejected|failed|broken/i
 const GREEN = /approved|succeeded/i
 const RUNNING = /running|queued/i
 const red = (c: Sidebar["checks"]) => builds(c).filter((p) => RED.test(p.status))
-const threadsOf = (s: Sidebar) => s.checks?.openThreads ?? s.threads?.length ?? 0
+const threadsOf = (s: Sidebar) => closed(s.checks) ? 0 : s.checks?.openThreads ?? s.threads?.length ?? 0
 
 /** The mark and tone of one check. */
 export function policyMark(p: Policy): { mark: string; tone: Tone } {
@@ -247,23 +250,23 @@ export const goalCount = (s: Sidebar | undefined) => {
  * The line under the prompt, also there when the sidebar is closed: only what is not ok, never wrapping. Below 80 columns
  * a short form (mark, goal, PR); what the banner says already (a red build, open comments) is left out.
  */
-export function chipLine(s: Sidebar | undefined, agent: AgentLine | undefined, subagents: number, width = 120): string {
+export function chipLine(s: Sidebar | undefined, agent: AgentLine | undefined, subagents: number, width = 120, overviewVisible = false): string {
   const banner = blocker(s, agent)
   const failed = banner?.kind === "build" ? 0 : red(s?.checks).length
   const threads = !s || banner?.kind === "threads" ? 0 : threadsOf(s)
   if (width < 80) {
     const since = agent?.text.match(/\b(\d+u \d+m|\d+m)\b/)?.[1]
     return [
-      ["dpek", agent ? `${agent.mark}${agent.mark === "⏸" && since ? ` ${since}` : ""}` : "", goalCount(s)].filter(Boolean).join(" "),
+      ["dpek", agent && (!overviewVisible || agent.mark === "⏸") ? `${agent.mark}${agent.mark === "⏸" && since ? ` ${since}` : ""}` : "", overviewVisible ? "" : goalCount(s)].filter(Boolean).join(" "),
       s?.pr && failed ? `!${s.pr.id} ✗` : "",
     ]
       .filter(Boolean)
       .join(" · ")
   }
-  const head = ["dpek", agent && agent.tone !== "muted" ? `${agent.mark} ${agent.text.replace(/^Agent /, "")}` : ""].filter(Boolean).join(" ")
+  const head = ["dpek", agent && agent.tone !== "muted" && (!overviewVisible || banner) ? `${agent.mark} ${agent.text.replace(/^Agent /, "")}` : ""].filter(Boolean).join(" ")
   const parts = [
     head,
-    goalCount(s) ? `criteria ${goalCount(s)}` : "",
+    !overviewVisible && goalCount(s) ? `criteria ${goalCount(s)}` : "",
     s?.pr && failed ? `PR !${s.pr.id} ${failed}✗` : "",
     threads ? plural(threads, "reactie", "reacties") : "",
     subagents && !agent?.text.includes("subagent") ? plural(subagents, "subagent", "subagents") : "",
@@ -356,7 +359,7 @@ export function nextStep(s: Sidebar | undefined, issue?: Attention): string {
   if (s?.dirty || s?.unpushed) return "Bekijk wijzigingen"
   if (builds(s?.checks).some((b) => RUNNING.test(b.status))) return "Volg pipeline"
   if (s?.goal?.criteria.some((c) => c.result === "open")) return "Bekijk open criteria"
-  if (s?.pr) return s.checks?.canComplete ? "PR controleren" : "Bekijk PR"
+  if (s?.pr) return !closed(s.checks) && s.checks?.canComplete ? "PR controleren" : "Bekijk PR"
   if (s?.files?.length) return "PR voorbereiden"
   return "Open paneel"
 }
@@ -375,7 +378,7 @@ export function actions(s: Sidebar | undefined, busy = false): Action[] {
   const werk: Action[] = []
   if (s.dirty || s.unpushed) werk.push({ label: s.dirty ? "Commit en push" : "Pushen", command: "commit", text: "--push", group: "werk" })
   if (!s.pr) werk.push({ label: "PR maken", command: "pr", group: "werk" })
-  else {
+  else if (!closed(s.checks)) {
     werk.push({ label: "PR bijwerken", command: "pr-update", group: "werk" })
     if (red(s.checks).length) werk.push({ label: "Herstellen", command: "fix", group: "werk" })
     if (threadsOf(s)) werk.push({ label: "Reacties verwerken", command: "review", group: "werk" })
@@ -387,9 +390,9 @@ export function actions(s: Sidebar | undefined, busy = false): Action[] {
   const links: Action[] = []
   if (s.pr?.url && isAdoUrl(s.pr.url)) {
     links.push({ label: "PR openen", command: "open-url", text: s.pr.url, group: "openen", local: true, key: "p" })
-    const story = s.story ? storyUrl(s.pr.url, s.story) : undefined
-    if (story) links.push({ label: "Story openen", command: "open-url", text: story, group: "openen", local: true, key: "i" })
   }
+  const story = storyLink(s)
+  if (story) links.push({ label: "Story openen", command: "open-url", text: story, group: "openen", local: true, key: "i" })
   return [
     ...werk,
     BROWSE,
@@ -667,6 +670,13 @@ export const isAdoUrl = (u: string) => /^https:\/\/(dev\.azure\.com\/|[a-z0-9-]+
 export function storyUrl(prUrl: string, story: number): string | undefined {
   const m = /^(https:\/\/(?:dev\.azure\.com\/[^/]+|[a-z0-9-]+\.visualstudio\.com)\/[^/]+)\/_git\//i.exec(prUrl)
   return m ? `${m[1]}/_workitems/edit/${story}` : undefined
+}
+
+/** Before the first PR the CLI can derive the project from the local origin. */
+export function storyLink(s?: Sidebar) {
+  if (!s?.story) return
+  const url = s.storyUrl ?? (s.pr?.url ? storyUrl(s.pr.url, s.story) : undefined)
+  return url && isAdoUrl(url) && url.endsWith(`/_workitems/edit/${s.story}`) ? url : undefined
 }
 
 /** How this OS opens a link in the default browser: no shell, the link one argument. */

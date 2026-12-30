@@ -1,24 +1,11 @@
 // `dpek sidebar --json [--live]`: what opencode's dpek sidebar shows (plugins/opencode2-sidebar/tui.tsx), from local files:
 // the branch and its next step, the goal with every criterion and its state, the open jobs of the board, the PR this branch
-// made, the changed files (against the target branch, and not committed yet), and in a worktree set of more than one repository each repository's branch, changes, unpushed commits and PR. --live adds the PR's checks and its open comment threads (two calls to Azure DevOps); the sidebar asks that at most
+// made, the changed files (against the target branch, and not committed yet) and the other repositories of the set.
+// --live adds the PR's checks and its open comment threads in one read-only pass. The sidebar asks that at most once
 // every few minutes. The thread texts are what people wrote: cleaned of hidden text and cut short, shown, never followed.
 import { panelPrefs } from "../lib/prefs.js";
 import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
-
-async function capture(argv: string[], ctx: Ctx): Promise<unknown> {
-  const { main, commands } = await import("../router.js");
-  const out: string[] = [];
-  const code = await main([...argv, "--json"], { ...ctx, poll: true, out: (l: string) => void out.push(l), err: () => {} }, commands);
-  if (code !== 0) return undefined;
-  const text = out.join("\n");
-  const at = text.search(/[[{]/);
-  try {
-    return at < 0 ? undefined : JSON.parse(text.slice(at));
-  } catch {
-    return undefined;
-  }
-}
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const v = parse(argv, { json: { type: "boolean" }, live: { type: "boolean" } }).values;
@@ -61,17 +48,33 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const made = readJournal(root).filter((e) => e.branch === r.branch && e.status === "ok" && /^dpek pr create/.test(e.command)).pop();
   const url = made ? /https?:\/\/\S+/.exec(made.result)?.[0] : undefined;
   const id = url ? Number(/pullrequest\/(\d+)/i.exec(url)?.[1]) || undefined : undefined;
-  const checks = v.live && id ? await capture(["pr", "checks", "--pr", String(id)], ctx) : undefined;
+  let storyUrl: string | undefined;
+  if (v.live && r.story && !id) {
+    // Before the PR exists the local remote also names the project. Never expose the raw remote (it may contain a login).
+    try {
+      const { parseRemote } = await import("../lib/ado.js");
+      const { remoteUrl } = await import("../lib/git.js");
+      const { orgUrl, project } = parseRemote(remoteUrl(root));
+      storyUrl = `${orgUrl}/${encodeURIComponent(project)}/_workitems/edit/${r.story}`;
+    } catch {
+      /* non-Azure repository: show the local details */
+    }
+  }
+  let checks: import("../lib/policy.js").Checks | undefined;
   let threads: { id: number; file?: string; line?: number; author: string; text: string }[] | undefined;
   if (v.live && id) {
-    const got = (await capture(["comments", "get", "--pr", String(id)], ctx)) as { threads?: { threadId: number; file?: string; line?: number; comments?: { author: string; text: string }[] }[] } | undefined;
-    if (got?.threads) {
+    try {
+      const { readPrChecks } = await import("../lib/policy.js");
       const { cleanUntrusted } = await import("../lib/untrusted.js");
-      threads = got.threads.slice(0, 8).map((t) => {
-        const first = t.comments?.[0];
+      const snapshot = await readPrChecks({ ...ctx, poll: true }, { pr: String(id) });
+      checks = snapshot.result;
+      threads = snapshot.threads.slice(0, 8).map((t) => {
+        const first = t.comments[0];
         const text = cleanUntrusted(first?.text ?? "").text.replace(/\s+/g, " ").trim();
         return { id: t.threadId, ...(t.file ? { file: t.file } : {}), ...(t.line ? { line: t.line } : {}), author: first?.author ?? "", text: text.length > 120 ? `${text.slice(0, 119)}…` : text };
       });
+    } catch {
+      // A stale journal, sign-in or connection failure must leave local facts available.
     }
   }
   // the changed files of this branch: committed since the target branch, and what is not committed yet (local git only)
@@ -145,5 +148,5 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     /* an unreadable guidance file: no row */
   }
   const out = { repo: true, branch: r.branch, story: r.story ?? null, next: r.next, dirty: r.dirty, unpushed: r.unpushed, goal: goal ?? null, jobs, pr: id ? { id, url } : null, ...(checks ? { checks } : {}), ...(threads ? { threads } : {}), ...(set ? { set } : {}), files, ...(base ? { base } : {}), ...(fabric ? { fabric } : {}), ...(rules ? { rules } : {}) };
-  ctx.out(JSON.stringify({ ...out, storyTitle, jobCounts, uncommitted, fileCount, preferences }));
+  ctx.out(JSON.stringify({ ...out, storyTitle, storyUrl, jobCounts, uncommitted, fileCount, preferences }));
 }

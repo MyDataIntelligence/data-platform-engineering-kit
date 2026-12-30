@@ -9,14 +9,14 @@ interface Choice { key: string; label: string; run: () => void; active?: boolean
 const letters = (n: number) => String.fromCharCode(65 + n)
 
 /** The same command objects drive clicks and keys. Numeric work commands never run on another page. */
-export function pageControls(context: Plugin.Context, x: Explorer, state: () => Sidebar | undefined, actions: () => Action[], press: (a: Action) => void) {
+export function pageControls(context: Plugin.Context, x: Explorer, state: () => Sidebar | undefined, actions: () => Action[], press: (a: Action) => void, narrow: () => boolean) {
   const { theme, ui } = context
   const info = theme.text.feedback.info?.base ?? theme.text.base
   const page = () => x.panel().page
   const pic = x.picture
   const current = () => pic().diagram?.options[pic().option]
   const nav = (): Choice[] => (Object.keys(pages) as Page[]).map((id, i) => ({
-    key: ["0", "b", "l", "m"][i], label: pages[id], active: page() === id, run: () => id === "visual" ? x.visual() : x.page(id),
+    key: ["0", "b", "l", "m"][i], label: narrow() ? { werk: "Werk", btw: "/btw", visual: "Beeld", meer: "Meer" }[id] : pages[id], active: page() === id, run: () => id === "visual" ? x.visual() : x.page(id),
   }))
   const answers = (): Choice[] => {
     const p = x.panel()

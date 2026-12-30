@@ -741,6 +741,22 @@ describe("where dpek learns the outcome of the pipeline later: the block is left
     return { ...c, patched, pr, calls: f.calls, policy: (status: string) => void (o.policy = status) };
   }
 
+  it("the live OpenCode overview only reads a PR, even with an outdated summary, and loads the threads once", async () => {
+    const s = pushed({ result: "succeeded", policy: "running" });
+    s.ctx.env.DPEK_ADO_CACHE = "0";
+    const { appendJournal } = await import("../src/lib/journal.js");
+    appendJournal(s.ctx.cwd, "pr", ["create"], true, ["PR !42 created: https://dev.azure.com/org/proj/_git/repo/pullrequest/42"], "", Date.now());
+    expect(await main(["sidebar", "--live", "--json"], s.ctx)).toBe(0);
+    expect(JSON.parse(s.lines.join("\n"))).toMatchObject({
+      pr: { id: 42 }, checks: { draft: false, policies: [{ status: "running", buildId: 8 }] }, threads: [],
+    });
+    expect(s.patched).toEqual([]);
+    expect(s.pr.description).toBe(STALE);
+    expect(s.calls.every(c => c.method === "GET")).toBe(true);
+    expect(s.calls.filter(c => /\/threads\?/.test(c.url))).toHaveLength(1);
+    expect(s.calls.filter(c => /policy\/evaluations/.test(c.url))).toHaveLength(1);
+  });
+
   it("a block of this version: dpek wait, pipeline follow and pr checks write nothing and say nothing of it, whatever the pipeline did", async () => {
     for (const o of [{ result: "succeeded", policy: "running" }, { result: "succeeded", policy: "approved" }, { result: "failed", policy: "rejected" }]) {
       const s = pushed({ ...o, description: FRESH });
