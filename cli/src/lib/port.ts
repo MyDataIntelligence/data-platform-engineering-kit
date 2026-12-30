@@ -14,6 +14,7 @@ import { branchPr, checkPrText, notMade, type BranchPr } from "./prOpen.js";
 import { loadTeam, readUtf8, teamTargetFor, type TeamConfig } from "./team.js";
 import { prefixFor } from "./branchPrefix.js";
 import { fallbackTarget } from "./target.js";
+import { sonarBeforePublish } from "./sonar.js";
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -152,7 +153,7 @@ export async function port(ctx: Ctx, o: PortOpts): Promise<PortResult> {
     const label = src.label;
     // --to-branch, else team.yaml (the branches.targets rule for the port branch, then defaultTarget), else the default branch
     const target = o.toBranch ?? teamTargetFor(team, b.name, portBranchName(label, a.name, team, src.sourceBranch)) ?? fallbackTarget(b.root);
-    const res = await portInto(a, b, team, src.commits, label, target, maps, o, src.sourceBranch);
+    const res = await portInto(ctx, a, b, team, src.commits, label, target, maps, o, src.sourceBranch);
     if (res.result === "ok" && o.pr) {
       const prIds = sources.filter((s): s is { kind: "pr"; id: number } => s.kind === "pr").map((s) => s.id);
       try {
@@ -169,6 +170,7 @@ export async function port(ctx: Ctx, o: PortOpts): Promise<PortResult> {
 }
 
 async function portInto(
+  ctx: Ctx,
   a: RepoHandle,
   b: RepoHandle,
   team: TeamConfig,
@@ -226,7 +228,9 @@ async function portInto(
       return { files, skipped };
     };
     const conflict = (c: { sha: string; where: string }, how: string): PortResult => ({ ...res, result: "conflict", detail: `conflict in ${c.where} (${c.sha.slice(0, 7)}); nothing pushed; ${how}`, unmapped: [...unmapped] });
-    const push = (): string | undefined => {
+    const check = () => sonarBeforePublish(ctx, { root: wt, branch, target });
+    const push = async (): Promise<string | undefined> => {
+      await check();
       const r = gitRaw(wt, ["push", "--quiet", "origin", `HEAD:refs/heads/${branch}`]);
       return r.status === 0 ? undefined : `push of '${branch}' failed: ${gitErrorLine(r.stderr)}`;
     };
@@ -244,7 +248,7 @@ async function portInto(
       }
       if (!ownBranchOnOrigin(b.root, branch, target)) {
         if (first.conflict) return conflict(first.conflict, `resolve it by hand on a branch ${branch} from origin/${target} of ${b.name}, push it, then rerun the same command: it reuses that branch`);
-        const bad = push();
+        const bad = await push();
         return bad ? { ...res, result: "failed", detail: bad, unmapped: un } : { ...res, result: "ok", branch, detail: `pushed ${branch} to ${b.name}`, files: first.files, unmapped: un };
       }
       // the branch an earlier run pushed, or the one resolved by hand: the ports go on top of it, what it holds is skipped
@@ -258,9 +262,10 @@ async function portInto(
       if (onto.conflict) return conflict(onto.conflict, `branch ${branch} is on origin of ${b.name} already and this commit does not apply to it; resolve it there by hand, push it, then rerun the same command`);
       if (o.strict && unmapped.size) return { ...res, result: "refused", detail: `${unmapped.size} file(s) are outside the path mapping and --strict is set`, unmapped: [...unmapped] };
       const added = Number(git(wt, ["rev-list", "--count", `${tip}..HEAD`]));
+      if (!added && o.pr) await check();
       if (added) {
         // a fast-forward: the commits of the branch stay, the ones it lacked (a source with a new commit) follow them
-        const bad = push();
+        const bad = await push();
         if (bad) return { ...res, result: "failed", detail: bad, unmapped: [...unmapped] };
       }
       const files = changedFiles(wt, `origin/${target}...HEAD`).map((f) => ({ from: f, to: f }));

@@ -9,6 +9,7 @@ import { git, hasRef, pushIfNeeded, repoRoot } from "./git.js";
 import { fallbackTarget } from "./target.js";
 import { listFiles, packRoot, readPackFile } from "./pack.js";
 import { createPr } from "./pr.js";
+import { sonarBeforePublish } from "./sonar.js";
 import { trace } from "./trace.js";
 import { agentsBlock, detectAreas, GUIDELINES_DIR, instructionFile, instructionsReadme, planAgentsMd, starterInstruction, starterTopics, trackedFiles } from "./initExtras.js";
 import { readUtf8, TEAM_FILE } from "./team.js";
@@ -443,9 +444,11 @@ async function resumePr(ctx: Ctx, root: string, branch: string, subject: string,
 
 /** Pushes the branch and opens its pull request; when that fails after the push, the message says the branch is there. */
 async function openPr(ctx: Ctx, root: string, branch: string, title: string, body: string, target: string, rerun: string): Promise<string> {
+  const sonar = await sonarBeforePublish(ctx, { root, branch, target });
   pushIfNeeded(root, branch);
   try {
-    return await withBodyFile(branch === PACK_BRANCH ? "dpek-init-" : "dpek-guidelines-", body, (bodyFile) => createPr({ ...ctx, cwd: root }, { title, bodyFile, target }));
+    return await withBodyFile(branch === PACK_BRANCH ? "dpek-init-" : "dpek-guidelines-", body, (bodyFile) =>
+      createPr({ ...ctx, cwd: root }, { title, bodyFile, target }, { templates: new Map(), explicitTarget: target, sonar }));
   } catch (e) {
     const m = (e as Error).message;
     throw Object.assign(new DpekError(`${m}; the branch ${branch} with the ${branch === PACK_BRANCH ? "team pack" : "guidelines"} is pushed: run '${rerun}' again once that is fixed; it only opens the pull request`), { exitCode: (e as { exitCode?: number }).exitCode });

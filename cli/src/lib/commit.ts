@@ -2,6 +2,8 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { spawnSync, withoutShell } from "./proc.js";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Ctx } from "./context.js";
+import { shortBranch } from "./ado.js";
+import { sonarBeforePublish, stagedSecrets as sonarSecrets } from "./sonar.js";
 import { DpekError } from "./errors.js";
 import { canReuseGitObjects, currentBranch, freshBranchRef, freshRefSha, git, originDefaultBranch, originSha, repoRoot, workItemFromBranch } from "./git.js";
 import { gitFolders } from "./gitFiles.js";
@@ -42,7 +44,7 @@ export interface CommitOpts extends PrOptions {
   /** the call is dpek commit --pr: the command to run again says --pr */
   asPr?: boolean;
   /** Private hand-off to PR creation, including the exact commit used for a resumed push. */
-  publication?: { branch: string; createOnly: boolean; head?: string; target?: PrPushTarget };
+  publication?: { branch: string; createOnly: boolean; head?: string; target?: PrPushTarget; prTarget?: string; sonar?: PrCreateReuse["sonar"] };
   /** run the tests of the changed files before the commit, with or without a test hook (dpek commit --pr) */
   testsFirst?: boolean;
 }
@@ -346,8 +348,9 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }, i
   }
 
   // a secret in the staged files, found by the SonarQube CLI when it is on this PC (no process without it): never committed
-  if (staged.length && !o.noVerify && !skip.includes("sonar") && (team as { sonar?: { secretsOnCommit?: boolean } }).sonar?.secretsOnCommit !== false) {
-    const found = (await import("./sonar.js")).stagedSecrets(root, staged, ctx.env);
+  const checkSonar = !o.noVerify && !skip.includes("sonar") && !trace.dryRun;
+  if (staged.length && checkSonar && (team as { sonar?: { secretsOnCommit?: boolean } }).sonar?.secretsOnCommit !== false) {
+    const found = sonarSecrets(root, staged, ctx.env);
     if (found.length) {
       const again = againCommand(o);
       throw new DpekError([`not committed: Sonar found ${found.length} secret(s) in the staged files:`, ...found.map((l) => `- ${l}`), `Take them out, stage again and run the same command: ${again}; a false alarm (only when the user says so): ${again} --skip-hooks sonar`].join("\n"));
@@ -361,7 +364,10 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }, i
     const head = freshRefSha(root, "HEAD");
     if (!head || !head.startsWith(sha) || freshBranchRef(root) !== `refs/heads/${branch}`)
       throw new DpekError(`${lead}; not pushed: the branch or commit changed. Check the checkout before retrying.`);
-    if (o.publication) o.publication.head = head;
+    if (o.publication) {
+      o.publication.head = head;
+      if (!checkSonar) o.publication.sonar = false;
+    }
     if (originSha(root, branch) === head) return { pushed: false, ms: 0, head };
     // a push hook that runs the test suite: dpek runs only the tests of the changed files, then the push skips just those
     // test hooks (lint, secrets and format hooks still run); the whole suite runs in CI
@@ -380,12 +386,24 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }, i
       if (script && !o.json) ctx.out(`note: the pre-push hook (${script}) runs tests itself; to run only the tests of the changed files there, see "Tests on push" in the dpek docs (docs/team-yaml.md)`);
     }
     if (tested && !o.json) ctx.out(tested.line);
+    if (checkSonar) {
+      try {
+        const scan = await sonarBeforePublish(ctx, { root, team, branch, head, target: o.publication?.prTarget });
+        if (o.publication) o.publication.sonar = scan;
+      } catch (e) {
+        if (e instanceof Error) e.message = `${lead}. Not pushed: ${e.message}`;
+        throw e;
+      }
+    }
     const pushEnv = tested ? hookEnv(root, { SKIP: [...skip, ...tested.ids].join(",") }) : env;
     if (pushHooks.length && !o.json) ctx.out(`git hooks running on push: ${pushHooks.join(", ")}`);
     const t1 = Date.now();
     const r = o.publication
       ? await pushPrSource(root, branch, head, !!o.noVerify, o.publication.createOnly, o.publication.target, pushEnv)
-      : await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], pushEnv);
+      : await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], pushEnv, () => {
+          if (freshRefSha(root, "HEAD") !== head || freshBranchRef(root) !== `refs/heads/${branch}`)
+            throw new DpekError(`${lead}. Not pushed: the branch or commit changed during checks.`);
+        });
     const ms = Date.now() - t1;
     if (r.status === 0) return { pushed: "pushed" in r ? !!r.pushed : true, ms, head };
     const output = [r.stdout, r.stderr].filter(Boolean).join("\n");
@@ -810,7 +828,6 @@ async function checkPrBeforeCommit(ctx: Ctx, root: string, team: ReturnType<type
     };
     const candidate = target ?? targetHere(ctx, root, { branch, team }).target;
     const actualTarget = async () => {
-      const { shortBranch } = await import("./ado.js");
       const open = await beforeCommitPr(ctx, root, branch, reuse);
       return open?.targetRefName ? shortBranch(open.targetRefName) : candidate;
     };
@@ -905,6 +922,8 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
     const open = await beforeCommitPr(ctx, root, branch, reuse);
     if (target && !o.target) (await import("./pr.js")).checkExistingPrTarget(open, target);
   }
+  const activeTarget = reuse.before?.pr?.targetRefName;
+  publication.prTarget = target ?? (activeTarget ? shortBranch(activeTarget) : undefined);
   if (fromTarget) git(root, ["switch", "-q", "-c", branch]);
   for (const l of said) if (!o.json) ctx.out(l);
   // a commit format with {type} and no --type: a fix (or the team's first type)
@@ -921,6 +940,7 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   }
   if (!publication.head) throw new DpekError("could not verify the commit to publish, PR not changed");
   reuse.source = { branch, head: publication.head };
+  reuse.sonar = publication.sonar;
   if (!o.json) {
     if (committed.ruff) ctx.out(committed.ruff);
     if (committed.tested && committed.files !== 0) ctx.out(`tests before the commit: ${committed.tested}`);

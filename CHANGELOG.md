@@ -2,6 +2,12 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.6.0
+
+- DPEK automatically checks the committed change against the target branch with the SonarQube CLI before pushing code or opening a pull request. The same check applies when an agent or subagent runs the command.
+- Sonar findings stop publication and show what to fix. Team exceptions apply to code findings only. The staged secret check still runs before a commit.
+- DPEK reports missing or incomplete analysis in Sonar projects. The SonarCloud Quality Gate still runs in CI.
+
 ## 1.5.0
 
 - Workshops have a new fixed layout: every assignment in a frame that opens on a click, a green line with the expected result, numbered parts, and a fold for a second route such as VS Code beside Fabric. Templates and finished examples come in Dutch and English.

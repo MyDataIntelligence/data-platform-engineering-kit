@@ -14,6 +14,7 @@ import { baseFor } from "./story-flow.js";
 import { branchPr, notMade } from "./prOpen.js";
 import { loadTeam, readUtf8 } from "./team.js";
 import { slugify } from "./workitems.js";
+import { sonarBeforePublish } from "./sonar.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
 
 export interface PlanItem {
@@ -210,6 +211,16 @@ export async function releaseRun(ctx: Ctx, o: { planFile: string; json?: boolean
     };
     const tmp = mkdtempSync(join(tmpdir(), "dpek-release-"));
     const wt = join(tmp, "wt");
+    const checked = async (sourceRef?: string) => {
+      try {
+        await sonarBeforePublish(ctx, { root: sourceRef ? root : wt, team, branch, target, sourceRef });
+        return true;
+      } catch (e) {
+        steps.push(`${tag}: FAILED, ${(e as Error).message}`);
+        failed.push(tag);
+        return false;
+      }
+    };
     try {
       // detached: no local branch is made, so none is in the way of the next run
       mustGit(root, ["worktree", "add", "--detach", wt, targetRef]);
@@ -262,6 +273,7 @@ export async function releaseRun(ctx: Ctx, o: { planFile: string; json?: boolean
           failed.push(tag);
           continue;
         }
+        if (!await checked(`refs/remotes/origin/${branch}`)) continue;
         steps.push(`${tag}: branch '${branch}' already pushed, reused`);
         await makePr(need, changedFiles(root, `${targetRef}...origin/${branch}`));
         continue;
@@ -275,6 +287,7 @@ export async function releaseRun(ctx: Ctx, o: { planFile: string; json?: boolean
         continue;
       }
       steps.push(...picked);
+      if (!await checked()) continue;
       const push = tryGit(wt, ["push", "origin", `HEAD:refs/heads/${branch}`]);
       if (!push.ok) {
         steps.push(`${tag}: FAILED, push of '${branch}' failed: ${gitErrorLine(push.err)}`);

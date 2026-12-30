@@ -14,6 +14,8 @@ import { isProtected, teamOrStop } from "./team.js";
 import { quietRunner, testChanged, type TestPlan } from "./testChanged.js";
 import { sameTestTree, withTestIndex } from "./testTree.js";
 import { trace } from "./trace.js";
+import { targetHere } from "./baseBranch.js";
+import { sonarBeforePublish } from "./sonar.js";
 
 const env = { GIT_NO_REPLACE_OBJECTS: "1", GIT_LITERAL_PATHSPECS: "1", GIT_OPTIONAL_LOCKS: "0" };
 
@@ -225,6 +227,13 @@ export async function commitOnly(ctx: Ctx, o: CommitOpts, files: string[], makeC
         !checked(dir, ["cat-file", "commit", head]).startsWith(`tree ${tree}\nparent ${base}\nauthor `))
       throw new DpekError("The commit does not match the tested tree and its one parent. Nothing published.");
     verifyTemp(dir, head, tree);
+    if (target) {
+      // The branch point is known in the original checkout. Only the tested selection goes to Sonar.
+      const team = teamOrStop(dir, "not published");
+      const compareTo = targetHere(ctx, root, { branch, team }).target;
+      await sonarBeforePublish(ctx, { root: dir, team, branch, head, target: compareTo });
+      verifyTemp(dir, head, tree);
+    }
     install(source, head);
     const start = Date.now();
     if (target) {

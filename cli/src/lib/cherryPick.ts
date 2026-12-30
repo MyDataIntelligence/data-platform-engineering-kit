@@ -7,6 +7,7 @@ import { getRequestedPr, parsePrRef, prIdIn } from "./prRef.js";
 import { branchPr, checkPrText, notMade, type BranchPr } from "./prOpen.js";
 import { isProtected, loadTeam, protectedWhy, readUtf8, type TeamConfig } from "./team.js";
 import { prefixFor } from "./branchPrefix.js";
+import { sonarBeforePublish } from "./sonar.js";
 
 export type Source = { kind: "pr"; id: number; ref?: string } | { kind: "story"; id: number } | { kind: "commit"; sha: string };
 
@@ -239,7 +240,9 @@ async function pickOne(ctx: Ctx, client: AdoClient, root: string, team: TeamConf
       const head = () => git(wt, ["rev-parse", "HEAD"]);
       const start = head();
       const conflict = (c: { sha: string; files: string[] }, how: string): TargetResult => ({ target, result: "conflict", detail: `conflict in ${c.files.join(", ")} (${c.sha.slice(0, 7)}); nothing pushed; ${how}` });
-      const push = (dest: string): string | undefined => {
+      const check = () => sonarBeforePublish(ctx, { root: wt, team, branch, target });
+      const push = async (dest: string): Promise<string | undefined> => {
+        await check();
         const r = gitRaw(wt, ["push", "--quiet", "origin", `HEAD:refs/heads/${dest}`]);
         return r.status === 0 ? undefined : `push of '${dest}' failed: ${gitErrorLine(r.stderr)}`;
       };
@@ -252,13 +255,13 @@ async function pickOne(ctx: Ctx, client: AdoClient, root: string, team: TeamConf
       if (!first.conflict && head() === start) return { target, result: "already-applied", detail: "target already contains these changes" };
       if (o.direct) {
         if (first.conflict) return conflict(first.conflict, `resolve it on ${target} by hand`);
-        const bad = push(target);
+        const bad = await push(target);
         return bad ? { target, result: "failed", detail: bad } : { target, result: "ok", branch: target, detail: `pushed to ${target}` };
       }
       if (!ownBranchOnOrigin(root, branch, target)) {
         const how = `resolve it by hand: git switch -c ${branch} origin/${target}; ${pickCommands(src.commits)} (fix the files, git add, git cherry-pick --continue); git push -u origin ${branch}; then rerun the same command: it makes the PR`;
         if (first.conflict) return conflict(first.conflict, how);
-        const bad = push(branch);
+        const bad = await push(branch);
         return bad ? { target, result: "failed", detail: bad } : finish({ target, result: "ok", branch, detail: `pushed ${branch}` });
       }
       // the branch an earlier run pushed, or the one resolved by hand: the picks go on top of it, what it holds is skipped
@@ -275,9 +278,10 @@ async function pickOne(ctx: Ctx, client: AdoClient, root: string, team: TeamConf
         return conflict(onto.conflict, `branch ${branch} is on origin already and this commit does not apply to it; resolve it there by hand: git switch ${branch}; ${pickCommands(rest)} (fix the files, git add, git cherry-pick --continue); git push; then rerun the same command`);
       }
       const added = Number(git(wt, ["rev-list", "--count", `${tip}..HEAD`]));
+      if (!added && wantPr) await check();
       if (added) {
         // a fast-forward: the commits of the branch stay, the ones it lacked (a source with a new commit) follow them
-        const bad = push(branch);
+        const bad = await push(branch);
         if (bad) return { target, result: "failed", detail: bad };
       }
       return finish({ target, result: "ok", branch, detail: `branch ${branch} already on origin, ${added ? `${added} commit(s) added` : "reused"}` });

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { fetchOriginsSync } from "./parallel.js";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { spawn } from "./proc.js";
-import { ensureBranch } from "./branches.js";
+import { ensureLocalBranch } from "./branches.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { repoRoot } from "./git.js";
@@ -144,7 +144,7 @@ export function openRepo(
       // never create a branch and then refuse the switch: nothing half done
       if (o.mode === "switch" && hasTrackedChanges(r.dir)) return out("skipped", false, "uncommitted changes; commit or stash them, nothing was changed");
       const base = baseOf(r.dir, r.name, o.branch, o.from, o.team, o.siblings, o.folder);
-      const e = ensureBranch(r.dir, o.branch, base, false);
+      const e = ensureLocalBranch(r.dir, o.branch, base);
       created = e.created;
       from = e.from;
     }

@@ -153,7 +153,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (target.merge && !v["no-merge"]) {
     const feature = currentBranch(root);
     if (feature === branch) throw new DpekError(`you are on the integration branch '${branch}'; check out the feature branch or pass --no-merge`);
-    ctx.out(formatIntegrate(feature, integrate(root, { feature, integration: branch, requires })));
+    ctx.out(formatIntegrate(feature, await integrate(ctx, root, { feature, integration: branch, requires })));
   }
   const b = await queueRobot(client, { definitionId, branch, suite: v.suite as string | undefined, include: v.include as string | undefined });
   ctx.out(`queued ${pipeline} build ${b.id} on ${branch}${v.suite ? ` (suite ${v.suite})` : ""}${v.include ? ` (include ${v.include})` : ""}`);

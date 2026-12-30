@@ -324,7 +324,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     // about switched-off tests and about a branch cut from another branch than its target, which a short table cell would cut off
     for (const r of rows) {
       reportUnverified(r);
-      for (const n of r.said.filter((l) => /^note: .*(switch tests off|was cut from)/.test(l))) ctx.out(`${r.repo}: ${n}`);
+      for (const n of r.said.filter((l) => /^note: (Sonar:|.*(switch tests off|was cut from))/.test(l))) ctx.out(`${r.repo}: ${n}`);
       if (r.error) ctx.out([`${r.repo}:`, ...r.error.split("\n").map((l) => `  ${l}`)].join("\n"));
     }
   }

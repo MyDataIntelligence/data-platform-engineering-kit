@@ -97,7 +97,7 @@ export async function storyFixBranch(s: Stories, o: { id: number; repo?: string;
   fetchOrigin(dir);
   const branch = fixBranchName(s, o.id, wi.title);
   const base = await baseFor(dir, client, s.teamCfg, o.base, branch);
-  const e = ensureBranch(dir, branch, base);
+  const e = await ensureBranch(ctx, dir, branch, base);
   const linked = await addArtifactLink(main, wi, branchArtifact(await repoInfo(client), branch), "Branch");
   const file = storyWorktreesFileFor(dir);
   try {

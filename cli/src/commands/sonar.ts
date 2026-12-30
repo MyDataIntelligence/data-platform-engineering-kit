@@ -1,12 +1,12 @@
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { optInt, parseFlags } from "../lib/cliargs.js";
+import { SONAR_FOUND_EXIT } from "../lib/sonarCli.js";
 
 export const SONAR_USAGE =
   "dpek sonar check [--staged | --base <ref>] [--json]   (before a PR: what Sonar finds in this change, through the SonarQube CLI: secrets always, code findings when the plan has its code analysis)\ndpek sonar issues [--pr <n>] [--json]   (the Sonar findings of the PR: its threads; with the SonarQube CLI signed in (or DPEK_SONAR_TOKEN) also the SonarCloud list)\ndpek sonar learn [--prs 30] [--json]   (the Sonar rules of earlier PRs; the frequent ones go into dpek guidelines show)\ndpek sonar setup [--client opencode,claude,codex,copilot] [--no-login] [--dry-run] [--json]   (SonarSource's tools in the agent clients: the SonarQube CLI, the sign-in, the agent plugin and sonar integrate per client on this PC; the installer runs it)";
 
-/** Exit code of `sonar check` when it found something: the agent fixes it before the commit (the same as Sonar's own 51). */
-export const SONAR_FOUND_EXIT = 51;
+export { SONAR_FOUND_EXIT };
 
 /** dpek sonar check|issues|learn|setup (lib/sonar.ts, lib/sonarSetup.ts). The to-do points of Sonar threads come with dpek status, pr update and wait --pr. */
 /** dpek sonar setup: the SonarQube CLI, the sign-in, SonarSource's agent plugin and hooks per client (lib/sonarSetup.ts). */
