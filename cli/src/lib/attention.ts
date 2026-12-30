@@ -1,5 +1,6 @@
+import { errorEntry, privateNotes, type KnowledgeEntry, type PrivateNote } from "./privateSolutions.js";
 import { technical } from "./prevention.js";
-import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { insightsDir } from "./insightsWeekly.js";
@@ -7,7 +8,7 @@ import { scanThisPc } from "./machineFolders.js";
 import { snapshot, validity } from "./e2e/freshness.js";
 import { readState,stateFile,type CriteriaState,type RunState } from "./e2e/state.js";
 import { readJournal } from "./journal.js";
-import { allRows,searchRows,fingerprint,shareable } from "./workErrors.js";
+import { allRows, searchRows, fingerprint, shareable, isEmptyFailure } from "./workErrors.js";
 import { repoRoot } from "./git.js";
 import { findSet } from "./setInfo.js";
 import type { Ctx } from "./context.js";
@@ -38,7 +39,7 @@ export function inbox(ctx:Ctx) {
   return {items,truncated:!!scan.truncated};
 }
 
-type Entry={title:string; detail:string; source:string};
+type Entry = KnowledgeEntry;
 export function knowledge(ctx:Ctx,sub:string,query:string,file?:string,error?:string, options:{technical?:string;cause?:string;fix?:string;proof?:string;page?:string;kind?:string}={}) {
   const base=insightsDir(ctx.env), dir=join(base,"private-notes");
   if(sub==="remember"){
@@ -77,23 +78,43 @@ export function knowledge(ctx:Ctx,sub:string,query:string,file?:string,error?:st
   const terms=query.toLowerCase().split(/\s+/).filter(Boolean);
   const entries:Entry[]=[];
   const add=(e:Entry)=>{if(terms.every(t=>(e.title+" "+e.detail).toLowerCase().includes(t))) entries.push(e)};
-  const errors=allRows(ctx.env);
-  const hits=query?searchRows(errors,query):errors;
-  // a note saved before the numbers counted is named after the error's old id
-  const ids=new Set(hits.flatMap(r=>r.oldId?[r.id,r.oldId]:[r.id]));
-  const dateOf=(f:string)=>f.replace(/^[a-f0-9]{10}-/,"").slice(0,19);
-  if(existsSync(dir)) for(const f of readdirSync(dir).filter(x=>x.endsWith(".md")).sort((a,b)=>dateOf(b).localeCompare(dateOf(a)))){
-    const body=readFileSync(join(dir,f),"utf8");
-    const id=/^([a-f0-9]{10})-/.exec(f)?.[1];
-    const note={title:(id?id+" · ":"")+body.split("\n")[0],detail:body+"\n\n"+dateOf(f)+" · "+join(dir,f),source:"private"};
-    if(id && ids.has(id)) entries.push(note);
-    else add(note);
+  const withNotes = !options.kind || options.kind === "private" || options.kind === "error";
+  const errors = withNotes ? allRows(ctx.env) : [];
+  const ids = new Map(errors.map(r => [r.id, r]));
+  for (const row of errors) if (row.oldId && !ids.has(row.oldId)) ids.set(row.oldId, row);
+  const exact = ids.get(query.trim());
+  const hits = new Set((exact ? [exact] : query ? searchRows(errors, query) : errors).map(r => r.id));
+  const byError = new Set(hits);
+  const linked = new Map<string, PrivateNote[]>();
+  const only = exact ? [exact] : options.kind === "error" ? errors : undefined;
+  for (const note of withNotes ? privateNotes(ctx.env, only) : []) {
+    const row = note.id ? ids.get(note.id) : undefined;
+    if (row) {
+      const group = linked.get(row.id) ?? [];
+      group.push(note);
+      linked.set(row.id, group);
+    }
+    if (row && query && terms.every(t => note.body.toLowerCase().includes(t))) hits.add(row.id);
+    if (options.kind === "error") continue;
+    const connection = row ? `Gekoppeld aan fout ${row.id} · ${row.source} · ${row.count}x\n${row.message}\n\n` : "";
+    const entry: Entry = {
+      title: (note.id ? note.id + " · " : "") + note.body.split("\n")[0],
+      detail: connection + note.body + "\n\n" + note.date.slice(0, 19) + " · " + note.path,
+      source: "private", ...(row ? { errorId: row.id } : {}),
+    };
+    if (row && byError.has(row.id)) entries.push(entry);
+    else add(entry);
   }
-  for(const text of readState<{ideas:string[]}>(join(base,"ideas.json"),{ideas:[]}).ideas)
+  if (!options.kind || options.kind === "suggestion") for(const text of readState<{ideas:string[]}>(join(base,"ideas.json"),{ideas:[]}).ideas)
     add({title:"Review recurring feedback",detail:text,source:"suggestion"});
-  for(const r of hits)
-    entries.push({title:r.title||r.message,detail:[r.id,r.message,r.cause,r.fix,r.repo,r.branch,r.last].filter(Boolean).join("\n"),source:"error · "+r.status+" · "+r.count+"x"});
-  const paths=findSet(ctx.cwd,ctx.env)?.repos.map(r=>r.path)??[ctx.cwd];
+  for (const row of errors) {
+    if (options.kind === "private" || !hits.has(row.id)) continue;
+    const notes = linked.get(row.id) ?? [];
+    // Hide old terminal noise from the overview. An explicit lookup or a linked solution is still accessible.
+    if (row !== exact && !row.fix && !notes.length && isEmptyFailure(row.message)) continue;
+    entries.push(errorEntry(row, notes));
+  }
+  const paths = !options.kind || options.kind === "history" ? findSet(ctx.cwd,ctx.env)?.repos.map(r=>r.path) ?? [ctx.cwd] : [];
   for(const path of paths){
     let root:string;
     try{root=repoRoot(path)}catch{continue}

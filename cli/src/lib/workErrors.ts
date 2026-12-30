@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from "node:util";
+import { privateLinks } from "./privateSolutions.js";
 import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -242,10 +244,16 @@ const entryAt = (index: LocalIndex, id: string): ErrorEntry | undefined => index
 /** An entry by the id a user passes: as entryAt, else the one whose id starts with it. */
 export const entryById = (index: LocalIndex, id: string): ErrorEntry | undefined => entryAt(index, id) ?? Object.values(index.entries).find((e) => e.id.startsWith(id));
 
+/** A terminal colour reset or a generic task exit is not a separate cause to diagnose. */
+export const isEmptyFailure = (message: string): boolean => {
+  const t = stripVTControlCharacters(message).trim();
+  return !t || /^Script failed with exit code:\s*\d+\.?$/i.test(t);
+};
+
 /** Not a work error: empty, a generic "exited with code 1", or a message of dpek itself. */
 export const isWorkError = (message: string): boolean => {
   const t = oneLine(message);
-  return !!t && !GENERIC_ERROR.test(t) && !/^dpek\b/i.test(t) && !/\bdpek: /.test(t);
+  return !isEmptyFailure(t) && !GENERIC_ERROR.test(t) && !/^dpek\b/i.test(t) && !/\bdpek: /.test(t);
 };
 
 /** `feature/123-orders` -> 123 */
@@ -476,7 +484,7 @@ function nearFix(index: LocalIndex, team: TeamIndex, message: string): Noted["ne
  */
 export function recordErrors(env: NodeJS.ProcessEnv, items: SeenError[], nowMs: number): Noted[] {
   if (!loggingOn(env)) return [];
-  const seen = items.filter((i) => isWorkError(i.message) && fingerprint(i.message));
+  const seen = items.map(i => ({ ...i, message: stripVTControlCharacters(i.message) })).filter(i => isWorkError(i.message) && fingerprint(i.message));
   if (!seen.length) return [];
   try {
     const at = new Date(nowMs).toISOString().replace(/\.\d+Z$/, "Z");
@@ -553,8 +561,10 @@ export function openErrorLines(env: NodeJS.ProcessEnv, branch: string | undefine
   try {
     const week = new Date(nowMs - 7 * 86_400_000).toISOString();
     const team = readTeamIndex(env);
-    return Object.values(readIndex(env).entries)
-      .filter((e) => e.branch === branch && !e.fix && e.last >= week && !teamEntryOf(team.entries, e.id, e.message))
+    const pending = Object.values(readIndex(env).entries)
+      .filter((e) => e.branch === branch && !e.fix && e.last >= week && !teamEntryOf(team.entries, e.id, e.message));
+    const links = privateLinks(env, pending);
+    return pending.filter(e => links.get(e.id) !== "solution")
       .sort((a, b) => b.last.localeCompare(a.last))
       .slice(0, 2)
       .map((e) => `error [${e.id}] of this branch has no fix saved yet (${oneLine(e.message).slice(0, 80)}): if this commit fixes it, after a successful retest save privately: ${privateFix(e.id)}`);
@@ -565,14 +575,13 @@ export function openErrorLines(env: NodeJS.ProcessEnv, branch: string | undefine
 
 /** What a command calls where it shows a failure: log it, get the lines to print under it. No process, no network. */
 export function noteWorkErrorsNow(ctx: { env: NodeJS.ProcessEnv; now?: () => number }, items: SeenError[]): string[] {
-  const noted=recordErrors(ctx.env, items, (ctx.now ?? Date.now)());
-  const lines=knownLines(noted);
-  if(noted.length) try {
-    const notes=readdirSync(join(configHome(ctx.env),"insights","private-notes"));
-    // a note saved before the numbers counted is named after the error's old id
-    for(const n of noted.slice(0,2)) if(notes.some(f=>[n.id,n.oldId].some(id=>id&&f.startsWith(id+"-"))&&f.endsWith(".md")))
-      lines.push("Private solution notes available: dpek insights recall "+n.id);
-  } catch { /* no private notebook */ }
+  const noted = recordErrors(ctx.env, items, (ctx.now ?? Date.now)());
+  const links = privateLinks(ctx.env, noted);
+  const lines = knownLines(noted.filter(n => n.state === "known" || links.get(n.id) !== "solution"));
+  for (const n of noted.slice(0, 2)) {
+    const linked = links.get(n.id);
+    if (linked) lines.push((linked === "solution" ? "Private solution notes available" : "Private note available") + ": dpek insights recall " + n.id);
+  }
   return lines;
 }
 

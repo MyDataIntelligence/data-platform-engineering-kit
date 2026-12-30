@@ -14,6 +14,7 @@ dpek insights inbox [--json]   (local story sets ranked by next action)
 dpek insights recall [words...] [--query <text>] [--page N] [--kind private|error|history|suggestion] [--json]   (private notes, recurring feedback, known errors and local journal)
 dpek insights improve [--ignore <id> | --restore <id> | --applied <id>] [--json]   (local proposals and 14-day measurements)
 dpek insights prevent [words...] [--query <story and symbols>] [--json]   (up to three local matches before editing)
+dpek insights remember --error <id> --solution-file <json-file> [--json]   (private cause, fix and proof)
 dpek insights remember --technical <json-file> [--error <id>] [--json]   (private technical solution)
 dpek insights remember [--from <markdown-file>] [--error <id>] [--query <symptom>] [--cause <cause>] [--fix <solution>] [--proof <test>] [--json]   (private local note, never auto-published)
 dpek insights show [--json]   (the last report again)
@@ -219,13 +220,29 @@ function stamp(ms: number): string {
 export async function run(argv: string[], ctx: Ctx, api?: ApiRunner): Promise<void> {
   const p = parse(
     argv,
-    { ignore:{type:"string"}, restore:{type:"string"}, applied:{type:"string"}, technical:{type:"string"}, page:{type:"string"}, kind:{type:"string"}, cause:{type:"string"}, fix:{type:"string"}, proof:{type:"string"}, query: { type: "string" }, error: { type: "string" }, days: { type: "string" }, since: { type: "string" }, from: { type: "string" }, share: { type: "boolean" }, summarize: { type: "string" }, lang: { type: "string" }, json: { type: "boolean" }, weekly: { type: "boolean" }, split: { type: "string" } },
+    { ignore:{type:"string"}, restore:{type:"string"}, applied:{type:"string"}, technical:{type:"string"}, "solution-file":{type:"string"}, page:{type:"string"}, kind:{type:"string"}, cause:{type:"string"}, fix:{type:"string"}, proof:{type:"string"}, query: { type: "string" }, error: { type: "string" }, days: { type: "string" }, since: { type: "string" }, from: { type: "string" }, share: { type: "boolean" }, summarize: { type: "string" }, lang: { type: "string" }, json: { type: "boolean" }, weekly: { type: "boolean" }, split: { type: "string" } },
     true,
   );
   const v = p.values;
   const [sub, arg] = p.positionals;
   const env = ctx.env;
   const now = (ctx.now ?? Date.now)();
+  if (v["solution-file"] !== undefined) {
+    if (sub !== "remember" || !v.error || p.positionals.length !== 1 || [v.query, v.technical, v.cause, v.fix, v.proof, v.from].some(x => x !== undefined))
+      throw new DpekError("Use insights remember --error <id> --solution-file <json-file>");
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(readFileSync(resolve(ctx.cwd, v["solution-file"]), "utf8"));
+    } catch {
+      throw new DpekError("Cannot read the private solution file");
+    }
+    for (const k of ["cause", "fix", "proof"] as const) {
+      const field = data?.[k];
+      if (typeof field !== "string" || !field.trim() || /[\r\n]/.test(field))
+        throw new DpekError(`Expected one line for ${k} in the private solution file`);
+      v[k] = field.trim();
+    }
+  }
 
   if (sub === "effect") {
     const { insightsEffect } = await import("../lib/insightsEffect.js");
