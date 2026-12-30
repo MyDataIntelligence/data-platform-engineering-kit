@@ -741,7 +741,12 @@ function appendLabelledEvidence(lines: string[], clean: string[], protectedLines
     if (content.startsWith(label + ":")) return [{ i, content, body: content.slice(label.length + 1).trim(), colon: true }];
     return plain[1] && content === label ? [{ i, content, body: "", colon: false }] : [];
   });
-  if (matches.length !== 1) throw new DpekError(`--evidence-for needs one existing line labelled "${label}" (found ${matches.length}): nothing written`);
+  if (matches.length !== 1) {
+    const hint = matches.length === 0
+      ? ". Use the exact label before ':' or a whole bullet. Only for a general observation, omit --evidence-for."
+      : "";
+    throw new DpekError(`--evidence-for needs one existing line labelled "${label}" (found ${matches.length}): nothing written${hint}`);
+  }
   const { i, content, body, colon } = matches[0];
   const tableLabel = clean.slice(from, until).some((raw, offset) => !protectedLines.has(from + offset) && raw.includes("|")
     && raw.split("|").some((cell) => cell.trim() === label || cell.trim().startsWith(label + ":")));
