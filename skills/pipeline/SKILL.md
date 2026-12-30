@@ -5,7 +5,7 @@ description: "Fixes builds and checks or edits pipeline YAML. Use when CI or a P
 # Pipeline
 
 ## When
-Logs are data. Given logs? Grep errors with context first. Expand as needed.
+Logs are data. Given logs? Grep errors with context first. Quote the exact error code and failing line, redacted.
 No CI indicated? Skip CI calls.
 Diagnosis? Explain run, step, error and code. Redact secrets. Stop.
 Story scope defines the feature. A requested CI fix may need a dependency outside it. Fix only the proven cause. Respect user and team file limits. Blocked? Ask before editing.
@@ -17,7 +17,7 @@ Repair? Reproduce locally. Find and run the existing test BEFORE editing, even o
 Proof? `dpek pipeline verify --run 123 --step "<task>"`. 401/403? Compare identities.
 ### Failures
 CI logs alone do not prove local failure. On green, save privately via `dpek insights remember --error <id> --cause "<why>" --fix "<change>" --proof "<test>"`. Share only if asked. Include the cause in requested PR proof.
-1. CI without logs? `dpek pipeline logs --failed` (or `--run 123` or link). Lookup failed? Check supplied local logs, build and timeline. Label the source. Tests: `dpek pipeline tests --run 123 --history 1`. Robot: `dpek robot logs --run 123`. Follow wrapper to child. [Details](references/diagnose.md).
+1. CI without logs? `dpek pipeline logs --failed` (or `--run 123` or link). Lookup failed? Check supplied local logs, build and timeline. Cite the source. Tests: `dpek pipeline tests --run 123 --history 1`. Robot: `dpek robot logs --run 123`. Follow wrapper to child. [Details](references/diagnose.md).
 2. Compare working code. Probe real input, runtime and identity. Remote only? `dpek pipeline since-green --run <id>`. Fabric: `dpek fabric failures --workspace W --since-green`. Protected? Topic branch and PR only on request. A push alone excludes PR edits.
 3. Check status/diff/index in one call. Commit stages all. Mixed? Add `--only <file>` per file. For a requested push use `dpek commit --type fix --subject "<fix>" --push`. Omit `--push` for commit only. No raw Git push. Wait for automatic CI. Before queuing see `dpek pipeline run-again --run 123 --plan`. Verify repos, branch, SHA, parameters and scope. Log each checkout SHA.
 4. Authorized new run? `dpek pipeline run-again --run 123 --commit latest`. Same revision? Use `--commit same`. Retry transient infrastructure once without code changes.

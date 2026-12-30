@@ -131,6 +131,7 @@ it("keeps daily checks in the existing skills and links the detailed read-only p
     workshop: "--like", pr: "--after-merge", admin: "one field", fabric: "dpek fabric auth status",
     story: "--dry-run", test: "dpek pipeline verify",
   })) expect(skill(name), name).toContain(needle);
+  expect(skill("pipeline")).toContain("exact error code and failing line, redacted");
   for (const [name, file, needles] of [
     ["code", "impact", ["--references", "--keep", "--only"]],
     ["test", "preflight", ["baseline", "temporary", "restore"]],
