@@ -139,6 +139,8 @@ it("keeps daily checks in the existing skills and links the detailed read-only p
   const scope = skill("test").split("## Steps")[0];
   expect(scope).toContain("Choose one unless asked for both.");
   expect(scope).toContain("Stop at that component. No chain.");
+  expect(scope).toContain("Run the component directly");
+  expect(skill("research")).toContain("Separate support from live verification");
   expect(skill("test")).toContain("Omit for plain text.");
   expect(skill("pr")).toContain("general observation or plain text");
   expect(skill("pr")).toContain("Run a safe local check for requested proof.");
