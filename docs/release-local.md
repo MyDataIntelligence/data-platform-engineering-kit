@@ -58,7 +58,7 @@ thresholds. See [benchmarks](benchmarks.md) for experimental measurements of age
 ## Verify after publishing
 
 If npm accepts the upload but the version is briefly missing, verification retries only that exact
-version and its archive for up to six minutes. Reads start immediately and then back off from five to
+version and its archive for up to fifteen minutes. Reads start immediately and then back off from five to
 thirty seconds apart. The download checks the registry's SHA512 integrity and
 the tested archive's SHA256. A malformed response, failed authentication or hash mismatch stops verification.
 

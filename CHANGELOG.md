@@ -23,6 +23,7 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 - `dpek guidelines show` recommends extending the nearest suitable test suite and preserving its existing assertions.
 - A failed `dpek data compare` now explains when several keys in one column have a higher share of nulls. The message shows both the number of affected columns and the number of key and column pairs.
 - Shorter agent instructions and skill descriptions cover starting a story, local edits, review requests and build monitoring.
+- After npm accepts a release, verification allows up to fifteen minutes for the exact version and archive to appear. Only missing reads are retried.
 
 ## 1.6.1
 
