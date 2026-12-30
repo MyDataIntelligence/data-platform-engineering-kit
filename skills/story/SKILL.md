@@ -17,7 +17,7 @@ Preparing a story for development uses Start. “Begin aan”, “start” or �
 ### Refine ("verfijn 123", /refine)
 Comment only? `dpek workitem comment --id 123 --text-file c.md`. Return link. Leave fields alone.
 
-`dpek story show --id 123 --draft-file`. Keep draft path, `## ` headings and scope. Testable facts. List unknowns. Never invent requirements. "direct", "zet het er meteen in": apply at once; "vragen", "met vragen", "interactief": [vragen](references/vragen.md); else preview via `--dry-run` and [details](references/details.md). Show all sections and destinations for one approval. `dpek story refine --id 123 --body-file <file> [--rev N]`; one line: link, changed sections; stop. Template "nu-straks build-up": [nu-straks](references/nu-straks.md).
+`dpek story show --id 123 --draft-file`. Create the file at that new path. Keep `## ` headings and scope. Testable facts. List gaps. Never invent requirements. "direct", "zet het er meteen in": apply now; "vragen", "met vragen", "interactief": [vragen](references/vragen.md); else preview via `--dry-run` and [details](references/details.md). Show all sections and destinations for one approval. `dpek story refine --id 123 --body-file <file> [--rev N]`; one line: link, changed sections; stop. Template "nu-straks build-up": [nu-straks](references/nu-straks.md).
 
 ### Start ("start story 123", "begin aan story 123", /start)
 Start alone sets branch, link and state. Use `dpek story start --id 123` (`--repos a,b` for several repos, `--base <b>` only when named). Report branch, base and state. STOP before code, commits or PR. Existing branch? `dpek story link --id 123`.

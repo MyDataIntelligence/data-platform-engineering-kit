@@ -96,6 +96,7 @@ describe("OpenCode 2 skill catalogue", () => {
     expect(research.indexOf("No probes")).toBeLessThan(research.indexOf("dpek probe "));
     expect(implementation).not.toContain("Add boundary tests in a new file");
     expect(story).toContain("dpek workitem comment --id 123 --text-file");
+    expect(story).toContain("`dpek story show --id 123 --draft-file`. Create the file at that new path.");
     expect(implementation).toContain("Run exact example inputs. Print I/O and units.");
     expect(story).toContain("Any start can push and link, even with `--work` or `--context`.");
     expect(implementation).toContain("No start or remote writes. Even `--work` can push.");
