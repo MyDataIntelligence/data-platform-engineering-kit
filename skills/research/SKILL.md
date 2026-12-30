@@ -1,20 +1,21 @@
 ---
 name: research
-description: "Probes feasibility and locates Terraform resources. Use when asked what Fabric, Azure DevOps, dbt or CI/CD can do, 'kan ik in Fabric ...', 'kan een pipeline een notebook starten', 'is het mogelijk om', 'werkt X samen met Y', 'zoek uit of', 'hoe zou dat kunnen', 'can I ... from a pipeline', 'is it possible to', '/kan-dit', '/can-it'. Verify with dpek probes and save a report. In Terraform, 'where is this defined in Terraform', 'what does this change touch', 'waar staat de state', 'moet er een plan komen'."
+description: "Checks feasibility and locates Terraform resources. Use when asked what Fabric, Azure DevOps, dbt or CI/CD can do, 'kan ik in Fabric ...', 'kan een pipeline een notebook starten', 'is het mogelijk om', 'werkt X samen met Y', 'zoek uit of', 'hoe zou dat kunnen', 'can I ... from a pipeline', 'is it possible to', '/kan-dit', '/can-it'. Respect source limits. In Terraform, 'where is this defined in Terraform', 'what does this change touch', 'waar staat de state', 'moet er een plan komen'."
 ---
 # Research: is this possible? Where is it in Terraform?
 
 ## When
-A question about what Fabric, Azure DevOps, dbt or CI/CD can do: research it with the CLI, never from memory. A yes/no question in the conversation: one probe, answer in the chat; the report and `research save` only for "zoek uit", "onderzoek", /kan-dit or a question that is the whole request. Or where something is defined in Terraform. Do not read `team.yaml`.
+Local sources only, offline or “geen API-aanroepen”? Use only the supplied material. No probes, web, API calls or trial runs.
+Check feasibility in Fabric, Azure DevOps, dbt or CI/CD from evidence. Answer brief follow-ups in chat. Save a report for "zoek uit", "onderzoek", /kan-dit or a standalone request. Also locate Terraform definitions. Skip `team.yaml`.
 
 ## Steps
 ### Is this possible ("kan dit?", /kan-dit)
-1. If limited to supplied sources, use those alone. Otherwise probe read-only with one or two commands: `dpek probe api --get <docs url>` (prints the page's main text), `dpek probe fabric capacity --feature <name>`, `dpek probe fabric endpoint workspaces/{workspace}/<path>`, `dpek probe devops feature pipelines`. Add Microsoft Learn sources with a link.
-2. Write one temporary `report.md` outside the repo and its research archive using your file-write tool, in the team language with exactly these headings (no template call needed): `# <question>`, `## Verdict` (Ja/Nee/Deels), `## Hoe`, `## Bewijs` (probe command and YES/NO/UNKNOWN), `## Waar hoort het: Fabric, DevOps/CI-CD of beide?` (`### Fabric`, `### Azure DevOps`, `### Samen`, ending "Advies: ..."; see [where](references/where.md)), `## Bronnen` (link and date), `## Grenzen en risico's`, `## Inschatting inspanning`, `## Open vragen`. Mark what has no source `niet geverifieerd`.
+1. Offline, quote the local source and say what remains unverified. Only when allowed, use one or two read-only probes such as `dpek probe api --get <docs url>` (prints the page's main text), `dpek probe fabric capacity --feature <name>`, `dpek probe fabric endpoint workspaces/{workspace}/<path>`, `dpek probe devops feature pipelines`. Link any Learn pages used.
+2. Write one temporary `report.md` outside the repo and its research archive using your file-write tool, in the team language with exactly these headings (no template call needed): `# <question>`, `## Verdict` (Ja/Nee/Deels), `## Hoe`, `## Bewijs` (local evidence or probe and YES/NO/UNKNOWN), `## Waar hoort het: Fabric, DevOps/CI-CD of beide?` (`### Fabric`, `### Azure DevOps`, `### Samen`, ending "Advies: ..."; see [where](references/where.md)), `## Bronnen` (link and date), `## Grenzen en risico's`, `## Inschatting inspanning`, `## Open vragen`. Mark what has no source `niet geverifieerd`.
 3. Always last: `dpek research save --file report.md`. It checks the headings and prints `saved <path>`. The task is not done before that line; a report only in the chat counts as not done. `--wiki <page>` only when the user asked for the wiki.
 4. Answer in the chat with the verdict and the "how" in a few lines and the saved path. A proof of concept is a separate request.
 
-Example: "Kan een DevOps-pipeline een Fabric-notebook starten?"
+Online example for “Kan een DevOps-pipeline een Fabric-notebook starten?”
 ```sh
 dpek probe api --get https://learn.microsoft.com/fabric/data-engineering/notebook-public-api
 dpek research save --file report.md
@@ -28,6 +29,6 @@ Find and explain, never apply: [terraform](references/terraform.md). Never run `
 Probes use the user's sign-in and print YES, NO or UNKNOWN with the status; a docs page gives its main text. Repository list, clone folder, pipeline names and run state.
 
 ## If it fails
-A source reports a monthly quota limit? Stop repeating that lookup. Use accessible primary documentation and mark what remains unverified. Not signed in: `dpek doctor`. UNKNOWN is not NO: report a 403 as open. A missing heading: save names it, add it and save again. Never invent file names, resource names or plan output.
+A source reports a monthly quota limit? Stop repeating that lookup. Stay within the allowed sources. Mark gaps. Not signed in: `dpek doctor`. UNKNOWN is not NO: report a 403 as open. A missing heading: save names it, add it and save again. Never invent file names, resource names or plan output.
 
 Done is done: no closing question (gokje excepted).

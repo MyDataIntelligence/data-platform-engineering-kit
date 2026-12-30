@@ -88,6 +88,12 @@ describe("OpenCode 2 skill catalogue", () => {
     expect(implementation).toContain("“Begin aan” or “start” alone? Use `story` and stop after branch setup.");
     expect(implementation).toContain("Keep original tests. Add boundary cases to the nearest suite.");
     expect(implementation).toContain("dpek impact --scope");
+    expect(implementation.split("## Steps")[0]).toContain("Do not ask again for a requested commit, push or PR.");
+    expect(implementation).toContain("After tests, only publish what was requested.");
+    const research = compact.find((e) => e.rel === "research/SKILL.md")!.content;
+    expect(research.split("## Steps")[0]).toContain("No probes, web, API calls or trial runs.");
+    expect(research).toContain("quote the local source");
+    expect(research.indexOf("No probes")).toBeLessThan(research.indexOf("dpek probe "));
     expect(implementation).not.toContain("Add boundary tests in a new file");
     expect(story).toContain("dpek workitem comment --id 123 --text-file");
     expect(implementation).toContain("Run exact example inputs. Print I/O and units.");

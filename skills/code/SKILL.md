@@ -5,7 +5,7 @@ description: "Implements stories, checks guidelines and commits. Use when asked 
 # Code, guidelines and commits
 
 ## When
-Respect file limits. Failing test? Run locally BEFORE editing. Wording? Show it, commit once approved.
+Respect file limits. Reproduce failures first. Wording only? Show it. Do not ask again for a requested commit, push or PR.
 
 ## Steps
 ### Commit ("commit", /commit)
@@ -15,8 +15,8 @@ Unknown diff? `dpek commit --preview`. Team language.
 dpek commit --type <feat|fix|docs|test|chore|refactor> --subject "<what changed>" [--push]
 ```
 
-Stages all. Check status/diff/index first in one call. Preserve unrelated work. Mixed? Add `--only <file>` per file. Scratch outside repo. Commit or push only on request after tests. Only if the entire set was requested add `--all-repos`. `--no-verify` only on explicit approval.
-Transient failure? Check HEAD and clean tree. If authorized retry once in that repo. Verify uncertain writes first. Never repeat a push.
+Stages all. Check status/diff/index first in one call. Preserve unrelated work. Mixed? Add `--only <file>` per file. Scratch outside repo. After tests, only publish what was requested. Only if the entire set was requested add `--all-repos`. `--no-verify` only on explicit approval.
+Transient failure? Check HEAD and tree. If authorized retry once in that repo. Verify uncertain writes first. Never repeat a push.
 
 ### Multiple repos
 `dpek impact --scope` per repo. Check signatures and tests. No new files? `--no-new`. Set PRs? `dpek commit --pr --all-repos --subject "<what>" --body-dir <dir>` with one `<repo>.md` per changed repo. Verify links.
