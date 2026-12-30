@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 ## 1.7.0
 
+- Mijn kennis shows each error's linked private notes, cause, fix and recorded retest. Find a failure by solution text or save a private solution from the selected error with VS Code extension 1.1.1.
 - OpenCode 2 shows the current task, next step, criteria and budget. Click the run, PR or story to open it. Start a blank tab with `/dpek-nieuw` or carry a summary into the next chat with `/dpek-verder`.
 - Click the budget or use `/dpek-budget` to change it. `dpek budget edit --usd 5` keeps the first reading. Separate tabs in one directory retain their own limits.
 - A sidebar refresh reads PR checks and open threads once and leaves the PR description unchanged.

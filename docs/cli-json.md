@@ -705,6 +705,19 @@ Always JSON. A failure is `{"error":{"kind","message"}}` with exit 1; kinds as i
 - `link --id N (--set <folder> | --repo R --branch B)` -> `{ linked:[{repo,branch,added}], prs:[{repo,id,added}] }`; `fix-branch --id N [--repo R] [--base B]` -> `feature/<id>-<slug>` (team.yaml `branches.bugfix` wins when its prefix is in `branches.allowedPrefixes`), pushed and linked
   (else `branchKept` says why). `{deleted{pipeline{id,name},runs,branch,repo},runsKept,branchKept}`.
 
+## Local knowledge
+
+`dpek insights recall [--kind error|private|suggestion|history] [--query text] [--page N] --json`
+returns `{ entries, total, page }` with up to 50 entries per page. Each entry has `title`, `detail` and `source`.
+For errors, use `errorId`, `errorSource`, `count`, `notes` (number of linked private notes), `status` (the original
+error record) and `resolution` (`open`, `note`, `private`, `local` or `team`). A private note can carry the matching
+`errorId`. Only a current ID or its recorded predecessor establishes the link. Treat details, including any proof,
+as private, user-supplied text. A saved retest does not update the publication status.
+
+`dpek insights remember --error <id> --solution-file <file> --json` accepts a local JSON object with three
+nonempty single-line strings `cause`, `fix` and `proof`. It returns a local receipt in `entries`. Keep temporary
+files outside the repository and remove them after use.
+
 ## Team settings: `dpek team show|validate|preview|edit|init --json`
 
 The extension's `dpek.bar.team*` commands run these and pass the JSON on; a failure is `{ "error": { kind, message } }` like the repository browser.
