@@ -62,6 +62,29 @@ expected result, and leaves the last column to the author. `dpek workshop start 
 to choose what is optional from. `dpek workshop start --series <slug> --guide` adds the reference page `Handleiding` (terms, how
 the parts connect, management, problems). All items of a series share one prefix, so `cleanup` removes them together.
 
+## Check a series
+
+```sh
+dpek workshop check --series practice --json
+dpek workshop check --series practice --like 01
+dpek workshop check --series practice --live --wiki team.wiki --json
+```
+
+The local check covers the overview, all known lessons, the guide and extras. It continues when a draft is missing.
+It lists gaps in lesson numbering, validation errors, remarks and screenshot registers. The register records what
+the author marked as made, placed, checked or blocked. Read open items even if the form passes.
+
+Choose a model lesson with `--like 01`. DPEK compares collapsed assignments, tooltips, expected outcomes, images
+and filled answers in the local Markdown. If every assignment has an element in the example, each assignment needs
+it. Otherwise DPEK checks for it once per lesson. The check allows different wording, subjects and assignment counts.
+An unreadable example or a structural gap is reported. Verify the actual lesson content separately.
+
+The live check also reads the wiki tree once and one page per local work folder. It flags pages without a folder.
+`source` compares local Markdown with the last pull or publish. `live` compares wiki text with its own baseline
+because publishing replaces paths. An older folder can lack a baseline. Preserve local edits before pulling.
+Missing lessons, gaps, local errors or an incomplete live comparison give a nonzero exit after the report.
+The check never uploads files, replays a command, or verifies a browser rendering.
+
 ## Testing again
 
 `dpek workshop record --id <slug> --step <N|result> --run "<command>" --expect "<count or status>"` runs a command of the

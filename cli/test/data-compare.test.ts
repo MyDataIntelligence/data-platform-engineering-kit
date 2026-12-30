@@ -165,6 +165,33 @@ describe("data compare", () => {
     }
   });
 
+  it("distinguishes null counts on stderr without changing JSON or disclosing data", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "dpek-data-"));
+    const out: string[] = [], err: string[] = [];
+    const ctx = { cwd, out: (s: string) => out.push(s), err: (s: string) => err.push(s) } as Ctx;
+    try {
+      const before = ["private-a", "private-b"].map(privateKey => ({ privateKey, privateField: "private-value" }));
+      const after = before.map(row => ({ ...row, privateField: null }));
+      const a = join(cwd, "a.json"), b = join(cwd, "b.json");
+      writeFileSync(a, JSON.stringify(before));
+      writeFileSync(b, JSON.stringify(after));
+      const args = ["compare", "--key", "privateKey", "--before", a, "--after", b];
+      await expect(run([...args, "--json"], ctx)).rejects.toThrow(/^data comparison failed: nullRegressions$/);
+      expect(out).toEqual([JSON.stringify(compareData(before, after, { key: "privateKey" }))]);
+      expect(err).toEqual(["dpek: Distinct affected columns (nullRegressions) = 1. Key/column pairs with a higher null share (nullRegressionPairs) = 2."]);
+      const { dir } = makeRepo();
+      write(dir, TEAM_FILE, "language: nl\n");
+      await expect(run(args, { ...ctx, cwd: dir })).rejects.toThrow(/^datavergelijking mislukt: nullRegressions$/);
+      expect(err[1]).toBe("dpek: Verschillende getroffen kolommen (nullRegressions) = 1. Combinaties van sleutel en kolom met een hoger aandeel nulls (nullRegressionPairs) = 2.");
+      expect([...out, ...err].join("\n")).not.toContain("private");
+      writeFileSync(b, JSON.stringify([after[0], before[1]]));
+      await expect(run(args, ctx)).rejects.toThrow(/^data comparison failed: nullRegressions$/);
+      expect(err).toHaveLength(2);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("shows only row counts and nonzero metrics in text, including zero-row snapshots, retaining all JSON metrics", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "dpek-data-"));
     const out: string[] = [];

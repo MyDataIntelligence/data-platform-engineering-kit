@@ -17,3 +17,12 @@ branch. Do not ask for ids or tokens.
 
 Rules: never ACC or PRD; `--apply` only on the user's request and only on the branch's feature workspace. Report each failed step
 with the `|` lines under it (they say why); `log:` has all of its output. Details: `docs/preflight.md` of dpek.
+
+## Temporary tests
+Record the baseline per repo (HEAD, existing diff and staged paths), item, workspace and relevant settings. Keep the
+test isolated on an authorised feature target. List each temporary edit and how to restore it before making it.
+Capture the expected failure, fix and subsequent result for the same input. Link each remote check to the tested
+commit and task via `dpek pipeline verify --run 123 --step "<task>"`. Mark missing or skipped evidence explicitly.
+Even on failure, compare the live values with the temporary ones. Only restore changes you made that still match.
+Preserve concurrent edits. Check `dpek impact --scope` and the live target afterwards. Report any remaining differences,
+links and unknowns. Keep proof from a temporary revision separate from proof of the final code.

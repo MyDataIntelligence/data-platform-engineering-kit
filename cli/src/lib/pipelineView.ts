@@ -2,11 +2,12 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { AdoClient, branchRef, parseRemote, shortBranch, type AdoRemote } from "./ado.js";
+import { AdoClient, branchRef, matchesAddress, parseRemote, shortBranch, type AdoRemote } from "./ado.js";
 import { makeAuth } from "./auth.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { remoteUrl } from "./git.js";
+import { runCommit, validSha } from "./pipeline.js";
+import { freshBranchRef, freshRefSha, remoteUrl } from "./git.js";
 import { findLinks, readableLog, type ReadableLog } from "./pipelineLog.js";
 import { readUtf8, refuseNeverTouchPipelineAt } from "./team.js";
 
@@ -864,6 +865,69 @@ async function activePr(client: AdoClient, b: RawBuild): Promise<{ id: number; w
   } catch {
     return null;
   }
+}
+
+/** Check only the selected task's chain. Unrelated jobs may legitimately be skipped. */
+function taskChainError(records: Rec[], task: Rec): string | undefined {
+  const byId = new Map<string, Rec | null>();
+  for (const record of records) byId.set(record.id, byId.has(record.id) ? null : record);
+  const seen = new Set<string>();
+  let row: Rec | undefined | null = task;
+  while (row) {
+    if (!row.id || !/^[\w.:-]+$/.test(row.id) || !byId.get(row.id) || seen.has(row.id)) return "invalid timeline identity";
+    seen.add(row.id);
+    const state = recState(row);
+    if (state !== "succeeded" || row.errorCount) return `${row.type.toLowerCase()} ${state}${row.errorCount ? " with errors" : ""}`;
+    if (!row.parentId) return row === task ? "task job unknown" : undefined;
+    row = byId.get(row.parentId);
+    if (seen.size === 1 && row?.type !== "Job") return "task job unknown";
+  }
+  return "task parent unknown";
+}
+
+/** A green run alone says nothing about a particular task. Read just the build, its timeline and, for a PR, the source commit. */
+export async function pipelineVerify(ctx: Ctx, o: { run: number; step: string; branch?: string; commit?: string } & RunPlace) {
+  const local = o.commit === undefined || o.commit === "HEAD";
+  const dir = o.repoDir ?? ctx.cwd;
+  const expected = local ? freshRefSha(dir, "HEAD") : o.commit;
+  if (!validSha(expected)) throw new DpekError("give --commit with the full source SHA or run from the source checkout");
+  const ref = local ? freshBranchRef(dir) : undefined;
+  const expectedBranch = o.branch !== undefined ? shortBranch(o.branch) : ref ? shortBranch(ref) : null;
+  if (expectedBranch !== null && (!expectedBranch.trim() || expectedBranch.startsWith("refs/")))
+    throw new DpekError("give a source branch with --branch");
+  const client = await runClient(ctx, o);
+  const remote = local && o.project ? remoteOf(dir) : client.remote;
+  const b = await client.get<RawBuild>(`build/builds/${o.run}`);
+  if (b.id !== o.run) throw new DpekError("the returned build does not match the requested run");
+  const isMerge = b.sourceBranch?.startsWith("refs/pull/");
+  const branch = isMerge ? shortBranch(b.triggerInfo?.["pr.sourceBranch"] ?? "") || null
+    : b.sourceBranch?.startsWith("refs/heads/") ? shortBranch(b.sourceBranch) : null;
+  const [records, sha] = await Promise.all([
+    client.get<{ records?: Rec[] }>(`build/builds/${o.run}/timeline`).then(t => Array.isArray(t.records) ? t.records : undefined).catch(() => undefined),
+    validSha(b.sourceVersion) ? runCommit(client, b).catch(() => undefined) : undefined,
+  ]);
+  const sourceCommit = validSha(sha) && (isMerge || b.reason !== "pullRequest") ? sha : null;
+  const state = runState(b);
+  const matches = records?.filter(r => r.type === "Task" && (r.name === o.step || r.id === o.step)) ?? [];
+  const task = matches.length === 1 ? matches[0] : undefined;
+  const taskError = task && records ? taskChainError(records, task) : undefined;
+  const step = task ? { id: task.id, name: task.name, state: recState(task),
+    webUrl: /^[\w.:-]+$/.test(task.id) && /^[\w.:-]+$/.test(task.parentId ?? "") ? recUrl(client, o.run, task, task.parentId ?? undefined) : runUrl(client, o.run) } : null;
+  const reasons: string[] = [];
+  if (remote.org.toLowerCase() !== client.remote.org.toLowerCase() || remote.project.toLowerCase() !== client.remote.project.toLowerCase()
+    || (remote.repo && (!b.repository?.name || !matchesAddress(remote.repo, b.repository.id ?? "", b.repository.name))))
+    reasons.push("repository differs or is unknown");
+  if (expectedBranch !== null && expectedBranch !== branch) reasons.push(branch ? "different source branch" : "source branch unknown");
+  if (expected.toLowerCase() !== sourceCommit?.toLowerCase()) reasons.push(sourceCommit ? "different source commit" : "source commit unknown");
+  if (state !== "succeeded") reasons.push(`run ${state}`);
+  if (!step) reasons.push(!records ? "timeline unavailable" : matches.length ? "ambiguous task, use its id" : "task missing");
+  else if (taskError) reasons.push(taskError);
+  if (local && (freshRefSha(dir, "HEAD") !== expected || freshBranchRef(dir) !== ref)) reasons.push("checkout moved during verification");
+  return {
+    verified: !reasons.length, reasons, run: o.run, state, pipeline: b.definition?.name ?? null, repo: b.repository?.name ?? null,
+    expectedCommit: expected, expectedBranch, sourceCommit, builtCommit: b.sourceVersion ?? null, branch, expectedStep: o.step, step,
+    webUrl: runUrl(client, o.run),
+  };
 }
 
 /** `dpek pipeline show --run N`: one run in one answer (tree, trigger, parameters, variables, summary). */

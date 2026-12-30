@@ -89,8 +89,8 @@ export function parseKinds(s: string | undefined): SearchKind[] {
   if (!s) return [...SEARCH_KINDS];
   const alias: Record<string, SearchKind> = { log: "logs", "pipeline-logs": "logs", repositories: "repos", repo: "repos", file: "files", code: "text", branch: "branches", items: "workitems", stories: "workitems", "work-items": "workitems", pr: "prs", "pull-requests": "prs", pullrequests: "prs", wikis: "wiki", pipeline: "pipelines" };
   const out: SearchKind[] = [];
-  for (const raw of s.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)) {
-    const k = ([...SEARCH_KINDS, ...EXTRA_KINDS] as readonly string[]).includes(raw) ? (raw as SearchKind) : alias[raw];
+  for (const raw of s.split(/[,\s]+/).map((x) => x.toLowerCase()).filter(Boolean)) {
+    const k = ([...SEARCH_KINDS, ...EXTRA_KINDS] as readonly string[]).includes(raw) ? (raw as SearchKind) : Object.hasOwn(alias, raw) ? alias[raw] : undefined;
     if (!k) throw new BrowseError("badInput", `unknown kind '${raw}'; kinds: ${[...SEARCH_KINDS, ...EXTRA_KINDS].join(", ")}`);
     if (!out.includes(k)) out.push(k);
   }

@@ -1,6 +1,6 @@
 ---
 name: fabric
-description: "Looks at, runs, explains, changes and commits Microsoft Fabric items with dpek. Use when a question or task is about Microsoft Fabric (workspace, notebook, pipeline, lakehouse, run): 'wat staat er in mijn workspace', 'draai notebook X', 'draai hem en wacht', 'waarom faalde de run', 'mijn notebook is rood', 'zet de parameter op ...', 'commit de workspace naar git', 'what is in my workspace', 'run notebook X and wait', 'why did the run fail', 'change the notebook and rerun', 'wat is er veranderd sinds de laatste groene run', 'why did it fail now', 'welke commit draait in test', 'parameter.yml'. No Fabric connector or tool is needed: run `dpek fabric ...` in the shell (dpek is on the PATH; `dpek fabric --help` lists the commands), also when this skill file cannot be read."
+description: "Inspects, runs, diagnoses, edits and commits Fabric items. Use when asked about Microsoft Fabric workspaces, notebooks, pipelines, lakehouses or runs, e.g. 'wat staat er in mijn workspace', 'draai notebook X', 'draai hem en wacht', 'waarom faalde de run', 'mijn notebook is rood', 'zet de parameter op ...', 'commit de workspace naar git', 'what is in my workspace', 'run notebook X and wait', 'why did the run fail', 'change the notebook and rerun', 'wat is er veranderd sinds de laatste groene run', 'why did it fail now', 'welke commit draait in test', 'parameter.yml'. Use shell `dpek fabric ...` (`dpek fabric --help`) even if the skill is unreadable. No connector needed."
 ---
 # Fabric: one command per task
 
@@ -31,7 +31,7 @@ Example: `dpek fabric item edit --workspace DEV-test-project --item nb_orders --
 Ids, the token, waiting, the root cause, a commit message.
 
 ## If it fails
-The error gives the one usage line or a "did you mean". ACC/PRD writes are refused without `--allow-env`. 403: no access. Not signed in: `az login`. No port 1433: `sql` uses Livy. Else: `dpek fabric help`, [reference](references/fabric-commands.md).
+The error gives the one usage line or a "did you mean". ACC/PRD writes are refused without `--allow-env`. 401/403? `dpek fabric auth status`. Compare caller and workspace roles. UI help? Give one field and a safe example, never submit. Not signed in: `az login`. No port 1433: `sql` uses Livy. Else: `dpek fabric help`, [reference](references/fabric-commands.md).
 
 Look it up with dpek yourself (same login). If that fails, quote the error and say what you tried.
 

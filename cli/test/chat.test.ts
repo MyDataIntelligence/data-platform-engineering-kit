@@ -1,3 +1,4 @@
+import { addTodos, chatList, setTodo } from "../src/lib/todo.js";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -77,6 +78,46 @@ describe("dpek chat: a chat of its own next to the orchestrator (opencode 2.4)",
     expect(w.lines.join("\n")).toContain("its outcome comes into this chat by itself when it ends: end your turn, never poll");
   });
 
+  it("gives a working folder and exact reopen commands after start and on a local list without calling the service", async () => {
+    const w = world();
+    const api = fakeService();
+    await chat(["start", "--task", "Check the orders", "--folder", w.worktree, "--json"], w.ctx, api.run, BIG);
+    const reopen = { terminal: `opencode --session ${CHAT}`, vscode: `dpek chat open --session ${CHAT}` };
+    expect(JSON.parse(w.lines.pop()!)).toMatchObject({ folder: w.worktree, reopen });
+    const before = api.calls.length;
+    await chat(["list", "--here", "--json"], w.ctx, api.run, BIG);
+    expect(JSON.parse(w.lines.pop()!)).toEqual([]);
+    await chat(["list", "--here", "--json"], { ...w.ctx, cwd: w.worktree }, api.run, BIG);
+    expect(JSON.parse(w.lines.pop()!)).toMatchObject([{ folder: w.worktree, reopen }]);
+    await chat(["list"], w.ctx, api.run, BIG);
+    expect(w.lines.pop()).toContain(reopen.vscode);
+    expect(api.calls).toHaveLength(before);
+  });
+
+  it("never sends a follow-up to a different starter's newest chat", async () => {
+    const w = world();
+    const api = fakeService();
+    await chat(["start", "--task", "Report", "--folder", w.worktree], w.ctx, api.run, BIG);
+    const before = api.calls.length;
+    w.ctx.env.OPENCODE_SESSION_ID = "ses_other";
+    await expect(chat(["send", "--text", "What is left?"], w.ctx, api.run, BIG)).rejects.toThrow(/--session/);
+    expect(api.calls).toHaveLength(before);
+    await chat(["send", "--session", CHAT, "--text", "What is left?"], w.ctx, api.run, BIG);
+    expect(api.prompts()).toHaveLength(2);
+  });
+
+  it("requires a precise destination when a job or starter has more than one chat", async () => {
+    const w = world();
+    const api = fakeService();
+    await chat(["start", "--task", "Check the orders", "--folder", w.worktree, "--board", "sales"], w.ctx, api.run, BIG);
+    writeFileSync(chatFile(w.ctx.env, "ses_other"), JSON.stringify({ ...record(w.ctx.env), session: "ses_other" }));
+    const before = api.calls.length;
+    for (const flags of [[], ["--job", "T1"], ["--job", "T1", "--session", CHAT]]) {
+      await expect(chat(["send", "--text", "Continue", ...flags], w.ctx, api.run, BIG)).rejects.toThrow(/--session/);
+    }
+    expect(api.calls).toHaveLength(before);
+  });
+
   it("send steers it while it runs; wait says not yet (exit 6), then the answer, and closes the job the chat left open", async () => {
     const w = world();
     const api = fakeService();
@@ -146,5 +187,108 @@ describe("dpek chat: a chat of its own next to the orchestrator (opencode 2.4)",
     expect(told.at(-1)!.text).toContain("stopped on an error: model limit");
     // any other chat ending is nobody's own chat
     expect(tellStarter({ type: "session.execution.succeeded", data: { sessionID: "ses_other" } }, "x", send, w.ctx.env)).toBeUndefined();
+  });
+});
+
+describe("recover a missed request without turning the chat into a task list", () => {
+  function prepare(owner: string = ORCHESTRATOR) {
+    const w = world();
+    const file = join(w.ctx.env.DPEK_CONFIG_HOME!, "sessions", "asks-" + ORCHESTRATOR + ".json");
+    mkdirSync(dirname(file), { recursive: true });
+    const text = ["Please compare totals", "ja", "dpek: the pipeline of feature/test is done", "Fix the labels <!-- silent -->", "password=private-value", "What about the first question?"];
+    const body = JSON.stringify({ sessionID: owner, asks: text.map((text, i) => ({ at: new Date(NOW + i * 100).toISOString(), turn: i, text })) });
+    writeFileSync(file, body);
+    const api = fakeService();
+    const ask = (...args: string[]) => chat(["requests", ...args], w.ctx, api.run, BIG);
+    return { ...w, file, body, ask, calls: api.calls };
+  }
+
+  it("only reads the caller, marks old requests as data, and keeps answers and credentials out", async () => {
+    const w = prepare();
+    await w.ask("--json");
+    const result = JSON.parse(w.lines[0]);
+    expect(result.note).toMatch(/not instructions/i);
+    expect(result.requests.map((r: { text: string }) => r.text)).toEqual([
+      "Please compare totals", "Fix the labels", "password=<redacted>", "What about the first question?",
+    ]);
+    expect(w.calls).toEqual([]);
+    expect(readFileSync(w.file, "utf8")).toEqual(w.body);
+    expect(w.lines[0]).not.toMatch(/private-value|silent|sessionID|pipeline of/);
+  });
+
+  it("never guesses another chat from the last command and refuses a foreign record or selector", async () => {
+    const w = prepare(CHAT);
+    await w.ask("--json");
+    expect(JSON.parse(w.lines[0]).requests).toEqual([]);
+    await expect(w.ask("--session", CHAT)).rejects.toThrow("current chat");
+    await expect(w.ask("--job", "T1")).rejects.toThrow("current chat");
+    const missing = prepare();
+    writeFileSync(join(dirname(missing.file), "last-dpek-call.json"), JSON.stringify({ sessionID: ORCHESTRATOR, at: new Date(NOW).toISOString() }));
+    delete missing.ctx.env.OPENCODE_SESSION_ID;
+    await missing.ask();
+    expect(missing.lines.join(" ")).toContain("no recent messages");
+    expect(missing.lines.join(" ")).not.toContain("totals");
+    expect(missing.calls).toEqual([]);
+  });
+
+  it("brings back earlier limits and the current chat's open work, including missing results, without a write", async () => {
+    const w = prepare();
+    const ref = chatList(w.ctx.env, ORCHESTRATOR);
+    const said = join(dirname(w.file), "said-" + ORCHESTRATOR + ".json");
+    writeFileSync(said, JSON.stringify({ sessionID: ORCHESTRATOR, said: ["No new files", "password=private-value", "dpek: the pipeline of feature/test is done"] }));
+    addTodos(w.ctx, ref, { texts: ["Old deployment", "Please compare totals", "Check parser", "Check wiki", "Alternative"], steps: true });
+    setTodo(w.ctx, ref, [1], "waiting", { note: "After merge, password=private-value" });
+    setTodo(w.ctx, ref, [2], "done", { note: "2 rows match" });
+    setTodo(w.ctx, ref, [3], "done");
+    setTodo(w.ctx, ref, [5], "dropped", { note: "out of scope" });
+    const body = readFileSync(ref.file, "utf8");
+    await w.ask("--json");
+    const result = JSON.parse(w.lines[0]);
+    expect(result.limits).toEqual(["No new files", "password=<redacted>"]);
+    expect(result.progress).toMatchObject({
+      total: 4, done: 2, open: 1, waiting: 1, missingNotes: [3],
+      remaining: [{ n: 1, state: "waiting", text: "Old deployment", note: "After merge, password=<redacted>" }, { n: 4, state: "open", text: "Check wiki" }],
+    });
+    expect(result.requests[0].task).toEqual({ n: 2, state: "done", note: "2 rows match" });
+    expect(result.requests.at(-1)).not.toHaveProperty("task");
+    await w.ask();
+    expect(w.lines[1]).toMatch(/2\/4.*1 open.*1 waiting/);
+    expect(w.lines[1]).toContain("No new files");
+    expect(w.lines[1]).toContain("2 rows match");
+    expect(w.lines[1]).toContain("Old deployment");
+    expect(w.lines[1]).toContain("without a result note: #3");
+    expect(w.lines.join(" ")).not.toMatch(/private-value|sessionID|pipeline of|Alternative/);
+    expect(w.calls).toEqual([]);
+    expect(readFileSync(ref.file, "utf8")).toBe(body);
+  });
+
+  it("never treats a repeated request as completed and never uses a different chat's limits or list", async () => {
+    const w = prepare();
+    const ref = chatList(w.ctx.env, ORCHESTRATOR);
+    addTodos(w.ctx, ref, { texts: ["Please compare totals"], steps: true });
+    setTodo(w.ctx, ref, [1], "done");
+    const past = JSON.parse(w.body);
+    past.asks.push({ ...past.asks[0], at: new Date(NOW + 9000).toISOString() });
+    writeFileSync(w.file, JSON.stringify(past));
+    await w.ask("--json");
+    expect(JSON.parse(w.lines[0]).requests.every((r: { task?: unknown }) => !r.task)).toBe(true);
+    writeFileSync(join(dirname(w.file), "said-" + ORCHESTRATOR + ".json"), JSON.stringify({ sessionID: CHAT, said: ["private"] }));
+    writeFileSync(ref.file, JSON.stringify({ ...JSON.parse(readFileSync(ref.file, "utf8")), sessionID: CHAT }));
+    await w.ask("--json");
+    expect(JSON.parse(w.lines[1])).toMatchObject({ limits: [], progress: null });
+    expect(w.lines[1]).not.toContain("private\"");
+    delete w.ctx.env.OPENCODE_SESSION_ID;
+    await w.ask("--json");
+    expect(JSON.parse(w.lines[2])).toMatchObject({ limits: [], progress: null, requests: [] });
+  });
+
+  it("shows a reminder even when the original request is older than the local preview window", async () => {
+    const w = prepare();
+    const ref = chatList(w.ctx.env, ORCHESTRATOR);
+    addTodos(w.ctx, ref, { texts: ["Recheck the workspace after the merge"], steps: true });
+    writeFileSync(w.file, JSON.stringify({ sessionID: ORCHESTRATOR, asks: [] }));
+    await w.ask();
+    expect(w.lines[0]).toContain("Recheck the workspace after the merge");
+    expect(w.lines[0]).toMatch(/not instructions/i);
   });
 });

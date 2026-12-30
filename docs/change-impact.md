@@ -9,6 +9,30 @@ dpek impact --story 42 --base staging --json
 
 DPEK resolves the target separately in each repository unless you supply a base. The report compares the merge base to the working tree, including committed, staged, unstaged and non-ignored untracked paths. Renames appear as removal plus addition. It uses local refs, so update them first when you need the latest remote changes. A story number selects a local worktree set when available. Without one, check the reported branch and any warning about story association.
 
+For a compact file review use `dpek impact --scope`. It marks new paths with `+`, existing changes with `~`,
+removals with `-` and documentation with `[docs]`. Documentation is a subset of those paths. The JSON view includes
+`added`, `existing`, `deleted`, `documentation` and any blocking errors. Review the index too. A branch diff includes
+work by other authors and does not select files for commit.
+
+## Agreed limits and removed paths
+
+```sh
+dpek impact --scope --no-new --no-docs --max-files 3
+dpek impact --scope --only 'src/**' --only 'test/**' --keep 'src/config.*' --json
+dpek impact --references
+```
+
+Pass only limits you actually agreed on. `--keep` disallows changes to a matching path and `--only` permits changes
+inside the named patterns. The limit covers all changed paths across the selected checkouts, including other people's work.
+A rename counts as two paths. The optional JSON `check` lists violations. Incomplete scope or a broken limit returns
+a nonzero exit after the report. Nothing is staged, reverted or deleted.
+
+`--references` looks for literal paths to deleted or renamed files in local YAML and reports possible references by
+checkout, file and line. It considers relative paths, the repository root and template aliases. It never prints YAML
+lines or evaluates the expressions in them. Skipped files include symlinks, unreadable files and files over 2 MiB.
+Check generated paths, comments, dynamic variables and other repositories separately. A hit is a lead to inspect.
+No hits cannot establish that a remote pipeline still works.
+
 ## How to read the result
 
 - `repos` gives the branch, HEAD, target, merge base, changed paths and deleted paths. HEAD alone does not identify uncommitted changes.

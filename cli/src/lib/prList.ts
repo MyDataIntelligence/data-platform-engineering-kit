@@ -1,4 +1,6 @@
 import { presentation } from "./personalOutput.js";
+import { afterMergeChecks } from "./prActions.js";
+import { withLiveReads } from "./adoCache.js";
 import { getPr, type AdoClient } from "./ado.js";
 import { getThreads } from "./comments.js";
 import { repoClient, type Ctx } from "./context.js";
@@ -174,13 +176,23 @@ const head = (d: string): string => {
   return lines.length > 600 ? `${lines.slice(0, 599)}…` : lines;
 };
 
-export async function prShow(ctx: Ctx, o: { pr: string; json?: boolean }): Promise<string> {
+export async function prShow(ctx: Ctx, o: { pr: string; json?: boolean; afterMerge?: boolean }): Promise<string> {
   // a full link: the PR of the repository it names (any project of the organisation); a number: of this repository
   const place = prClient(ctx, o.pr);
   const { client } = place;
   const id = parsePrRef(o.pr);
-  const pr = (await getPrIn(place, id)) as unknown as RawPr;
+  const pr = (await (o.afterMerge ? withLiveReads(() => getPrIn(place, id)) : getPrIn(place, id))) as unknown as RawPr;
   const base = itemOf(client, pr);
+  if (o.afterMerge) {
+    const phase = pr.status === "completed" ? "review" : pr.status === "active" ? "planned" : pr.status === "abandoned" ? "abandoned" : "unknown";
+    const note = "PR text only. Deployment not verified. These checks do not authorize any action.";
+    const report = afterMergeChecks(pr.description ?? "", loadTeam(ctx.cwd));
+    if (o.json) return JSON.stringify({ id, status: pr.status, target: base.target, url: base.url, phase, note, ...report });
+    return [
+      `!${id} -> ${base.target} (${phase}) · ${base.url}`, note,
+      ...(report.checks.length ? report.checks.map(c => `[${c.checked ? "x" : " "}] ${c.heading} · ${c.text}`) : ["No post-merge list found in the PR description."]),
+    ].join("\n");
+  }
   const [ev, threads] = await Promise.all([
     evaluations(client, id, projectIdOf(pr)).catch(() => []), // a policy hint must not hide the PR
     getThreads(client, id, undefined, true),

@@ -83,7 +83,7 @@ export const withDetailsLink = (body: string, link: string, lang: Lang = "nl"): 
  * group Gerelateerd of Verwijzingen names the related stories; someone else's story gets the short version as a comment and keeps its text
  * (with `replace`: its old text is kept in a comment first); the check reads the build-up back.
  */
-export async function refineWithExtras(c: AdoClient, id: number, x: RefineExtras, bodyFile: string | undefined, refine: (bodyFile: string | undefined) => Promise<string>, bu?: BuildUpRun): Promise<string> {
+export async function refineWithExtras(c: AdoClient, id: number, x: RefineExtras, bodyFile: string | undefined, refine: (bodyFile: string | undefined) => Promise<string>, bu?: BuildUpRun, titleRev?: number): Promise<string> {
   let body = bodyFile ? read(bodyFile) : undefined;
   const comments = x.commentFiles.map((f) => ({ file: f, text: read(f) }));
   const unknown = unknownPlaceholders([body ?? "", ...comments.map((k) => k.text)], x, bu?.replace ? ORIGINAL_KEYS : []);
@@ -189,7 +189,8 @@ export async function refineWithExtras(c: AdoClient, id: number, x: RefineExtras
     }
   }
   if (x.title) {
-    await c.jsonPatch("PATCH", `wit/workitems/${id}`, [{ op: "add", path: "/fields/System.Title", value: x.title }]);
+    const guard = titleRev === undefined ? [] : [{ op: "test", path: "/rev", value: titleRev }];
+    await c.jsonPatch("PATCH", `wit/workitems/${id}`, [...guard, { op: "add", path: "/fields/System.Title", value: x.title }]);
     lines.push(`title: ${x.title}`);
   }
   if (!trace.dryRun) {

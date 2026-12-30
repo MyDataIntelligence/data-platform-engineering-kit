@@ -207,6 +207,10 @@ describe("goal suggest for a small request: do it now, no intake message and no 
     asks("maak story 77 af", "kun je committen en pushen?");
     expect(await main(["goal", "suggest"], w.ctx, commands)).toBe(0);
     expect(w.lines[0]).toBe('small request: do it now (no message, no question): dpek commit --type <type> --subject "<what changed>" --push');
+    // A previous small request cannot direct a new story run.
+    w.lines.length = 0;
+    expect(await main(["goal", "suggest", "--id", "77"], w.ctx, commands)).toBe(0);
+    expect(w.lines.join("\n")).toContain("vraag 1 (Taak)");
     // the last message decides: a bigger one after it gets the intake again
     asks("kun je committen en pushen?", "en maak daarna de story af");
     w.lines.length = 0;
@@ -356,6 +360,6 @@ describe("goal suggest tells a question, a light change and 'ga verder' from a t
 
   it("dpek goal suggest --help names every kind of line it prints", async () => {
     const help = (await helpFor("goal", "suggest")) ?? "";
-    for (const head of ["'question:'", "'go on:'", "'just do it:'", "'light change:'", "'small request: do it now'", "the intake", "--package", "--form", "'zonder vragen'"]) expect(help).toContain(head);
+    for (const head of ["'question:'", "'go on:'", "'just do it:'", "'light change:'", "'small request: do it now'", "'scope:'", "'confirmation:'", "'watch:'", "the intake", "--package", "--form", "'zonder vragen'"]) expect(help).toContain(head);
   });
 });

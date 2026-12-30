@@ -21,6 +21,20 @@ describe("story commands without a git repository", () => {
     expect(JSON.parse(t.lines[0])).toMatchObject({ id: 401, project: "test-project-agile", url: "https://dev.azure.com/ferron-test/test-project-agile/_workitems/edit/401" });
   });
 
+  it("shows the reviewed revision outside a checkout and refuses a superseded proposal", async () => {
+    const t = setup();
+    t.lines.length = 0;
+    expect(await main(["story", "show", "--id", "101", "--json"], t.ctx)).toBe(0);
+    expect(JSON.parse(t.lines[0]).rev).toBe(4);
+    const file = join(tmp(), "draft.md");
+    writeFileSync(file, "## Out of scope\\nReturns.\\n");
+    const cmd = ["story", "refine", "--id", "101", "--body-file", file, "--rev"];
+    expect(await main([...cmd, "3"], t.ctx)).not.toBe(0);
+    expect(t.written).toHaveLength(0);
+    expect(await main([...cmd, "4"], t.ctx)).toBe(0);
+    expect(t.written[0].body[0]).toEqual({ op: "test", path: "/rev", value: 4 });
+  });
+
   it("story refine and template work too; refine writes with the revision test", async () => {
     const t = setup();
     t.lines.length = 0;

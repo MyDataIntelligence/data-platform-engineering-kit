@@ -28,6 +28,8 @@ interface Result {
   reason: "done" | "failed" | "no-checks" | "no-run" | "timeout" | "error" | "stopped";
   message: string;
   failed: boolean;
+  /** Only a terminal --until merged observation has a merge verdict. */
+  merged?: boolean;
   /** with "timeout": where the thing stands now (queued, preparing, tests running, why no build runs) */
   state?: string;
   /** A bounded wait can explain a pending build policy without reporting a completed outcome. */
@@ -49,11 +51,11 @@ export interface BranchPipelineOutcome {
 }
 
 const USAGE =
-  "usage: dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n|link> | --branch <b> | --id <story> | --board <name> | --tests (each may repeat) [--first | --all] [--until done|comment|vote] [--review [--failed-log] | --after-push] [--max 90m] [--background]";
+  "usage: dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n|link> | --branch <b> | --id <story> | --board <name> | --tests (each may repeat) [--first | --all] [--until done|comment|vote|merged] [--review [--failed-log] | --after-push] [--max 90m] [--background]";
 
 /**
  * dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr N | --branch B | --id <story> (each may repeat)
- * [--first | --all] [--until done|comment|vote] [--review] [--max 100s] [--interval 30s] [--json]: waits in the foreground until there is an
+ * [--first | --all] [--until done|comment|vote|merged] [--review] [--max 100s] [--interval 30s] [--json]: waits in the foreground until there is an
  * outcome the agent can act on (a run ended, a Fabric job ended, a comment or vote on the PR, a job on the story's board ended)
  * and prints it in one line. With several things (or --id: every open pull request of the story and every open job on its
  * board) they are followed side by side: one line per outcome as it comes; --all (the default) waits for every one, --first
@@ -91,12 +93,15 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
   const afterPush = v["after-push"];
   const review = v.review || afterPush;
   const failedLog = v["failed-log"] || afterPush;
+  const mergeOnly = v.until === "merged";
+  if (mergeOnly && (!prs.length || runs.length || robots.length || fabric.length || branches.length || v.id || v.board || v.tests || review || failedLog))
+    throw new DpekError("--until merged requires one or more --pr targets without review or build flags");
   if (afterPush && v.until !== undefined && v.until !== "done") throw new DpekError("--after-push waits for completion. Use --review for comment or vote events.");
   if (failedLog && !review) throw new DpekError("--failed-log requires --review and only PR targets");
   if (review && (!prs.length || runs.length || robots.length || fabric.length || branches.length || v.id || v.board || v.tests)) throw new DpekError(`${afterPush ? "--after-push" : "--review"} requires --pr and only PR targets`);
   if (v.first && v.all) throw new DpekError("--first or --all, not both");
   if (v.until && !prs.length && !branches.length && !v.id) throw new DpekError("--until is for --pr and --branch; a run waits until it ends");
-  const until = (v.until ?? "done") as "done" | "comment" | "vote";
+  const until = (mergeOnly ? "done" : v.until ?? "done") as "done" | "comment" | "vote";
   (await import("../lib/adoCache.js")).readLiveState();
   // under the shell-tool limit of the agent clients (opencode: 300 s), so the agent gets an answer and calls again
   // 100 s: under the shell timeout an agent sets itself (opencode 2.0, Terra: 120 s), so the answer and the card are never cut off
@@ -108,10 +113,12 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
   // a --max shorter than that: one read at the start and one at the end, so the answer comes after --max, not after the interval
   // a slice ends on a poll: four polls per slice (25 s for 100 s), else a 30 s poll made a 100 s wait come back after 120 s,
   // which is the shell limit itself
-  const asked = parseDuration(v.interval ?? "30s", 30_000, { flag: "--interval", unitRequired: true });
+  const asked = parseDuration(v.interval ?? (mergeOnly && v.background ? "5m" : "30s"), 30_000, { flag: "--interval", unitRequired: true });
+  if (mergeOnly && (!Number.isSafeInteger(askedMs) || !Number.isSafeInteger(asked) || asked > 2_147_483_647))
+    throw new DpekError("choose a shorter --max or --interval for the merge wait");
   const intervalMs = Math.min(maxMs, Math.max(10_000, v.background ? asked : Math.min(asked, Math.ceil(maxMs / 4))));
   const watch = await import("../lib/watch.js");
-  if (!watch.UNTILS.includes(until)) throw new DpekError(`--until must be one of ${watch.UNTILS.join(", ")}`);
+  if (!watch.UNTILS.includes(until)) throw new DpekError(`--until must be one of ${watch.UNTILS.join(", ")}, merged`);
 
   // the slice counts from here on the real clock (the shell's limit is real time), also for a story's lookup and a PR's first
   // checks; a test with its own clock (ctx.sleep) keeps the whole slice for its looks
@@ -175,7 +182,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
 
   // the calls of one wait add up: when it started, and the line that says it still runs (exit 0: time passing is no error)
   const now = ctx.now ?? Date.now;
-  const waitKey = [ctx.cwd, until, ...(review ? ["review"] : []), ...(failedLog ? ["failed-log"] : []), ...todo.map((t) => keyOf(t, localRemote)).sort()].join("|");
+  const waitKey = [ctx.cwd, mergeOnly ? "merged" : until, ...(review ? ["review"] : []), ...(failedLog ? ["failed-log"] : []), ...todo.map((t) => keyOf(t, localRemote)).sort()].join("|");
   const since = wm.waitStart(ctx.env, waitKey, now());
   const again = wm.againCommand("wait", argv);
   const stillRunning = (open: Result[]) => {
@@ -215,7 +222,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
     throw new DpekError(list.map((r) => r.message).join("; ") + next);
   };
   const options: WaitOpts = {
-    maxMs, endsAt, intervalMs, until, review, failedLog, json: v.json, background: v.background,
+    maxMs, endsAt, intervalMs, until, mergeOnly, review, failedLog, json: v.json, background: v.background,
     quickReview: !!review && until === "done" && v.interval === undefined && (afterPush || (!v.background && v.max === undefined)),
   };
   if (todo.length === 1) {
@@ -227,7 +234,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
     if (r.reason === "error") unread([r]);
     wm.waitEnded(ctx.env, waitKey, now());
     if (r.branchPipeline) observeBranch?.(r.branchPipeline);
-    ctx.out(v.json ? JSON.stringify({ done: true, what: r.what, failed: r.failed, outcome: r.reason === "no-checks" ? "no checks" : r.message, review: r.review }) : r.message);
+    ctx.out(v.json ? JSON.stringify({ done: true, what: r.what, failed: r.failed, merged: r.merged, outcome: r.reason === "no-checks" ? "no checks" : r.message, review: r.review }) : r.message);
     await card();
     return;
   }
@@ -254,7 +261,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
   const wctx: Ctx = { ...ctx, sleep };
   const answered: Result[] = [];
   const print = (r: Result) => {
-    if (v.json) ctx.out(JSON.stringify({ done: true, what: r.what, failed: r.failed, outcome: r.reason === "no-checks" ? "no checks" : r.message, review: r.review }));
+    if (v.json) ctx.out(JSON.stringify({ done: true, what: r.what, failed: r.failed, merged: r.merged, outcome: r.reason === "no-checks" ? "no checks" : r.message, review: r.review }));
     else ctx.out(r.message.toLowerCase().includes(r.what.toLowerCase()) ? r.message : `${r.what}: ${r.message}`);
   };
   const labelCounts = new Map<string, number>();
@@ -277,7 +284,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
         r = await waitOne(wctx, t, { ...options, stop: () => stopped });
       } catch (e) {
         // one pull request this account cannot read (another project, no access) never stops the wait for the others
-        if (t.kind === "pr" && !t.link && (await import("../lib/crossRepo.js")).cannotRead(e)) {
+        if (!mergeOnly && t.kind === "pr" && !t.link && (await import("../lib/crossRepo.js")).cannotRead(e)) {
           ctx.err(`warning: ${whatOf(t, wr.targetLabel)} cannot be read (another project or no access): skipped`);
           return { what: whatOf(t, wr.targetLabel), reason: "stopped" as const, message: "", failed: false };
         }
@@ -288,6 +295,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
         return { what, reason: "error" as const, message: `could not read ${what} (${watch.errorLine(e)})`, failed: false };
       }
       r.what = scopeLabel(t, r.what);
+      if (mergeOnly && r.reason === "error") stopAll();
       if (r.reason === "timeout" || r.reason === "stopped" || r.reason === "error") return r;
       if (stopped) return { ...r, reason: "stopped" as const };
       answered.push(r);
@@ -411,6 +419,7 @@ interface WaitOpts {
   intervalMs: number;
   until: "done" | "comment" | "vote";
   review?: boolean;
+  mergeOnly?: boolean;
   quickReview?: boolean;
   failedLog?: boolean;
   json?: boolean;
@@ -423,8 +432,53 @@ interface WaitOpts {
 /** What is left of the slice: a story's lookup or a PR's first checks came out of it. */
 const left = (o: WaitOpts): number => (o.endsAt === undefined ? o.maxMs : Math.max(0, Math.min(o.maxMs, o.endsAt - Date.now())));
 
+/** One live GET per open PR per poll. A green build or an approved review is not a merge. */
+async function waitForMerge(ctx: Ctx, t: Extract<Thing, { kind: "pr" }>, o: WaitOpts): Promise<Result> {
+  const { getRequestedPr, matchesPrRepository, samePrRepositoryIds, prClient } = await import("../lib/prRef.js");
+  const { errorLine, endsWatch, BACKOFF_MAX_MS } = await import("../lib/watch.js");
+  const { client } = prClient(ctx, t.link?.ref);
+  const what = whatOf(t, String);
+  const now = ctx.now ?? Date.now;
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const deadline = now() + left(o);
+  const error = (cause: string): Result => ({ what, reason: "error", message: `could not verify ${what} (${cause})`, failed: false });
+  let first: Awaited<ReturnType<typeof getRequestedPr>> | undefined;
+  let delay = o.intervalMs;
+  let state = "active";
+  for (;;) {
+    if (o.stop?.()) return { what, reason: "stopped", message: "", failed: false };
+    try {
+      const pr = await getRequestedPr(client, t.pr);
+      if (!matchesPrRepository(client, pr, true) || first && !samePrRepositoryIds(first, pr))
+        return error("repository or project changed or could not be verified");
+      if (!/^refs\/heads\/.+/.test(pr.targetRefName) || first && first.targetRefName !== pr.targetRefName)
+        return error("target branch changed or could not be verified");
+      first ??= pr;
+      const target = pr.targetRefName.slice("refs/heads/".length);
+      if (pr.status === "abandoned") return { what, reason: "failed", failed: true, merged: false, message: `${what} abandoned without merging into ${target}` };
+      if (pr.status === "completed") {
+        const merge = (pr as { mergeStatus?: string }).mergeStatus;
+        if (merge && merge !== "succeeded") return error("completion conflicts with the merge status");
+        return { what, reason: "done", failed: false, merged: true, message: `${what} merged into ${target}` };
+      }
+      if (pr.status !== "active") return error("unknown PR status");
+      state = `${pr.isDraft ? "draft" : "active"}, waiting for merge into ${target}`;
+      delay = o.intervalMs;
+    } catch (e) {
+      if (e instanceof PrSelectionError) return error(e.problem);
+      if (!first || endsWatch(e) || now() >= deadline) return error(errorLine(e));
+      delay = Math.max(o.intervalMs, Math.min(BACKOFF_MAX_MS, delay * 2));
+    }
+    const remaining = deadline - now();
+    if (remaining <= 0) return { what, reason: "timeout", message: what, failed: false, state };
+    await sleep(Math.min(delay, remaining));
+  }
+}
+
 /** Follows one thing until its outcome, --max, or (with several things and --first) another answer. */
 async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
+  // Merge observation must bypass both TL;DR writes and the build, policy and thread reads.
+  if (o.mergeOnly && t.kind === "pr") return waitForMerge(ctx, t, o);
   // a pull request whose TL;DR still says green while a new run started (a push after it) says so before the wait
   const foreign = t.kind === "pr" && t.link?.foreign;
   if (!foreign && !o.review && t.kind === "pr" && o.until !== "done")

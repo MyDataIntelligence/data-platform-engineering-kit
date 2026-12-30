@@ -1,6 +1,6 @@
 ---
 name: interne-review
-description: "Shows finished stories to the team, live in Fabric. Use when the team reviews finished work: 'interne review', 'teamreview', '/demo', '/interne-review'."
+description: "Demos finished work live in Fabric to the team. Use when asked 'interne review', 'teamreview', '/demo', '/interne-review'."
 ---
 # Interne review: show finished stories to the team
 

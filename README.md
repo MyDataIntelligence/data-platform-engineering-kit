@@ -18,6 +18,18 @@ Data Platform Engineering Kit 1.0.0 builds on aihub 2.0.69. Coming from aihub: s
 - **The VS Code extension** (`vscode/`, `FerronHooi.data-platform-engineering-kit`) shows story, branch, PR with votes, pipeline, open threads, Fabric runs and watch events in the status bar and a compact panel. It only reads `dpek ... --json`; actions (`/pr`, `/review`, ...) are put in your chat (Copilot Chat or opencode), never run by the extension. See [vscode/README.md](vscode/README.md).
 - **Team knowledge stays in the team repository**: `.agents/skills/_shared/references/team.yaml`, story/commit templates as skill assets, and the pull request template at `.azuredevops/pull_request_template.md`. `dpek init` proposes these files in a pull request and never overwrites existing ones.
 
+## Check scope and delivery
+
+Use `dpek impact --scope --no-new` to check a file limit and `dpek impact --references` to find YAML paths left
+after a removal. Plan the requested evidence with `dpek criteria plan --id 123`. Verify an actual pipeline step with
+`dpek pipeline verify --run 123 --step "Build wheel"`. See the next action in `dpek status --delivery --all-repos`
+and the post-merge list in `dpek pr show --pr 42 --after-merge`.
+
+Set a personal monthly reference with `dpek budget monthly 100`. Check the percentage with `dpek budget convert 5`.
+Only `dpek budget set --usd 5` sets a chat limit in this example. [How usage is measured](docs/how-it-works.md).
+
+See the [release notes](docs/releases/1.7.0.md) for examples.
+
 ## Install
 
 ```sh

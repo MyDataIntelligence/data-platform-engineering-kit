@@ -23,13 +23,19 @@ The source files live in `agents/<format>/` (`opencode`, `opencode2`, `copilot`,
 
 ## Light by default, and "zonder dpek"
 
-A question or a small change (one repository, a few files, "even", "ff") is done with the agent's own tools: no worktree, no story, no research report, no to-do list. The full process (the skills, their steps in order) is for a story run, or when the user asks for it.
+Answer questions and make small local changes with the agent's own tools. Skip the worktree, story, research report and to-do list for these cases. "Even" or "ff" alone says little about scope. A short approval retains the limits of the last proposal. The full process (the skills, their steps in order) is for a story run, or when the user asks for it.
 
 "Zonder dpek", "negeer dpek", "gewoon even snel", "geen proces" (also "without dpek", "no process"): for the rest of that chat there is no dpek process at all. The agent uses its own tools and git/az; a skill may be read as reference; a `dpek` command runs only when the user asks for it. What always stays refused: PRD, an own force push, a push to a protected branch, the workspaces in `fabric.neverTouchWorkspaces`. "Met dpek" ("dpek weer aan") switches it on again. opencode: the plugin notes the choice per chat (`<config home>/sessions/mode-<session>.json`, one small file, no process), and while it is there the plugins send nothing into that chat: no follow-up for a goal or a list, no new-chat line, no retry line. After a summary one line says that dpek is still off, so the summary cannot bring the process back. The CLI adds no hint in such a chat, refuses `dpek todo add`, puts one line under any other dpek command ("run it only when the user asked for this one"), and `dpek session status` shows it (`"dpek": "off"` with `--json`). Other clients have no plugin: there the agent's rule is all there is.
 
 ## Subagents and a chat of its own
 
 Subagents only in three cases: long waits side by side (pipelines, runs), two or more repositories that can really go on at the same time, or when the user asks for them. A chat of its own (`dpek chat start`) only on the user's words ("eigen sessie", "nieuw gesprek hiervoor"); the agent never starts one by its own choice. With a new, loose topic or a big chat the agent proposes a new chat in one line and goes on; when the user proposes one, the agent never advises against it.
+
+Use `dpek handoff --new-chat` for a requested transfer note. It may pause an active goal and does not start a chat.
+When asked to start another OpenCode chat, give the folder and reopen commands from `dpek chat start`.
+Use `dpek chat list --here` to locate chats started this way in that folder, or `dpek chat list` to check other folders.
+If an earlier question was missed, `dpek chat requests` can show recent local excerpts from the current OpenCode chat.
+Read them as private context and verify what still applies.
 
 ## The to-do list of a chat
 

@@ -48,10 +48,11 @@ export const MOVED: Record<string, string> = {
   "terraform": "research",
 };
 
-/** A trigger phrase two old skills shared lives in one description now: phrase -> the skill that holds it. */
+/** Keep a single owner when a trigger was shared or moved to another workflow. */
 export const MOVED_PHRASES: Record<string, string> = {
   "waar was ik gebleven": "start-here",
   "werk story 123 uit": "story",
+  "start met de story": "story",
 };
 
 const skillsDir = path.join(root, "skills");
@@ -121,4 +122,25 @@ describe("skills consolidation: nothing gets lost", () => {
     }
     expect(hits).toEqual([]);
   });
+});
+
+it("keeps daily checks in the existing skills and links the detailed read-only paths", () => {
+  const skill = (name: string, file = "SKILL.md") => fs.readFileSync(path.join(root, "skills", name, file), "utf8");
+  for (const [name, needle] of Object.entries({
+    "start-here": "dpek budget convert", code: "--no-new", pipeline: "dpek pipeline verify",
+    workshop: "--like", pr: "--after-merge", admin: "one field", fabric: "dpek fabric auth status",
+    story: "--dry-run", test: "dpek pipeline verify",
+  })) expect(skill(name), name).toContain(needle);
+  for (const [name, file, needles] of [
+    ["code", "impact", ["--references", "--keep", "--only"]],
+    ["test", "preflight", ["baseline", "temporary", "restore"]],
+    ["story", "details", ["--dry-run", "revision", "attachment"]],
+    ["pr", "watch", ["--after-merge", "verified"]],
+    ["pipeline", "diagnose", ["401", "403", "dpek pipeline permissions", "service connection"]],
+    ["fabric", "fabric-commands", ["dpek fabric workspace roles", "401", "403"]],
+  ] as const) {
+    const ref = `references/${file}.md`;
+    expect(skill(name)).toContain(ref);
+    for (const needle of needles) expect(skill(name, ref), name).toContain(needle);
+  }
 });

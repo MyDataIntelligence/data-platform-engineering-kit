@@ -333,6 +333,13 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
   // a bare clone, or a story link outside any repository: dpek finds (or makes) the work tree itself
   if (!selectedCommit) try {
     const rh = await import("./lib/repoHere.js");
+    // A read-only alias, resolved before looking up the project of a PR number outside a clone.
+    if (name === "pr" && rest[0] === "show" && rest.some(a => /^--id(?:=|$)/.test(a))) {
+      if (rest.filter(a => /^--(?:pr|id)(?:=|$)/.test(a)).length !== 1 || !rest[1]?.startsWith("-"))
+        throw new DpekError("give one PR number or link with --pr or --id");
+      const at = rest.findIndex(a => /^--id(?:=|$)/.test(a));
+      rest[at] = rest[at].replace(/^--id/, "--pr");
+    }
     ctx = rh.readOutsideRepo(name, rest, ctx);
     // a bare number and clones in several projects: dpek looks up where the pull request or run is
     ctx = await rh.findOutsideRepo(name, rest, ctx);

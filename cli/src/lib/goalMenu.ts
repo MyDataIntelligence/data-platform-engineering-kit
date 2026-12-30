@@ -15,7 +15,7 @@
 // answer too: it becomes a line of the goal (--extra). Then a read-only check per tick, the plan per tick and the goal with
 // a criterion per tick.
 import { DpekError } from "./errors.js";
-import { justDoIt, type GoalSuggestion } from "./goalSuggest.js";
+import { justDoIt, MINIMAL_CHANGE, type GoalSuggestion } from "./goalSuggest.js";
 import type { PendingTest } from "./prPendingTest.js";
 import ROWS from "./goalMenuOptions.json" with { type: "json" };
 
@@ -75,7 +75,6 @@ interface Opt {
 const t = (nl: string, en: string): Two => ({ nl, en });
 const pipelineName = (f: MenuFacts, nl: boolean) => (f.integration?.what ?? (nl ? "de integratietest" : "the integration test")).replace(/ (op|voor|on|for) (deze|this) branch$/, "");
 const cap = (x: string) => x[0].toUpperCase() + x.slice(1);
-const MINIMAL = /\b(minimaal|minimale|minimal|zo\s+klein\s+mogelijk|alleen\s+het\s+nodige)\b/i;
 const THOROUGH = /\b(grondig|diepgaand|thorough|in\s+depth)\b/i;
 const FAST = /\b(snel|quick(ly)?|fast)\b/i;
 const PIPELINE = /\b(pipeline|build|ci|_build\/results|buildId)\b/i;
@@ -109,7 +108,7 @@ const APPLIES = {
   storyNotBug: (f: MenuFacts) => !!f.story && !f.bug,
 };
 const AUTO = {
-  minimal: (_f: MenuFacts, r: string) => MINIMAL.test(r),
+  minimal: (_f: MenuFacts, r: string) => MINIMAL_CHANGE.test(r),
   thorough: (_f: MenuFacts, r: string) => THOROUGH.test(r),
   fast: (_f: MenuFacts, r: string) => FAST.test(r),
   pipeline: (_f: MenuFacts, r: string) => PIPELINE.test(r),
@@ -125,7 +124,7 @@ const CODED: Record<string, Pick<Opt, "crit" | "check">> = {
     check: (f, nl) => (f.story ? `dpek workitem get --id ${f.story} --full; ` : "") + (nl ? "de test die de bug laat zien is aan te wijzen" : "the test that shows the bug can be named"),
   },
   minimal: {
-    crit: (_f, nl, picked) => nl ? `Minimale wijziging: alleen de regels die nodig zijn; geen refactor, geen opruimwerk${picked.includes("unit-tests") ? "" : ", geen nieuwe tests"}` : `Minimal change: only the lines that are needed; no refactoring, no clean-up${picked.includes("unit-tests") ? "" : ", no new tests"}`,
+    crit: (_f, nl) => nl ? "Minimale wijziging: hergebruik bestaande code en tests. Geen extra refactor of opruimwerk." : "Minimal change: reuse existing code and tests. No unrelated refactoring or clean-up.",
   },
   integration: {
     crit: (f, nl) => `${cap(pipelineName(f, nl))} ${nl ? "groen voor deze branch en/of de PR" : "green for this branch and/or the PR"}${f.integration?.command ? ` (${nl ? "starten" : "start"}: ${f.integration.command})` : ""}; ${nl ? "een rode run: eerst dpek pipeline since-green --run <id>, alle fouten in één keer" : "a red run: first dpek pipeline since-green --run <id>, every error at once"}`,

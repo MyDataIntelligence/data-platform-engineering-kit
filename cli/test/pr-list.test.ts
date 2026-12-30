@@ -207,6 +207,13 @@ describe("dpek pr show", () => {
     if (sub === "show") expect(JSON.parse(lines[0])).toMatchObject({ policies: { total: 0 }, threads: { open: 1 } });
   });
 
+  it("accepts --id for this read, and rejects conflicting selectors", async () => {
+    const r = await run(repoWithTeam(), show(), ["pr", "show", "--id", "7", "--json"]);
+    expect(r.code, r.out).toBe(0);
+    const conflict = await run(repoWithTeam(), show(), ["pr", "show", "--id", "8", "--pr", "7"]);
+    expect(conflict.code).not.toBe(0);
+  });
+
   it("--json: title, description head, branches, reviewers with votes, policies, threads, url", async () => {
     const r = await run(repoWithTeam(), show(), ["pr", "show", "--pr", "7", "--json"]);
     expect(r.code).toBe(0);
@@ -344,4 +351,50 @@ it("keeps votes and repository when showing a personal list of pull requests", a
   expect(await main(["pr", "list"], ctx)).toBe(0);
   expect(lines.join("\n")).toContain("Titel: 7 CSV export");
   expect(lines.join("\n")).toContain("Stemmen:");
+});
+
+describe("post-merge checks from the complete PR text", () => {
+  const cmd = ["pr", "show", "--pr", "7", "--after-merge"];
+  const withText = (description: string, status = "completed") => world([{
+    match: /\/pullrequests\/7\?/i, respond: () => ({body: { ...prs[0], description, status }}),
+  }]);
+  it("shows unfinished and marked checks after the preview cutoff, with no writes and no unrelated reads", async () => {
+    const d = ["## Change", "Not relevant\n".repeat(16), "## Na de merge", "- [ ] Check the workspace", "- [x] Run test",
+      "<!-- ignored -->", "```sh", "- [ ] fake", "```", "## Risks", "- [ ] Out of scope", "## After deployment", "1. Check reader access"].join("\n");
+    const f = fakeFetch(withText(d).routes);
+    const w = ctxFor(repoWithTeam(), f.fn);
+    expect(await main([...cmd, "--json"], w.ctx), w.errs.join()).toBe(0);
+    const j = JSON.parse(w.lines[0]);
+    expect(j).toMatchObject({ id: 7, target: "main", phase: "review", open: 2, checked: 1 });
+    expect(j.checks.map((c: { text: string }) => c.text)).toEqual(["Check the workspace","Run test","Check reader access"]);
+    expect(w.lines[0]).not.toMatch(/ignored|Out of scope|fake|Not relevant/);
+    expect(f.calls.map(c => c.method)).toEqual(["GET"]);
+  });
+
+  it("keeps a wrapped checkbox together and ignores examples and quoted replies", async () => {
+    const d = ["## After merge", "- [X] Run the smoke test", "  against the new workspace",
+      "> - [ ] quoted", "~~~", "- [ ] example", "~~~", "- [ ] Check the reader role"].join("\n");
+    const r = await run(repoWithTeam(), withText(d).routes, [...cmd,"--json"]);
+    expect(JSON.parse(r.out)).toMatchObject({ open: 1, checked: 1, checks: [
+      { checked: true, text: "Run the smoke test against the new workspace" },
+      { checked: false, text: "Check the reader role" },
+    ] });
+  });
+
+  it("reports a plan before merge and makes no live deployment claim from checked boxes", async () => {
+    for (const [status, phase] of [["active", "planned"], ["completed", "review"], ["abandoned", "abandoned"]]) {
+      const r = await run(repoWithTeam(), withText("## After merge\n- [x] Read workspace",status).routes, [...cmd,"--json"]);
+      expect(JSON.parse(r.out)).toMatchObject({ phase, open: 0, checked: 1 });
+      expect(r.out).toMatch(/not verified/i);
+    }
+  });
+
+  it("recognises the team's headings, hides credentials, and distinguishes no list from none left", async () => {
+    const dir = repoWithTeam("pullRequest:\n  actionSections: [Handover]\n");
+    const r = await run(dir,withText("## Handover\n- Test password=private-value\n## After merge\nn.v.t.").routes,cmd);
+    expect(r.out).toContain("Test password=<redacted>");
+    expect(r.out).not.toContain("private-value");
+    const missing = await run(dir,withText("## Change\nNo checklist").routes,[...cmd,"--json"]);
+    expect(JSON.parse(missing.out)).toMatchObject({ open: null, checked: null, checks: [] });
+  });
 });

@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: "Hands work to subagents and keeps the job board in the chat. Use when work can go to a subagent (research, a change with its tests, a red pipeline, review threads), for long waits or distinct changes in separate repositories, or when the user asks ('met subagents', 'parallel')."
+description: "Delegates and tracks jobs in chat. Use when subagents can research, code and test, fix CI or handle reviews, for long waits or separate repos, or asked 'met subagents', 'parallel'."
 ---
 # Orchestrate
 
@@ -23,7 +23,7 @@ Same work in several repos? One author. Implement once yourself, adapt and test 
 
 4. One writer per repository (`--key repo:<name>`), one PR or work item at a time. Asked to push: writer first, tester after.
 5. After every report: show the card as it is; check it against the user's request: `checked` against the criteria (`dpek jobs list --json`), a file the user named in its `git show --stat`; one not met: back to that subagent once; start what may start now.
-6. Handle one diagnosis or review yourself. Never duplicate delegated work.
+6. Handle one diagnosis or review yourself. Never duplicate delegated work. After a side question, resume open parts and check all requested outcomes.
 7. A subagent done: its outcome and the card, unasked. All done or waiting for the user: end with the card.
 
 ## To the user

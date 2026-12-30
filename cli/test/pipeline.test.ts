@@ -724,6 +724,19 @@ describe("pipeline logs --failed: branch history is optional only for an explici
     }
   });
 
+  it("points at supplied local build records before guessing a run from ambiguous history", async () => {
+    const history: Route = {
+      match: /build\/builds\?/,
+      respond: c => ({ body: { value: [build(20, "completed", "failed", {
+        sourceBranch: new URL(c.url).searchParams.get("branchName"), repository: undefined,
+      })] } }),
+    };
+    const { ctx, errs, f } = ctxWith([prList, history]);
+    expect(await main(["pipeline", "logs", "--failed"], ctx, commands)).toBe(1);
+    expect(errs.join("\n")).toMatch(/repository.*local.*log.*--run/i);
+    expect(f.calls.some(c => /timeline|\/logs\//.test(c.url))).toBe(false);
+  });
+
   it("needs the history when no run is specified, and reuses a successful branch selection", async () => {
     const missing = ctxWith([prList, historyRoute(404), ...bigRoutes()]);
     expect(await main(["pipeline", "logs", "--failed"], missing.ctx, commands)).toBe(1);

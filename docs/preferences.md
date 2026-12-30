@@ -62,6 +62,12 @@ language, length, layout, tone, emoji, examples, beginner explanations, SQL keyw
 and quotes. Free-text guidelines, conflicts and exceptions to an existing default still need a decision.
 An existing automatic threshold in user settings is respected until you choose a mode.
 
+## Recover a question in the current chat
+
+`dpek chat requests` reads up to twelve recent messages already recorded by the OpenCode plugin for the current
+session. It shows short local excerpts, omitting plain acknowledgements. It requires the caller's session ID and
+a matching record. It creates no task list and makes no decision about completion or consent.
+
 ## Setup and privacy
 
 Run `dpek skills install` for the opencode plugin and the slash commands. On opencode 1.x, use

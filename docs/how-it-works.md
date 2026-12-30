@@ -162,7 +162,22 @@ A branch is judged by its newest pull request (`dpek branch cleanup [--repos a,b
   one file read. It prints one line only when it deleted something. Off: `"autoBranchCleanup": false` in
   `<config home>/settings.json`.
 
-## A budget per chat (% of the monthly GitHub Copilot allowance)
+## A budget per chat in dollars or a percentage of the monthly GitHub Copilot allowance
+
+Set a personal reference amount once with `dpek budget monthly 100`. It stores `monthlyBudgetUsd` in your local settings.
+`dpek budget monthly` reads it. `dpek budget convert 2,50` shows that $2.50 is 2.5% of $100.
+These commands work offline and leave chat limits unchanged. `dpek budget monthly off` removes the setting.
+An existing dollar limit retains its last reference until you set a new amount or switch off the chat limit.
+
+Use `dpek budget set --usd 5` for a $5 limit in this chat. The quoted form `dpek budget set '$5'` also works in Bash
+and PowerShell. Use a decimal comma or point and up to two decimal places. Changing the monthly amount recalculates
+the percentage while preserving the dollar limit and increment. `dpek budget raise` makes $5 into $10.
+`dpek budget show` reports the share of the personal month and the remaining monthly amount when Copilot reports
+AI credits. The existing estimate uses $0.01 per credit. A request or message count has no dollar value.
+If credits are unavailable, a positive OpenCode cost gives an estimate for this whole session including subagents.
+In that case monthly use is unknown. A missing measurement never means zero spending.
+
+A plain `dpek budget set 5` still means 5% of the provider allowance. That allowance can differ from your personal month.
 
 "This chat at most 5%": `dpek budget set 5%` (or "budget 5%" in the first request), or for every chat
 `"chatBudgetPercentOfMonthlyCopilot": 5` in `<config home>/settings.json` (default off). `dpek budget` shows where the chat stands:
@@ -174,10 +189,10 @@ deze chat: 2,1% van je maandtegoed (21,0 van 1000 premium requests), grens 5,0% 
 - **At 80%** of the limit, after a finished step (any dpek command that changes something; never after `--json`): one line in the
   chat, `budget: {state: "warning", ...}` in a story's run state, and the folder's budget file
   (`<config home>/sessions/<key>.budget.json`, field `state`), which `dpek session status --folder <dir> [--json]` shows for the bar
-  without a request. **At 100%**: the agent finishes the step it is in, dpek writes the handoff (`dpek handoff --new-chat`) and the agent
-  asks whether it may go on. "ga door" is `dpek budget raise` (the limit once more by the same step, 5% -> 10%); "ga door zonder
-  grens" is `dpek budget off` (for this chat). A story run then waits for the user (`waitingBy: "budget"`): the run-state plugin
-  sends no follow-up, also with an active goal.
+  without a request. **At 100%** the agent finishes its step and dpek writes a handoff. With an active goal the agent
+  reports the limit and continues. Otherwise it asks whether to continue and a story run waits (`waitingBy: "budget"`).
+  "Ga door" means `dpek budget raise`. "Ga door zonder grens" means `dpek budget off` for this chat.
+  These alerts cannot enforce a billing cap.
 - **How it is measured**: the Copilot usage endpoint (`GET https://api.<host>/copilot_internal/user`, what VS Code's Copilot status
   reads) gives the month's allowance and what is used (credits, else premium requests, else chat on a free plan). A chat's use is
   the difference in "used" between the chat's first reading (its first dpek command; `budget set` reads at once) and now. So

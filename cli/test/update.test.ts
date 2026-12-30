@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { changelogSince, runUpdate } from "../src/lib/update.js";
@@ -77,6 +77,16 @@ describe("dpek update --check", () => {
     const r = await run(["update", "--check"], env, fake);
     expect(r.out).toContain("the CLI is up to date");
     expect(r.out).toContain("skills codex: dpek 0.0.1 (older than the CLI");
+  });
+
+  it("consults only the stable version for a locally installed release candidate", () => {
+    const { env } = setup();
+    const fake = fakeExec({ "npm config get registry": () => "https://r.example.test/", "npm view": () => "3.4.0", "npm root -g": () => tmp() });
+    const { ctx } = ctxFor(tmp(), fakeFetch([]).fn);
+    ctx.env = env;
+    ctx.exec = fake.exec as any;
+    expect(runUpdate(ctx, { check: true, current: "3.4.0-rc.2" }).lines.join("\n")).toContain("update available");
+    expect(fake.calls.filter(c => c.startsWith("npm view"))).toEqual([`npm view ${NAME} version`]);
   });
 
   it("fails with a pointer to .npmrc when the registry cannot be read", async () => {
@@ -197,7 +207,7 @@ describe("dpek skills diff", () => {
     await run(["skills", "install", "--client", "codex"], env);
     expect((await run(["skills", "diff", "--client", "codex"], env)).out).toContain("no differences");
     const f = join(h, ".codex", "skills", "pr", "SKILL.md");
-    writeFileSync(f, readFileSync(f, "utf8").replace("# Pull request: create, update, watch, evidence", "# Pull request: create, update, watch, evidence\nMy team rule.") , "utf8");
+    appendFileSync(f, "\nMy team rule.\n", "utf8");
     const r = await run(["skills", "diff", "--client", "codex"], env);
     expect(r.out).toContain("codex: pr/SKILL.md (edited by you)");
     expect(r.out).toContain("+ My team rule.");

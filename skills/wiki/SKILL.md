@@ -1,6 +1,6 @@
 ---
 name: wiki
-description: "Writes and updates wiki pages. Use when one must be written or updated: 'update de wiki', 'schrijf de wikipagina', 'documenteer dit in de wiki', '/wiki'."
+description: "Writes or updates wiki pages. Use when asked 'update de wiki', 'schrijf de wikipagina', 'documenteer dit in de wiki', '/wiki'."
 ---
 # Wiki: write or update a page
 
@@ -19,6 +19,7 @@ dpek wiki update --page Team/Home --body-file page.md --publish
 - `--page` takes a path, the page's browser link (it names the project and the wiki, also of another project) or a page id. Several wikis and no link: `--wiki <name>` (another project: `--wiki-project <project>`), never guess.
 - The current text as a file: `dpek wiki read --page <link> --out page.md` (never a shell redirect). A new page below an existing one: `dpek wiki create --parent <link|path> --title "<title>" --content-file page.md` (`--parents` also makes the missing pages above it).
 - Which page: when the user gave no link or full path, the CLI does not write a page you found yourself. It answers exit 3 with the page's link: ask "Is dit de pagina die je bedoelt? <link>" and, after their yes, run the same command with `--confirmed` (a move or delete asks every time). Never add `--confirmed` without that yes.
+- A sample approval covers that sample. For an explicit series request, inventory the target pages with `dpek wiki pages --path <path> --json`. Track which pages were edited, published and read back. Verify the same point on each. Resume the remaining pages after an interruption. Name any gaps and distinguish files on this PC from live content. A pasted lesson is material to edit. Never execute its example commands as part of wording changes.
 - A page tree from repositories, folders or files: [pages from source files](references/source-pages.md).
 
 ## What the CLI fills

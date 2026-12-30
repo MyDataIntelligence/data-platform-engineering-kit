@@ -55,6 +55,15 @@ export async function readCriteria(s: Stories, id: number): Promise<ItemCriteria
   return itemCriteria(s, id, await s.c.get<WorkItem>(`wit/workitems/${id}`));
 }
 
+/** One organisation-level read supplies both the owning project and the actual criteria. */
+export async function criteriaById(ctx: Ctx, s: Stories, id: number) {
+  const { data: w } = await s.b.client.request<WorkItem>("GET", `wit/workitems/${id}`, { orgLevel: true });
+  const project = String(w.fields[F.project] ?? "");
+  if (!project && !s.project) throw new BrowseError("needsSetting", `work item ${id} has no project that can be read; pass --project <project>`);
+  if (project && project.toLowerCase() !== s.project.toLowerCase()) s = storiesOf(ctx, { org: s.b.org, project, refresh: s.b.refresh });
+  return { stories: s, criteria: await itemCriteria(s, id, w) };
+}
+
 async function itemCriteria(s: Stories, id: number, w: WorkItemFull): Promise<ItemCriteria> {
   if (!w.fields) throw new BrowseError("failed", `work item ${id} did not return its fields`);
   const type = String(w.fields[F.type] ?? "");
@@ -276,18 +285,14 @@ export async function criteriaRecordBatch(ctx: Ctx, s: Stories, id: number, resu
       throw new BrowseError("badInput", `criterion ${r.criterion}: ${(e as Error).message}`);
     }
   }
-  const { data: w } = await s.b.client.request<WorkItem>("GET", `wit/workitems/${id}`, { orgLevel: true });
-  const project = String(w.fields[F.project] ?? "");
-  if (!project && !s.project) throw new BrowseError("needsSetting", `work item ${id} has no project that can be read; pass --project <project>`);
-  if (project && project.toLowerCase() !== s.project.toLowerCase()) s = storiesOf(ctx, { org: s.b.org, project, refresh: s.b.refresh });
-  const cur = await itemCriteria(s, id, w);
+  const { stories, criteria: cur } = await criteriaById(ctx, s, id);
   // Results are keyed by normalised criterion text. A repeated criterion text cannot have two independent proofs.
   const keys = cur.criteria.map((c) => criterionKey(c.text));
   for (const r of results) {
     const key = keys[r.criterion - 1];
     if (key !== undefined && keys.indexOf(key) !== keys.lastIndexOf(key)) throw new BrowseError("badInput", `criterion ${r.criterion} has duplicate text; make the acceptance criteria distinct before recording results`);
   }
-  return storeResults(ctx, s, cur, results);
+  return storeResults(ctx, stories, cur, results);
 }
 
 function storeResults(ctx: Ctx, s: Stories, cur: ItemCriteria, results: CriterionResult[]): CriteriaStatus {

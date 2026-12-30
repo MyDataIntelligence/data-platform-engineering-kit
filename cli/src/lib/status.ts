@@ -131,6 +131,7 @@ async function branchPrs(client: AdoClient, branch: string): Promise<{ active?: 
 export async function getStatus(ctx: Ctx, o: {
   reviewTodos?: boolean;
   onLocal?: (git: RepoState) => void;
+  onDelivery?: (snapshot: import("./delivery.js").DeliverySnapshot) => void;
   onActive?: (pr: PullRequest) => void;
   omitStoryDetails?: boolean;
 } = {}): Promise<Status> {
@@ -176,7 +177,7 @@ export async function getStatus(ctx: Ctx, o: {
   const storyId = o.omitStoryDetails ? undefined : branchStory;
   // The PR list, details, builds and threads must describe the same decision.
   // Confirm a potentially successful cached snapshot before syncing any to-dos.
-  const [wi, { active, activePrIds, done, sel, threads }] = await Promise.all([
+  const [wi, { active, activePrIds, done, sel, threads, read }] = await Promise.all([
     storyId ? remote("story", () => getWorkItem(client, storyId)) : undefined,
     refreshDecision(async () => {
       const prs = await remote("pull request", () => branchPrs(client, branch));
@@ -190,7 +191,7 @@ export async function getStatus(ctx: Ctx, o: {
         active ? remote("pipeline", () => selectBuilds(client, root, { pr: String(active.pullRequestId) }, knownPr)) : branchStory && !activePrIds ? remote("pipeline", () => selectBuilds(client, root, { branch })) : undefined,
         active ? remote("threads", () => getThreads(client, active.pullRequestId, undefined, true)) : undefined,
       ]);
-      return { active, activePrIds, done: !active ? prs?.completed : undefined, sel, threads };
+      return { read: prs !== undefined, active, activePrIds, done: !active ? prs?.completed : undefined, sel, threads };
     }, ({ sel }) => !!sel?.builds.some(b => b.status === "completed" && b.result === "succeeded")),
   ]);
   // Lists can omit the refs. In that case the detail must still match this checkout.
@@ -205,6 +206,7 @@ export async function getStatus(ctx: Ctx, o: {
   const story = storyId ? { id: storyId, title: wi?.title ?? (setTitle || "(unknown)"), state: wi?.state ?? "?" } : null;
 
   const pr = active ?? done;
+  o.onDelivery?.({ client, read, listed: pr, detail: active ? sel?.pr : undefined, checksRead: !!sel && !changedPr, threadsRead: !!threads && !changedPr });
   const verified = sel && (changedPr ? { builds: [], uncertain: true } : await summaryBuilds(client, sel));
   const latest = latestPerDefinition(verified?.builds ?? []);
   const result = checksOf(latest);

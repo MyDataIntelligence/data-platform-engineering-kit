@@ -374,3 +374,266 @@ describe("the budget file with two writers (audit 2026-12-03)", () => {
     expect(JSON.parse(readFileSync(f, "utf8"))).toMatchObject({ off: true, limit: 5 });
   });
 });
+
+describe("personal monthly USD budget and dollar limits", () => {
+  function credits(used = 8300, total = 30000) {
+    const w = world({ used, total });
+    w.ctx.fetch = (async () => new Response(JSON.stringify({
+      quota_snapshots: { ai_credits: { entitlement: w.state.total, credits_used: w.state.used } },
+    }), { status: w.state.status })) as typeof fetch;
+    return w;
+  }
+
+  it("saves the month in the personal settings, preserving other options, without a chat limit or a usage call", async () => {
+    const { ctx, dir, lines, calls } = world();
+    const settings = join(ctx.env.DPEK_CONFIG_HOME!, "settings.json");
+    writeFileSync(settings, '{"other":true}');
+    expect(await main(["budget", "monthly", "200", "--json"], ctx)).toBe(0);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ monthlyBudgetUsd: 200 });
+    expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({ other: true, monthlyBudgetUsd: 200 });
+    await main(["budget", "monthly"], ctx);
+    expect(lines.at(-1)).toContain("$200,00");
+    await main(["note", "add", "stap"], ctx);
+    expect(existsSync(budgetFile(ctx.env, dir))).toBe(false);
+    expect(await main(["budget", "monthly", "off"], ctx)).toBe(0);
+    expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({ other: true });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("dry-run never changes the month or chat budget, even with no provider available", async () => {
+    const { ctx, dir, lines, calls } = world();
+    const settings = join(ctx.env.DPEK_CONFIG_HOME!, "settings.json");
+    writeFileSync(settings, '{"other":true,"monthlyBudgetUsd":200}');
+    for (const flags of [["monthly","50"], ["monthly","off"], ["set","--usd","10"], ["set","2%"], ["off"], ["raise"]]) {
+      expect(await main(["budget", ...flags, "--dry-run", "--json"], ctx)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ dryRun: true, action: flags[0] });
+      expect(readFileSync(settings,"utf8")).toBe('{"other":true,"monthlyBudgetUsd":200}');
+      expect(existsSync(budgetFile(ctx.env, dir))).toBe(false);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("converts locally, including a cent and an amount over the month, without writing chat state", async () => {
+    const { ctx, dir, calls, lines } = world();
+    await main(["budget", "monthly", "$200"], ctx);
+    for (const [value, percent] of [["10", 5], ["$2.50", 1.25], ["0,01", 0.005], ["300", 150]] as const) {
+      expect(await main(["budget", "convert", value, "--json"], ctx)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ monthlyBudgetUsd: 200, percent });
+    }
+    await main(["budget", "convert", "2,50"], ctx);
+    expect(lines.at(-1)).toMatch(/\$2,50.*1,25%.*\$200,00/);
+    expect(existsSync(budgetFile(ctx.env, dir))).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("keeps cents exact in JSON and avoids a rounded one-percent example on a fractional month", async () => {
+    const { ctx, lines, state } = credits(0);
+    await main(["budget", "monthly", "100.50"], ctx);
+    expect(lines.at(-1)).not.toContain("1% =");
+    await main(["budget", "set", "--usd", "1"], ctx);
+    state.used = 35;
+    await main(["budget", "show", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ state: { monthUsedUsd: 0.35, chatUsedUsd: 0.35, monthRemainingUsd: 100.15 } });
+  });
+
+  it("accepts a quoted dollar amount, USD, a decimal comma and a shell-safe --usd flag", async () => {
+    const { ctx, lines } = credits();
+    await main(["budget", "monthly", "200"], ctx);
+    for (const args of [["$2.50"], ["2,50$"], ["2.50", "USD"], ["USD 2.50"], ["--usd", "2,50"]]) {
+      expect(await main(["budget", "set", ...args, "--json"], ctx)).toBe(0);
+      const j = JSON.parse(lines.at(-1)!);
+      expect(j.budget).toMatchObject({ limit: 1.25, step: 1.25, limitUsd: 2.5, stepUsd: 2.5 });
+      expect(j.state).toMatchObject({ limit: 1.25, limitUsd: 2.5, monthlyBudgetUsd: 200, chatUsedUsd: 0 });
+    }
+    await main(["budget", "set", "--usd", "2.50"], ctx);
+    expect(lines.at(-1)).toMatch(/\$2,50.*1,25%.*\$200,00/);
+  });
+
+  it("refuses ambiguous or invalid inputs before changing settings, the limit or the first reading", async () => {
+    const { ctx, calls, lines, dir } = world();
+    expect(await main(["budget", "set", "$5"], ctx)).toBe(1);
+    expect(existsSync(budgetFile(ctx.env, dir))).toBe(false);
+    expect(await main(["budget", "convert", "5"], ctx)).toBe(1);
+    await main(["budget", "monthly", "200"], ctx);
+    for (const bad of ["0", "-1", "5.123", "3%", "5$", "1e2", "NaN", "1,000", "1.2.3", "100000000000000000", "$", ""]) {
+      expect(await main(["budget", "set", "--usd", bad], ctx), bad).toBe(1);
+    }
+    for (const a of [["monthly", "0"], ["monthly", "1.001"], ["monthly", "5%"], ["set", "5", "--usd", "2"], ["set", "--usd", "1", "--usd", "2"], ["set", "10", "EUR"], ["off", "3"], ["set", "$201"]]) {
+      expect(await main(["budget", ...a], ctx), a.join(" ")).toBe(1);
+    }
+    expect(calls).toHaveLength(0);
+    expect(existsSync(budgetFile(ctx.env, dir))).toBe(false);
+    await main(["budget", "monthly", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!)).toEqual({ monthlyBudgetUsd: 200 });
+  });
+
+  it("shows a known monthly credit total even without a chat limit and does not fabricate a session baseline", async () => {
+    const { ctx, dir, lines } = credits(8000);
+    await main(["budget", "monthly", "200"], ctx);
+    await main(["budget", "show", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ budget: null, monthly: { monthlyBudgetUsd: 200, monthUsedUsd: 80, monthPercent: 40, monthRemainingUsd: 120 } });
+    expect(existsSync(budgetFile(ctx.env, dir))).toBe(false);
+  });
+
+  it("computes against the personal month even with another credit entitlement, warns at 80%, reaches at 100%, raises and switches off", async () => {
+    const { ctx, dir, lines, state, later } = credits(8000);
+    await main(["budget", "monthly", "200"], ctx);
+    await main(["budget", "set", "--usd", "10"], ctx);
+    state.used += 799;
+    later();
+    await main(["note", "add", "first"], ctx);
+    expect(lines.filter(l => l.startsWith("Budget:"))).toHaveLength(0);
+    state.used++;
+    later();
+    await main(["note", "add", "second"], ctx);
+    await main(["note", "add", "third"], ctx);
+    expect(lines.filter(l => l.startsWith("Budget:"))).toHaveLength(1);
+    expect(lines.find(l => l.startsWith("Budget:"))).toMatch(/\$8,00.*4%.*\$10,00.*5%/);
+    await main(["budget", "show", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!).state).toMatchObject({ limit: 5, chatPercent: 4, chatUsedUsd: 8, monthlyBudgetUsd: 200, monthPercent: 44, monthUsedUsd: 88, monthRemainingUsd: 112 });
+    await main(["session", "status", "--folder", dir, "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!).budget).toMatchObject({ level: "warning", limitUsd: 10, monthlyBudgetUsd: 200, chatUsedUsd: 8 });
+    await main(["session", "status", "--folder", dir], ctx);
+    expect(lines.at(-1)).toMatch(/\$8\.00.*4%.*\$10\.00.*5%/);
+    state.used += 200;
+    later();
+    await main(["note", "add", "fourth"], ctx);
+    const reached = lines.filter(l => l.startsWith("Budget bereikt"));
+    expect(reached).toHaveLength(1);
+    expect(reached[0]).toMatch(/\$10,00.*5%.*\$20,00.*10%/);
+    await main(["budget", "raise", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!).budget).toMatchObject({ limitUsd: 20, stepUsd: 10, limit: 10, step: 5 });
+    await main(["budget", "off", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!).state).toMatchObject({ off: true });
+    state.used += 1500;
+    later();
+    await main(["note", "add", "last"], ctx);
+    expect(lines.filter(l => l.startsWith("Budget bereikt"))).toHaveLength(1);
+  });
+
+  it("counts a positive OpenCode session cost with subagents when a dollar reading is unavailable, including the first reading", async () => {
+    const { ctx, dir, lines, state } = world();
+    size(ctx.env.DPEK_CONFIG_HOME!, dir, { costUsd: 3.25, subagentCostUsd: 0.75 });
+    state.status = 503;
+    await main(["budget", "monthly", "200"], ctx);
+    await main(["budget", "set", "$5"], ctx);
+    expect(lines.at(-1)).toMatch(/schatting/);
+    await main(["budget", "--json"], ctx);
+    const s = JSON.parse(lines.at(-1)!).state;
+    expect(s).toMatchObject({ monthlyBudgetUsd: 200, limit: 2.5, chatUsedUsd: 4, chatPercent: 2, measuredBy: "opencode" });
+    expect(s.monthPercent).toBeUndefined();
+    await main(["note", "add", "near"], ctx);
+    expect(lines.find(l => l.startsWith("Budget:"))).toContain("schatting");
+  });
+
+  it("does not price requests or claim zero dollars from missing data, but percent commands keep the quota semantics", async () => {
+    const { ctx, lines, state, later } = world();
+    await main(["budget", "monthly", "200"], ctx);
+    await main(["budget", "set", "$10"], ctx);
+    expect(lines.at(-1)).toMatch(/niet gemeten.*\$10,00.*5%/);
+    state.used = 700;
+    later();
+    await main(["budget", "--json"], ctx);
+    const j = JSON.parse(lines.at(-1)!);
+    expect(j.budget.state.level).toBe("unmeasured");
+    expect(j.state.chatUsedUsd).toBeUndefined();
+    expect(j.state.monthUsedUsd).toBeUndefined();
+    await main(["budget", "set", "5"], ctx);
+    state.used = 710;
+    await main(["budget", "--json"], ctx);
+    const pct = JSON.parse(lines.at(-1)!);
+    expect(pct.state).toMatchObject({ chatPercent: 1, limit: 5 });
+    expect(pct.budget.limitUsd).toBeUndefined();
+  });
+
+  it("uses full precision for small limits and keeps dollar steps exact", async () => {
+    const { ctx, lines, state, later } = credits(100);
+    await main(["budget", "monthly", "200"], ctx);
+    await main(["budget", "set", "$0.01"], ctx);
+    expect(lines.at(-1)).toContain("0,005%");
+    await main(["budget", "raise", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!).budget).toMatchObject({ limitUsd: 0.02, limit: 0.01 });
+    state.used = 102;
+    later();
+    await main(["note", "add", "small"], ctx);
+    expect(lines.filter(l => l.startsWith("Budget bereikt"))).toHaveLength(1);
+  });
+
+  it("reaches an exact 29-cent limit and continues an active goal without asking", async () => {
+    const { ctx, state, later, lines } = credits(101);
+    ctx.env.DPEK_AUTOPILOT = "1";
+    await main(["budget", "monthly", "150"], ctx);
+    await main(["budget", "set", "$0.29"], ctx);
+    state.used += 29;
+    later();
+    await main(["note", "add", "step"], ctx);
+    const line = lines.find(l => l.startsWith("Budget bereikt"));
+    expect(line).toMatch(/\$0,29.*Het doel loopt door/);
+    expect(line).not.toContain("Mag ik");
+  });
+
+  it("changing the personal month updates percentages, not the dollar step or a warning already given", async () => {
+    const { ctx, state, later, lines } = credits();
+    await main(["budget", "monthly", "200"], ctx);
+    await main(["budget", "set", "$10"], ctx);
+    state.used += 800;
+    later();
+    await main(["note", "add", "one"], ctx);
+    await main(["budget", "monthly", "250"], ctx);
+    await main(["note", "add", "two"], ctx);
+    expect(lines.filter(l => l.startsWith("Budget:"))).toHaveLength(1);
+    await main(["budget", "show", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!).state).toMatchObject({ chatPercent: 3.2, chatUsedUsd: 8, monthlyBudgetUsd: 250, limit: 4, limitUsd: 10 });
+    await main(["budget", "raise", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!).budget).toMatchObject({ limitUsd: 20, stepUsd: 10, limit: 8, step: 4 });
+  });
+
+  it("keeps the existing dollar limit when monthly is removed, with no silent reset of its first reading", async () => {
+    const { ctx, state, later, lines } = credits(100);
+    await main(["budget", "monthly", "100"], ctx);
+    await main(["budget", "set", "$10"], ctx);
+    await main(["budget", "monthly", "off"], ctx);
+    state.used = 150;
+    later();
+    await main(["budget", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!).state).toMatchObject({ chatUsedUsd: 0.5, limitUsd: 10, monthlyBudgetUsd: 100 });
+    expect(await main(["budget", "set", "$5"], ctx)).toBe(1);
+  });
+
+  it("shows over-budget months and distinguishes a billing reset from new usage", async () => {
+    const { ctx, state, lines } = credits(21000);
+    let next = "2026-12-01";
+    ctx.fetch = (async () => new Response(JSON.stringify({
+      quota_reset_date: next, quota_snapshots: { ai_credits: { entitlement: state.total, credits_used: state.used } },
+    }))) as typeof fetch;
+    await main(["budget", "monthly", "200"], ctx);
+    await main(["budget", "set", "$5"], ctx);
+    expect(lines.at(-1)).toMatch(/105%.*\$10,00 te veel/);
+    state.used = 21500;
+    next = "2027-01-01";
+    await main(["budget", "--json"], ctx);
+    expect(JSON.parse(lines.at(-1)!).state).toMatchObject({ chatUsedUsd: 0, monthRemainingUsd: -15 });
+  });
+
+  it("handles English output, keeps the setting across folders and separates the scope of each chat", async () => {
+    const { ctx, lines, dir, calls } = world();
+    const other = { ...ctx, cwd: tmp() };
+    await main(["budget", "monthly", "200"], ctx);
+    await main(["budget", "convert", "5"], other);
+    expect(lines.at(-1)).toBe("$5.00 = 2.5% of $200.00");
+    expect(calls).toHaveLength(0);
+    await main(["budget", "set", "--usd", "10"], other);
+    expect(lines.at(-1)).toMatch(/not measured.*limit \$10.00 \(5% of \$200.00\)/);
+    expect(existsSync(budgetFile(ctx.env, dir))).toBe(false);
+  });
+
+  it("refuses to change settings that are not a JSON object", async () => {
+    const { ctx } = world();
+    const file = join(ctx.env.DPEK_CONFIG_HOME!, "settings.json");
+    for (const content of ['["keep"]', "{ /* keep */ }", "null"]) {
+      writeFileSync(file, content);
+      expect(await main(["budget", "monthly", "200"], ctx)).toBe(1);
+      expect(readFileSync(file, "utf8")).toBe(content);
+    }
+  });
+});

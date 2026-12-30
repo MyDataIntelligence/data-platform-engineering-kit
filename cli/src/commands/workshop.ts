@@ -11,6 +11,7 @@ import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { outputLanguage } from "../lib/language.js";
+import { cleanUntrusted } from "../lib/untrusted.js";
 import type { SessionText } from "../lib/workshopSession.js";
 import { markShot } from "../lib/shotMark.js";
 import { slidesTemplate, writeDeck } from "../lib/teamSlides.js";
@@ -32,6 +33,7 @@ export const WORKSHOP_USAGE = [
   "dpek workshop register --id <slug> [--json]                                   the register: each screenshot with its step, evidence and status, and the count per status",
   "dpek workshop shots --id <slug> [--json]                                      the Fabric items of the workshop in the branch's workspace, each with its portal link, for the screenshots",
   "dpek workshop check --id <slug> [--json]                                      the form of the page: what it says on top, assignments in a frame with an expected result, the fixed HTML blocks and icons, an image with its caption, filled in, images present and in the register, Mermaid and folds the wiki shows, nothing personal. A ✗ line stops the publish; a ! line is where the page differs from the form",
+  "dpek workshop check --series <slug> [--like <lesson slug or number>] [--live] [--parent /Workshops] [--wiki W] [--json]   the overview, lessons, guide and extras on this PC, their registers and gaps in lesson numbers. --like compares assignment structure. --live compares the page tree and the wiki text with the last pull or publish. No upload or retest.",
   "dpek workshop pull --id <slug> [--parent /Workshops] [--wiki W] [--json]      the live page into page.md (the old one kept as page.md.bak): work from what is on the wiki now",
   "dpek workshop publish --id <slug> [--parent /Workshops] [--wiki W] [--publish] [--overwrite] [--allow-removed] [--confirmed] [--json]   uploads the images and the icons, points the page at them, shows the diff; --publish writes it, with its row in the index or, when the series page has a route, in that. A live page changed since the last publish or pull stops it (--overwrite); so does a heading, anchor or link of the live page the new text drops (--allow-removed)",
   'dpek workshop record --id <slug> --step <N|result> --run "<command>" --expect "<count or status>"... [--json]   runs a command of the workshop and keeps it with what its output must hold; not kept when it does not hold now',
@@ -113,6 +115,93 @@ async function itemsOf(ctx: Ctx, wsId: string, prefix: string): Promise<Item[]> 
   return W.ofWorkshop(Array.isArray(j) ? j : (j.result ?? []), prefix);
 }
 
+function checkPage(s: W.WorkshopState & { folder: string }, md: string) {
+  const r = W.checkWorkshop(md, s.lang, s.folder, W.kindOf(s), s.slug, s.nr);
+  const loose = R.unproven(md, s.lang, R.readSteps(s.folder));
+  if (loose.length) r.lines.push(`  ! ${s.lang === "nl" ? `geen vastgelegd commando bewijst dit getal van het eindresultaat: ${loose.join(", ")}` : `no recorded command proves this number of the end result: ${loose.join(", ")}`} (dpek workshop record)`);
+  const remarks = r.lines.filter((l) => /^\s*!/.test(l)).length;
+  return { errors: r.errors, lines: r.lines, remarks };
+}
+
+/** Work folders define which pages we can check. The tree catches pages a local loop would silently miss. */
+async function checkSeries(ctx: Ctx, series: W.WorkshopState, parent: string, wikiFlags?: string[], like?: string) {
+  const members = W.listStates(ctx.env).filter(s => s.series === series.slug);
+  const lessons = members.filter(s => W.kindOf(s) === "lesson");
+  const samples = like === undefined ? [] : lessons.filter(s => s.slug === like || s.nr === like.padStart(2, "0"));
+  if (like !== undefined && (!like || samples.length !== 1)) throw new DpekError("--like needs one lesson of this series, by slug or number");
+  const sample = samples[0];
+  const patterns = new Map<string, ReturnType<typeof W.lessonPattern>>();
+  const order = [series, ...lessons, ...members.filter(s => W.kindOf(s) !== "lesson")];
+  const numbers = lessons.map(s => Number(s.nr)).filter(n => Number.isInteger(n) && n > 0 && n < 100);
+  const gaps: string[] = [];
+  for (let n = 1; n <= Math.max(0, ...numbers); n++) if (!numbers.includes(n)) gaps.push(String(n).padStart(2, "0"));
+  const paths = order.map(s => pageOf(ctx, s, parent));
+  const pages = [];
+  const tmp = wikiFlags ? mkdtempSync(join(tmpdir(), "dpek-workshop-")) : undefined;
+  let wikiOnly: string[] | null = null;
+  try {
+    if (wikiFlags) {
+      const tree = await dpek(ctx, ["wiki", "pages", "--path", paths[0], ...wikiFlags, "--json"]);
+      if (tree.code === 0) {
+        const pathsOnWiki = jsonOf<{ pages?: string[] }>(tree, "wiki pages").pages;
+        if (Array.isArray(pathsOnWiki) && pathsOnWiki.includes(paths[0]))
+          wikiOnly = pathsOnWiki.filter(p => p.startsWith(paths[0] + "/") && !paths.includes(p)).map(p => cleanUntrusted(p).text);
+      }
+    }
+    for (const [i, s] of order.entries()) {
+      const folder = W.folderOf(ctx.env, s.slug);
+      const file = join(folder, "page.md");
+      const page = paths[i];
+      let live = "unchecked";
+      if (wikiFlags && tmp) {
+        const target = join(tmp, `live-${i}.md`);
+        const r = await dpek(ctx, ["wiki", "read", "--page", page, "--out", target, ...wikiFlags, "--json"]);
+        live = r.code !== 0 || !existsSync(target) ? notFound(r) ? "missing" : "unknown"
+          : !s.publishedHash ? "untracked" : W.hashOf(readFileSync(target, "utf8")) === s.publishedHash ? "matches" : "changed";
+      }
+      const base = { id: s.slug, kind: W.kindOf(s), nr: s.nr, page, live };
+      try {
+        const md = readFileSync(file, "utf8");
+        const source = !s.sourceHash ? "untracked" : W.hashOf(md) === s.sourceHash ? "unchanged" : "changed";
+        pages.push({ ...base, source, ...checkPage({ ...s, folder }, md), report: W.reportOf(folder) });
+        if (sample && W.kindOf(s) === "lesson") patterns.set(s.slug, W.lessonPattern(md, s.lang));
+      } catch (e) {
+        pages.push({ ...base, source: existsSync(file) ? "unknown" : "missing", report: undefined, errors: 1, remarks: 0, lines: [`✗ ${(e as Error).message}`] });
+      }
+    }
+  } finally {
+    if (tmp) rmSync(tmp, { recursive: true, force: true });
+  }
+  const pattern = sample && patterns.get(sample.slug);
+  if (sample && !pattern?.length) throw new DpekError("--like reference page unavailable or has no assignments");
+  const others = sample && pattern ? lessons.filter(s => s.slug !== sample.slug).map(s => ({
+    id: s.slug, gaps: W.lessonGaps(pattern, patterns.get(s.slug)),
+  })) : [];
+  const comparison = sample && {
+    reference: sample.slug, compared: others.length, matching: others.filter(l => !l.gaps.length).length, lessons: others,
+  };
+  const errors = pages.reduce((n, p) => n + p.errors, 0);
+  const incomplete = !!comparison && comparison.matching !== comparison.compared || !lessons.length || gaps.length > 0 || errors > 0 ||
+    (!!wikiFlags && (wikiOnly?.length !== 0 || pages.some(p => p.source !== "unchanged" || p.live !== "matches")));
+  const text = [
+    `${series.slug}: ${pages.length} local pages, ${lessons.length} lessons, ${errors} errors. ${wikiFlags ? "Wiki text compared with the last pull or publish. Screenshots from the register." : "Wiki not checked."}`,
+    ...(comparison ? [
+      `Like ${comparison.reference}: ${comparison.matching}/${comparison.compared} other lessons match the sample structure. Content and screenshots need separate review.`,
+      ...others.filter(l => l.gaps.length).map(l => `  ! ${l.id}: ${l.gaps.join(", ")}`),
+    ] : []),
+    ...(!lessons.length ? ["! No lessons on this PC"] : []),
+    ...(gaps.length ? [`! Missing lesson numbers: ${gaps.join(", ")}`] : []),
+    ...(wikiFlags && !wikiOnly ? ["! Wiki tree unavailable"] : []),
+    ...(wikiOnly ?? []).map(path => `! Wiki page without a local work folder (data): ${path}`),
+    ...pages.flatMap(p => [
+      `${p.id}: ${p.errors} errors, ${p.remarks} remarks, local ${p.source}, wiki ${p.live} (${p.page})`,
+      ...(p.report ? [`  ${W.reportLine(p.report, series.lang)}`] : []),
+      ...p.lines.filter(l => l.includes("✗")),
+    ]),
+  ].join(NL);
+  return { data: { series: series.slug, pages, gaps, errors, incomplete, live: !!wikiFlags, wikiOnly, comparison }, text, incomplete };
+}
+
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   const p = parse(
@@ -122,6 +211,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       lang: { type: "string" },
       id: { type: "string" },
       series: { type: "string" },
+      like: { type: "string" },
+      live: { type: "boolean" },
       nr: { type: "string" },
       guide: { type: "boolean" },
       extras: { type: "boolean" },
@@ -156,6 +247,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     false,
   );
   const v = p.values as Record<string, string | boolean | undefined>;
+  if (v.like !== undefined && (sub !== "check" || typeof v.series !== "string"))
+    throw new DpekError("--like is for workshop check --series <slug>");
   const out = (data: unknown, text: string) => ctx.out(v.json ? JSON.stringify(data) : text);
   const now = (ctx.now ?? Date.now)();
   const lang = (): W.Lang => (v.lang === "en" || v.lang === "nl" ? v.lang : outputLanguage(ctx.cwd));
@@ -244,13 +337,21 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     );
   }
 
+  if (v.live && (sub !== "check" || typeof v.series !== "string")) throw new DpekError("--live is for workshop check --series <slug>");
+  if (sub === "check" && typeof v.series === "string") {
+    if (v.id !== undefined) throw new DpekError("choose --id or --series");
+    const series = W.readState(ctx.env, v.series.trim());
+    if (W.kindOf(series) !== "overview") throw new DpekError(`${series.slug} is not a series`);
+    const result = await checkSeries(ctx, series, parent(), v.live ? wikiFlags : undefined, typeof v.like === "string" ? v.like.trim() : undefined);
+    out(result.data, result.text);
+    if (result.incomplete) throw new DpekError("check the missing or changed pages and the ✗ lines (dpek workshop check --id <slug>)");
+    return;
+  }
+
   if (sub === "check") {
     const s = id();
-    const md = readFileSync(join(s.folder, "page.md"), "utf8");
-    const r = W.checkWorkshop(md, s.lang, s.folder, W.kindOf(s), s.slug, s.nr);
-    const loose = R.unproven(md, s.lang, R.readSteps(s.folder));
-    if (loose.length) r.lines.push(`  ! ${s.lang === "nl" ? `geen vastgelegd commando bewijst dit getal van het eindresultaat: ${loose.join(", ")}` : `no recorded command proves this number of the end result: ${loose.join(", ")}`} (dpek workshop record)`);
-    const remarks = r.lines.filter((l) => /^\s*!/.test(l)).length;
+    const r = checkPage(s, readFileSync(join(s.folder, "page.md"), "utf8"));
+    const remarks = r.remarks;
     out({ id: s.slug, errors: r.errors, remarks, lines: r.lines }, [`${s.slug}: ${r.errors ? `${r.errors} thing(s) to fix before it can be published` : remarks ? `can be published; ${remarks} ! line(s) differ from the form: fix them, or say in one line why one stays` : "ready to publish"}`, ...r.lines].join(NL));
     if (r.errors) throw new DpekError(`fix the ✗ lines in ${join(s.folder, "page.md")} and check again`);
     return;
@@ -294,7 +395,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       if (existsSync(pageFile)) copyFileSync(pageFile, `${pageFile}.bak`);
       writeFileSync(pageFile, md, "utf8");
       const icons = { ...urls, ...iconsOf(ctx, s) };
-      W.writeState(ctx.env, { ...s, page, publishedHash: W.hashOf(live), ...(Object.keys(icons).length ? { icons } : {}) });
+      W.writeState(ctx.env, { ...s, page, sourceHash: W.hashOf(md), publishedHash: W.hashOf(live), ...(Object.keys(icons).length ? { icons } : {}) });
       shareIcons(ctx, s, icons);
       return out({ id: s.slug, page, file: pageFile, backup: `${pageFile}.bak` }, `${page} -> ${pageFile} (the old page.md is page.md.bak); edit it, then dpek workshop check --id ${s.slug}`);
     } finally {
@@ -412,7 +513,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         }
       }
       const pub = await write(page, body, `publishing ${page}`);
-      W.writeState(ctx.env, { ...s, page, publishedHash: W.hashOf(content), ...(Object.keys(icons).length ? { icons } : {}) });
+      W.writeState(ctx.env, { ...s, page, sourceHash: W.hashOf(md), publishedHash: W.hashOf(content), ...(Object.keys(icons).length ? { icons } : {}) });
       shareIcons(ctx, s, icons);
       W.markPlaced(s.folder, local);
 
@@ -428,14 +529,19 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         const label = `${s.nr} · ${s.title}`;
         const ends = W.endsWith(md, s.lang);
         const time = W.metaOf(md).time;
-        const next = W.withRouteRow(readFileSync(overviewFile, "utf8"), s.lang, page, label, time, ends);
+        const previous = readFileSync(overviewFile, "utf8");
+        const next = W.withRouteRow(previous, s.lang, page, label, time, ends);
         writeFileSync(overviewFile, next, "utf8");
         const r = await dpek(ctx, ["wiki", "update", "--page", seriesPage, "--body-file", overviewFile, "--publish", ...wikiFlags, ...confirmed]);
         if (r.code === 0) {
           const series = W.readState(ctx.env, s.series!);
           const seriesFile = join(series.folder, "page.md");
-          writeFileSync(seriesFile, W.withRouteRow(readFileSync(seriesFile, "utf8"), s.lang, page, label, time, ends), "utf8");
-          W.writeState(ctx.env, { ...series, publishedHash: W.hashOf(next) });
+          const source = readFileSync(seriesFile, "utf8");
+          const updated = W.withRouteRow(source, s.lang, page, label, time, ends);
+          writeFileSync(seriesFile, updated, "utf8");
+          // Updating a row does not publish other local edits or pull unrelated wiki edits.
+          const synced = series.sourceHash === W.hashOf(source) && series.publishedHash === W.hashOf(previous);
+          W.writeState(ctx.env, { ...series, publishedHash: W.hashOf(next), sourceHash: synced ? W.hashOf(updated) : undefined });
           row = `route of ${seriesPage}: row for ${label}`;
         } else row = `the route of ${seriesPage} was not updated: ${(r.err || r.out).trim().split(NL).pop()}`;
       }

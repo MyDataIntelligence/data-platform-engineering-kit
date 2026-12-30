@@ -123,13 +123,18 @@ export async function updateCheckDone(): Promise<void> {
   }
 }
 
+/** A release candidate precedes its stable version. Only builds on the next channel follow next. */
+export function isNextBuild(version: string): boolean {
+  return /-next\.\d+$/.test(version);
+}
+
 /**
  * The version and dist-tag to move to, or undefined. A test build (x.y.z-next.n, made after x.y.z was released and so lower
  * in semver) moves only to a newer test build, or to a release of a later version: never back to the release it came after.
  */
 export function newerRelease(s: Pick<UpdateStamp, "latest" | "next">, current: string): { version: string; tag: "latest" | "next" } | undefined {
   const base = (v: string) => v.split("-")[0];
-  if (!current.includes("-")) return s.latest && compareVersions(s.latest, current) > 0 ? { version: s.latest, tag: "latest" } : undefined;
+  if (!isNextBuild(current)) return s.latest && compareVersions(s.latest, current) > 0 ? { version: s.latest, tag: "latest" } : undefined;
   if (s.latest && compareVersions(base(s.latest), base(current)) > 0) return { version: s.latest, tag: "latest" };
   return s.next && compareVersions(s.next, current) > 0 ? { version: s.next, tag: "next" } : undefined;
 }
@@ -147,5 +152,5 @@ export function cliCheck(env: NodeJS.ProcessEnv, current = cliVersion()): { name
   const from = `${s.registry ?? "the registry"}, ${day(s.readAt)}`;
   return n
     ? { name: "cli", status: "FIX", detail: `dpek ${current}, version ${n.version} is available (${from})`, fix: "dpek update" }
-    : { name: "cli", status: "OK", detail: `dpek ${current} is the newest ${current.includes("-") ? "test build" : "release"} (${from})` };
+    : { name: "cli", status: "OK", detail: `dpek ${current} is the newest ${isNextBuild(current) ? "test build" : "release"} (${from})` };
 }

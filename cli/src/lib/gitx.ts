@@ -71,6 +71,8 @@ export function excludeDpekFiles(dir: string): void {
 export const hasWorkToCommit = (dir: string): boolean => mustGit(dir, ["status", "--porcelain", "--", ".", ...ARTIFACT_EXCLUDES]) !== "";
 
 export interface RepoState {
+  /** Commit of the working tree at the same instant as its status. */
+  head?: string;
   root: string;
   /** The common .git folder (shared by all worktrees). */
   commonDir: string;
@@ -95,13 +97,15 @@ export interface RepoState {
 export function repoState(cwd: string): RepoState {
   const [root, common] = mustGit(cwd, ["rev-parse", "--show-toplevel", "--git-common-dir"]).split(/\r?\n/).map((s) => s.trim());
   const out = mustGit(root, ["status", "--porcelain=v2", "--branch", "--", ".", ...ARTIFACT_EXCLUDES]);
+  let head: string | undefined;
   let branch = "";
   let upstream = "";
   let divergence: RegExpExecArray | null = null;
   let changed = 0;
   for (const line of out.split(/\r?\n/)) {
     if (!line) continue;
-    if (line.startsWith("# branch.head ")) branch = line.slice(14).trim();
+    if (/^# branch\.oid (?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(line)) head = line.slice(13);
+    else if (line.startsWith("# branch.head ")) branch = line.slice(14).trim();
     else if (line.startsWith("# branch.upstream ")) upstream = line.slice(18).trim();
     else if (line.startsWith("# branch.ab ")) divergence = /\+(\d+) -(\d+)$/.exec(line);
     else if (!line.startsWith("#")) changed++;
@@ -110,7 +114,7 @@ export function repoState(cwd: string): RepoState {
   const tracking = upstream && divergence ? { ref: upstream, ahead: Number(divergence[1]), behind: Number(divergence[2]) } : undefined;
   const unpushed = tracking?.ahead ?? unpushedCount(root);
   const operation = operationAt(root);
-  return { root, commonDir: isAbsolute(common) ? common : resolve(cwd, common), branch, dirty: changed > 0, changed, unpushed, ...(tracking ? { tracking } : {}), ...(operation ? { operation } : {}) };
+  return { root, head, commonDir: isAbsolute(common) ? common : resolve(cwd, common), branch, dirty: changed > 0, changed, unpushed, ...(tracking ? { tracking } : {}), ...(operation ? { operation } : {}) };
 }
 
 /** Changes to tracked files only: untracked files (build output, scratch files) never stop `git switch`, which refuses by itself when one would be overwritten. */

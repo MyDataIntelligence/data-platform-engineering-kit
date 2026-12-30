@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkWanted, cliCheck, CHECK_EVERY_MS, readUpdateStamp, registryOf, startUpdateCheck } from "../src/lib/updateCheck.js";
+import { checkWanted, cliCheck, CHECK_EVERY_MS, newerRelease, readUpdateStamp, registryOf, startUpdateCheck } from "../src/lib/updateCheck.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, tmp } from "./helpers.js";
 
@@ -42,6 +42,13 @@ describe("the daily check for a newer dpek", () => {
     expect(await startUpdateCheck(u.env, registry({ latest: "2.0.51", next: "2.0.51-next.780" }).fn, NOW, { current: "2.0.51-next.770", name: NAME })).toBe(
       "dpek: version 2.0.51-next.780 is available (this is 2.0.51-next.770): run 'dpek update'",
     );
+  });
+
+  it("upgrades release candidates to their stable release and never enrolls them in next", () => {
+    const current = "3.4.0-rc.2";
+    expect(newerRelease({ latest: "3.4.0", next: "3.5.0-next.1" }, current)).toEqual({ version: "3.4.0", tag: "latest" });
+    expect(newerRelease({ latest: "3.3.8", next: "3.5.0-next.1" }, current)).toBeUndefined();
+    expect(newerRelease({ latest: "3.4.0", next: "3.4.0-next.11" }, "3.4.0-next.12")).toBeUndefined();
   });
 
   it("is silent when the registry fails or does not answer in time, and does not try again that day", async () => {

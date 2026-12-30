@@ -1,6 +1,6 @@
 ---
 name: powerpoint
-description: "Makes a PowerPoint with dpek: of finished stories or of a workshop. Use when slides are asked for: 'maak een presentatie', 'PowerPoint', '/presentatie', '/powerpoint'."
+description: "Makes PowerPoints with dpek from finished stories or workshops. Use when asked 'maak een presentatie', 'PowerPoint', '/presentatie', '/powerpoint'."
 ---
 # PowerPoint: slides made by dpek
 

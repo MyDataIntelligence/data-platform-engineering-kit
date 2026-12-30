@@ -2,6 +2,28 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.7.0
+
+- `dpek budget monthly 100` saves a personal monthly USD amount. `dpek budget convert 5` shows its share locally. `dpek budget set --usd 5` tracks this chat in dollars, with the percentage, source and warnings. Percentage limits still use the Copilot allowance.
+- `dpek chat requests` brings together recent requests, corrections and existing task progress in the current OpenCode chat. A completion note is a claim to verify.
+- `dpek pipeline verify --run 123 --step "Build wheel"` checks the run, exact task, parent jobs and source commit. A missing, ambiguous or skipped step leaves evidence open.
+- `dpek impact --scope` accepts explicit limits with `--no-new`, `--no-docs`, `--only`, `--keep` and `--max-files`. Add `--references` to look for YAML references to removed paths.
+- `dpek status --delivery` gives the next role and action per checkout. `dpek pr show --pr 42 --after-merge` reads the author's checklist, including completed PRs.
+- `dpek story show --json` includes the revision when available. `dpek story refine --rev N` checks the reviewed starting revision before applying the proposal.
+- The existing skills guide one field at a time, compare callers on permission failures and check the baseline after temporary tests.
+- `dpek goal suggest` keeps discussion, confirmation and scoped requests separate. A short approval retains the limits of the previous proposal. The minimal option encourages reuse of code and tests.
+- `dpek impact --scope` lists existing, new and deleted paths per repository and marks documentation. `dpek criteria plan --id 123 --only cd` selects outstanding checks by test method without starting a run.
+- `dpek status --delivery --all-repos` compares each checkout to its live branch and PR, shows checks and threads, and flags conflicting PR evidence counts.
+- `dpek pr comment --file src/orders.py` can target a changed file or a specific line with `--line`. The CLI verifies the source revision, checks for a matching thread, and refuses an uncertain location.
+- `dpek wait --pr 42 --pr 43 --until merged` follows completion in one process. It distinguishes a merge from abandonment without updating the PRs.
+- `dpek chat list --here` gives the folder and reopen commands. Story context and recall accept work item links, and PR show accepts `--id`.
+- `dpek workshop check --series <slug>` checks the whole local series and its screenshot registers. Add `--like 01` to compare the lesson structure to a chosen example and `--live` to compare the wiki tree and saved page text.
+- `dpek update` offers the stable release to a release candidate when available. Only `-next.N` builds follow the next channel.
+- Story and PR guidance reuses observed results for unchanged code. Review guidance checks the edit before testing and keeps unrelated files out of a scoped commit.
+- `dpek guidelines show` recommends extending the nearest suitable test suite and preserving its existing assertions.
+- A failed `dpek data compare` now explains when several keys in one column have a higher share of nulls. The message shows both the number of affected columns and the number of key and column pairs.
+- Shorter agent instructions and skill descriptions cover starting a story, local edits, review requests and build monitoring.
+
 ## 1.6.1
 
 - An agent resuming work on the current story branch keeps unpublished commits local. When the exact commit is already on origin, DPEK can finish linking the branch without pushing again.

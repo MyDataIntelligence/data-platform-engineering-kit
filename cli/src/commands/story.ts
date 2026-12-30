@@ -2,7 +2,7 @@ import { num, parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { repoRoot } from "../lib/git.js";
-import { findStoryTemplate, storyCreate, storyRefine, storyShow } from "../lib/story.js";
+import { checkReviewedRevision, findStoryTemplate, storyCreate, storyRefine, storyShow } from "../lib/story.js";
 import { clientForDir } from "../lib/repos.js";
 import { loadTeam, readUtf8, type TeamConfig } from "../lib/team.js";
 import { readSettings } from "../lib/stories/core.js";
@@ -98,17 +98,26 @@ async function buildUpRun(ctx: Ctx, v: Record<string, unknown>, id: number, wher
  * story refine: the sections of the body file; with --title, --attachment or --comment-file also those, the placeholders
  * in the text filled in and a check of the stored work item at the end (lib/refineExtras.ts).
  */
-async function refineAll(ctx: Ctx, v: Record<string, unknown>, id: number, where: Where, refine: (bodyFile: string | undefined) => Promise<string>): Promise<string> {
+async function refineAll(ctx: Ctx, v: Record<string, unknown>, id: number, where: Where, refine: (bodyFile: string | undefined, rev?: number) => Promise<string>): Promise<string> {
+  const rev = v.rev === undefined ? undefined : num(v.rev, "--rev");
   const { hasExtras, refineWithExtras } = await import("../lib/refineExtras.js");
   const extras = { title: typeof v.title === "string" && v.title.trim() ? v.title.trim() : undefined, attachments: (v.attachment as string[] | undefined) ?? [], commentFiles: (v["comment-file"] as string[] | undefined) ?? [] };
   const bodyFile = typeof v["body-file"] === "string" ? v["body-file"] : undefined;
   // the nu-straks build-up: every refine with a body goes through the extras, for its comments, links and read-back
   const bu = await buildUpRun(ctx, v, id, where, bodyFile ? readUtf8(bodyFile) : undefined);
-  if (!hasExtras(extras) && !bu) return refine(bodyFile);
+  if (!hasExtras(extras) && !bu) return refine(bodyFile, rev);
   if (v.json) throw new DpekError("story refine --json takes no --title, --attachment or --comment-file");
   const { devopsClient } = await import("../lib/devops.js");
   const { client } = devopsClient(ctx, { org: v.org, project: v.project } as never);
-  return refineWithExtras(client, id, extras, bodyFile, refine, bu);
+  // Comments and attachment links can advance the work item's revision themselves.
+  // Check the reviewed starting point before any of these separate writes.
+  if (rev !== undefined) {
+    const { withLiveReads } = await import("../lib/adoCache.js");
+    const current = await withLiveReads(() => client.get<{ id?: number; rev?: number }>(`wit/workitems/${id}`, { fields: "System.Id" }));
+    checkReviewedRevision(id, rev, current);
+  }
+  const fieldsFirst = !bu && !extras.attachments.length && !extras.commentFiles.length;
+  return refineWithExtras(client, id, extras, bodyFile, f => refine(f, fieldsFirst ? rev : undefined), bu, fieldsFirst && !bodyFile ? rev : undefined);
 }
 
 /** `dpek story check --id <n>`: the read-back of the build-up on what Azure DevOps holds; writes nothing, anyone's story. */
@@ -299,7 +308,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   const p = parse(
     rest,
-    { id: { type: "string" }, title: { type: "string" }, after: { type: "string" }, before: { type: "string" }, replace: { type: "boolean" }, "body-file": { type: "string" }, attachment: { type: "string", multiple: true }, "comment-file": { type: "string", multiple: true }, parent: { type: "string" }, type: { type: "string" }, json: { type: "boolean" }, "refresh-template": { type: "boolean" }, "draft-file": { type: "boolean" }, org: { type: "string" }, project: { type: "string" }, name: { type: "string" } },
+    { id: { type: "string" }, rev: { type: "string" }, title: { type: "string" }, after: { type: "string" }, before: { type: "string" }, replace: { type: "boolean" }, "body-file": { type: "string" }, attachment: { type: "string", multiple: true }, "comment-file": { type: "string", multiple: true }, parent: { type: "string" }, type: { type: "string" }, json: { type: "boolean" }, "refresh-template": { type: "boolean" }, "draft-file": { type: "boolean" }, org: { type: "string" }, project: { type: "string" }, name: { type: "string" } },
     true,
   );
   const v = p.values;
@@ -307,7 +316,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const used: Record<string, string[]> = {
     show: ["id", "json", "refresh-template", "org", "project", "draft-file"],
     create: ["title", "body-file", "parent", "type", "json", "refresh-template", "org", "project"],
-    refine: ["id", "title", "body-file", "attachment", "comment-file", "replace", "json", "refresh-template", "org", "project"],
+    refine: ["id", "rev", "title", "body-file", "attachment", "comment-file", "replace", "json", "refresh-template", "org", "project"],
     check: ["id", "json", "org", "project"],
     "refine-facts": ["id", "json", "org", "project"],
     related: ["id", "json", "org", "project"],
@@ -318,6 +327,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   };
   const unused = sub && used[sub] ? Object.keys(v).filter((k) => v[k as keyof typeof v] !== undefined && !used[sub].includes(k)) : [];
   if (unused.length) throw new DpekError(`dpek story ${sub} does not use ${unused.map((k) => `--${k}`).join(", ")}`);
+  if (v.rev !== undefined && (!/^[1-9]\d*$/.test(v.rev) || !Number.isSafeInteger(Number(v.rev))
+    || rest.filter(a => a === "--rev" || a.startsWith("--rev=")).length !== 1))
+    throw new DpekError("give --rev once with the reviewed positive revision number");
   // a draft of a story or a refinement goes outside the repository's working folder, into dpek's own stories folder
   if (sub === "build-up") return void ctx.out(await storyBuildUp(ctx, v, p.positionals[0]));
   if (sub === "template" && v.name !== undefined && !v["draft-file"]) throw new DpekError("dpek story template --name needs --draft-file");
@@ -349,7 +361,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       : await noRepo.storyShowNoRepo(ctx, { ...where, ...show, askedProject: v.project }));
   }
   if (sub === "refine" && !inRepo)
-    return void ctx.out(await refineAll(ctx, v, idOf(v, p.positionals), where, (bodyFile) => noRepo.storyRefineNoRepo(ctx, { ...where, id: idOf(v, p.positionals), body: bodyFile ? readUtf8(bodyFile) : undefined, json: v.json })));
+    return void ctx.out(await refineAll(ctx, v, idOf(v, p.positionals), where, (bodyFile, rev) => noRepo.storyRefineNoRepo(ctx, { ...where, rev, id: idOf(v, p.positionals), body: bodyFile ? readUtf8(bodyFile) : undefined, json: v.json })));
   if (sub === "create" && !inRepo && !(repo && !v.org)) {
     if (!v.title) throw new DpekError("dpek story create needs --title");
     if (!v["body-file"]) throw new DpekError("dpek story create needs --body-file <file.md>");
@@ -370,6 +382,6 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "create") {
     return void ctx.out(await storyCreate(ctx, { title: v.title, bodyFile: v["body-file"], parent: num(v.parent, "--parent"), type: v.type, json: v.json, refreshTemplate: v["refresh-template"], project }));
   }
-  if (sub === "refine") return void ctx.out(await refineAll(ctx, v, idOf(v, p.positionals), where, (bodyFile) => storyRefine(ctx, { id: idOf(v, p.positionals), bodyFile, json: v.json, refreshTemplate: v["refresh-template"] })));
+  if (sub === "refine") return void ctx.out(await refineAll(ctx, v, idOf(v, p.positionals), where, (bodyFile, rev) => storyRefine(ctx, { rev, id: idOf(v, p.positionals), bodyFile, json: v.json, refreshTemplate: v["refresh-template"] })));
   throw new DpekError("usage: dpek story show|create|refine|template|check|refine-facts|related|order|build-up [flags]");
 }

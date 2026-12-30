@@ -1,6 +1,6 @@
 ---
 name: research
-description: "Researches with live probes whether something is possible, and finds infrastructure in Terraform. Use when the user asks whether something is possible or how it could work in Fabric, Azure DevOps, dbt or CI/CD, even without the word 'kan-dit': 'kan ik in Fabric ...', 'kan een pipeline een notebook starten', 'is het mogelijk om', 'werkt X samen met Y', 'zoek uit of', 'hoe zou dat kunnen', 'can I ... from a pipeline', 'is it possible to', '/kan-dit', '/can-it'. Research with dpek probes and keep a report; never answer from memory. Also when the question is about Terraform or infrastructure code: 'where is this defined in Terraform', 'what does this change touch', 'waar staat de state', 'moet er een plan komen'."
+description: "Probes feasibility and locates Terraform resources. Use when asked what Fabric, Azure DevOps, dbt or CI/CD can do, 'kan ik in Fabric ...', 'kan een pipeline een notebook starten', 'is het mogelijk om', 'werkt X samen met Y', 'zoek uit of', 'hoe zou dat kunnen', 'can I ... from a pipeline', 'is it possible to', '/kan-dit', '/can-it'. Verify with dpek probes and save a report. In Terraform, 'where is this defined in Terraform', 'what does this change touch', 'waar staat de state', 'moet er een plan komen'."
 ---
 # Research: is this possible? Where is it in Terraform?
 
@@ -28,6 +28,6 @@ Find and explain, never apply: [terraform](references/terraform.md). Never run `
 Probes use the user's sign-in and print YES, NO or UNKNOWN with the status; a docs page gives its main text. Repository list, clone folder, pipeline names and run state.
 
 ## If it fails
-Not signed in: `dpek doctor`. UNKNOWN is not NO: report a 403 as open. A missing heading: save names it, add it and save again. Never invent file names, resource names or plan output.
+A source reports a monthly quota limit? Stop repeating that lookup. Use accessible primary documentation and mark what remains unverified. Not signed in: `dpek doctor`. UNKNOWN is not NO: report a 403 as open. A missing heading: save names it, add it and save again. Never invent file names, resource names or plan output.
 
 Done is done: no closing question (gokje excepted).

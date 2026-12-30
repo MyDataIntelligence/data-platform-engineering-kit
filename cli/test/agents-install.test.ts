@@ -30,6 +30,50 @@ async function run(args: string[], env: NodeJS.ProcessEnv, cwd = tmp()) {
 }
 
 describe("dpek skills install: optional agents", () => {
+  it("keeps local work, publication, monitoring and replies distinct in the installed OpenCode 2 agent", async () => {
+    const { h, env } = fakeHome();
+    env.DPEK_OPENCODE_VERSION = "2.6.1";
+    expect((await run(["skills", "install", "--global", "--client", "opencode"], env)).code).toBe(0);
+    const agent = readFileSync(join(h, ".config", "opencode", "agents", "dpek.md"), "utf8");
+    const local = "Lokaal/no push? `dpek story context --id 123` only. No start (push).";
+    expect(agent).toContain(local);
+    expect(agent.indexOf(local)).toBeLessThan(agent.indexOf("dpek story start --id 123"));
+    const start = agent.match(/"Begin aan story 123".*?`dpek story start --id 123` STOP\./)?.[0];
+    expect(start).toBeDefined();
+    expect(start).not.toContain("--work");
+    expect(agent).toMatch(/"Story 123 doen".*?`dpek story start --id 123 --work`, implement now/);
+    expect(agent).toContain("Push? `dpek commit --push --type <t> --subject \"<s>\"`");
+    const fixes = agent.split("\n").filter((line) => line.startsWith("- PR fix?"));
+    expect(fixes).toHaveLength(1);
+    const fix = fixes[0];
+    expect(fix).toContain("PR fix? Gap/stale/doubt/conflict/question? `review`, keep open.");
+    expect(fix).not.toContain("No thread,");
+    expect(fix).toContain("Full spec? Edit, retest old+new.");
+    expect(fix).toContain("Handle my threads? Scoped push+reply.");
+    expect(agent).not.toContain("PR fix? `review`, thread or not.");
+    expect(fix).toContain("Verified push? Proof asked? I/O only, no headings/counts/logs. `dpek pr update --pr 42 --evidence-file <f> --verify-head`");
+    expect(agent).not.toContain("Pushed? PR proof");
+    expect(agent).toMatch(/Status\/diff\/index \(stages all\)\. Mixed\? `--only` per file\..*dpek commit --push/);
+    expect(agent).toContain("Follow updates and file limits");
+    expect(agent).toContain("Batch reads &&. Wait alone.");
+    expect(agent).toContain("Pass. Print & reuse exact I/O.");
+    expect(agent).toContain("`dpek story start --id 123 --work`, implement now. Enough info? Skip skill/help.");
+    expect(agent.indexOf("Enough info? Skip skill/help.")).toBeGreaterThan(agent.indexOf(local));
+    expect(agent).not.toContain("New PR? Per `--work` or `pr`.");
+    expect(agent).toContain("PR gap? `pr`. Verify writes.");
+    expect(agent).toContain('Read code + `dpek guidelines show --paths <f> --prevent "<x>"` first. Test edges (reuse suites, none on pure rename). Pass.');
+    expect(agent).toContain('Fabric CI/CD? `dpek fabric cicd --need "<what>"` first.');
+    expect(fix).toContain("Handle my threads? Scoped push+reply. Verified push?");
+    expect(agent).not.toContain("Threads? `review`. Watch?");
+    expect(agent).toContain("No PR edits. Report threads. STOP.");
+    expect(agent.indexOf("Report threads. STOP.")).toBeLessThan(agent.indexOf("Handle my threads?"));
+    expect(start).toContain("start/klaarzetten?");
+    expect(agent).toMatch(/Commit\/push\/PR\/comments by request[^\n]*separately/);
+    expect(agent).toContain("Watch? `dpek wait --pr 42 --after-push`. Merged? `--until merged`. CI fix? Even deps beyond story. No PR edits.");
+    expect(agent).toMatch(/dpek pr update --pr 42 --evidence-file \S+ --verify-head/);
+    expect(fix).toContain("--verify-head`. Reply in scope? `dpek comments reply --pr 42 --reply \"<id@hash>:fixed:SHA fix\"`");
+  });
+
   it("installs dpek, dpek-runner and dpek-researcher for opencode, github-copilot and codex, not for claude unless asked", async () => {
     const { h, env } = fakeHome();
     const r = await run(["skills", "install", "--global"], env);

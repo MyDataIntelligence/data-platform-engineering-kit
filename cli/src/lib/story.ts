@@ -695,7 +695,7 @@ export async function storyShow(ctx: Ctx, o: { id: number; json?: boolean; refre
   const bug = bugSections(s.fields, htmlToMd, [...sections, { heading: "", body: current ?? "" }], [layout.primary]);
   const images = inlineImages([...imageTexts(s.fields), { where: "main text", html: String(s.fields[layout.primary] ?? "") }]);
   const imageText = images.length ? `\n\nInline images: ${images.map((i) => i.name).join(", ")}; save them to look at them: dpek workitem attachments --id ${s.id} --inline --out <dir>` : "";
-  if (o.json) return JSON.stringify({ id: s.id, type: s.type, state: s.state, title: s.title, parent: s.parent, url: s.url, sections, draftFile: o.draftFile, ...(bug.length ? { bug } : {}), ...(images.length ? { inlineImages: images.map((i) => i.name) } : {}), ...(current ? { currentText: current } : {}), ...(wiki.length ? { wiki: wiki.map((w) => ({ title: w.title, page: w.page, because: w.because })) } : {}) });
+  if (o.json) return JSON.stringify({ id: s.id, rev: s.rev, type: s.type, state: s.state, title: s.title, parent: s.parent, url: s.url, sections, draftFile: o.draftFile, ...(bug.length ? { bug } : {}), ...(images.length ? { inlineImages: images.map((i) => i.name) } : {}), ...(current ? { currentText: current } : {}), ...(wiki.length ? { wiki: wiki.map((w) => ({ title: w.title, page: w.page, because: w.because })) } : {}) });
   const head = `${labelOf(story, s.type)} ${s.id} [${s.type}, ${s.state}] ${s.title}\n${s.url}${s.parent ? `\nparent: ${s.parent}` : ""}`;
   // text outside the template headings would hide behind "(empty)" sections, yet it holds the only facts there are
   const text = current ? `\n\nCurrent text (not in template form; use it as the facts for the sections):\n${current}` : "";
@@ -776,11 +776,17 @@ async function noSuchType(root: string, client: AdoClient, type: string, given: 
   return new DpekError(`${where} (its story type: ${theirs.choices.join(", ")}): run dpek team set workItems.storyType "${theirs.type}"`);
 }
 
-export async function storyRefine(ctx: Ctx, o: { id: number; bodyFile?: string; json?: boolean; refreshTemplate?: boolean }): Promise<string> {
+export function checkReviewedRevision(id: number, expected: number | undefined, current: { id?: number; rev?: number }) {
+  if (expected !== undefined && (current.id !== id || current.rev !== expected))
+    throw new DpekError(`Story ${id}: reviewed revision ${expected}, current ${current.id === id ? current.rev ?? "unknown" : "item differs"}. Read the story and compare the proposal before retrying.`);
+}
+
+export async function storyRefine(ctx: Ctx, o: { id: number; bodyFile?: string; rev?: number; json?: boolean; refreshTemplate?: boolean }): Promise<string> {
   const { root, client } = repoClient(ctx);
   const team = withBuildUp(loadTeam(root), ctx.env);
   const empty = emptyOf(team);
   const s = await getStory(client, o.id);
+  checkReviewedRevision(o.id, o.rev, s);
   const { found, layout, story } = await forType(root, client, team, s.type, o.refreshTemplate);
   const label = labelOf(story, s.type);
   const heads = templateHeadings(found.text);

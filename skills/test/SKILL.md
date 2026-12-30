@@ -1,24 +1,26 @@
 ---
 name: test
-description: "Runs Fabric, Robot, local tests and deploy checks. Compares JSON exports by key with dpek data compare. Use when checking duplicates, missing keys or nulls, or for 'test dit in Fabric', 'run it in Fabric', 'draai de Robot-tests', 'run the Robot tests', 'moeten de integratietests draaien' and before reporting tests in a PR. Also for job or DDL YAML and feature deployment before CD, e.g. 'test mijn YAML-wijziging voor ik push', 'draai de CD lokaal', 'zet dit in mijn feature-workspace zonder te wachten op de CD', 'preflight', 'run the deploy job locally', 'check before I push'."
+description: "Runs Fabric, Robot, local and deploy tests. Compares JSON exports by key with dpek data compare. Use when checking duplicates, missing keys, nulls, before reporting PR tests or asked 'test dit in Fabric', 'run it in Fabric', 'draai de Robot-tests', 'run the Robot tests', 'moeten de integratietests draaien'. For job/DDL YAML or pre-CD deployment, 'test mijn YAML-wijziging voor ik push', 'draai de CD lokaal', 'zet dit in mijn feature-workspace zonder te wachten op de CD', 'preflight', 'run the deploy job locally', 'check before I push'."
 ---
 # Test and deploy
 
 ## When
-Existing failure: find and run the actual test before editing, even on a clean tree. Fix the cause and retest. Push requested: `dpek commit --type fix --subject "<what>" --push`.
+Failure? Run that test before edits, even on a clean tree. Fix the cause and rerun. Push if asked with `dpek commit --type fix --subject "<what>" --push`.
 
 ## Steps
-### Requested PR evidence
-Single output: run only the focused component check. Interoperability: run the chain. Record input and commit. Capture short, successful output intact in a temporary file outside the repo, including version. Check for sensitive data before sharing. Only if asked to update the PR: `dpek pr update --pr 42 --evidence-file <file>` (no heading). For an existing point add `--evidence-for AC-12` with its label before the colon and one line of proof. Keep earlier evidence. Never invent links.
+### Checks
+Match proof to scope. CD only? `dpek criteria plan --id 123 --only cd`. `dpek pipeline verify --run 123 --step "<task>"` checks HEAD. Restore temporary edits per [preflight](references/preflight.md).
+Use existing local checks. One component's output or export? Run its test. Components together? Run the chain. Never guess paths.
+Record input and commit. Omit sensitive data. Keep short, safe output intact with version. Save only requested I/O in a temp file outside the repo. Only for requested PR evidence use `dpek pr update --pr 42 --evidence-file <f>`. Only observed I/O. No headings, counts or logs. Add `--verify-head` after pushing a fix. Existing point? Add `--evidence-for AC-12` (label before colon) and one proof line. Keep prior proof. Never invent links.
 
-### The deploy job on this PC (preflight)
-1. Offline, no token: `dpek preflight`. Fix what fails, run again.
+### Preflight
+1. Offline: `dpek preflight`. Fix and rerun.
 2. Preview CD in the feature workspace (read only): `dpek preflight --plan`.
 3. Only on request: `dpek preflight --apply`, then test in the feature workspace. One step: `--step "<name>"`. Preview: `--dry-run`.
-Report each failed step with its `|` lines. Full output in `log:`. Blocked steps and writes in [preflight](references/preflight.md).
+Report failed steps with `|` lines. Log: `log:`.
 
 ### Fabric
-After requested deployment, parallelize independent items only.
+After deployment, only independent items in parallel.
 
 ```sh
 dpek fabric plan
@@ -36,15 +38,15 @@ dpek robot run --on staging --suite orders --no-wait
 dpek watch --robot <build id> --notify
 ```
 
-### Local (pytest, dbt) and parameters
-After edits: `dpek test changed --run` selects affected tests. No selection proves nothing. Only functional tests in the PR. Parameters: `--params-file params.json` (Fabric), `--include <tag>` (Robot). A failed run: fix the cause, run again; never skip, deselect, delete or weaken a test (must it go: ask). Fabric or Robot result into the PR: `dpek pr tests add --from-fabric-job ws/item/job --checked "<what>" --actual "<real>"` (skill `pr`). Not run: "nog niet uitgevoerd".
+### Local
+`dpek test changed --run` selects affected tests. For `&&` add `--require-pass` (waits for verified results in the foreground). No selection proves nothing. Fix failures and rerun. Never skip, deselect, delete or weaken tests. Parameters: `--params-file params.json` (Fabric), `--include <tag>` (Robot). PR functional evidence only: `dpek pr tests add --from-fabric-job ws/item/job --checked "<what>" --actual "<real>"` (skill `pr`). Not run: "nog niet uitgevoerd".
 
 [JSON exports](references/data-compare.md) via `dpek data compare --before <old> --after <new> --key <columns> --json`. Read counts even on failure. `nullRegressions` counts columns, `nullRegressionPairs` affected key/column pairs.
 
 ## What the CLI fills
-Changed items, workspace, ids, pipeline, branch, steps, scripts, snapshot, variables, sign-in. Use skill `fabric` for lookups. Report failures, never ask for Fabric data or credentials.
+Items, workspace, ids, pipeline, branch, steps, sign-in. Lookups: `fabric`. Never ask for Fabric data or credentials.
 
 ## If it fails
 Merge conflict: nothing pushed; merge the target into your branch. `dpek robot targets` lists targets; `--no-merge` skips the merge. Not signed in: `az login`. Details: [Fabric and Robot](references/fabric-robot.md), [preflight](references/preflight.md).
 
-Rules: direct task, 0 questions. Never ACC or PRD (refused); `--apply` only on the user's request and only on the branch's feature workspace. A new Robot test is only needed for a new or changed flow.
+Rules: direct task, 0 questions. Never ACC or PRD (refused); `--apply` only on the user's request and only on the branch's feature workspace. New Robot tests only for changed or new flows.

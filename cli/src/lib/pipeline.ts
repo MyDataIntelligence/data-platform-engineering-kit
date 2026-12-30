@@ -223,7 +223,7 @@ export const NO_RUN_FOR_HEAD_MS = 60_000;
 /** A commit in a line: its first seven characters. */
 export const sha7 = (c: string): string => c.slice(0, 7);
 
-const validSha = (value: string | undefined): value is string =>
+export const validSha = (value: string | undefined): value is string =>
   typeof value === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value) && !/^0+$/.test(value);
 
 /** Azure DevOps's ref filter is a single prefix. The exact requested ref is selected from that bounded response. */
@@ -1213,7 +1213,7 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
     selection.builds = scoped.builds;
     build = selection.builds.find((b) => b.status === "completed" && b.result === "failed");
     if (!build && scoped.uncertain)
-      throw new DpekError("cannot confirm the repository of every run. Check the pipeline and pass --run <id> to read its logs.");
+      throw new DpekError("cannot confirm the repository of every run. First check any supplied local build records, timeline and logs in the checkout. Report their source. For a confirmed run use dpek pipeline logs --failed --run <id>.");
     if (!build) return "no failed run on this branch";
   }
   const branch = shortBranch(build.sourceBranch ?? "");

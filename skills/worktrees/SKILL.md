@@ -1,6 +1,6 @@
 ---
 name: worktrees
-description: "Manages worktree sets: several repositories on one branch, per story. Use when several repositories must be on one branch or one folder needs a worktree per repository: 'maak een worktree set voor story 123', 'open in VS Code', 'nieuwe branch vanaf staging', 'new branch from staging in repo X', 'open groep X op branch Y', 'open mijn repos op dezelfde branch', 'werk in worktrees', 'zet in mijn Explorer', 'attach project X in VS Code', 'ruim de worktrees op', 'welke branches horen bij story 123', 'deze is mijn nieuwste', 'zet repo-b op branch X', 'wissel de branch van repo-b', 'switch repo-b to X', 'voeg repo-d toe aan deze set', 'haal repo-d uit de set', 'toon al mijn sets en repos', 'open story 123', 'verwijder de set van story 123', 'worktree already exists'."
+description: "Aligns story worktrees across repos on one branch. Use when asked 'maak een worktree set voor story 123', 'open in VS Code', 'nieuwe branch vanaf staging', 'new branch from staging in repo X', 'open groep X op branch Y', 'open mijn repos op dezelfde branch', 'werk in worktrees', 'zet in mijn Explorer', 'attach project X in VS Code', 'ruim de worktrees op', 'welke branches horen bij story 123', 'deze is mijn nieuwste', 'zet repo-b op branch X', 'wissel de branch van repo-b', 'switch repo-b to X', 'voeg repo-d toe aan deze set', 'haal repo-d uit de set', 'toon al mijn sets en repos', 'open story 123', 'verwijder de set van story 123', 'worktree already exists'."
 ---
 # Worktree sets
 

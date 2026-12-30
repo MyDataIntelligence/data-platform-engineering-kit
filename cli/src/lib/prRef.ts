@@ -88,7 +88,7 @@ type BranchPrStatus = "active" | "abandoned";
 const unverifiedBranchPr = (source: string, status: BranchPrStatus) =>
   new PrSelectionError(`cannot verify the ${status} PR for '${shortBranch(source)}'`);
 
-export function isBranchPr(client: AdoClient, pr: PullRequest, source: string, status: BranchPrStatus = "active"): boolean {
+export function isBranchPr(client: AdoClient, pr: PullRequest, source: string, status: BranchPrStatus | "completed" = "active"): boolean {
   return !!pr && Number.isSafeInteger(pr.pullRequestId) && pr.pullRequestId > 0 &&
     pr.status === status && pr.sourceRefName === source && typeof pr.targetRefName === "string" &&
     pr.targetRefName.startsWith("refs/heads/") && pr.targetRefName.length > "refs/heads/".length &&

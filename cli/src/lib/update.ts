@@ -8,7 +8,7 @@ import { DpekError } from "./errors.js";
 import { compareVersions, installedVersion, updateClients, type ClientReport } from "./install.js";
 import { cliPackageName, cliVersion, packRoot } from "./pack.js";
 import { fixShims, runningFrom } from "./shims.js";
-import { newerRelease, rememberTags } from "./updateCheck.js";
+import { isNextBuild, newerRelease, rememberTags } from "./updateCheck.js";
 
 type Run = (cmd: string, args: string[]) => string;
 
@@ -110,7 +110,7 @@ export function runUpdate(ctx: Ctx, o: UpdateOpts): UpdateResult {
   let latest: string;
   let next: string | undefined;
   // a test build (x.y.z-next.n) also reads the next tag: it follows newer test builds, never back to the older release
-  const testBuild = current.includes("-");
+  const testBuild = isNextBuild(current);
   try {
     if (testBuild) {
       const tags = JSON.parse(run("npm", ["view", name, "dist-tags", "--json"])) as { latest?: string; next?: string };

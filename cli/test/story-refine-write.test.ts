@@ -55,6 +55,35 @@ function world(fault: Fault) {
 }
 
 describe("checkout story refine write receipts", () => {
+  it("rejects a stale proposal before fields, title, comments or attachments are written", async () => {
+    for (const extra of [[], ["--title", "New title"]]) {
+      const w = world("normal");
+      const result = await w.invoke("--rev", "4", ...extra);
+      expect(result.rc).not.toBe(0);
+      expect(result.out).toMatch(/revision.*4.*5/i);
+      expect(w.f.calls.every(c => c.method === "GET")).toBe(true);
+    }
+  });
+
+  it("pins a reviewed draft to the stored revision, including a dry run", async () => {
+    const w = world("normal");
+    const plan = await w.invoke("--rev", "5", "--dry-run");
+    expect(plan.rc, plan.out).toBe(0);
+    expect(plan.out).toMatch(/nothing was changed/);
+    expect(w.f.calls.every(c => c.method === "GET")).toBe(true);
+    expect((await w.invoke("--rev", "5")).rc).toBe(0);
+    expect((await w.invoke("--rev", "5")).rc).not.toBe(0);
+    expect(w.history()).toBe(1);
+  });
+
+  it("refuses ambiguous or malformed reviewed revisions", async () => {
+    for (const flags of [["--rev", "0"], ["--rev", "1.5"], ["--rev", "5", "--rev=4"], ["--rev", "1e2"]]) {
+      const w = world("normal");
+      expect((await w.invoke(...flags)).rc).not.toBe(0);
+      expect(w.f.calls.every(c => c.method === "GET")).toBe(true);
+    }
+  });
+
   it("uses the observed revision and leaves unrelated sections and fields alone with no extra read", async () => {
     const w = world("normal");
     expect(await w.invoke()).toMatchObject({ rc: 0 });

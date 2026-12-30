@@ -84,16 +84,16 @@
       "Minimal"
     ],
     "help": [
-      "alleen de nodige regels, geen refactor of extra tests",
-      "only the lines needed, no refactoring or extra tests"
+      "hergebruik bestaande code, wijzig alleen wat nodig is",
+      "reuse existing code, change only what is needed"
     ],
     "short": [
       "minimale diff",
       "minimal diff"
     ],
     "how": [
-      "houd de diff minimaal",
-      "keep the diff minimal"
+      "bekijk de scope met dpek impact --scope en verantwoord nieuwe bestanden",
+      "check dpek impact --scope and justify new files"
     ]
   },
   {
