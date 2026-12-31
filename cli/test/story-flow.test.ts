@@ -157,6 +157,35 @@ describe("dpek story start", () => {
     expect(r.errs).toEqual([]);
     expect(patches.flatMap((p) => p.ops).find((o) => o.path === "/fields/System.State").value).toBe("Active");
     expect(r.lines.join("\n")).toContain("linked to the story");
+    const states = r.calls.filter(c => /\/states\?/.test(c.url));
+    expect(states).toHaveLength(1);
+    expect(states[0].url).toMatch(itemStates.match);
+  });
+
+  it("retries unavailable process states, checks an explicit choice and reads the next story separately", async () => {
+    const { dir } = makeNamedRepo(newParent(), "test-repo");
+    let reads = 0;
+    const states: Route = {
+      match: /\/story-project\/_apis\/wit\/workitemtypes\/User%20Story\/states/,
+      respond: () => ++reads === 1 ? { status: 403 } : { body: { value: [
+        { name: "Working", category: "InProgress" }, { name: "Reviewing", category: "InProgress" }, { name: "Closed", category: "Completed" },
+      ] } },
+    };
+    const patches: { ops: any[]; contentType: string }[] = [];
+    const item = { title: "Across projects", state: "New", project: "story-project" };
+    const start = ["story", "start", "--id", "48", "--no-checkout", "--active-state", "working"];
+    const first = await run(dir, [states, ...storyRoutes(48, item, patches)], start);
+    expect(first.code, first.errs.join("\n")).toBe(0);
+    expect(patches.flatMap(p => p.ops).find(o => o.path === "/fields/System.State").value).toBe("Working");
+    const second = await run(dir, [
+      { ...states, respond: () => ({ body: { value: [{ name: "Doing", category: "InProgress" }] } }) },
+      ...storyRoutes(48, item),
+    ], start);
+    expect(second.code).toBe(1);
+    expect(second.errs.join("\n")).toContain("this project uses: Doing");
+    expect(second.calls.every(c => c.method === "GET")).toBe(true);
+    expect(reads).toBe(2);
+    expect(second.calls.filter(c => states.match.test(c.url))).toHaveLength(1);
   });
 
   it("fails on an unknown team.yaml state before a branch is created, pushed or linked", async () => {
@@ -288,6 +317,18 @@ describe("dpek story link never links the branch you happen to be on, or one tha
 });
 
 describe("dpek story finish", () => {
+  it("resolves the finished state from one list in the story project", async () => {
+    const { dir } = makeNamedRepo(newParent(), "test-repo");
+    const states: Route = {
+      match: /\/story-project\/_apis\/wit\/workitemtypes\/User%20Story\/states/,
+      respond: () => ({ body: { value: [{ name: "Closed", category: "Completed" }] } }),
+    };
+    const r = await run(dir, [states, ...storyRoutes(49, { state: "Working", project: "story-project" })], ["story", "finish", "--id", "49"]);
+    expect(r.code, r.errs.join("\n")).toBe(0);
+    expect(r.calls.every(c => c.method === "GET")).toBe(true);
+    expect(r.calls.filter(c => states.match.test(c.url))).toHaveLength(1);
+  });
+
   /** A merged story branch: pushed, PR completed with the branch tip as final source commit. */
   function merged(parent: string, id: number, slug = "klaar") {
     const repo = makeNamedRepo(parent, "test-repo");
