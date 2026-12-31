@@ -326,9 +326,12 @@ export async function createRemotePr(
   // the user chose (criteriaGate asked before the push): a draft, or a normal PR with the criteria table that says what is open
   const draft = !!o.draft;
   const lang = String(o.team.language ?? "") || undefined;
-  // the TL;DR on top, as pr create writes it (prTldr.ts): the result in one sentence and what is proven now
+  // The result exposes the criteria, without a separate build verdict for the author.
   const tl = await import("../prTldr.js");
-  const fit = splitOverflow(tl.withFreshTldr(d.description, await tl.newPrFacts(b.ctx.env, rc, o.team, { title, target: o.target, branch: o.branch, draft, files: [o.path.replace(/^\/+/, "")] })), lang);
+  const facts = await tl.newPrFacts(b.ctx.env, rc, o.team, {
+    title, target: o.target, branch: o.branch, draft, files: [o.path.replace(/^\/+/, "")], build: null,
+  });
+  const fit = splitOverflow(tl.withFreshTldr(d.description, facts), lang);
   if (fit.overflow) requireYesComment(b.ctx);
   const pr = await rc.post<{ pullRequestId: number; title: string }>(`${rc.repoPath()}/pullrequests`, {
     sourceRefName: `refs/heads/${o.branch}`,

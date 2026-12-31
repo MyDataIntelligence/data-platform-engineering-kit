@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AdoClient, parseRemote } from "../src/lib/ado.js";
 import { ensureStoryLink } from "../src/lib/pr.js";
 import { branchPr } from "../src/lib/prOpen.js";
-import { ctxFor, fakeFetch, type Route } from "./helpers.js";
+import { ctxFor, fakeFetch, makeRepo, type Route } from "./helpers.js";
 
 const remote = parseRemote("https://dev.azure.com/ferron-test/test-project/_git/test-repo");
 type Reply = ReturnType<Route["respond"]>;
@@ -121,6 +121,26 @@ describe("pr create makes sure its PR is linked to the story (--all-repos droppe
     const t = client(99, (n) => n ? { body: {} } : undefined, () => ({ status: 409 }));
     expect(await ensureStoryLink(t.c, pr, 4088, sleep)).toContain("unconfirmed");
     expect(t.calls.map((c) => c.method)).toEqual(["GET", "PATCH", "GET"]);
+  });
+
+  it("a new branch PR keeps its summary and confirms the story without reading policy configuration", async () => {
+    const { dir } = makeRepo();
+    const { fn, calls } = fakeFetch([
+      { match: /pullrequests\?/i, respond: () => ({ body: { value: [] } }) },
+      { match: /wit\/workitems\/4088\?/, respond: () => ({ body: { id: 4088, fields: { "System.Title": "New export" } } }) },
+      { method: "POST", match: /pullrequests\?/i, respond: () => ({ body: pr }) },
+      { match: /pullrequests\/1444\/workitems\?/i, respond: () => ({ body: { value: [{ id: "4088" }] } }) },
+      { method: "PATCH", match: /pullrequests\/1444\/properties/i, respond: () => ({ body: {} }) },
+    ]);
+    const result = await branchPr({
+      ctx: ctxFor(dir, fn).ctx, client: new AdoClient(remote, async () => "Basic synthetic", fn), root: dir, team: {},
+      branch: "feature/4088", target: "main", commits: [], files: [], stories: [4088], title: "Test", summaryText: "Include the export date.",
+    });
+    expect(result.id).toBe(1444);
+    const post = calls.find(c => c.method === "POST")!;
+    expect(post.body.description).toContain("> **TL;DR** Include the export date.");
+    expect(calls.slice(calls.indexOf(post) + 1).some(c => /pullrequests\/1444\/workitems/i.test(c.url))).toBe(true);
+    expect(calls.filter(c => /policy\/configurations|repositories\/test-repo\?/.test(c.url))).toHaveLength(0);
   });
 
   it("a reused branch PR keeps its ID and reports the failure through notes", async () => {
