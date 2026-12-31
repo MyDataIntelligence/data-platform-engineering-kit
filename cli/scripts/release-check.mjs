@@ -20,7 +20,7 @@ let scorer = "blocked";
 let status = cliStatus;
 if (status === 0 && process.platform === "linux") {
   status = check("python3", ["-B", "-m", "unittest", "test_dialogue", "test_summarize", "test_example_summary",
-    "test_provenance", "test_targets", "test_repeat", "test_repeat_status", "test_present"],
+    "test_bridge", "test_provenance", "test_targets", "test_repeat", "test_repeat_status", "test_present"],
     fileURLToPath(new URL("./bench-agents/", import.meta.url)));
   if (status === 0) {
     status = check("python3", ["-B", "-m", "unittest", "discover", "-s", "scripts/bench-offline/recovery"]);

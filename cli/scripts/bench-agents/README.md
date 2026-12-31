@@ -254,3 +254,7 @@ python3 -B -m unittest discover -v
 ```
 
 The tests use only temporary local fixtures and offline Bubblewrap. They validate complete positive and defective X04/K01 chains, actual product CLI install/story/test/commit/push/PR routes (when a built package and OpenCode are available), identical case content, ordinary no-CLI configuration, a deterministic plan without OpenCode on PATH, version detection, additive preservation of original test methods, simulated dialogue continuation and failure isolation without any model or authentication call.
+
+For `dpek commit --only`, the offline bridge must allow Git to restore the selected paths and reject a different list.
+Five Linux release tests use mock Git and network calls to check paths and push leases without a model.
+Run `python3 -B -m unittest -v test_bridge` from `cli/scripts/bench-agents` with Node.js 22 or newer.
