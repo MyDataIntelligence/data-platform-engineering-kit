@@ -196,7 +196,7 @@ def infrastructure(row):
 
 def report(component, primary, retries, pinned):
     """Two descriptive comparisons. A control never contributes to a release verdict."""
-    if retries and any(row.get("infra") == "quota" or row.get("quota_error")
+    if retries and any(run.quota_observed(row)
                        for rows in primary.records.values() for row in rows):
         raise ComponentError("A quota error precludes retries.")
     kits = primary.design["kits"]

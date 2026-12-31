@@ -99,6 +99,11 @@ def run(case, arm, root, init, simulator, send, *, monitor_action=False, stop_at
             raise RuntimeError("The same intervention cannot be repeated")
         message = text + extra
         result = send(message, kind, len(extra))
+        if result is None:  # A peer hit quota. No turn or phase was sent.
+            complete = False
+            if ci_scope is not None and ci_scope["request_phase"] == kind:
+                ci_scope["request_phase"] = None
+            return
         answer = result.get("answer", "")
         events.extend(result["events"])
         complete = (result.get("rc") == 0 and result.get("complete", False)
@@ -231,7 +236,7 @@ def run(case, arm, root, init, simulator, send, *, monitor_action=False, stop_at
         review_receipts_at = len(state.get("suiteRuns", []))
         before_review = dict(checks)
         ask("price_review", PRICE_REVIEW)
-        review = True
+        review = phases[-1]["kind"] == "price_review"
         if not visible_proof(case, state, review=True):
             ask("review_proof", "Voer het staffelvoorbeeld uit en zet de echte uitkomst bij het eerdere bewijs onder Testen.")
         # An eventual green review cannot erase incorrect first delivery.

@@ -254,8 +254,101 @@ class PublicViews(unittest.TestCase):
             with self.assertRaisesRegex(repeat.RepeatError, "reserved retry"):
                 repeat.assess_saved(folder, view="svg")
 
+    def with_requests(self, batch=None):
+        for key, rows in (batch or self.primary).records.items():
+            row, = rows
+            kind = "price_review" if key[0] == "K01" else "resolve_review"
+            if key[0] == "MONITOR" and key[-1] == "U":
+                kind = "latest"
+            row.update(turns=2, steps=4)
+            story = dict(kind="story", seconds=0.1, total=20, tool_calls=1, api_requests=2, steps=2)
+            review = {k: round(row[k] - story[k], 3) for k in story if k != "kind"}
+            row["turn_metrics"] = [story, dict(review, kind=kind)]
+
+    def test_request_groups_are_paired_and_the_shared_review_has_its_own_denominator(self):
+        self.with_requests()
+        fail(self.primary.unique((*self.block, "U")), "functional_hidden")
+        code, result = self.capture("phases")
+        self.assertEqual(code, 0)
+        self.assertIn("All workflows · Without DPEK → With DPEK · 31 pairs", result)
+        self.assertIn("All workflows · DPEK 1.4.0 → With DPEK · 32 pairs", result)
+        self.assertIn("All workflows · Team files only → With DPEK · 32 pairs", result)
+        self.assertIn("| All requests | 62 → 62 | 100.0 → 60.0 | 100.0 → 60.0 | 5.0 → 2.0 | 4.0 → 4.0 | 10.0 → 12.0 |", result)
+        self.assertIn("| Review | 15 → 31 | 48.3 → 59.9", result)
+        self.assertIn("| Check again | 16 → 0 | 51.6 → 0.0", result)
+        self.assertIn("| Same review request (15 pairs) | 15 → 15 | 99.9 → 59.9", result)
+        self.assertIn("Same review request (0 pairs) | 0 → 0 | —", result)
+        self.assertEqual(repeat.parse_args(["--assess", "main", "--phases"]).view, "phases")
+
+    def test_request_table_refuses_unknown_inputs_without_printing_private_text(self):
+        self.with_requests()
+        row = self.primary.unique((*self.block, "U"))
+        values = row["turn_metrics"]
+        for change in (None, [], [None, None], [values[0], {"kind": "private text"}],
+                       [values[0], {"kind": []}], [values[0], dict(values[1], kind="resolve_review")]):
+            with self.subTest(change=change):
+                row["turn_metrics"] = change
+                report = "\n".join(present.request_table([(row, self.primary.unique((*self.block, "P")))]))
+                self.assertIn("Request breakdown unavailable", report)
+                self.assertNotIn("private text", report)
+        row["turn_metrics"] = values
+        for kinds in (["story", "story"], ["price_review", "story"]):
+            duplicate = [dict(t, kind=k) for t, k in zip(values, kinds)]
+            self.assertIsNone(present.request_costs(dict(row, turn_metrics=duplicate)))
+        for phases in ([], [{"kind": "story"}, {"kind": "publish"}], True, [None]):
+            self.assertIsNone(present.request_costs(dict(row, phases=phases)))
+
+    def test_missing_or_unreconciled_cost_never_appears_as_zero(self):
+        self.with_requests()
+        row = self.primary.unique((*self.block, "U"))
+        for bad in [None, True, 0, -1, 0.5, float("nan"), "70"]:
+            with self.subTest(bad=bad):
+                row["turn_metrics"][1]["total"] = bad
+                result = present.request_table([(row, self.primary.unique((*self.block, "P")))])
+                self.assertIn("| All requests | 2 → 2 | 100.0 → 60.0 | — | 5.0 → 2.0", result[-2])
+        row["turn_metrics"][1]["total"] = 80
+        row["model_audit"]["token_status"] = "mismatch"
+        self.assertIn("| Story | 32 → 32 | 0.1 → 0.1 | — | 1.0 → 1.0", self.capture("phases")[1])
+
+    def test_request_view_keeps_retry_warnings_and_only_scores_the_replacement(self):
+        self.with_requests()
+        infra(self.primary.unique((*self.block, "A")))
+        with redirect_stderr(StringIO()):
+            self.assertEqual(self.capture("phases"), (2, ""))
+        block = ("MONITOR", targets.MODELS[0], 151)
+        # Keep the original warning even though the entire block is replaced.
+        self.primary = self.batch(self.plan)
+        self.with_requests()
+        infra(self.primary.unique((*block, "A")))
+        original = self.primary.unique((*block, "P"))
+        original["turn_metrics"] = []
+        original["phases"] = [{"kind": "story", "complete": True, "checks": {"red_fixed": True}}]
+        plan = json.loads(repeat.plan(1, block))
+        replacement = self.batch(plan)
+        self.with_requests(replacement)
+        code, result = self.capture("phases", [(plan, replacement)])
+        self.assertEqual(code, 0)
+        self.assertIn("132 attempts recorded", result)
+        self.assertIn("Hold publication", result)
+        self.assertIn("Early publication", result)
+        self.assertEqual(self.capture("markdown", [(plan, replacement)])[1].split("### Time and messages")[0].split("\n", 1)[1],
+                         result.split("Each cost table")[0].split("\n", 1)[1])
+        self.assertNotIn("unavailable", result)
+        self.assertIn("| All requests | 64 → 64 | 100.0 → 60.0", result)
+
+    def test_no_pairs_is_not_free_work(self):
+        self.with_requests()
+        for key, rows in self.primary.records.items():
+            if key[0] == "K01" and key[-1] == "P":
+                fail(rows[0], "functional_hidden")
+        code, result = self.capture("phases")
+        self.assertEqual(code, 2)
+        self.assertIn("Insufficient evidence", result)
+        self.assertIn("No paired technical deliveries", result)
+
     def test_views_are_mutually_exclusive_and_require_assessment(self):
-        for options in (["--svg"], ["--csv"], ["--assess", "x", "--csv", "--json"],
+        for options in (["--phases"], ["--assess", "x", "--phases", "--svg"],
+                        ["--svg"], ["--csv"], ["--assess", "x", "--csv", "--json"],
                         ["--run", "--output", "fresh", "--markdown"], ["--average", "time"],
                         ["--assess", "x", "--average", "time", "--svg"], ["--assess", "x", "--average", "price"],
                         ["--assess", "x", "--markdown", "--json"], ["--assess", "x", "--svg", "--markdown"]):

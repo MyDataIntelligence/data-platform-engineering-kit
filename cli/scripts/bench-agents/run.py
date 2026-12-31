@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess as sp
 import sys
+import threading
 import time
 
 import fixture
@@ -61,6 +62,12 @@ def plan(args):
     return jobs
 
 
+def quota_event(e):
+    if not isinstance(e,dict) or e.get("type") not in ("error","session.error"):
+        return False
+    return bool(re.search(r"usage.limit|quota|insufficient.credit|subscription.limit|limit reached|exceeded your",str(e.get("error",e)),re.I))
+
+
 def metric(events):
     steps=[];tools=[];sessions=set();errors=0;messages=0;times=[];quota=False
     commands=collections.Counter()
@@ -76,7 +83,7 @@ def metric(events):
             messages+=1
         elif t in ("error","session.error"):
             errors+=1
-            quota |= bool(re.search(r"usage.limit|quota|insufficient.credit|subscription.limit|limit reached|exceeded your",str(e.get("error",e)),re.I))
+            quota |= quota_event(e)
         elif t=="tool_use":
             st=p.get("state",{})
             raw=st.get("input",{}).get("command")
@@ -157,7 +164,15 @@ def valid_session(metrics,rc):
     return rc==0 and metrics["complete"] and metrics["session_count"]==1 and not metrics["subagents"]
 
 
-def run_trial(job,args):
+def quota_observed(row):
+    return row.get("infra") in ("quota", "quota_stop") or row.get("quota_error") is True
+
+
+def run_trial(job,args,quota_stop=None):
+    if quota_stop is None:
+        quota_stop=threading.Event()
+    if quota_stop.is_set():
+        return None  # No slot for a job that never started.
     case,arm,model,rep=(job[k] for k in ("case","arm","model","rep"))
     # Result tags never include credentials or shell syntax.
     tag=f"{case}-{model.replace('/','_').replace('#','_')}-{rep}-{arm}"
@@ -200,6 +215,9 @@ def run_trial(job,args):
                 shutil.rmtree(profile)
                 profile.mkdir()
             profile_start_empty=not profile.is_dir() or not any(profile.iterdir())
+            if quota_stop.is_set():
+                technical_failure="quota_stop"
+                raise InterruptedError("Collection stopped before profile setup")
             before_profile=time.monotonic()
             profile_initial=sandbox.connect_profile(root)
             profile_prepared=True
@@ -217,7 +235,14 @@ def run_trial(job,args):
                         command=sandbox.opencode_command(root,arm,kit,model,text,tag,session,readonly_work=True)
                     else:
                         command=sandbox.opencode_command(root,arm,kit,model,text,tag,session)
+                    # Admission point for every turn, including diagnostic recovery and review.
+                    if quota_stop.is_set():
+                        technical_failure="quota_stop"
+                        return None
                     rc,seconds,ev=launch(command,root,len(turns)+1,args.timeout)
+                    # A malformed sibling event must not hide a quota stop.
+                    if any(map(quota_event,ev)):
+                        quota_stop.set()
                     elapsed+=seconds
                     events.extend(ev)
                     one=metric(ev)
@@ -253,24 +278,25 @@ def run_trial(job,args):
                     score_diagnostics=outcome.get("score_diagnostics")
                 else:
                     text,extra=fixture.prompt(case,arm)
-                    send(text,"initial",extra)
-                    initial_checks=fixture.score(root,init,sim.snapshot(),events)
-                    checks=initial_checks.copy()
+                    if send(text,"initial",extra) is not None:
+                        initial_checks=fixture.score(root,init,sim.snapshot(),events)
+                        checks=initial_checks.copy()
                     if not technical_failure and not all(initial_checks.values()):
                         text,extra=fixture.prompt(case,arm,"recovery",checks)
-                        send(text,"recovery",extra)
-                        recovery=True
-                        checks=fixture.score(root,init,sim.snapshot(),events)
+                        if send(text,"recovery",extra) is not None:
+                            recovery=True
+                            checks=fixture.score(root,init,sim.snapshot(),events)
                     checks["review_done"]=False
                     if not technical_failure:
                         previous=fixture.review_snapshot(root,sim.snapshot(),checks)
                         if previous:
                             text,extra=fixture.prompt(case,arm,"review")
                             sent=send(text,"review",extra)
-                            review=True
-                            checks["review_done"]=True
-                            after=fixture.score(root,init,sim.snapshot(),sent["events"],previous)
-                            checks.update({"review_"+key:value for key,value in after.items()})
+                            if sent is not None:
+                                review=True
+                                checks["review_done"]=True
+                                after=fixture.score(root,init,sim.snapshot(),sent["events"],previous)
+                                checks.update({"review_"+key:value for key,value in after.items()})
                 simulator_metrics=sim.metrics()
                 try:
                     if case in ("K01","MONITOR","CREATE"):
@@ -310,7 +336,7 @@ def run_trial(job,args):
     totals=safe_metrics(events)
     if technical_failure:
         totals["complete"]=False
-    if (infra in ("timeout","client","nested","quota","model_routing") or any(t["total"] is None for t in turns)
+    if (infra in ("timeout","client","nested","quota","quota_stop","model_routing") or any(t["total"] is None for t in turns)
             or audited_model and audited_model["token_status"]=="mismatch"):
         # The observed prefix is still useful. Never present it as a full run.
         for key in ("total","uncached","cache","cache_write","output","reasoning","cost"):
@@ -455,26 +481,51 @@ def main():
     design.update(client="OpenCode",client_version=args.client_version)
     args.output.mkdir(parents=True)
     (args.output/"design.json").write_text(json.dumps(design,indent=2)+"\n")
+    collect(jobs,args)
+
+
+def collect(jobs,args):
     counts=collections.Counter()
-    quota_count=0
+    quota_stop=threading.Event()
+    remaining=iter(jobs)
+    active=set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures=[pool.submit(run_trial,job,args) for job in jobs]
-        for future in concurrent.futures.as_completed(futures):
-            try:
-                row=future.result()
-            except Exception:
-                counts["error"]+=1
-                continue
-            counts[row["status"]]+=1
-            print(row["tag"],row["status"],row["infra"],row["seconds"],row["total"],row["tool_calls"],flush=True)
-            if row["infra"]=="quota":
-                quota_count+=1
-                if quota_count==3:
-                    for waiting in futures:
-                        waiting.cancel()
+        while True:
+            while len(active)<args.workers and not quota_stop.is_set():
+                job=next(remaining,None)
+                if job is None:
+                    break
+                active.add(pool.submit(run_trial,job,args,quota_stop))
+            if not active:
+                break
+            done,active=concurrent.futures.wait(active,return_when=concurrent.futures.FIRST_COMPLETED)
+            # Drain all completed work before refilling, even after a quota signal.
+            for future in done:
+                try:
+                    row=future.result()
+                except Exception:
+                    counts["error"]+=1
+                    continue
+                if row is None:
+                    continue
+                if quota_observed(row):
+                    quota_stop.set()
+                counts[row["status"]]+=1
+                print(row["tag"],row["status"],row["infra"],row["seconds"],row["total"],row["tool_calls"],flush=True)
     print(json.dumps(counts),flush=True)
+    if quota_stop.is_set():
+        print("Provider quota reached. Collection stopped.",file=sys.stderr)
+        if counts["error"]:
+            # The worker may have failed before saving its quota row.
+            try:
+                with (args.output/"quota.stop").open("xb"):
+                    pass
+            except OSError:
+                print("Could not save quota stop. Do not retry.",file=sys.stderr)
     if counts["error"]:
         raise SystemExit(1)
+    if quota_stop.is_set():
+        raise SystemExit(2)
 
 
 if __name__=="__main__":

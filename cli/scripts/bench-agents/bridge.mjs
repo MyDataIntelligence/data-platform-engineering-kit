@@ -67,6 +67,56 @@ function combination(args) {
   return undefined;
 }
 
+// Admit only the local Git operations needed by dpek commit --only.
+// The source ref must be an existing synthetic feature branch at the expected tip.
+function selectedFilesGit(api, args, options) {
+  if (options?.shell || process.argv[1] !== '/opt/kit/cli/dist/cli.js'
+      || !process.argv.includes('commit') || !process.argv.some(arg => arg === '--only' || arg.startsWith('--only='))
+      || !args.every(arg => typeof arg === 'string')) return false;
+  const { cwd, env } = options ?? {};
+  if (env?.GIT_NO_REPLACE_OBJECTS !== '1' || env.GIT_ALLOW_PROTOCOL !== 'file') return false;
+  const oid = s => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s) && !/^0+$/.test(s);
+  const source = cwd === '/work/test-project';
+  const temporary = /^\/tmp\/dpek-wt-[A-Za-z0-9]{6}\/wt$/.test(cwd);
+  const feature = ref => /^refs\/heads\/feature\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(ref);
+  if (api === 'spawn' && temporary && process.argv.includes('--push') && args.length === 11) {
+    const prefix = ['-c', 'remote.origin.mirror=false', '-c', 'push.pushOption=', 'push', '--porcelain',
+      '--no-follow-tags', '--recurse-submodules=no'];
+    if (!prefix.every((s, i) => args[i] === s) || args[9] !== 'origin') return false;
+    const parts = args[10].split(':');
+    const [next, ref] = parts;
+    const lease = '--force-with-lease=' + ref + ':';
+    const old = args[8].slice(lease.length);
+    return parts.length === 2 && feature(ref) && args[8].startsWith(lease)
+      && oid(next) && oid(old) && next.length === old.length && next !== old;
+  }
+  if (api !== 'spawnSync' || env.GIT_LITERAL_PATHSPECS !== '1') return false;
+  if (args[0] === 'read-tree') {
+    if (args.length === 2) {
+      return source && oid(args[1])
+        && /^\/tmp\/dpek-tree-\d+-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.idx$/.test(env.GIT_INDEX_FILE);
+    }
+    return args.length === 4 && args[1] === '--reset' && args[2] === '-u' && oid(args[3])
+      && !env.GIT_INDEX_FILE && temporary;
+  }
+  if (source && args[0] === 'restore') {
+    if (args.length < 6 || args[1] !== '--source' || !oid(args[2]) || args[3] !== '--staged'
+        || args[4] !== '--' || env.GIT_INDEX_FILE !== '/work/test-project/.git/index.lock') return false;
+    const files = process.argv.flatMap((arg, i) => arg === '--only' ? [process.argv[i + 1]]
+      : arg.startsWith('--only=') ? [arg.slice(7)] : []);
+    const selected = [...new Set(files)];
+    return selected.length === args.length - 5 && selected.every((file, i) => file === args[i + 5]
+      && !/[\\:*\x00-\x1f\x7f?\[\]]/.test(file)
+      && file.split('/').every(part => part && part !== '.' && part !== '..' && !/^\.git[ .]*$/i.test(part)));
+  }
+  if (!source || args[0] !== 'update-ref' || args[1] !== '--no-deref' || env.GIT_INDEX_FILE) return false;
+  if (args.length !== 5 && !(args.length === 7 && args[2] === '-m' && args[3] === 'dpek commit --only')) return false;
+  const [ref, next, old] = args.slice(-3);
+  return feature(ref)
+    && oid(next) && oid(old) && next.length === old.length && next !== old;
+}
+
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [method, path, file] = process.argv.slice(2);
   const help = method === '--help' || method === '-h';
@@ -117,7 +167,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (command !== 'git' || !Array.isArray(args)) return deny();
       let offset = 0;
       while (args[offset] === '-C' || (args[offset] === '-c' && args[offset+1] === 'core.quotepath=false')) offset += 2;
-      if (!git.has(args[offset])) return deny();
+      if (!git.has(args[offset]) && !selectedFilesGit(name, args, options[0])) return deny();
       return original.call(this, command, args, ...options);
     };
   }

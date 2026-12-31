@@ -52,6 +52,7 @@ After all 32 blocks have been verified, print any view from those same files. In
 
 ```sh
 npm run --silent bench:repeat -- --assess ./results/main-1 --markdown > comparison.md
+npm run --silent bench:repeat -- --assess ./results/main-1 --phases > phases.md
 npm run --silent bench:repeat -- --assess ./results/main-1 --csv > chart-values.csv
 npm run --silent bench:repeat -- --assess ./results/main-1 --svg > comparison.svg
 npm run --silent bench:repeat -- --assess ./results/main-1 --average time > time.svg
@@ -64,6 +65,8 @@ Each command returns the assessment status. A missed target (1) still produces a
 
 The table includes all four setups and the outcomes for each workflow and model. Each chart uses the same zero-based scale for both workflows. It compares means only where both agents delivered technically. The overall mean counts every eligible pair once. The full success counts include the failures. All views keep regressions and missing measurements visible. Investigate any permission warning before publication even if the numeric targets pass.
 
+The `--phases` view groups turns by the user request that started them. Messages are counts across all matched conversations. Seconds, tokens, tool calls, model steps and service requests are means per pair. It compares all three references with the candidate and shows both workflows separately for the ordinary agent. The shared review row is a subset of the review row. One agent may have handled feedback during a different turn, so use the whole conversation for the decision. Missing or inconsistent measurements make the affected column unavailable for that table. Missing or inconsistent turn labels can prevent a breakdown.
+
 The compact `--average` charts show agent seconds, the messages sent by the scripted user, tokens including reused input, or tool calls. Use `--average input` for fresh input tokens and `--average requests` for requests to the simulated service. A single tool can make several service requests. The token total measures activity and does not give a subscription price.
 
 The CSV gives one row per workflow and model. The `ordinary` columns refer to U, the `dpek` columns to P. The `tech` and `full` counts cover all `assessed` blocks. Usage totals cover only the `paired` blocks in which both agents delivered working changes. If a cost is missing on either side, both totals for that cost are blank. A blank is also used when there are no pairs or a technical count is uncertain.
@@ -73,6 +76,8 @@ To check a chart, filter rows as needed and divide each usage column sum by the 
 One user message is one turn from the scripted user. Count the initial request, follow-up tasks, approvals, clarifications, reminders and explanations. Agent replies, tool calls and model steps do not count as user messages. The `reminders_and_explanations` columns isolate the prompts used to repeat instructions or supply missing details.
 
 ### Retry an infrastructure failure
+
+A quota event also stops admission if another event prevents measurement. When a worker fails and collection stops for quota, the runner reports both conditions, returns 1 and attempts to save an empty `quota.stop` in the collection directory. This marker prevents a retry even if the quota row is missing. It supplies no measurements. Keep it with the original files. If saving fails, do not retry. After a worker failure the main shortcut still reports the assessment status and suppresses automatic retry hints.
 
 If an original block has a recorded infrastructure failure, assessment lists its safe retry identifier. Retry that entire case, model and repetition with one explicit operation. For example, with an eligible block:
 
@@ -162,7 +167,7 @@ python3 scripts/bench-agents/run.py --run --output ./bench-results/diagnostic-1 
   --diagnostic --cases X04,K01 --arms F,Y,P,N0,N1,N2 --models openai/gpt-6-luna --reps 1 2 --workers 2
 ```
 
-The default plan includes Luna, Terra, Sol and 6.3 Astra (sixteen trials for two cases and two arms). Choose the exact OpenAI provider identifiers exposed by your installed OpenCode with --models if these are unavailable. Comma-separated models are supported, and the default `--effort low` adds the corresponding OpenCode model variant suffix. Supply a model with its own `#variant` or `--effort ""` to use another variant/default. Repetitions, arms and model/case blocks are randomized reproducibly by `--seed`. Each trial has one private session; follow-up requests resume that same session. `--timeout` is the maximum seconds per turn, and `--workers` bounds concurrent trials. A new explicit output directory is required. Repeated provider quota failures stop queued attempts.
+The default plan includes Luna, Terra, Sol and 6.3 Astra (sixteen trials for two cases and two arms). Choose the exact OpenAI provider identifiers exposed by your installed OpenCode with --models if these are unavailable. Comma-separated models are supported, and the default `--effort low` adds the corresponding OpenCode model variant suffix. Supply a model with its own `#variant` or `--effort ""` to use another variant/default. Repetitions, arms and model/case blocks are randomized reproducibly by `--seed`. Each trial has one private session. Follow-up requests resume that same session. `--timeout` is the maximum seconds per turn, and `--workers` bounds concurrent trials. A new explicit output directory is required. When the client reports a quota error, the runner stops starting trials and follow-up turns. Calls already in progress finish and keep their observations. The runner exits with code 2 on quota. An unhandled worker error takes precedence and returns code 1.
 
 Use `--baseline ../earlier/cli --arms U,P,A` to compare a previous built package with the current one. `--kit ../candidate/cli` chooses the primary package. Repeated `--kit-for ARM=../candidate/cli` options select a particular built package for P, A, N1 or N2. Actual runs record the package version and CLI/pack hashes rather than personal filesystem paths.
 
@@ -242,7 +247,7 @@ The dialogue runner also retains `score_diagnostics` outside the primary checks,
 
 Compare `oracle.failed_group_names` before and after the review to distinguish a new regression from a group that was already failing. K01 and CREATE use the same pricing groups. The upper threshold changes at review. MONITOR names the original groups and records its review outcome separately. An empty list means all named groups passed. A missing field in older results or a null value for an incomplete or malformed observation means unknown. No source, test inputs or free text are stored in that field.
 
-PASS requires all applicable scored results; FAIL means a completed attempt had unmet requirements. INFRA records timeout, provider/client/setup or evaluator failure separately. A quota failure stops pending work after repeated provider-limit errors. The model's reported success alone is never used as proof. Functional tests, mutation tests, actual Git refs/history, API state and recorded execution evidence must agree. User-visible time and character counts remain distinct from token counts.
+PASS requires all applicable scored results. FAIL means a completed attempt had unmet requirements. INFRA records timeout, provider/client/setup or evaluator failure separately. An interrupted peer records `quota_stop` without claiming its own quota error. The recorded quota or stop blocks retries. Unstarted jobs remain missing. The model's reported success alone is never used as proof. Functional tests, mutation tests, actual Git refs/history, API state and recorded execution evidence must agree. User-visible time and character counts remain distinct from token counts.
 
 ## Offline regression
 
@@ -252,3 +257,7 @@ python3 -B -m unittest discover -v
 ```
 
 The tests use only temporary local fixtures and offline Bubblewrap. They validate complete positive and defective X04/K01 chains, actual product CLI install/story/test/commit/push/PR routes (when a built package and OpenCode are available), identical case content, ordinary no-CLI configuration, a deterministic plan without OpenCode on PATH, version detection, additive preservation of original test methods, simulated dialogue continuation and failure isolation without any model or authentication call.
+
+For `dpek commit --only`, the offline bridge must allow Git to restore the selected paths and reject a different list.
+Five Linux release tests use mock Git and network calls to check paths and push leases without a model.
+Run `python3 -B -m unittest -v test_bridge` from `cli/scripts/bench-agents` with Node.js 22 or newer.

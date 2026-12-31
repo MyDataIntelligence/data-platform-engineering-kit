@@ -161,9 +161,13 @@ class Repeat(unittest.TestCase):
         return repeat.parse_args(["--run", "--retry", str(directory), *map(str, BLOCK)])
 
     def test_quota_and_unstarted_block_refuse_retry_without_opening_client(self):
-        for i, (failure, message) in enumerate((("quota", "hit quota"), (None, "observed infrastructure failure"))):
+        for i, (failure, message) in enumerate((("quota", "hit quota"), ("quota_stop", "hit quota"),
+                                                ("timeout", "hit quota"), (None, "observed infrastructure failure"))):
             run = self.root / f"original-{i}"
             sample(run, failure=failure)
+            if failure == "timeout":
+                result = run / targets.result_name((*BLOCK, "U")) / "result.json"
+                result.write_text(json.dumps({**json.loads(result.read_text()), "quota_error": True}))
             with (
                 patch.object(repeat, "check_client", side_effect=AssertionError("unexpected client")),
                 patch.object(repeat, "launch_round", side_effect=AssertionError("unexpected provider")),
@@ -171,6 +175,81 @@ class Repeat(unittest.TestCase):
             ):
                 repeat.launch(self.retry_args(run))
             self.assertFalse(repeat.archive_root(run).exists())
+
+    def test_quota_marker_survives_worker_failure_and_blocks_a_different_retry(self):
+        directory = self.root / "original"
+        sample(directory)
+        marker = directory / "quota.stop"
+        marker.touch()
+        with (patch.object(repeat, "check_client", side_effect=AssertionError("unexpected client")),
+              patch.object(repeat, "launch_round", side_effect=AssertionError("unexpected collection"))):
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(repeat.collection_status(directory), 2)
+            self.assertTrue(json.loads(output.getvalue())["quota_observed"])
+            with self.assertRaisesRegex(repeat.RepeatError, "hit quota"):
+                repeat.launch(self.retry_args(directory))
+            self.assertFalse(repeat.archive_root(directory).exists())
+            marker.unlink()
+            other = ("K01", targets.MODELS[1], BLOCK[2])
+            retry = repeat.archive_root(directory) / repeat.block_name(other) / "results"
+            retry.mkdir(parents=True)
+            marker = retry / "quota.stop"
+            marker.touch()
+            with self.assertRaisesRegex(repeat.RepeatError, "hit quota"):
+                repeat.launch(self.retry_args(directory))
+            marker.write_bytes(b"unexpected content")
+            with self.assertRaisesRegex(repeat.RepeatError, "Unverified quota"):
+                repeat.launch(self.retry_args(directory))
+            marker.unlink()
+            marker.symlink_to("missing")
+            with self.assertRaisesRegex(repeat.RepeatError, "Unverified quota"):
+                repeat.launch(self.retry_args(directory))
+
+    def test_archive_restores_the_quota_stop_without_creating_a_result(self):
+        main = self.root / "source"
+        sample(main)
+        (main / "quota.stop").touch()
+        saved = self.root / "saved.tar"
+        with tarfile.open(saved, "w") as archive:
+            archive.add(main, arcname="saved")
+        with tarfile.open(saved) as archive:
+            for name in ("saved/design.json", "saved/quota.stop"):
+                entry = archive.getmember(name)
+                self.assertTrue(entry.isfile())
+                target = self.root / name
+                target.parent.mkdir(exist_ok=True)
+                target.write_bytes(archive.extractfile(entry).read())
+        restored = self.root / "saved"
+        # This archive has no result row. The stop alone must remain visible.
+        snapshot = StringIO()
+        with redirect_stdout(snapshot):
+            self.assertEqual(repeat.collection_status(restored), 2)
+        report = json.loads(snapshot.getvalue())
+        self.assertTrue(report["quota_observed"])
+        self.assertEqual(report["counts"]["no_slot_directory"], 128)
+        self.assertEqual(report["counts"]["infra"], 0)
+
+    def test_assessment_retains_the_score_but_withholds_retry_hints_after_worker_failure(self):
+        main = self.root / "main"
+        sample(main)
+        runner = repeat.sp.run
+
+        def observe(command, **kwargs):
+            if command[2].endswith("targets.py"):
+                return repeat.sp.CompletedProcess(command, 2)
+            self.assertIn("--plan", command)
+            return runner(command, **kwargs)
+
+        with patch.object(repeat.sp, "run", side_effect=observe):
+            for failed, marker in ((False, False), (True, False), (False, True)):
+                stderr = StringIO()
+                if marker:
+                    (main / "quota.stop").touch()
+                with redirect_stderr(stderr):
+                    self.assertEqual(repeat.assess_saved(main, worker_failed=failed), 2)
+                self.assertEqual("--run --retry" in stderr.getvalue(), not (failed or marker))
+                self.assertEqual("Do not retry" in stderr.getvalue(), marker)
 
     def test_one_reserved_retry_has_four_arms_and_assess_auto_detects_it(self):
         main = self.root / "original"
@@ -594,6 +673,13 @@ class Components(unittest.TestCase):
                 with self.assertRaises(repeat.RepeatError):
                     repeat.component_trial(args)
             result.write_text(json.dumps(dict(job, status="INFRA", infra="timeout")))
+            marker = directory / "quota.stop"
+            marker.touch()
+            with self.assertRaisesRegex(repeat.RepeatError, "quota error"):
+                repeat.component_trial(args)
+            call.assert_not_called()
+            self.assertFalse(repeat.archive_root(directory).exists())
+            marker.unlink()
             source = self.new / "dist/cli.js"
             source.write_text("changed")
             with self.assertRaises(repeat.RepeatError):
@@ -656,9 +742,13 @@ class Components(unittest.TestCase):
             self.assertEqual(report["comparisons"]["full"]["pairs"], 7)
             self.assertEqual(len(report["replacements"]), 1)
             self.assertFalse(report["excluded"])
-            saved.unique((*missing, "P"))["infra"] = "quota"
-            with self.assertRaisesRegex(ValueError, "quota"):
-                components.report(kind, saved, {missing: fix}, pinned)
+            for reason in ("quota", "quota_stop"):
+                saved.unique((*missing, "P"))["infra"] = reason
+                with self.assertRaisesRegex(ValueError, "quota"):
+                    components.report(kind, saved, {missing: fix}, pinned)
+                stopped = components.report(kind, saved, {}, pinned)
+                self.assertEqual(stopped["arms"]["P"]["quota_errors"], int(reason == "quota"))
+                self.assertEqual(stopped["arms"]["P"]["infra"], 1)
             changed = json.loads((path / "components.json").read_text())
             changed["previous"]["agents/main"] = "c" * 64
             (path / "components.json").write_text(json.dumps(changed))
