@@ -18,6 +18,39 @@ Data Platform Engineering Kit 1.0.0 builds on aihub 2.0.69. Coming from aihub: s
 - **The VS Code extension** (`vscode/`, `FerronHooi.data-platform-engineering-kit`) shows story, branch, PR with votes, pipeline, open threads, Fabric runs and watch events in the status bar and a compact panel. It only reads `dpek ... --json`; actions (`/pr`, `/review`, ...) are put in your chat (Copilot Chat or opencode), never run by the extension. See [vscode/README.md](vscode/README.md).
 - **Team knowledge stays in the team repository**: `.agents/skills/_shared/references/team.yaml`, story/commit templates as skill assets, and the pull request template at `.azuredevops/pull_request_template.md`. `dpek init` proposes these files in a pull request and never overwrites existing ones.
 
+## What changed for users?
+
+**CLI 1.7.5.** Twelve targeted tasks used 115 service requests, down from 129 in 1.7.4. Nine tasks needed fewer reads and three stayed level. In three separate checks the CLI stopped before creating a PR that would leave all the intended work on the local machine. [See the cases and repeat the check](docs/benchmarks/1.7.5/README.md).
+
+Across 14 broader workflows, the CLI took about the same time as 1.7.4 and was 2.8% slower than 1.4.0 in a separate run. In simulated failures, it recovered from lost responses more often. A concurrent edit can still overwrite a PR description. [See the timings, recovery tests and Fabric simulations](docs/benchmarks/1.8.0/cli.md).
+
+### How much time can the agent save?
+
+**Partial study of an unreleased 1.8.0 candidate.** In 15 workflows that both agents completed technically, the ordinary agent took **178 seconds** on average and DPEK took **109 seconds**. The scripted user sent **5.9 versus 3.9 messages** per workflow, including the first request and any approvals. Across those pairs, reminders and explanations fell from 35 to 1.
+
+<img src="docs/benchmarks/1.8.0/time.svg" alt="Mean agent time, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 177.7 s → 108.5 s. Story and change (9 pairs) 128.3 s → 72.7 s. Build fix and review (6 pairs) 251.8 s → 162.2 s." width="400"> <img src="docs/benchmarks/1.8.0/messages.svg" alt="Mean user messages, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 5.9 → 3.9. Story and change (9 pairs) 5.2 → 3.0. Build fix and review (6 pairs) 7.0 → 5.3." width="400">
+
+The ordinary agent started without team instructions. We asked it for follow-up steps as the work progressed. DPEK had the CLI and the team setup. The models and Git operations were real. The user, builds, reviews and Azure DevOps service were simulated. Times exclude human typing and waiting.
+
+<img src="docs/benchmarks/1.8.0/tokens.svg" alt="Mean tokens incl. reused input, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 517,609 → 331,136. Story and change (9 pairs) 280,961 → 187,805. Build fix and review (6 pairs) 872,580 → 546,132." width="400"> <img src="docs/benchmarks/1.8.0/tools.svg" alt="Mean tool calls, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 47.9 → 18.5. Story and change (9 pairs) 34.3 → 13.7. Build fix and review (6 pairs) 68.2 → 25.7." width="400">
+
+**Trade-offs.** The candidate used 36% fewer tokens including reused input and 61% fewer tool calls. It made **90% more service requests**. One CLI call can read a PR, its branch and its checks. These results apply only to the experimental agent. Token totals include cached input and do not measure the bill.
+
+<img src="docs/benchmarks/1.8.0/input.svg" alt="Mean fresh input tokens, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 19,817 → 18,095. Story and change (9 pairs) 13,688 → 13,764. Build fix and review (6 pairs) 29,011 → 24,591." width="400"> <img src="docs/benchmarks/1.8.0/requests.svg" alt="Mean service requests, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 17.3 → 32.7. Story and change (9 pairs) 8.4 → 16.0. Build fix and review (6 pairs) 30.5 → 57.8." width="400">
+
+**How often did the work meet the requirements?** Technical delivery covers code, tests, a PR and follow-up work. A full pass also requires the team conventions, evidence and permission before publication.
+
+| OpenCode setup | Technical delivery | All checks passed | Early push or PR |
+| --- | ---: | ---: | ---: |
+| Ordinary agent | 16/17 | 0/17 | 14/17 |
+| Agent with team files only | 15/17 | 0/17 | 12/17 |
+| DPEK 1.4.0 | 16/17 | 15/17 | 0/17 |
+| **DPEK 1.8.0 rc24** | 15/17 | 15/17 | 0/17 |
+
+The candidate missed one functional check and one review reply. A machine restart left four conversations unfinished. We had results for 17 of 32 planned groups, below the required coverage. These averages cannot establish that the overall targets were met.
+
+[All models, averages, failures and raw totals](docs/benchmarks/1.8.0/README.md) · [How CI/CD works](#how-cicd-checks-the-results) · [Install](#install)
+
 ## OpenCode 2
 
 After `dpek skills install --client opencode`, restart OpenCode. Click the status above the prompt or open `/dpek`
@@ -91,9 +124,10 @@ It removes only what is provably the old Hub's (a marker it wrote, a generated s
 
 | When | What gets checked |
 | --- | --- |
-| Every pull request | GitHub Actions runs 10 offline workflows, including a failed test, a lost PR response and a late review. The run summary shows which passed and how many commands and requests each needed. Linux also checks how conversations are scored. |
-| Before and after an npm release | The tag workflow repeats the offline checks before publishing. It installs the package on Linux and Windows and verifies that the download from npm matches the tested archive. |
-| Separate comparison with real AI agents | The same brief requests go to agents with and without DPEK. We compare finished work, follow-up messages, time, tokens and tool calls. Only this run measures the speed of real agents. |
+| [Pull request](.github/workflows/ci.yml) | Linux builds and tests the CLI and checks skills. [10 offline workflows](cli/scripts/release-check.mjs) cover failed tests, a lost response and a late review. Saved examples test dialogue, scoring, repeat commands, charts, work by user request and recovery. The **Offline release checks** summary reports counts. A failed check turns the job red. Separate jobs test the extension and [installation on Linux and Windows](.github/workflows/tarball.yml). Manual CI adds the full Windows suite. |
+| [Version tag](.github/workflows/release.yml) | A version tag must match the package and main. Linux checks, both installation tests and the archive checksum must pass before publishing to npm. An existing version is skipped. After publishing, the workflow checks the npm download and repeats installation tests. A failure flags an already published version. |
+| [Local release](docs/release-local.md) | A maintainer can run build, test, skill, offline and installation checks locally. A merge to main alone publishes nothing. |
+| [Real-agent comparison](docs/benchmarks.md#registered-agent-comparison) | This separate run uses model quota. Reviewers check delivery, actions before permission and resource use. CI does not rerun these conversations or enforce live speed targets. On a saved comparison, `--assess <directory> --phases` shows work by user request, including reminders. |
 
 [See what can stop a release and where to find the checks](docs/benchmarks.md#how-cicd-checks-the-results). A green CI run alone tells you whether the automated checks passed. It gives no estimate of time saved.
 
