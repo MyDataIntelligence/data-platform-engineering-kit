@@ -7,7 +7,7 @@ import { guidelinesCheck, guidelinesLint, guidelinesShow } from "../lib/guidelin
 import { reportInit, runGuidelinesInit } from "../lib/init.js";
 
 export const USAGE = "usage: dpek guidelines show --paths <file>[,<file>...] [--prevent <topic>] [--full] [--json] | guidelines check [--base <branch>] [--full] [--json] | guidelines lint [--json] | guidelines init [--only python,logging,...] [--language nl|en] [--no-pr] [--yes-comment]\n" +
-  "dpek guidelines keep '<one sentence>' --topic <architecture|python|...> [--applies-to <glob>] [--check 'forbid \"<regex>\" in <glob>'] [--answers <id>] [--separate] | keep '<new text>' --replaces <id|file:line>[,<id>...]   (a principle the user decided, into .github/guidelines/<topic>.md of this repository; at most 8 per topic, --replaces with several ids merges them; it goes with the next commit. --text-file <file> instead of the text)\n" +
+  "dpek guidelines keep '<one sentence>' --topic <architecture|python|...> [--applies-to <glob>] [--check 'forbid \"<regex>\" in <glob>'] [--answers <id>] [--separate] | keep '<new text>' --replaces <id|file:line>[,<id>...]   (a principle the user decided, into .github/guidelines/<topic>.md of this repository; at most 8 per topic, --replaces with several ids merges them; it goes with the next commit. --stdin or --text-file <file> instead of the text)\n" +
   "dpek guidelines drop <id|file:line>   (a rule that no longer holds)\n" +
   "dpek guidelines review [--yes <id>,...] [--no <id>,...] [--json]   (what is worth a question: rules that no longer fit the code, corrections said in several chats; --yes writes the proposed text, --no never asks again)\n" +
   "dpek guidelines status [--line] [--json]   (how many rules, read by an agent or not, what waits for an answer; --line: one line for a status bar)";
@@ -24,7 +24,7 @@ class Violations extends DpekError {
  */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
-  const p = parse(rest, { prevent: { type: "string" }, paths: { type: "string", multiple: true }, base: { type: "string" }, json: { type: "boolean" }, full: { type: "boolean" }, only: { type: "string" }, language: { type: "string" }, "no-pr": { type: "boolean" }, "yes-comment": { type: "boolean" }, repo: { type: "string" }, topic: { type: "string" }, "applies-to": { type: "string" }, replaces: { type: "string" }, check: { type: "string" }, answers: { type: "string" }, separate: { type: "boolean" }, "text-file": { type: "string" }, yes: { type: "string" }, no: { type: "string" }, line: { type: "boolean" } }, true);
+  const p = parse(rest, { stdin: { type: "boolean" }, prevent: { type: "string" }, paths: { type: "string", multiple: true }, base: { type: "string" }, json: { type: "boolean" }, full: { type: "boolean" }, only: { type: "string" }, language: { type: "string" }, "no-pr": { type: "boolean" }, "yes-comment": { type: "boolean" }, repo: { type: "string" }, topic: { type: "string" }, "applies-to": { type: "string" }, replaces: { type: "string" }, check: { type: "string" }, answers: { type: "string" }, separate: { type: "boolean" }, "text-file": { type: "string" }, yes: { type: "string" }, no: { type: "string" }, line: { type: "boolean" } }, true);
   const query = p.values.prevent;
   if (query !== undefined && sub !== "show") throw new DpekError("--prevent belongs to dpek guidelines show");
   if (sub === "show") {
@@ -62,8 +62,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const out = (data: unknown, text: string) => ctx.out(v.json ? JSON.stringify(data) : text);
     if (sub === "keep") {
       const file = str("text-file");
+      if (v.stdin && (file || p.positionals.length)) throw new DpekError("use only --stdin for the rule");
+      const input = v.stdin ? (ctx.stdin ? ctx.stdin() : process.stdin.isTTY ? "" : readFileSync(0, "utf8")) : undefined;
       if (file && !existsSync(resolve(ctx.cwd, file))) throw new DpekError(`file not found: ${file}`);
-      const r = K.keepRule(ctx, { text: file ? readFileSync(resolve(ctx.cwd, file), "utf8") : p.positionals.join(" "), topic: str("topic"), appliesTo: str("applies-to"), replaces: str("replaces"), check: str("check"), answers: str("answers"), separate: !!v.separate });
+      const r = K.keepRule(ctx, { text: input ?? (file ? readFileSync(resolve(ctx.cwd, file), "utf8") : p.positionals.join(" ")), topic: str("topic"), appliesTo: str("applies-to"), replaces: str("replaces"), check: str("check"), answers: str("answers"), separate: !!v.separate });
       return out(r, `${r.was ? "changed" : "kept"}: ${r.file}:${r.line}: ${r.text}${r.written.length > 1 ? `\nnew: ${r.written.slice(1).join(", ")} (so agents get it)` : ""}\nIt goes with the next commit; agents get it from now on (dpek guidelines show).`);
     }
     if (sub === "drop") {

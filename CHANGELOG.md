@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.7.2
+
+- Review preferences from your own messages in the OpenCode sidebar before saving them for yourself, a command or the project. New chat and handover show remaining suggestions.
+
 ## 1.7.1
 
 - OpenCode checks the configured chat limit before each model request, including subagents and autopilot. A reached limit stops the chat until you change it via `/dpek-budget`.
