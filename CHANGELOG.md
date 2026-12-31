@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.7.4
+
+- Stop an OpenCode conversation with **Stop** or `/dpek-stop`. Resume it explicitly with **Hervat**. Keep the history and leave other conversations alone.
+- On handover, stop the original session, its subagents, background jobs and linked watches before sending the summary. Reopen the successor from the original chat and review estimated costs.
+- End automatic pipeline watches with the turn. Late results no longer wake an idle conversation.
+- Read the live OpenCode session cost during budget checks and retries when Copilot reports requests instead of AI credits. Keep the configured hard limit.
+
 ## 1.7.3
 
 - Retry an unavailable budget reading without changing the limit. Keep recent OpenCode cost estimates separate per chat when switching tabs.

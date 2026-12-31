@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 // Sidebar, footer and panel share a single sidebar read per refresh. Live PR details at most every three minutes
 // or on manual refresh. Pictures read local facts only on demand. No model or extra work while a tab is hidden.
+import { receipt, report, resumeSource, stopSource } from "./transfer.ts"
 import { contextMenu } from "./project-context.ts"
 import { preferenceBrowser } from "./preference-browser.ts"
 import { preferenceReview, userMessages } from "./chat-preferences.ts"
@@ -30,12 +31,12 @@ const MARK: Record<string, string> = { pass: "✓", fail: "✗", open: "○" }
 let lastFailure = ""
 
 /** One dpek command's output; undefined when dpek is not there or fails. */
-function dpek(directory: string, args: string[], input?: string): Promise<string | undefined> {
+function dpek(directory: string, args: string[], input?: string, env?: NodeJS.ProcessEnv): Promise<string | undefined> {
   return new Promise((done) => {
     // dpek is the user's own npm-installed CLI, found on their PATH like in their shell (as dpek-watch.js does). On Windows it
     // is dpek.cmd, which only a shell starts: every argument quoted, so a folder with a space stays one argument.
     const win = process.platform === "win32"
-    const child = execFile("dpek", win ? args.map(winArg) : args, { cwd: directory, timeout: 90_000, windowsHide: true, shell: win, maxBuffer: 16 * 1024 * 1024 }, (error: Error | null, stdout: string, stderr: string) => { // NOSONAR
+    const child = execFile("dpek", win ? args.map(winArg) : args, { cwd: directory, env, timeout: 90_000, windowsHide: true, shell: win, maxBuffer: 16 * 1024 * 1024 }, (error: Error | null, stdout: string, stderr: string) => { // NOSONAR
       if (!error) return done(String(stdout))
       lastFailure = `dpek ${args.slice(0, 2).join(" ")}: ${String(stderr || error.message).trim().split("\n").filter(Boolean).pop() ?? "failed"}`.slice(0, 160)
       done(undefined)
@@ -149,10 +150,10 @@ export default Plugin.define({
       if (!states()[dir]) void refresh()
     })
     // "zet deze sessie door in een nieuwe": the agent ran `dpek handoff --new-chat`; this TUI opens that new chat at once, in a
-    // tab of its own, with the handover as its first message (the old chat stays as it was)
+    // tab of its own, with the handover as its first message after the source has stopped
     const configHome = () => process.env.DPEK_CONFIG_HOME || join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "dpek")
     // A folder can host multiple conversations. Never carry a measurement across tabs.
-    const [measurement, setMeasurement] = createSignal<{ sessionID: string; dir: string; budget?: ChatBudget; tasks?: Awaited<ReturnType<typeof savedTasks>> }>()
+    const [measurement, setMeasurement] = createSignal<{ sessionID: string; dir: string; budget?: ChatBudget; transfer?: Awaited<ReturnType<typeof receipt>>; tasks?: Awaited<ReturnType<typeof savedTasks>> }>()
     let budgetRead = 0
     const updateMeter = async () => {
       const read = ++budgetRead
@@ -160,8 +161,8 @@ export default Plugin.define({
       if (route.type !== "session") return void setMeasurement(undefined)
       const sessionID = route.sessionID
       const dir = curDir()
-      const [budget, tasks] = await Promise.all([savedBudget(configHome(), dir, sessionID), savedTasks(configHome(), sessionID)])
-      if (read === budgetRead) setMeasurement({ dir, sessionID, budget, tasks })
+      const [transfer, budget, tasks] = await Promise.all([receipt(configHome(), sessionID), savedBudget(configHome(), dir, sessionID), savedTasks(configHome(), sessionID)])
+      if (read === budgetRead) setMeasurement({ dir, sessionID, transfer, budget, tasks })
     }
     const factsOf = (id: string) => {
       const m = measurement()
@@ -172,6 +173,18 @@ export default Plugin.define({
       state()
       void updateMeter()
     })
+    const continuationTitle = (title: string) => "Vervolg: " + cut(title.replace(/^(?:Vervolg: )+/, ""), 40)
+    const completeTransfer = async (id: string, next: string, text: string) => {
+      const result = await stopSource(context.client, configHome(), id, next)
+      await updateMeter()
+      const route = context.ui.router.current()
+      if (route.type === "session" && route.sessionID === id) {
+        context.ui.panel.close()
+        context.ui.router.navigate({ type: "session", sessionID: next })
+      }
+      context.ui.toast.show({ message: report(result), duration: 10000 })
+      await context.client.session.prompt({ sessionID: next, text })
+    }
     const handled = new Set<string>()
     const followHandoff = async (sessionID: string) => {
       const file = join(configHome(), "sessions", `handed-off-${sessionID.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80)}.json`)
@@ -184,7 +197,7 @@ export default Plugin.define({
       }
       const key = `${sessionID}@${note.at}`
       // only a fresh handover (a minute old at most), and only once
-      if (handled.has(key) || !note.at || Date.now() - Date.parse(note.at) > 60_000) return
+      if (creating || !note.handoff || handled.has(key) || !note.at || Date.now() - Date.parse(note.at) > 60_000) return
       handled.add(key)
       let text = ""
       try {
@@ -194,18 +207,14 @@ export default Plugin.define({
       }
       const old = data.session.get(sessionID)
       const created = (await context.client.session
-        .create({ location: { directory: curDir() }, title: `Vervolg: ${cut(old?.title ?? state()?.branch ?? "dpek", 40)}`, ...(old?.agent ? { agent: old.agent } : {}) })
+        .create({ location: { directory: dirOf(sessionID) }, title: continuationTitle(old?.title ?? "dpek"), ...(old?.agent ? { agent: old.agent } : {}) })
         .catch(fail("het nieuwe gesprek starten"))) as { id?: string } | undefined
       if (!created?.id) return
-      context.ui.router.navigate({ type: "session", sessionID: created.id })
-      context.ui.toast.show({ message: "dpek: verder in een nieuw gesprek, het vorige staat nog in zijn tabblad", duration: 6000 })
-      await context.client.session
-        .prompt({ sessionID: created.id, text: `Overdracht van het vorige gesprek. Lees dpek status, zeg in één regel waar je verdergaat en ga door.\n\n${text.trim()}`.trim() })
-        .catch(fail("de overdracht sturen"))
+      await completeTransfer(sessionID, created.id, handoverPrompt(undefined, text, isCurrent(curDir(), sessionID) ? state() : undefined))
     }
     const stopHandoff = data.on("session.tool.success", (event: { data?: { sessionID?: string } }) => {
       const sid = event?.data?.sessionID
-      if (sid) void followHandoff(sid)
+      if (sid) void followHandoff(sid).catch(fail("de overdracht afronden"))
     })
     const stopTurn = data.on("session.execution.succeeded", () => {
       void updateMeter()
@@ -279,7 +288,13 @@ export default Plugin.define({
       const route = context.ui.router.current()
       return route.type === "session" && route.sessionID === id && dir === curDir()
     }
-    const edit = budgetEditor(context.ui, dpek, isCurrent, updateMeter)
+    const edit = budgetEditor(context.ui, (dir, args) => {
+      const index = args.indexOf("--session")
+      const id = index >= 0 ? args[index + 1] : undefined
+      const chat = id ? data.session.get(id) : undefined
+      if (!chat || chat.id !== id || !Number.isFinite(chat.cost) || chat.cost <= 0) return dpek(dir, args)
+      return dpek(dir, args, undefined, { ...process.env, DPEK_COST_SESSION: id, DPEK_COST_USD: String(chat.cost) })
+    }, isCurrent, updateMeter)
     const editBudget = (id: string) => void edit(curDir(), id, factsOf(id)?.budget)
     const explorer = createExplorer(context, state, curDir, dpek, (id) => subagentsOf(id).map((a) => `${a.agent} · ${a.task}`).join("\n"))
     const openPage = (sessionID: string, page: Page = "werk") => {
@@ -358,12 +373,40 @@ export default Plugin.define({
       </box>
     )
     let creating = false
+    const toggleChat = async (id: string) => {
+      const dir = curDir()
+      if (creating || !isCurrent(dir, id)) return
+      creating = true
+      try {
+        const previous = await receipt(configHome(), id)
+        if (previous) {
+          await resumeSource(configHome(), id)
+          await updateMeter()
+          context.ui.toast.show({ message: "Gesprek hervat. Stuur een bericht om verder te gaan." })
+          return
+        }
+        const ok = await context.ui.dialog.confirm({
+          title: "Gesprek stoppen?",
+          message: "Stop dit gesprek, de subagents en de gekoppelde wachttaken. Berichten in de wachtrij vervallen. De geschiedenis blijft bewaard. Externe pipelines blijven draaien.",
+          label: { confirm: "Stop gesprek", cancel: "Terug" },
+        })
+        if (!ok || !isCurrent(dir, id)) return
+        context.ui.panel.close()
+        await stopSource(context.client, configHome(), id)
+        await updateMeter()
+      } catch (error) {
+        fail("de gespreksstatus wijzigen")(error)
+      } finally {
+        creating = false
+      }
+    }
     const startChat = async (sessionID: string, transfer = false) => {
       const dir = curDir()
       const current = () => isCurrent(dir, sessionID)
       if (creating || !current()) return
       creating = true
       try {
+        if (transfer && await receipt(configHome(), sessionID)) return
         if (!await reviewChat(sessionID, true) || !current()) return
         const old = data.session.get(sessionID)
         const snapshot = state()
@@ -372,7 +415,7 @@ export default Plugin.define({
           context.ui.toast.show({ message: "dpek: overdracht maken en een nieuw gesprek starten…", duration: 4000 })
           const [summary, note] = await Promise.all([
             context.client.session.generate({ sessionID, prompt: HANDOVER_ASK }).then((r: { text: string }) => r.text, () => undefined),
-            dpek(dir, ["handoff"]),
+            dpek(dir, ["handoff"], undefined, { ...process.env, OPENCODE_SESSION_ID: sessionID }),
           ])
           if (!current()) return
           if (!summary?.trim() && !note?.trim()) {
@@ -387,13 +430,13 @@ export default Plugin.define({
         }
         const created = await context.client.session.create({
           location: { directory: dir },
-          ...(transfer ? { title: `Vervolg: ${cut(old?.title ?? snapshot?.branch ?? "dpek", 40)}` } : { metadata: { dpekBlankChat: true } }),
+          ...(transfer ? { title: continuationTitle(old?.title ?? snapshot?.branch ?? "dpek") } : { metadata: { dpekBlankChat: true } }),
           ...(old?.agent ? { agent: old.agent } : {}),
         })
         if (!created?.id || !current()) return
+        if (text) return await completeTransfer(sessionID, created.id, text)
         context.ui.panel.close()
         context.ui.router.navigate({ type: "session", sessionID: created.id })
-        if (text) await context.client.session.prompt({ sessionID: created.id, text }).catch(fail("de overdracht sturen"))
       } catch (error) {
         fail("een nieuw gesprek starten")(error)
       } finally {
@@ -604,6 +647,10 @@ export default Plugin.define({
           else context.ui.toast.show({ message: "Open eerst een gesprek om het budget te wijzigen." })
         } },
         { id: "dpek.new", title: "dpek: nieuw gesprek", group: "dpek", palette: true, slash: { name: "dpek-nieuw" }, run: () => startHere(false) },
+        { id: "dpek.stop", title: "dpek: gesprek stoppen of hervatten", group: "dpek", palette: true, slash: { name: "dpek-stop" }, run: () => {
+          const route = context.ui.router.current()
+          if (route.type === "session") void toggleChat(route.sessionID)
+        } },
         { id: "dpek.handover", title: "dpek: verder met overdracht", group: "dpek", palette: true, slash: { name: "dpek-verder" }, run: () => startHere(true) },
         { id: "dpek.sidebar.refresh", title: "dpek: verversen", group: "dpek", palette: true, slash: { name: "dpek-refresh" }, run: () => void ((lastLiveOf[curDir()] = 0), refresh()) },
       ],
@@ -951,7 +998,7 @@ export default Plugin.define({
 
               <PreferenceButtons id={props.sessionID} />
               <Budget budget={factsOf(props.sessionID)?.budget} edit={() => editBudget(props.sessionID)} />
-              <Chats start={transfer => void startChat(props.sessionID, transfer)} />
+              <Chats stopped={!!factsOf(props.sessionID)?.transfer} exit={() => void toggleChat(props.sessionID)} start={transfer => void startChat(props.sessionID, transfer)} />
               <box flexDirection="row" flexWrap="wrap" justifyContent="space-between" gap={1} paddingTop={1}>
                 <box onMouseUp={work}><text fg={theme.text.base}>[Paneel · /dpek]</text></box>
                 <box onMouseUp={() => openPage(props.sessionID, "btw")}><text fg={color("info")}>[/btw]</text></box>
@@ -986,8 +1033,21 @@ export default Plugin.define({
       render: (props) => {
         const info = createMemo(() => overviewOf(props.sessionID))
         return (
-          <Composer info={info()} columns={cols()} inspect={() => inspectOverview(props.sessionID, info())}
-            open={() => openPage(props.sessionID)} start={transfer => void startChat(props.sessionID, transfer)} />
+          <Show when={factsOf(props.sessionID)?.transfer} fallback={
+            <Composer exit={() => void toggleChat(props.sessionID)} info={info()} columns={cols()} inspect={() => inspectOverview(props.sessionID, info())}
+              open={() => openPage(props.sessionID)} start={transfer => void startChat(props.sessionID, transfer)} />
+          }>
+            {result => <box>
+              <text fg={color("muted")}>{report(result())}</text>
+              <box flexDirection="row" gap={2}>
+                <Show when={result().next}>{id => <box onMouseUp={() => context.ui.router.navigate({ type: "session", sessionID: id() })}>
+                  <text fg={color("info")}>[Open vervolg]</text>
+                </box>}</Show>
+                <box onMouseUp={() => void toggleChat(props.sessionID)}><text fg={color("info")}>[Hervat]</text></box>
+                <box onMouseUp={() => void startChat(props.sessionID)}><text fg={color("info")}>[+ Nieuw]</text></box>
+              </box>
+            </box>}
+          </Show>
         )
       },
     })
@@ -1287,7 +1347,7 @@ export default Plugin.define({
                     </box>
                   </Show>
                   <Budget budget={factsOf(props.sessionID)?.budget} edit={() => editBudget(props.sessionID)} />
-                  <box paddingBottom={narrow() ? 0 : 1}><Chats inline={narrow()} start={transfer => void startChat(props.sessionID, transfer)} /></box>
+                  <box paddingBottom={narrow() ? 0 : 1}><Chats stopped={!!factsOf(props.sessionID)?.transfer} exit={() => void toggleChat(props.sessionID)} inline={narrow()} start={transfer => void startChat(props.sessionID, transfer)} /></box>
                   {/* Fabric: the branch's workspace, read when unfolded */}
                   <Show when={state()?.fabric}>
                     <box flexDirection="column">

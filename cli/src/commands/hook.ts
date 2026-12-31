@@ -20,6 +20,7 @@ import { configHome } from "../lib/configHome.js";
 import { trace } from "../lib/trace.js";
 import { DpekError } from "../lib/errors.js";
 import { alive, withFileLock } from "../lib/fileLock.js";
+import { sessionWatch } from "../lib/sessionWatch.js";
 import { watched } from "../../../plugins/opencode2/lib/watch-command.mjs";
 import { activeRules, feedback, learning, observe, prefsNotice, PRIORITY, readPrefs, ruleLine, syncAgentFiles, withPrefs, writePrefs } from "../lib/prefs.js";
 
@@ -269,9 +270,20 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (!["stop", "start", "prompt", "watch"].includes(sub ?? "") || !CLIENTS.includes(client)) throw new DpekError(HOOK_USAGE);
   // dpek's hooks off for this shell or this machine: DPEK_HOOKS=off
   if (trace.dryRun || /^(off|0|false|no)$/i.test(ctx.env.DPEK_HOOKS ?? "")) return;
-  const data = input(ctx);
+  // For a plugin-owned watcher stdin is a lifetime signal, not a JSON hook payload.
+  const owner = sub === "watch" && client === "opencode" ? ctx.env.DPEK_WATCH_SESSION : undefined;
+  const data = owner ? {} : input(ctx);
   try {
-    if (sub === "watch") return await watch(ctx, data, v.command, Number(v.delay ?? 0) || 0);
+    if (sub === "watch") {
+      const turn = new AbortController();
+      const ended = () => turn.abort();
+      if (owner) process.stdin.once("end", ended).resume();
+      try {
+        return await sessionWatch(ctx, owner, child => watch(child, data, v.command, Number(v.delay ?? 0) || 0), turn.signal);
+      } finally {
+        if (owner) process.stdin.off("end", ended).pause();
+      }
+    }
     const answer = sub === "stop" ? await stop(ctx, data) : sub === "prompt" ? prompt(ctx, client, data) : await start(ctx, client);
     if (answer) ctx.out(answer);
   } catch (e) {

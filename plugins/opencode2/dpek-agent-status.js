@@ -13,7 +13,7 @@
 // a chat of 150K tokens or more: opencode would send all of it again at every restart. Whether a chat waited is read from the
 // chat itself, so it also holds for a chat the user left for another chat in the same folder; the status file says in one line
 // which chat was not continued (`notResumed`).
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { configHome, folderKey, notePluginError, suggestAt, suggestion, SUGGEST_AGAIN_AFTER } from "./dpek-session-size.js";
 
@@ -532,6 +532,7 @@ export function tellStarter(event, last, send, env = process.env, directory = un
       : `dpek: your own chat ${name} is done${last ? `: ${oneLine(last, 200).replace(/[.\s]+$/, "")}` : ""}. Tell the user the outcome now (its full answer: dpek chat result --session ${id}).`;
     write(file, { ...rec, notify: false });
   }
+  if (existsSync(join(configHome(env), "sessions", `handed-off-${rec.startedBy}.json`))) return;
   send(rec.startedBy, line);
   return line;
 }

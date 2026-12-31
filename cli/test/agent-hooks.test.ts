@@ -242,3 +242,28 @@ describe("opencode plugin dpek-watch.js", () => {
     expect(calls[0][1]).toEqual(["hook", "watch", "--client", "opencode", "--command", '"dpek commit --push"', "--delay", "60"]);
   });
 });
+
+it("ends automatic watches with the turn and drops late results without touching another session", async () => {
+  const { turnWatches } = await import(pathToFileURL(plugin).href);
+  for (const end of ["execution.succeeded", "execution.failed", "execution.interrupted", "archived", "deleted", "idle"]) {
+    const ended: string[] = [], messages: string[] = [];
+    const callbacks: ((code: number, text: string) => void)[] = [];
+    const watches = turnWatches("/repo", (id: string) => messages.push(id),
+      (_dir: string, _kind: string, callback: (code: number, text: string) => void, _spawn: unknown, id: string) => {
+        callbacks.push(callback);
+        return { stdin: { end: () => ended.push(id) } };
+      });
+    watches.start("a", "push");
+    watches.start("a", "push");
+    watches.start("b", "push");
+    expect(callbacks).toHaveLength(2);
+    watches.event({ type: "session." + end, data: { sessionID: "a" } });
+    expect(ended).toEqual(["a"]);
+    watches.start("a", "push");
+    callbacks[0](2, "late");
+    callbacks[1](2, "ready");
+    expect(messages).toEqual(["b"]);
+    watches.dispose();
+    expect(ended).toEqual(["a", "a"]);
+  }
+});

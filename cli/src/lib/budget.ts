@@ -338,19 +338,23 @@ function chatOf(ctx: Ctx): { sessionID: string; dir: string; costUsd?: number } 
   const s = sessionSize(ctx);
   const own = ctx.env.OPENCODE_SESSION_ID?.trim();
   const id = ctx.budgetSession ?? (!ctx.env.DPEK_JOB && own && validBudgetSession(own) ? own : undefined);
-  if (id && validBudgetSession(id) && (id !== s?.sessionID || !s.costUsd)) {
+  // The host may have resumed an existing chat without emitting another usage event.
+  const live = id && id === ctx.budgetSession && id === ctx.env.DPEK_COST_SESSION ? Number(ctx.env.DPEK_COST_USD) : 0;
+  const cost = Number.isFinite(live) && live > 0 ? live : 0;
+  const same = !id || s?.sessionID === id ? s : undefined;
+  const total = Math.max(cost, same?.costUsd || 0) + (same?.subagentCostUsd || 0);
+  if (id && validBudgetSession(id) && !same?.costUsd) {
     const file = join(configHome(ctx.env), "sessions", `chat-cost-${id}.json`);
     try {
       const own = JSON.parse(readFileSync(file, "utf8"));
       const age = (ctx.now ?? Date.now)() - Date.parse(own.updatedAt);
       if (own.sessionID === id && age >= 0 && age < 15 * 60_000 && Number.isFinite(own.total) && own.total > 0)
-        return { sessionID: id, dir: s?.sessionID === id ? s.directory : ctx.cwd, costUsd: own.total };
+        return { sessionID: id, dir: same?.directory ?? ctx.cwd, costUsd: Math.max(total, own.total) };
     } catch {
       // No matching cost. Never borrow another chat's measurement.
     }
   }
-  if (id && id !== s?.sessionID) return { sessionID: id, dir: ctx.cwd };
-  return s ? { sessionID: s.sessionID, dir: s.directory, costUsd: (s.costUsd || 0) + (s.subagentCostUsd || 0) } : { sessionID: "manual", dir: ctx.cwd };
+  return { sessionID: id ?? same?.sessionID ?? "manual", dir: same?.directory ?? ctx.cwd, costUsd: total || undefined };
 }
 
 /** `<config home>/sessions/<folder key>.budget.json`: the budget of the chat in that folder (never in a work folder). */

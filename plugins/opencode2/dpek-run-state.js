@@ -510,6 +510,7 @@ export function onEvent(directory, sessions, event, act) {
       return true;
     });
     // the window ran full: summarise first (a retry of the same request would overflow again), then go on (below)
+    if (act && handedOff(session, act.env)) return;
     if (act && act.compact && !dpekOff(data.sessionID, act.env) && OVERFLOW.test(reasonOf(data.error)) && !compacting.has(data.sessionID)) {
       if (!onceForEvent(event, "overflow", act.env)) return;
       compacting.set(data.sessionID, Date.now());
@@ -519,14 +520,14 @@ export function onEvent(directory, sessions, event, act) {
   } else if ((type === "session.compaction.ended" || type === "session.compaction.failed") && compacting.has(data.sessionID)) {
     const at = compacting.get(data.sessionID);
     compacting.delete(data.sessionID);
-    if (!act || Date.now() - at > COMPACT_WAIT_MS || dpekOff(data.sessionID, act.env)) return;
+    if (!act || handedOff(session, act.env) || Date.now() - at > COMPACT_WAIT_MS || dpekOff(data.sessionID, act.env)) return;
     if (type === "session.compaction.failed") return void (act.say && act.say(data.sessionID, "dpek: this chat ran over the model's window and the summary failed. /compact summarises it here; then say \"ga door\". A new chat is not needed."));
     if (goalOn(directory, data.sessionID, act)) return void act.send(data.sessionID, OVERFLOW_GO_ON);
     if (act.say) act.say(data.sessionID, OVERFLOW_SAID);
   } else if (type === "session.execution.succeeded") {
     // a goal that is not reached: the agent goes on; else the turn ended while the run says busy: it waits for the user
     // the user switched dpek off for this chat: nothing is sent into it
-    const quiet = act && dpekOff(data.sessionID, act.env);
+    const quiet = act && (handedOff(session, act.env) || dpekOff(data.sessionID, act.env));
     if (act && !quiet && nudge(directory, data.sessionID, act.send, event.id)) return;
     // open points on the to-do list the user asked for in this chat: one follow-up with them (one read of a small file, only at a turn end)
     const todo = act && act.todo && !quiet ? readTodo(data.sessionID, act.env) : undefined;
@@ -556,7 +557,7 @@ export default {
     void (async () => {
       try {
         const act = {
-          send: (sessionID, text) => void Promise.resolve(ctx.session.prompt({ sessionID, text })).catch(() => {}),
+          send: (sessionID, text) => !handedOff(sessionID) && void Promise.resolve(ctx.session.prompt({ sessionID, text })).catch(() => {}),
           later: (ms, fn) => setTimeout(fn, ms).unref?.(),
           interrupt: (sessionID) => void Promise.resolve(ctx.session.interrupt({ sessionID })).catch(() => {}),
           // a synthetic message without resume: the user sees it, no model call starts
