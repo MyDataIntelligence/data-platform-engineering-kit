@@ -67,6 +67,25 @@ function combination(args) {
   return undefined;
 }
 
+// The CLI reads a private index so Git can refresh file metadata without rewriting the checkout's index.
+// Only this fixed configuration and the three worktree diff forms are needed by tests and guidelines.
+function privateIndexDiff(api, args, options) {
+  if (api !== 'spawnSync' || options?.shell || process.argv[1] !== '/opt/kit/cli/dist/cli.js'
+      || !args.every(arg => typeof arg === 'string')) return false;
+  const { cwd, env } = options ?? {};
+  if (cwd !== '/work/test-project' && !/^\/tmp\/dpek-wt-[A-Za-z0-9]{6}\/wt$/.test(cwd)) return false;
+  if (env?.GIT_ALLOW_PROTOCOL !== 'file' || env.GIT_OPTIONAL_LOCKS !== '0'
+      || !/^\/tmp\/dpek-diff-[A-Za-z0-9]{6}\/index$/.test(env.GIT_INDEX_FILE)) return false;
+  const prefix = ['-c', 'core.splitIndex=false', '-c', 'core.quotepath=false',
+    'diff', '--no-color', '-U0', '--raw', '-p'];
+  if (!prefix.every((s, i) => args[i] === s)) return false;
+  const ref = args.at(-1);
+  if (ref !== 'HEAD' && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(ref)) return false;
+  const extra = args.slice(prefix.length, -1);
+  return extra.length === 0 || (extra.length === 1 && extra[0] === '-M')
+    || (extra.length === 3 && extra[0] === '--no-ext-diff' && extra[1] === '--src-prefix=a/' && extra[2] === '--dst-prefix=b/');
+}
+
 // Admit only the local Git operations needed by dpek commit --only.
 // The source ref must be an existing synthetic feature branch at the expected tip.
 function selectedFilesGit(api, args, options) {
@@ -167,7 +186,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (command !== 'git' || !Array.isArray(args)) return deny();
       let offset = 0;
       while (args[offset] === '-C' || (args[offset] === '-c' && args[offset+1] === 'core.quotepath=false')) offset += 2;
-      if (!git.has(args[offset]) && !selectedFilesGit(name, args, options[0])) return deny();
+      if (!git.has(args[offset]) && !selectedFilesGit(name, args, options[0]) && !privateIndexDiff(name, args, options[0])) return deny();
       return original.call(this, command, args, ...options);
     };
   }

@@ -155,6 +155,32 @@ class BridgeTests(unittest.TestCase):
             cases.append([ARGV, api, "git", push[:pos] + [bad] + push[pos+1:], opts])
         self.probe(cases)
 
+    def test_worktree_diff_only_reads_from_a_private_index(self):
+        args = ["-c", "core.splitIndex=false", "-c", "core.quotepath=false",
+                "diff", "--no-color", "-U0", "--raw", "-p"]
+        opts = options(index="/tmp/dpek-diff-12Xabc/index")
+        test = [CLI, "test", "changed"]
+        variants = [[], ["-M"], ["--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"]]
+        self.probe([[test, "spawnSync", "git", args + extra + [ref], {**opts, "cwd": cwd}]
+                    for cwd in (ROOT, TEMP) for extra in variants for ref in ("HEAD", "a" * 40, "b" * 64)], allowed=True)
+
+        cmd = [*args, "HEAD"]
+        cases = [[test, name, "git", cmd, opts] for name in ("spawn", "execFile", "execFileSync")]
+        cases += [[[], "spawnSync", "git", cmd, opts], [test, "spawnSync", "git", cmd, {**opts, "shell": True}]]
+        for bad in (None, LOCK, INDEX, "/tmp/dpek-diff-12Xabc/../index", "/tmp/dpek-diff-12Xabc/index\n"):
+            cases.append([test, "spawnSync", "git", cmd, options(index=bad)])
+        for cwd in ("/work", ROOT + "/..", TEMP + "/.."):
+            cases.append([test, "spawnSync", "git", cmd, {**opts, "cwd": cwd}])
+        for env in ({"GIT_OPTIONAL_LOCKS": "1"}, {"GIT_ALLOW_PROTOCOL": "https"}):
+            cases.append([test, "spawnSync", "git", cmd, {**opts, "env": {**opts["env"], **env}}])
+        for pos, bad in ((1, "core.splitIndex=true"), (3, "core.quotePath=true"), (4, "status"),
+                         (5, "--ext-diff"), (6, "--cached"), (7, "--output=abc"), (8, "--help"), (9, "--stat")):
+            cases.append([test, "spawnSync", "git", cmd[:pos] + [bad] + cmd[pos+1:], opts])
+        for tail in ([], ["-M", "--ext-diff", "HEAD"], ["HEAD", "--"], ["a" * 39], ["HEAD\n"],
+                     ["--no-ext-diff --src-prefix=a/ --dst-prefix=b/", "HEAD"]):
+            cases.append([test, "spawnSync", "git", args + tail, opts])
+        self.probe(cases)
+
     def test_existing_process_limits_still_apply(self):
         self.probe([[ARGV, "spawnSync", "git", ["-C", ROOT, "-c", "core.quotepath=false", "status"], {}],
                     [ARGV, "spawnSync", "/usr/bin/python3", ["-m", "unittest", "-v", FILES[1]], {"shell": False}]],
