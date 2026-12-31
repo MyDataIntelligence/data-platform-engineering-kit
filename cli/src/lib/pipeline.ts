@@ -459,6 +459,8 @@ export const INCOMPLETE_BUILDS = "one or more builds could not be verified for t
  * Failed and running snapshots need no extra reads. Closed PRs are historical. */
 export async function summaryBuilds(client: AdoClient, sel: Selection): Promise<{
   builds: Build[]; uncertain: boolean; policy?: BuildPolicyState;
+  /** Live source ref of this repository, never a fork or the PR's last merge source. */
+  sourceHead?: string;
 }> {
   // Both phases classify rows from the same observation. Share just the
   // fallback identity lookup, while refs and policy are still checked live.
@@ -475,9 +477,10 @@ export async function summaryBuilds(client: AdoClient, sel: Selection): Promise<
     const current = new Set(snapshot.runs.filter(r => r.freshness === "current").map(r => r.build));
     const builds = scoped.builds.filter(b => !success(b) || current.has(b));
     const uncertain = scoped.uncertain || builds.length !== scoped.builds.length;
-    if (uncertain || builds.length !== candidates.length || !sel.prId) return { builds, uncertain };
+    const sourceHead = sel.source && !hasFork(sel.pr) ? snapshot.head : undefined;
+    if (uncertain || builds.length !== candidates.length || !sel.prId) return { builds, uncertain, sourceHead };
     const policy = await currentBuildPolicy(client, sel, snapshot.runs, currentProject(observed, snapshot.runs));
-    return { builds, uncertain, policy };
+    return { builds, uncertain, sourceHead, policy };
   });
 }
 
