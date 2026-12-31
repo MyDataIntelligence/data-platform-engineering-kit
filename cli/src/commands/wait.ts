@@ -559,7 +559,7 @@ async function tldrFresh(ctx: Ctx, t: Thing, prId: number | undefined, runs?: { 
         current = fresh;
       }
     }
-    return tl.refreshedLine(prId, await tl.refreshTldr(ctx, client, prId, { root, team, takeBackGreen, pr: current, ...(runs?.length ? { runs } : {}) }));
+    return tl.refreshedLine(prId, await tl.refreshTldr(ctx, client, prId, { root, team, takeBackGreen, pr: current, observed, ...(runs?.length ? { runs } : {}) }));
   } catch (e) {
     if (t.kind === "branch" && e instanceof PrSelectionError) return { changed: e.problem };
     return "";
