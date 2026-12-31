@@ -74,6 +74,14 @@ describe("review show shares immutable source text within one observation", () =
     expect(requests.filter(Array.isArray)).toEqual([[FIRST, BASE], [FIRST, HEAD], [SECOND, BASE], [SECOND, HEAD]]);
   });
 
+  it.each([["1", 1], ["15", 2]] as const)("bounds distinct source reads without a diff with DPEK_PARALLEL=%s", async (parallel, peak) => {
+    const s = setup({ parallel, delay: 5 });
+    const { out, requests, peakBlobs } = await s.run("--no-diff");
+    expect(requests.filter(Array.isArray)).toEqual([[FIRST, HEAD], [SECOND, HEAD]]);
+    expect(out.threads.map((t: { threadId: number }) => t.threadId)).toEqual([7, 8, 9]);
+    expect(peakBlobs).toBe(peak);
+  });
+
   it("keeps independent snippets when the diff is skipped or capped", async () => {
     const s = setup();
     const no = await s.run("--no-diff");

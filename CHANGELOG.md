@@ -2,6 +2,11 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.7.6
+
+- Review comments on different files can load two source files at a time. The order stays the same. Set `DPEK_PARALLEL=1` for sequential reads.
+- `dpek hook` and `dpek hooks` now show shorter help specific to the requested action, including the preview option for installation and removal.
+
 ## 1.7.5
 
 - Starting or finishing a story across projects, creating a pull request and checking delivery now take fewer repeated Azure DevOps requests.

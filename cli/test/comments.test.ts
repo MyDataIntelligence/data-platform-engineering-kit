@@ -30,6 +30,48 @@ const routes = (extra: any[] = []) => [
 ];
 
 describe("dpek comments get", () => {
+  it.each([["1", 1], ["15", 2]] as const)("reads visible paths once with DPEK_PARALLEL=%s and keeps thread order", async (parallel, peak) => {
+    const thread = (id: number, path: string, line = 2) => ({
+      id, comments: [{ id: 1, content: "Check" }],
+      threadContext: { filePath: path, rightFileStart: { line }, rightFileEnd: { line: line + 1 } },
+    });
+    const value = [
+      thread(1, "/one"), thread(2, "/missing"), thread(3, "/one", 4), thread(4, "/three"),
+      { ...thread(5, "/resolved"), status: "fixed" }, { ...thread(6, "/deleted"), isDeleted: true },
+      { ...thread(7, "/empty"), comments: [] }, thread(8, "/missing"),
+    ];
+    const f = fakeFetch(routes([
+      { match: /\/threads\?/, respond: () => ({ body: { value } }) },
+      { match: /\/items\?/, respond: ({ url }: { url: string }) => {
+        const path = new URL(url).searchParams.get("path");
+        return path === "/missing" ? { status: 404, body: {} } : { text: path + "\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7" };
+      } },
+    ]));
+    const started: string[] = [];
+    let active = 0, highest = 0;
+    const { ctx, lines } = ctxFor(repo(), async (input, init) => {
+      const url = new URL(String(input));
+      if (!url.pathname.endsWith("/items")) return f.fn(input, init);
+      const path = url.searchParams.get("path")!;
+      started.push(path);
+      highest = Math.max(highest, ++active);
+      try {
+        await new Promise(resolve => setTimeout(resolve, path === "/one" ? 15 : 1));
+        return await f.fn(input, init);
+      } finally { active--; }
+    });
+    ctx.env.DPEK_PARALLEL = parallel;
+    ctx.env.DPEK_ADO_CACHE = "0";
+    expect(await main(["comments", "get", "--pr", "42", "--json"], ctx)).toBe(0);
+    const { threads } = JSON.parse(lines[0]);
+    expect(threads.map((t: { threadId: number }) => t.threadId)).toEqual([1, 2, 3, 4, 8]);
+    expect(threads.map((t: { code?: { text: string }[] }) => t.code?.[0].text)).toEqual(["/one", undefined, "2", "/three", undefined]);
+    expect(threads[2].code.at(-1)).toEqual({ n: 7, text: "7" });
+    expect(started).toEqual(["/one", "/missing", "/three"]);
+    expect(f.calls.every(c => c.method === "GET")).toBe(true);
+    expect(highest).toBe(peak);
+  });
+
   it("shows open threads compactly with the code around the line", async () => {
     const { fn, calls } = fakeFetch(routes());
     const { ctx, lines } = ctxFor(repo(), fn);
