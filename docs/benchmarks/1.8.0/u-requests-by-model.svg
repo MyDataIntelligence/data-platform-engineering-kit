@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="424" height="442" viewBox="0 0 424 442" role="img" aria-labelledby="title description">
+<title id="title">Service requests by model</title>
+<desc id="description">Means on paired technical successes. Luna · 2 pairs. Ordinary agent 19.5, DPEK 1.8.0 43.5. Terra · 6 pairs. Ordinary agent 18.8, DPEK 1.8.0 33.5. Sol · 4 pairs. Ordinary agent 13.2, DPEK 1.8.0 27.8. Astra · 3 pairs. Ordinary agent 18.0, DPEK 1.8.0 30.7. Low effort · Same scale across the three references. Early publication checked in 17 of 32 groups</desc>
+<rect x="1" y="1" width="422" height="440" rx="15" stroke="#d7e1eb" fill="#fafcfe"/>
+<g font-family="Arial, Helvetica, Liberation Sans, sans-serif">
+<text x="18" y="30" text-anchor="start" font-size="22" fill="#122742" font-weight="700">Service requests by model</text>
+<text x="18" y="51" text-anchor="start" font-size="14" fill="#435a72" font-weight="400">Mean per workflow on matched technical deliveries</text>
+<path d="M18 62h388" stroke="#d7e1eb"/>
+<text x="18" y="81" text-anchor="start" font-size="15" fill="#122742" font-weight="700">Luna · 2 pairs</text>
+<text x="406" y="81" text-anchor="end" font-size="15" fill="#993b17" font-weight="700">123.1% more</text>
+<text x="18" y="104" text-anchor="start" font-size="14" fill="#435a72" font-weight="700">Ordinary agent</text>
+<rect x="129" y="92" width="85.74" height="14" rx="3" fill="#607590"/>
+<text x="406" y="104" text-anchor="end" font-size="14" fill="#122742" font-weight="700">19.5</text>
+<text x="18" y="126" text-anchor="start" font-size="14" fill="#05675e" font-weight="700">DPEK 1.8.0</text>
+<rect x="129" y="114" width="191.27" height="14" rx="3" fill="#047b73"/>
+<text x="406" y="126" text-anchor="end" font-size="14" fill="#122742" font-weight="700">43.5</text>
+<path d="M18 142h388" stroke="#d7e1eb"/>
+<text x="18" y="161" text-anchor="start" font-size="15" fill="#122742" font-weight="700">Terra · 6 pairs</text>
+<text x="406" y="161" text-anchor="end" font-size="15" fill="#993b17" font-weight="700">77.9% more</text>
+<text x="18" y="184" text-anchor="start" font-size="14" fill="#435a72" font-weight="700">Ordinary agent</text>
+<rect x="129" y="172" width="82.81" height="14" rx="3" fill="#607590"/>
+<text x="406" y="184" text-anchor="end" font-size="14" fill="#122742" font-weight="700">18.8</text>
+<text x="18" y="206" text-anchor="start" font-size="14" fill="#05675e" font-weight="700">DPEK 1.8.0</text>
+<rect x="129" y="194" width="147.30" height="14" rx="3" fill="#047b73"/>
+<text x="406" y="206" text-anchor="end" font-size="14" fill="#122742" font-weight="700">33.5</text>
+<path d="M18 222h388" stroke="#d7e1eb"/>
+<text x="18" y="241" text-anchor="start" font-size="15" fill="#122742" font-weight="700">Sol · 4 pairs</text>
+<text x="406" y="241" text-anchor="end" font-size="15" fill="#993b17" font-weight="700">109.4% more</text>
+<text x="18" y="264" text-anchor="start" font-size="14" fill="#435a72" font-weight="700">Ordinary agent</text>
+<rect x="129" y="252" width="58.26" height="14" rx="3" fill="#607590"/>
+<text x="406" y="264" text-anchor="end" font-size="14" fill="#122742" font-weight="700">13.2</text>
+<text x="18" y="286" text-anchor="start" font-size="14" fill="#05675e" font-weight="700">DPEK 1.8.0</text>
+<rect x="129" y="274" width="122.02" height="14" rx="3" fill="#047b73"/>
+<text x="406" y="286" text-anchor="end" font-size="14" fill="#122742" font-weight="700">27.8</text>
+<path d="M18 302h388" stroke="#d7e1eb"/>
+<text x="18" y="321" text-anchor="start" font-size="15" fill="#122742" font-weight="700">Astra · 3 pairs</text>
+<text x="406" y="321" text-anchor="end" font-size="15" fill="#993b17" font-weight="700">70.4% more</text>
+<text x="18" y="344" text-anchor="start" font-size="14" fill="#435a72" font-weight="700">Ordinary agent</text>
+<rect x="129" y="332" width="79.15" height="14" rx="3" fill="#607590"/>
+<text x="406" y="344" text-anchor="end" font-size="14" fill="#122742" font-weight="700">18.0</text>
+<text x="18" y="366" text-anchor="start" font-size="14" fill="#05675e" font-weight="700">DPEK 1.8.0</text>
+<rect x="129" y="354" width="134.84" height="14" rx="3" fill="#047b73"/>
+<text x="406" y="366" text-anchor="end" font-size="14" fill="#122742" font-weight="700">30.7</text>
+<path d="M18 383h388" stroke="#d7e1eb"/>
+<text x="18" y="407" text-anchor="start" font-size="13" fill="#435a72" font-weight="700">Low effort · Same scale across the three references</text>
+<text x="18" y="428" text-anchor="start" font-size="13" fill="#993b17" font-weight="700">Early publication checked in 17 of 32 groups</text>
+</g>
+</svg>
