@@ -102,7 +102,7 @@ const correction = /\b(geen|nooit|never|don'?t|do not|no more|niet meer|voortaan
 const framing = /\b(?:a|an|the|of|my|your|it|them|as|and|in|to|with|for|from now on|always|please|can|could|you|i|i'd|would|like|prefer|want|use|give|keep|write|respond|reply|show|explain|answer[s]?|responses?|replies|explanations?|tone|style|format|output|text|list|code|indent(?:ation)?|using|de|het|een|mijn|je|mij|me|ik|heb|wil|kies|lees|zie|krijg|geef|prefereer|hou[d]?|van|als|en|met|voor|bij|op|aan|is|voorkeur|gebruik|liever|liefst|graag|altijd|voortaan|alsjeblieft|aub|kun|kan|wil|zou|antwoord(?:en)?|reacties?|uitleg|teksten?|schrijf|toon|vorm|opmaak|indeling|stijl|lijst|zet|laten|laat|leg|uit|inspring(?:en|ing)|spring)\b/g;
 const sqlWords = /\bsql\b(?:[- ](?:sleutelwoorden|keywords?|trefwoorden))?/g;
 
-function detect(line, scope, manual) {
+function detect(line, scope, manual, review = false) {
   const lower = line.toLowerCase().replace(/’/g, "'");
   const named = new Set();
   for (const [part, word] of lower.matchAll(topics)) {
@@ -121,7 +121,7 @@ function detect(line, scope, manual) {
     return [{ text, key: field + ":" + value, field, value, ...(scope ? { scope } : {}) }];
   }
   const small = /^(?:korter|kort|beknopter|uitgebreider|meer uitleg|shorter|more detail|puntsgewijs|no|(?:in |als )?(?:bullets|bullet points|een tabel|het nederlands|het engels|english|dutch))\b/i.test(body);
-  const asks = intent.test(body) || small || /^(?:sql|antwoorden|answers|code|indentation|inspringen)\b.*\b(graag|liever|altijd|always|please)\b/i.test(body);
+  const asks = (review && /^(?:vergelijk|controleer|test|verifieer|bekijk|check|compare|verify)\b/.test(body)) || intent.test(body) || small || /^(?:sql|antwoorden|answers|code|indentation|inspringen)\b.*\b(graag|liever|altijd|always|please)\b/i.test(body);
   if (!manual && (!asks || (line.endsWith("?") && !/^(?:kun je|kan je|wil je|could you|can you)/i.test(body)))) return [];
   const plain = { text: line, key: prefKey(line), ...(scope ? { scope } : {}) };
   // "No bullet points" vetoes one choice. Do not silently turn it into a preference for a table.
@@ -161,7 +161,7 @@ function detect(line, scope, manual) {
 }
 
 /** Only short, direct feedback. Skip quotes, generated messages, pastes and one-off directions. */
-export function feedback(message, scope, quoted = () => false) {
+export function feedback(message, scope, quoted = () => false, review = false) {
   if (typeof message !== "string" || message.length > 800 || once.test(message) || message.split("\n").length > 4) return [];
   // A directly typed command can carry a style request. Never remember flags, command arguments or expanded prompts.
   const command = message.trim().match(/^(\/|dpek +)([a-z][a-z0-9-]*)[ \t]+(.{4,200})$/i);
@@ -177,13 +177,19 @@ export function feedback(message, scope, quoted = () => false) {
   for (const s of message.split(/(?<=[.!?])\s+|\r?\n/)) {
     const t = s.trim();
     if (t.length < 4 || t.length > 200 || operational.test(t) || quoted(t)) continue;
-    if (!privateText.test(t)) found.push(...detect(t, scope, false));
+    if (!privateText.test(t)) found.push(...detect(t, scope, false, review));
     // "dpek token" can be the command name. Only a fixed style may survive in this case, never the input text.
     else if (!privateText.test(t.replace(/\bdpek token\b/gi, ""))) {
       found.push(...detect(t, scope, false).filter((x) => x.scope === "token" && x.field));
     }
   }
   return found;
+}
+
+// This review can display the original message, so filter the whole quote before extracting any sentence.
+export function reviewFeedback(message) {
+  if (privateText.test(message.replace(/\r?\n/g, " ")) || /^Overdracht van het vorige gesprek/i.test(message)) return [];
+  return feedback(message, undefined, undefined, true);
 }
 
 export const explicit = (text, scope) => detect(text, scope, true);

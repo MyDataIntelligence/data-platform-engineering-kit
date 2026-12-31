@@ -22,3 +22,4 @@ export const PRIORITY: string;
 export function settings(p: Prefs, previous?: unknown): { mode: "auto" | "ask" | "off"; after: number };
 export function releaseReplaced(p: Prefs, r: Pref): void;
 export function previousRule(p: Prefs, r: Preference): Pref | undefined;
+export function reviewFeedback(message: string): Preference[];

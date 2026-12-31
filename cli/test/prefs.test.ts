@@ -96,3 +96,20 @@ describe("dpek prefs: a correction said in two chats becomes the user's own rule
     expect(prefKey("Geen unit tests toevoegen!")).toBe(prefKey("geen unit test toevoegen aub"));
   });
 });
+
+it("can keep a reviewed project rule over stdin without creating a personal preference", async () => {
+  const { dir, home } = world();
+  const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+  ctx.env.HOME = home;
+  const text = "Vergelijk voortaan bestaande modules.";
+  ctx.stdin = () => text;
+  expect(await main(["guidelines", "keep", "--stdin", "--topic", "workflow", "--json"], ctx, commands)).toBe(0);
+  expect(readFileSync(join(dir, JSON.parse(lines.join("\n")).file), "utf8")).toContain(text);
+  lines.length = 0;
+  ctx.stdin = () => JSON.stringify([text]);
+  expect(await main(["prefs", "scan", "--stdin", "--json"], ctx, commands)).toBe(0);
+  expect(JSON.parse(lines.join("\n"))).toEqual({ suggestions: [], existing: 1 });
+  lines.length = 0;
+  expect(await main(["prefs", "list", "--json"], ctx, commands)).toBe(0);
+  expect(JSON.parse(lines.join("\n")).active).toEqual([]);
+});

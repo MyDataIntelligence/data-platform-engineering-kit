@@ -16,7 +16,8 @@ dpek prefs list [--all] [--json]   (your own rules on this PC and the proposals 
 dpek prefs accept <n> [--json]    (use it as a personal default)
 dpek prefs once <n> [--json]      (only this time, forget the evidence)
 dpek prefs reject <n> [--json]    (never propose it again)
-dpek prefs add "<rule>" [--for <command>] [--json]   (set a preference directly)
+dpek prefs scan --stdin --json   (preview a JSON list of user messages without learning)
+dpek prefs add "<rule>"|--stdin [--for <command>] [--json]   (set a preference directly)
 dpek prefs edit <n> "<new words>"|--stdin [--for <command>] [--json]
 dpek prefs remove <n> [--json]
 dpek prefs reset --yes [--json]   (forget observations, proposals, rejections and automatic choices, keep confirmed rules)
@@ -61,10 +62,11 @@ function showProfile(ctx: Ctx, p: Prefs, scope?: string) {
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub = "list", ...rest] = argv;
-  const { positionals: pos, values: v } = parse(rest, {
+  const { positionals, values: v } = parse(rest, {
     all: { type: "boolean" }, json: { type: "boolean" }, yes: { type: "boolean" }, for: { type: "string" }, stdin: { type: "boolean" },
     session: { type: "string" }, after: { type: "string" },
   }, true);
+  const pos: string[] = [...positionals];
   const scope = checkScope(v.for?.toLowerCase().trim().replace(/^\//, ""));
   const singleId = ["accept", "once", "reject", "remove", "share"].includes(sub);
   if ((singleId && pos.length !== 1) || (["profile", "list", "reset"].includes(sub) && pos.length) ||
@@ -72,8 +74,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       (scope && !["profile", "learn", "add", "edit"].includes(sub)) ||
       (v.after !== undefined && sub !== "mode") || (v.session !== undefined && sub !== "learn")) throw new DpekError(`usage:\n${PREFS_USAGE}`);
   const at = new Date((ctx.now ?? Date.now)()).toISOString();
+  if (sub === "scan") {
+    if (!v.stdin || !v.json || pos.length) throw new DpekError("use dpek prefs scan --stdin --json");
+    const { scanChat } = await import("../lib/chatPreferences.js");
+    const input = ctx.stdin ? ctx.stdin() : process.stdin.isTTY ? "" : readFileSync(0, "utf8");
+    return ctx.out(JSON.stringify(scanChat(input, readPrefs(ctx.env, true), ctx.cwd)));
+  }
   if (v.stdin) {
-    if (sub !== "edit" || pos.length !== 1) throw new DpekError("use dpek prefs edit <n> --stdin");
+    if (sub === "add" ? pos.length > 0 : sub !== "edit" || pos.length !== 1) throw new DpekError("use dpek prefs add --stdin or dpek prefs edit <n> --stdin");
     pos.push(ctx.stdin ? ctx.stdin() : process.stdin.isTTY ? "" : readFileSync(0, "utf8"));
   }
   const json = (value: unknown) => ctx.out(JSON.stringify(value));
@@ -161,6 +169,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       const text = pos.slice(edit ? 1 : 0).join(" ").replace(/\s+/g, " ").trim();
       if (!text || text.length > 300 || cleanUntrusted(text).removed || text.includes("<!--")) throw new DpekError("use one visible sentence with at most 300 characters");
       const items = explicit(text, scope ?? edit?.scope);
+      if (sub === "add" && v.stdin && (items.length !== 1 || items[0].scope !== scope)) throw new DpekError("use one preference matching the selected command scope");
       if (!items.length || (edit && items.length !== 1)) throw new DpekError("use one unambiguous preference per edit");
       const messages = [];
       for (const item of items) {

@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 // Sidebar, footer and panel share a single sidebar read per refresh. Live PR details at most every three minutes
 // or on manual refresh. Pictures read local facts only on demand. No model or extra work while a tab is hidden.
+import { preferenceReview, userMessages } from "./chat-preferences.ts"
 import { budgetEditor } from "./budget.ts"
 import { overviewControls } from "./overview.tsx"
 import { activity, allowOnce, overrideHint, overview, savedBudget, savedTasks, taskDetails, type ChatBudget } from "./summary.ts"
@@ -344,6 +345,16 @@ export default Plugin.define({
 
     // A blank chat never generates a summary, submits a prompt or changes the old conversation.
     // Bind a requested transfer to its original directory. A tab switch cancels navigation.
+    const review = preferenceReview(context.ui, dpek, isCurrent, () => {
+      preferenceRevision++
+      soon(true)
+    })
+    const reviewChat = (id: string, leaving = false) => review(curDir(), id, userMessages(data.session.message?.list(id) ?? []), leaving)
+    const ScanChat = (props: { id: string }) => (
+      <box onMouseUp={() => void reviewChat(props.id).catch(fail("voorkeuren bekijken"))}>
+        <text fg={color("info")}>[Analyseer chat op voorkeuren]</text>
+      </box>
+    )
     let creating = false
     const startChat = async (sessionID: string, transfer = false) => {
       const dir = curDir()
@@ -351,6 +362,7 @@ export default Plugin.define({
       if (creating || !current()) return
       creating = true
       try {
+        if (!await reviewChat(sessionID, true) || !current()) return
         const old = data.session.get(sessionID)
         const snapshot = state()
         let text: string | undefined
@@ -904,6 +916,7 @@ export default Plugin.define({
                   <text fg={state()?.preferences?.proposed.length ? theme.text.base : theme.text.muted}>{cut(preferenceHead(state()?.preferences), 34)}</text>
                 </box>
               </Show>
+              <ScanChat id={props.sessionID} />
               <Budget budget={factsOf(props.sessionID)?.budget} edit={() => editBudget(props.sessionID)} />
               <Chats start={transfer => void startChat(props.sessionID, transfer)} />
               <box flexDirection="row" flexWrap="wrap" justifyContent="space-between" gap={1} paddingTop={1}>
@@ -1102,6 +1115,7 @@ export default Plugin.define({
                           {preferenceHead(p())}
                         </Fold>
                         <Show when={view.preferencesOpen}>
+                          <ScanChat id={props.sessionID} />
                           <text fg={theme.text.muted}>Alleen op deze pc · {p().mode === "auto" ? `stijl automatisch na ${p().after} gesprekken` : p().mode === "ask" ? "eerst vragen" : "leren uit"}</text>
                           <For each={preferenceRows(p())}>
                             {(r) => (

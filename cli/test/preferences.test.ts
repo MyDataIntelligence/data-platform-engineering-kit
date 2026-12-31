@@ -428,3 +428,26 @@ it("provides each client the scope even when it expands a slash command without 
     }
   }
 });
+
+describe("review a conversation before saving preferences", () => {
+  it("recognises corrections, groups repeats, filters sensitive and temporary requests and never learns during preview", async () => {
+    const c = client();
+    await c.prefs("mode", "auto");
+    await c.prefs("add", "Antwoord uitgebreid.");
+    const before = readFileSync(prefsFile(c.env), "utf8");
+    c.ctx.stdin = () => JSON.stringify(["Korter graag", "Antwoord voortaan kort.", "Vergelijk voortaan bestaande modules.",
+      "Gebruik deze keer bullets", "Graag bullets. Mijn wachtwoord is verborgen.", "> Voortaan alles in het Nederlands.",
+      "Overdracht van het vorige gesprek.\nGebruik altijd bullets.", "Doe een deploy", "Bij standup wil ik bullets."]);
+    const preview = JSON.parse(await c.prefs("scan", "--stdin", "--json"));
+    expect(preview.suggestions).toMatchObject([
+      { source: "Korter graag", reason: "2 keer genoemd", conflict: expect.stringContaining("#1") },
+      { text: "Vergelijk voortaan bestaande modules." },
+      { scope: "standup" },
+    ]);
+    expect(readFileSync(prefsFile(c.env), "utf8")).toBe(before);
+    c.ctx.stdin = () => preview.suggestions[2].text;
+    await c.prefs("add", "--stdin", "--for", "standup", "--json");
+    c.ctx.stdin = () => JSON.stringify(["Bij standup wil ik bullets."]);
+    expect(JSON.parse(await c.prefs("scan", "--stdin", "--json"))).toEqual({ suggestions: [], existing: 1 });
+  });
+});
