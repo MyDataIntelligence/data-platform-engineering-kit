@@ -119,13 +119,13 @@ def chart_totals(report, blocks):
     return out.getvalue()
 
 
-def markdown(report, blocks):
+def outcome(report, blocks, title):
     counts = report["all_attempts_by_arm"]
     warnings = report["candidate_turn_permissions"]
     n = report["verified_blocks"]
     status = STATUS[report["status"]]
     result = [
-        "## Agent comparison", "",
+        f"## {title}", "",
         f"**{status}.** {n}/32 blocks verified, {report['all_recorded_attempts']} attempts recorded, "
         f"{len(report['replacement_blocks'])} blocks replaced after infrastructure errors.",
     ]
@@ -153,6 +153,12 @@ def markdown(report, blocks):
         total = early["true"] + early["false"] + early["unknown"]
         result.append(f"| {name} | {full} | {technical} | {early['true']}/{total}{unknown} | "
                       f"{triggered}/{checked}{coverage} |")
+    return result
+
+
+def markdown(report, blocks):
+    counts = report["all_attempts_by_arm"]
+    result = outcome(report, blocks, "Agent comparison")
     result += [
         "", "### Time and messages", "",
         "Read each arrow from the ordinary agent to DPEK. Averages use only pairs where both agents passed "
@@ -208,6 +214,107 @@ def markdown(report, blocks):
         outcomes = all_rows["outcomes"]
         sums = " | ".join(recorded(all_rows, key) for key in targets.LIMITS)
         result.append(f"| {name} | {all_rows['attempts']} | {outcomes['FAIL']} | {outcomes['INFRA']} | {sums} |")
+    return "\n".join(result) + "\n"
+
+
+# Names belong to the registered dialogues. Never echo user input, commands or unknown labels.
+REQUESTS = {
+    "Story": ("story",),
+    "Publish": ("publish",),
+    "Monitor": ("monitor",),
+    "Repair build": ("fix_run",),
+    "Review": ("price_review", "resolve_review"),
+    "Reminders and explanations": ("fill", "template", "link", "proof", "review_proof"),
+    "Check again": ("watch_again", "latest"),
+    "Clarify or confirm": ("locate_story", "continue", "confirm_push"),
+}
+REQUEST_FIELDS = ("seconds", "total", "tool_calls", "steps", "api_requests")
+
+
+def request_costs(row):
+    """Keep unknown measurements distinct from requests the user never had to send."""
+    turns = row.get("turn_metrics")
+    if not isinstance(turns, list) or not turns or targets.summary.count(row.get("turns")) != len(turns):
+        return None
+    allowed = {kind for kinds in REQUESTS.values() for kind in kinds}
+    if row["case"] == "K01":
+        allowed -= {"monitor", "fix_run", "resolve_review", "watch_again", "latest"}
+    else:
+        allowed.discard("price_review")
+    if any(not isinstance(t, dict) or not isinstance(t.get("kind"), str) or t["kind"] not in allowed
+           for t in turns):
+        return None
+
+    kinds = [t["kind"] for t in turns]
+    if kinds[0] != "story" or len(kinds) != len(set(kinds)):
+        return None
+    phases = row.get("phases")
+    if phases is not None and (not isinstance(phases, list) or not all(isinstance(p, dict) for p in phases)
+                               or kinds != [p.get("kind") for p in phases]):
+        return None
+
+    known = set()
+    for key in REQUEST_FIELDS:
+        read = targets.summary.number if key == "seconds" else targets.summary.count
+        total = read(row.get(key))
+        values = [read(t.get(key)) for t in turns]
+        if total is None or None in values:
+            continue
+        if key == "total" and (row.get("model_audit") or {}).get("token_status") == "mismatch":
+            continue
+        if sum(Decimal(str(value)) for value in values) == Decimal(str(total)):
+            known.add(key)
+    return turns, known
+
+
+def request_table(pairs):
+    if not pairs:
+        return ["No paired technical deliveries."]
+    data = [(request_costs(a), request_costs(p)) for a, p in pairs]
+    if any(a is None or p is None for a, p in data):
+        return ["Request breakdown unavailable. Check the recorded turns."]
+    known = set.intersection(*(keys for pair in data for _, keys in pair))
+
+    def line(label, group, kinds=None):
+        sides = [[t for pair in group for t in pair[i][0] if kinds is None or t["kind"] in kinds]
+                 for i in range(2)]
+        cells = [label, " → ".join(str(len(side)) for side in sides)]
+        for field in REQUEST_FIELDS:
+            if field in known and group:
+                cells.append(both(sum(Decimal(str(t[field])) for t in side) / len(group) for side in sides))
+            else:
+                cells.append("—")
+        return "| " + " | ".join(cells) + " |"
+
+    shared = [pair for pair in data if all(any(t["kind"] in REQUESTS["Review"] for t in turns)
+                                          for turns, _ in pair)]
+    return [
+        "| Request | Messages | Seconds | Tokens | Tool calls | Model steps | API requests |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        *(line(label, data, kinds) for label, kinds in REQUESTS.items()),
+        line("All requests", data),
+        line(f"Same review request ({len(shared)} pairs)", shared, REQUESTS["Review"]),
+    ]
+
+
+def phases(report, blocks):
+    """Read the selected pairs without changing the registered assessment."""
+    result = outcome(report, blocks, "Agent work by user request")
+    result += [
+        "", "Each cost table uses pairs where both agents delivered technically. Messages count all scripted user turns. "
+        "Other columns show means per pair, including reused input in tokens. Agent time excludes human waiting.",
+        "", "An unsent request contributes zero. A dash means a measurement is missing or disagrees with the "
+        "conversation total, or there are no pairs. The last row uses only pairs where both agents got the same "
+        "review request. It overlaps the other rows. A review can also be handled during another turn. "
+        "Use `--markdown` to see costs of failed attempts and the averages by model.",
+    ]
+    for name, group in groups(blocks):
+        if name in MODELS.values():
+            continue
+        for ref in (("U", "C", "A") if name == "All workflows" else ("U",)):
+            pairs = targets.comparison(group, ref, level="technical")
+            result += ["", f"### {name} · {ARMS[ref]} → {ARMS['P']} · {len(pairs)} pairs", "",
+                       *request_table(pairs)]
     return "\n".join(result) + "\n"
 
 
@@ -381,7 +488,7 @@ def render(plan, primary, retries, view):
         return 2
     selected, _ = targets.retry_blocks(primary, retries, plan)
     blocks, _, _, _ = targets.verify_blocks(primary, selected, targets.CLIENT_VERSION)
-    views = {"markdown": markdown, "svg": svg, "csv": chart_totals}
+    views = {"markdown": markdown, "phases": phases, "svg": svg, "csv": chart_totals}
     output = average(result, blocks, view) if view in AVERAGES else views[view](result, blocks)
     sys.stdout.buffer.write(output.encode("utf-8"))
     return {"met": 0, "not_met": 1, "insufficient": 2}[result["status"]]

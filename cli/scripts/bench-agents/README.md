@@ -52,6 +52,7 @@ After all 32 blocks have been verified, print any view from those same files. In
 
 ```sh
 npm run --silent bench:repeat -- --assess ./results/main-1 --markdown > comparison.md
+npm run --silent bench:repeat -- --assess ./results/main-1 --phases > phases.md
 npm run --silent bench:repeat -- --assess ./results/main-1 --csv > chart-values.csv
 npm run --silent bench:repeat -- --assess ./results/main-1 --svg > comparison.svg
 npm run --silent bench:repeat -- --assess ./results/main-1 --average time > time.svg
@@ -63,6 +64,8 @@ npm run --silent bench:repeat -- --assess ./results/main-1 --average tools > too
 Each command returns the assessment status. A missed target (1) still produces a report. Insufficient evidence (2) can include fewer than 20 technical pairs. An unverified or incomplete block prevents all views. Run `--assess` without a view to diagnose collection issues. Shell redirection can still create an empty file on failure.
 
 The table includes all four setups and the outcomes for each workflow and model. Each chart uses the same zero-based scale for both workflows. It compares means only where both agents delivered technically. The overall mean counts every eligible pair once. The full success counts include the failures. All views keep regressions and missing measurements visible. Investigate any permission warning before publication even if the numeric targets pass.
+
+The `--phases` view groups turns by the user request that started them. Messages are counts across all matched conversations. Seconds, tokens, tool calls, model steps and service requests are means per pair. It compares all three references with the candidate and shows both workflows separately for the ordinary agent. The shared review row is a subset of the review row. One agent may have handled feedback during a different turn, so use the whole conversation for the decision. Missing or inconsistent measurements make the affected column unavailable for that table. Missing or inconsistent turn labels can prevent a breakdown.
 
 The compact `--average` charts show agent seconds, the messages sent by the scripted user, tokens including reused input, or tool calls. Use `--average input` for fresh input tokens and `--average requests` for requests to the simulated service. A single tool can make several service requests. The token total measures activity and does not give a subscription price.
 
