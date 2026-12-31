@@ -1,11 +1,13 @@
 import { spawnSync } from "./proc.js";
 import { DpekError } from "./errors.js";
+import { gitRaw } from "./git.js";
 import { gitGate } from "./trace.js";
 import { detachedText, operationAt, type GitOperation } from "./gitOperation.js";
 import { gitErrorLine, gitStartError } from "./gitError.js";
 import { listedWorktreePath } from "./worktreeHeal.js";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { appendFileSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 export interface GitResult {
   ok: boolean;
@@ -139,12 +141,37 @@ export interface DiffEntry {
   path: string;
 }
 
+/** Preserve the timestamp so Git still checks files changed in the same second as the index. */
+export function copyIndex(dir: string, destination: string): void {
+  const index = resolve(dir, mustGit(dir, ["rev-parse", "--git-path", "index"]));
+  const st = statSync(index, { throwIfNoEntry: false });
+  if (!st) return;
+  copyFileSync(index, destination, constants.COPYFILE_FICLONE);
+  utimesSync(destination, st.atime, st.mtime);
+}
+
+/** Git 2.43 refreshes the index even with optional locks off. Disabling diff.autoRefreshIndex
+ * would report stat-only changes in --raw, so let Git refresh a private copy instead. */
+function worktreeDiff(dir: string, args: string[]): string {
+  const folder = mkdtempSync(resolve(tmpdir(), "dpek-diff-"));
+  try {
+    const index = join(folder, "index");
+    copyIndex(dir, index);
+    const r = gitRaw(dir, ["-c", "core.splitIndex=false", ...args], { GIT_INDEX_FILE: index });
+    if (r.status !== 0) throw new DpekError(`git diff failed: ${gitErrorLine(r.stderr)}`);
+    return r.stdout;
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 /**
  * One `git diff --raw -p -U0` against `range` (a commit, or `--cached`): the patch and the status of every file, where the
  * checks asked git separately for the names, the status and the lines (four or five processes for one diff).
  */
 export function diffWithStatus(dir: string, range: string[]): { patch: string; files: DiffEntry[]; nameStatus: string } {
-  const out = tryGit(dir, [...PLAIN_PATHS, "diff", "--no-color", "-U0", "--raw", "-p", ...range]).out;
+  const args = [...PLAIN_PATHS, "diff", "--no-color", "-U0", "--raw", "-p", ...range];
+  const out = range.includes("--cached") || range.includes("--staged") ? tryGit(dir, args).out : worktreeDiff(dir, args);
   const files: DiffEntry[] = [];
   const nameStatus: string[] = [];
   for (const l of out.split("\n")) {

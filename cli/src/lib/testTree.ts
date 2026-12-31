@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, rmSync, statSync, utimesSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { freshBranchRef, freshRefSha, git } from "./git.js";
-import { ARTIFACT_EXCLUDES } from "./gitx.js";
+import { join } from "node:path";
+import { freshBranchRef, freshRefSha } from "./git.js";
+import { ARTIFACT_EXCLUDES, copyIndex } from "./gitx.js";
 import { spawnSync } from "./proc.js";
 
 /** Keep the same temporary index for selection and the final check. The runner never receives it. */
@@ -24,13 +24,7 @@ export function withTestIndex<T>(run: (file: string) => T): T {
 export function workTree(root: string, idx?: string): string {
   if (!idx) return withTestIndex(path => workTree(root, path));
   try {
-    const real = resolve(root, git(root, ["rev-parse", "--git-path", "index"], { allowFail: true }).trim() || ".git/index");
-    if (existsSync(real)) {
-      copyFileSync(real, idx);
-      // keep the index time: git re-reads a file changed in the same second as the index only when it can compare the two
-      const st = statSync(real);
-      utimesSync(idx, st.atime, st.mtime);
-    }
+    copyIndex(root, idx);
     const env = { ...process.env, GIT_INDEX_FILE: idx };
     const g = (args: string[]) => spawnSync("git", args, { cwd: root, env, encoding: "utf8" });
     if (!existsSync(idx) && g(["read-tree", "HEAD"]).status !== 0) return "";
