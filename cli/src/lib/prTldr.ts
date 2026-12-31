@@ -655,22 +655,33 @@ export async function changeWithTldr(env: NodeJS.ProcessEnv, client: AdoClient, 
  * the pipeline green is looked at (before a wait, after a requeue): no read at all for any other. Never throws and never
  * stops the command it runs in: undefined when nothing was written.
  */
-export async function refreshTldr(ctx: Ctx, client: AdoClient, prId: number, o: FactsOpts & { root?: string; pr?: PullRequest; team?: TeamConfig; takeBackGreen?: boolean } = {}): Promise<Tldr | undefined> {
+export async function refreshTldr(ctx: Ctx, client: AdoClient, prId: number, o: FactsOpts & {
+  pr?: PullRequest;
+  /** Full detail from the last poll. It can rule out work, but never supplies the text for a write. */
+  observed?: PullRequest;
+  team?: TeamConfig;
+  takeBackGreen?: boolean;
+} = {}): Promise<Tldr | undefined> {
   try {
     const root = o.root ?? (await import("./git.js")).repoRoot(ctx.cwd);
     const team = o.team ?? (await import("./team.js")).loadTeam(root);
     if (!tldrOn(team, readUserSettings(ctx.env))) return undefined;
-    // the whole pull request: a list gives only the first 400 characters of a description
+    const pending = async (pr: PullRequest) => {
+      const shown = readTldr(pr.description ?? "").block;
+      if (pr.status !== "active" || !shown) return undefined;
+      if (o.takeBackGreen && !shown.checks.some((c) => c.kind === "pipeline" && c.state === "green")) return undefined;
+      const facts = await descriptionFacts(ctx.env, client, team, pr, { ...o, root });
+      // The stored block excludes pipeline state. Compare the same normalized text as changeDescription.
+      const description = dpekMarks(pr.description ?? "");
+      if (!hasOverflowPointer(description) && withFreshTldr(description, facts).trim() === description.trim()) return undefined;
+      return facts;
+    };
+    // Never use a list's truncated description or carry a poll's body across a possible edit.
+    if (!o.pr && o.observed?.pullRequestId === prId && o.observed.status === "active" &&
+        typeof o.observed.description === "string" && !await pending(o.observed)) return undefined;
     const pr = o.pr ?? (await getPr(client, prId));
-    const shown = readTldr(pr.description ?? "").block;
-    if (pr.status !== "active" || !shown) return undefined;
-    // the block names the pipeline no more: only one of an older dpek that still calls it green has something to take back
-    if (o.takeBackGreen && !shown.checks.some((c) => c.kind === "pipeline" && c.state === "green")) return undefined;
-    const facts = await descriptionFacts(ctx.env, client, team, pr, { ...o, root });
-    // The stored block does not include pipeline state. For a short body,
-    // decide no-op against the same normalized text changeDescription uses.
-    const description = dpekMarks(pr.description ?? "");
-    if (!hasOverflowPointer(description) && withFreshTldr(description, facts).trim() === description.trim()) return undefined;
+    const facts = await pending(pr);
+    if (!facts) return undefined;
     if (facts.on && !facts.frozen) facts.pipeline = await pipelineOf(client, pr, o);
     let after: Tldr | undefined;
     const { written } = await changeDescription(

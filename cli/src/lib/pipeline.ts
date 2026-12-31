@@ -815,7 +815,9 @@ export async function pipelineFollow(ctx: Ctx, o: SelectOpts & { timeout?: strin
       policy = await currentBuildPolicy(client, sel, rows, snapshot.policyProjectId);
     const verifiedGreen = done && allVerified && (!policy || policy.state === "ready");
     if (bad.length || verifiedGreen) {
-      if (sel.prId && !linked) await (await import("./prTldr.js")).refreshTldr(ctx, client, sel.prId, { root, runs: latest.map((b) => ({ id: b.id, ok: !isBad(b) })) });
+      if (sel.prId && !linked) await (await import("./prTldr.js")).refreshTldr(ctx, client, sel.prId, {
+        root, observed: sel.pr, runs: latest.map((b) => ({ id: b.id, ok: !isBad(b) })),
+      });
       for (const b of bad) {
         ctx.out(line(b));
         const report = await failureReport(client, b);
