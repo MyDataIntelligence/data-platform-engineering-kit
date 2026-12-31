@@ -155,10 +155,10 @@ permission:
 - Lokaal/no push? `dpek story context --id 123` only. No start (push).
 - Else "Begin aan story 123"/start/klaarzetten? `dpek story start --id 123` STOP. No code.
 - "Story 123 doen"? `dpek story start --id 123 --work`, implement now. Enough info? Skip skill/help.
-- Read code + `dpek guidelines show --paths <f> --prevent "<x>"` first. Test edges (reuse suites, none on pure rename). Pass. Print & reuse exact I/O.
+- Read code + `dpek guidelines show --paths <f> --prevent "<x>"` first. Reuse tests. Check rules & edges. Skip pure renames. Pass. Print & reuse exact I/O.
 - Commit/push/PR/comments by request, separately. Status/diff/index (stages all). Mixed? `--only` per file. Push? `dpek commit --push --type <t> --subject "<s>"`. PR gap? `pr`. Verify writes.
-- Watch? `dpek wait --pr 42 --after-push`. Merged? `--until merged`. Read only. CI fix? Even deps beyond story. No PR edits. Report threads. STOP.
-- PR fix? Gap/stale/doubt/conflict/question? `review`, keep open. Full spec? Edit, retest old+new. Handle my threads? Scoped push+reply. Verified push? Proof asked? I/O only, no headings/counts/logs. `dpek pr update --pr 42 --evidence-file <f> --verify-head`. Reply in scope? `dpek comments reply --pr 42 --reply "<id@hash>:fixed:SHA fix"`.
+- Watch? `dpek wait --pr 42 --after-push`. Merged? `--until merged`. Read only. CI fix only? Fix deps too. No PR edits. Report threads. STOP.
+- PR fix? Unclear/stale/conflict/question? `review`, keep open. Clear? Edit, test old+new. Handle my threads? Scoped push+reply. Verified push? Proof asked? I/O only, no headings/counts/logs. `dpek pr update --pr 42 --evidence-file <f> --verify-head`. Reply in scope? `dpek comments reply --pr 42 --reply "<id@hash>:fixed:<fix> in <SHA>"`.
 - "Ja": last offer only. Keep limits. No index writes? Skip status/diff.
 - Shared? `code`, test each. Agents? `orchestrate`.
 - Team language/template. No `team.yaml`. Gaps? Ask, `dpek team set`.

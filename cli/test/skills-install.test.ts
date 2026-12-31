@@ -183,6 +183,7 @@ describe("OpenCode 2 skill catalogue", () => {
     expect(testing).toContain("For `&&` add `--require-pass`");
     expect(implementation).toContain("Comments need consent");
     expect(review).toContain("Batch requested replies");
+    expect(review).toContain("Name the fix and its SHA.");
     expect(review).toContain("`replyRef` from text or JSON");
     expect(review).toContain("dpek test changed --run --require-pass");
     expect(review).toContain("Chain short tests and Git checks with `&&`. Use `dpek test changed --run --require-pass --brief`.");
