@@ -183,11 +183,24 @@ export const USAGES: Record<string, Load> = {
   goal: async () =>
     "dpek goal suggest [--id <story>] [--text '<the request>'] [--kind <k> [--package <p>] [--form] [--with <ids or labels>] [--extra <text>]...] [--json]   ('question:' answer, 'go on:' resume, 'just do it:' vrij, 'light change:' local edit, 'small request: do it now' explicit steps, 'confirmation:' last offer, 'scope:' keep limits, 'watch:' merge, else the intake. --kind then --package or --form, --with for the goal. 'direct' or 'zonder vragen' skips questions. --id alone for a story.) | set --text '<goal>' [--id <story>|task-<slug>] [--criterion '<c>']... [--criteria-file f] | show|check|done|pause|resume|clear [--id <story>|task-<slug>] [--json] | criterion --n <k> --result pass|fail [--evidence e]   (no --id: the goal of this folder, or a free task task-<slug>; check: every criterion with its state and the command to record an open one, all passed = reached)",
   // the rule of the 100 s first: it is what an agent needs when the help is cut
-  hook: async () =>
-    "dpek hook stop|start|prompt|watch --client claude|codex|copilot|opencode [--command '<shell command>'] [--delay <seconds>]   (run by the hooks of an agent client, not by hand: stop keeps the turn going while the goal is not reached; start gives a new chat where the work stands; prompt learns local style preferences; watch waits for the pipeline after a push and wakes the chat. DPEK_HOOKS=off: none of them)",
+  hook: async () => {
+    const client = "--client claude|codex|copilot|opencode";
+    return join(
+      `dpek hook stop ${client}   (continue open goals. DPEK_HOOKS=off to disable)`,
+      `dpek hook start ${client}   (restore branch and goal)`,
+      `dpek hook prompt ${client}   (learn style preferences)`,
+      `dpek hook watch ${client} [--command '<shell command>'] [--delay <seconds>]   (report build results)`,
+    );
+  },
   sidebar: async () => "dpek sidebar [--json] [--live]   (what opencode's dpek sidebar shows, from local files: the branch and its next step, the goal and its criteria, the open jobs, the PR of this branch; --live adds the PR's checks)",
-  hooks: async () =>
-    "dpek hooks install|remove|status [--client claude,codex,copilot] [--project] [--dry-run]   (dpek's hooks in Claude Code, Codex and Copilot: user settings, or the repository with --project; the user's own hooks stay; opencode needs none, its dpek plugins do the same)",
+  hooks: async () => {
+    const scope = "[--client claude,codex,copilot] [--project]";
+    return join(
+      `dpek hooks install ${scope} [--dry-run]   (per user. OpenCode uses plugins)`,
+      `dpek hooks remove ${scope} [--dry-run]   (DPEK only)`,
+      `dpek hooks status ${scope}`,
+    );
+  },
   wait: async () =>
     join(
       "dpek wait --run <id|link> | --robot <build> | --fabric-job <ws/item/job> | --pr <n|link> | --branch <b> | --id <story> | --board <name>   (each may repeat)",

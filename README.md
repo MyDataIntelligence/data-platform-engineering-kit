@@ -20,6 +20,8 @@ Data Platform Engineering Kit 1.0.0 builds on aihub 2.0.69. Coming from aihub: s
 
 ## What changed for users?
 
+**CLI 1.7.6.** With comments on six files and 25 ms per simulated request, reading the comments took 37% less time and a review without a diff took 30% less. With one file, times were nearly unchanged. The seven help pages for individual hook actions used 71% fewer bytes in total. [See the measurements and repeat the check](docs/benchmarks/1.7.6/README.md).
+
 **CLI 1.7.5.** Twelve targeted tasks used 115 service requests, down from 129 in 1.7.4. Nine tasks needed fewer reads and three stayed level. In three separate checks the CLI stopped before creating a PR that would leave all the intended work on the local machine. [See the cases and repeat the check](docs/benchmarks/1.7.5/README.md).
 
 Across 14 broader workflows, the CLI took about the same time as 1.7.4 and was 2.8% slower than 1.4.0 in a separate run. In simulated failures, it recovered from lost responses more often. A concurrent edit can still overwrite a PR description. [See the timings, recovery tests and Fabric simulations](docs/benchmarks/1.8.0/cli.md).
@@ -57,7 +59,7 @@ After `dpek skills install --client opencode`, restart OpenCode. Click the statu
 to review the work. The sidebar links to the story, PR and pipeline run. Click a criterion to see its evidence.
 Click **Chatbudget** or use `/dpek-budget` to change a limit without losing the first reading. Use `/dpek-nieuw`
 for an empty tab and `/dpek-verder` to continue with a summary.
-[Stop, resume or transfer a conversation](docs/releases/1.7.5.md#het-overzicht-in-opencode-2).
+[Stop, resume or transfer a conversation](docs/releases/1.7.6.md#het-overzicht-in-opencode-2).
 
 ## Check scope and delivery
 
@@ -69,7 +71,7 @@ and the post-merge list in `dpek pr show --pr 42 --after-merge`.
 Set a personal monthly reference with `dpek budget monthly 100`. Check the percentage with `dpek budget convert 5`.
 Only `dpek budget set --usd 5` sets a chat limit in this example. [How usage is measured](docs/how-it-works.md).
 
-See the [release notes](docs/releases/1.7.5.md) for examples.
+See the [release notes](docs/releases/1.7.6.md) for examples.
 
 ## Install
 

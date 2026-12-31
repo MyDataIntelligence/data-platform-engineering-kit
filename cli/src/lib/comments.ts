@@ -13,6 +13,7 @@ import { ACCEPTANCE_FIELD, DESCRIPTION } from "./fieldLayout.js";
 import { stripSignature } from "./noSignature.js";
 import { readLiveState } from "./adoCache.js";
 import { trace } from "./trace.js";
+import { ADO_PARALLEL, parallelOf, pool } from "./pool.js";
 
 interface RawComment {
   id: number;
@@ -71,9 +72,10 @@ export async function getThreads(
   sourceCommit: string | undefined,
   includeResolved: boolean,
   observedSource?: { commit: string; files: ReadonlyMap<string, string> },
+  parallel = ADO_PARALLEL,
 ): Promise<ThreadView[]> {
   const threads = await client.list<RawThread>(`${client.repoPath()}/pullrequests/${prId}/threads`);
-  const files = new Map<string, string[] | undefined>();
+  const snippets = new Map<string, { view: ThreadView; line: number; end: number }[]>();
   const out: ThreadView[] = [];
   for (const t of threads) {
     if (t.isDeleted) continue;
@@ -83,31 +85,36 @@ export async function getThreads(
     if (!includeResolved && !OPEN.has(status)) continue;
     const file = t.threadContext?.filePath;
     const line = t.threadContext?.rightFileStart?.line;
-    let code: ThreadView["code"];
-    if (file && line && sourceCommit) {
-      if (!files.has(file)) {
-        const observed = observedSource?.commit === sourceCommit ? observedSource.files.get(file) : undefined;
-        files.set(file, await fetchLines(client, file, sourceCommit, observed));
-      }
-      const lines = files.get(file);
-      if (lines) {
-        const end = t.threadContext?.rightFileEnd?.line ?? line;
-        code = [];
-        for (let n = Math.max(1, line - CONTEXT); n <= Math.min(lines.length, end + CONTEXT); n++) code.push({ n, text: lines[n - 1] });
-      }
-    }
-    out.push({
+    const view: ThreadView = {
       threadId: t.id,
       replyRef: replyReference(client, prId, t),
       status,
       file,
       line,
-      code,
+      code: undefined,
       // what people wrote: hidden parts (HTML comments, invisible characters) out, said in the text (lib/untrusted.ts)
       comments: comments.map((c) => {
         const k = cleanUntrusted(c.content ?? "");
         return { id: c.id, author: c.author?.displayName ?? "?", text: k.removed ? `${k.text} ${hiddenNote(k.removed)[0]}` : k.text };
       }),
+    };
+    out.push(view);
+    if (sourceCommit && file && line) {
+      const group = snippets.get(file) ?? [];
+      group.push({ view, line, end: t.threadContext?.rightFileEnd?.line ?? line });
+      snippets.set(file, group);
+    }
+  }
+  // Keep the discussion order. Read each visible file once and retain only the requested lines.
+  if (sourceCommit && snippets.size) {
+    await pool([...snippets], Math.min(2, parallel), async ([file, group]) => {
+      const observed = observedSource?.commit === sourceCommit ? observedSource.files.get(file) : undefined;
+      const lines = await fetchLines(client, file, sourceCommit, observed);
+      if (!lines) return;
+      for (const { view, line, end } of group) {
+        view.code = [];
+        for (let n = Math.max(1, line - CONTEXT); n <= Math.min(lines.length, end + CONTEXT); n++) view.code.push({ n, text: lines[n - 1] });
+      }
     });
   }
   return out;
@@ -345,7 +352,7 @@ function formatStoryContext(context: CommentContext): string[] {
 export async function commentsGet(ctx: Ctx, o: { pr?: string; includeResolved?: boolean; context?: boolean; json?: boolean }): Promise<string> {
   const { root, client } = prPlace(ctx, o.pr);
   const pr = await resolvePr(ctx, client, root, o.pr);
-  const threads = await getThreads(client, pr.pullRequestId, pr.lastMergeSourceCommit?.commitId, !!o.includeResolved);
+  const threads = await getThreads(client, pr.pullRequestId, pr.lastMergeSourceCommit?.commitId, !!o.includeResolved, undefined, parallelOf(ctx.env.DPEK_PARALLEL));
   const context = o.context && threads.length ? await storyContext(client, pr, o.pr) : undefined;
   if (o.json) return JSON.stringify({ pr: pr.pullRequestId, threads, ...(context ? { context } : {}) });
   const text = formatThreads(pr.pullRequestId, threads, o.context);

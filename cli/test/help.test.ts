@@ -45,6 +45,22 @@ function dispatcherLists(): { owner: string; file: string; subs: string[] }[] {
 }
 
 describe("dpek <command> [<sub>] --help", () => {
+  it.each(["hook", "hooks"])("gives only the requested %s action and its relevant options", async cmd => {
+    const top = await run(cmd, "--help");
+    expect(top.code).toBe(0);
+    for (const sub of SUBS[cmd]) {
+      const { code, out } = await run(cmd, sub, "--help");
+      expect(code).toBe(0);
+      expect(out).not.toBe(top.out);
+      expect(out.startsWith(`dpek ${cmd} ${sub} `)).toBe(true);
+      expect(out).toContain("--client");
+      expect(out.includes("--project")).toBe(cmd === "hooks");
+      expect(out.includes("--dry-run")).toBe(["install", "remove"].includes(sub));
+      for (const flag of ["--command", "--delay"]) expect(out.includes(flag)).toBe(sub === "watch");
+      expect(bytes(out)).toBeLessThan(bytes(top.out));
+    }
+  });
+
   it("every command has a row in the table, and the table names every subcommand its dispatcher lists", () => {
     expect(names.filter((n) => !USAGES[n] || !SUBS[n])).toEqual([]);
     expect(USAGES.fabric).toBeUndefined();
