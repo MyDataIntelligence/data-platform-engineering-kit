@@ -1,7 +1,8 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseRepoPr, suggestionBlocks } from "../src/lib/prThreads.js";
+import { AdoClient, parseRemote } from "../src/lib/ado.js";
+import { editorThreads, parseRepoPr, suggestionBlocks } from "../src/lib/prThreads.js";
 import { main } from "../src/router.js";
 import { type Call, ctxFor, fakeFetch, sh, tmp } from "./helpers.js";
 
@@ -189,6 +190,68 @@ describe("dpek comments threads", () => {
     const { j } = await read(["--pr", "repo-a:812", "--pr", "repo-x:9"]);
     expect(j.prs.map((p: any) => p.pr)).toEqual([812]);
     expect(j.failed[0]).toMatchObject({ repo: "repo-x", pr: 9 });
+  });
+
+  it("reads a repeated PR once, retaining a row per reference", async () => {
+    const { j, calls } = await read(["--pr", "812", "--pr", "repo-a:812"]);
+    expect(j.failed).toEqual([]);
+    expect(j.prs).toHaveLength(2);
+    expect(j.prs[1]).toEqual(j.prs[0]);
+    expect(calls.filter(c => c.url.includes("/iterations?"))).toHaveLength(1);
+    expect(calls.filter(c => c.url.includes("/threads?"))).toHaveLength(1);
+    expect(fileReads(calls)).toHaveLength(7);
+  });
+
+  it("keeps the order and spelling of aliases, including partial failures and matching PR numbers elsewhere", async () => {
+    const { fn, calls } = fakeFetch(routes().map(r => ({ ...r, match: new RegExp(r.match, "i") })));
+    const { ctx, lines } = ctxFor(repo(), fn);
+    const refs = ["812", "repo-x:9", "repo-c:813", "repo-c:812", "REPO-A:812", "REPO-X:9"];
+    expect(await main(["comments", "threads", ...refs.flatMap(ref => ["--pr", ref])], ctx)).toBe(0);
+    const { prs, failed } = JSON.parse(lines[0]);
+    expect(prs).toMatchObject([{ repo: "repo-a", pr: 812 }, { repo: "repo-c", pr: 813 }, { repo: "REPO-A", pr: 812 }]);
+    expect(prs[2].threads).toEqual(prs[0].threads);
+    expect(failed).toMatchObject([{ repo: "repo-x", pr: 9 }, { repo: "repo-c", pr: 812 }, { repo: "REPO-X", pr: 9 }]);
+    expect(calls.filter(c => c.url.includes("/iterations?"))).toHaveLength(4);
+    expect(calls.filter(c => c.url.includes("/threads?"))).toHaveLength(2);
+  });
+
+  it("refreshes failures, revisions and comments on the next call", async () => {
+    let revision = 0;
+    const { fn } = fakeFetch([
+      { match: /\/iterations\?/, respond: () => revision ? { body: { value: [{ id: revision }] } } : { status: 403 } },
+      { match: /\/threads\?/, respond: () => ({ body: { value: [{ id: 5, comments: [{ id: 1, content: String(revision) }] }] } }) },
+      ...routes(),
+    ]);
+    const { ctx, lines } = ctxFor(repo(), fn);
+    const args = ["comments", "threads", "--pr", "812", "--pr", "repo-a:812"];
+    expect(await main(args, ctx)).toBe(0);
+    expect(JSON.parse(lines[0]).failed).toHaveLength(2);
+    for (revision of [1, 2]) {
+      expect(await main(args, ctx)).toBe(0);
+      const { prs, failed } = JSON.parse(lines[revision]);
+      expect(failed).toEqual([]);
+      expect(prs).toHaveLength(2);
+      for (const p of prs) expect(p).toMatchObject({ latestIteration: revision, threads: [{ comments: [{ text: String(revision) }] }] });
+    }
+  });
+
+  it("shares a file at one commit only inside its organisation, project and repository", async () => {
+    const { fn, calls } = fakeFetch([
+      { match: /\/iterations\?/, respond: () => ({ body: { value: [{ id: 1, sourceRefCommit: { commitId: "d1" } }] } }) },
+      { match: /\/threads\?/, respond: () => ({ body: { value: threadsC } }) },
+      { match: /\/repo-b\/items\?/, respond: () => ({ status: 403 }) },
+      { match: /\/other-project\/.*\/items\?/, respond: () => ({ text: "other project" }) },
+      { match: /\/other-org\/.*\/items\?/, respond: () => ({ text: "other organisation" }) },
+      ...routes(),
+    ]);
+    const make = (org: string) => new AdoClient(parseRemote("https://dev.azure.com/" + org + "/test-project/_git/repo-a"), async () => "Basic synthetic", fn);
+    const a = make("ferron-org");
+    const shared = new Map<string, Promise<string[] | undefined>>();
+    const all = await Promise.all([a, a.forRepo("repo-b"), a.forProject("other-project"), make("other-org"), a]
+      .map((client, i) => editorThreads(client, client.remote.repo, 812 + i, shared)));
+    expect(all.map(p => p.threads[0].original)).toEqual([["timeout: 5"], undefined, ["other project"], ["other organisation"], ["timeout: 5"]]);
+    expect(all[1].threads[0].anchor).toBeUndefined();
+    expect(fileReads(calls)).toHaveLength(4);
   });
 
   it("fetches one file at one commit once", async () => {

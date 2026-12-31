@@ -120,8 +120,9 @@ const slice = (lines: string[] | undefined, from: number, to: number): string[] 
   return lines.slice(from - 1, Math.min(lines.length, to));
 };
 const same = (a?: string[], b?: string[]) => !!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]);
+const repositoryKey = ({ remote }: AdoClient) => [remote.orgUrl, remote.project, remote.repo].map(s => s.toLowerCase());
 
-/** Share one read per file and commit. A reply still needs fresh tracked positions, but only its own threads need files. */
+/** Share one read per repository, file and commit. A reply still needs fresh positions, but only its own threads need files. */
 export async function editorThreads(
   client: AdoClient, repo: string, prId: number,
   files = new Map<string, Promise<string[] | undefined>>(), threadIds?: ReadonlySet<number>,
@@ -132,9 +133,10 @@ export async function editorThreads(
   const iter = (n: number | undefined) => iterations.find((i) => i.id === n);
   // with $iteration Azure DevOps tracks every position to that iteration (moved lines, renamed files)
   const raw = await client.list<RawThread>(`${base}/threads`, latest ? { $iteration: latest, $baseIteration: 0 } : {});
+  const repository = repositoryKey(client);
   const fileAt = (path: string, commit: string | undefined): Promise<string[] | undefined> => {
     if (!commit) return Promise.resolve(undefined);
-    const key = `${commit}|${path}`;
+    const key = JSON.stringify([repository, commit, path]);
     if (!files.has(key)) files.set(key, fetchLines(client, path, commit));
     return files.get(key)!;
   };
@@ -219,16 +221,19 @@ export function parseRepoPr(s: string, client?: AdoClient): { repo?: string; pr:
 
 export async function commentsThreads(ctx: Ctx, o: { prs?: string[] }): Promise<string> {
   const { root, client } = repoClient(ctx);
-  const here = client.repoPath().split("/").pop() ?? "";
   const wanted = o.prs?.length ? o.prs.map((ref) => parseRepoPr(ref, client)) : [{ repo: undefined, pr: (await resolvePr(ctx, client, root)).pullRequestId }];
   const files = new Map<string, Promise<string[] | undefined>>();
+  const reads = new Map<string, Promise<PrThreads>>();
   const meP: Promise<Me | undefined> = whoAmI(client).catch(() => undefined);
-  // the pull requests are read side by side: one process, one sign-in, many requests
+  // Read distinct PRs side by side. Keep a result for each reference, with its own spelling and position.
   const results = await Promise.all(
     wanted.map(async (w) => {
-      const repo = w.repo ?? decodeURIComponent(here);
+      const repo = w.repo ?? client.remote.repo;
       try {
-        return { ok: await editorThreads(w.repo ? client.forRepo(w.repo) : client, repo, w.pr, files) };
+        const source = w.repo ? client.forRepo(w.repo) : client;
+        const key = JSON.stringify([repositoryKey(source), w.pr]);
+        if (!reads.has(key)) reads.set(key, editorThreads(source, repo, w.pr, files));
+        return { ok: { ...await reads.get(key)!, repo } };
       } catch (e) {
         if (e instanceof DpekError && /not signed in/.test(e.message)) throw e;
         return { failed: { repo, pr: w.pr, error: (e as Error).message } };
