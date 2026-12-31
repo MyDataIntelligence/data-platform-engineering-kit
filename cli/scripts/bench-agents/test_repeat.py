@@ -389,7 +389,7 @@ class Components(unittest.TestCase):
         for root in (self.old, self.new):
             for name in names:
                 file = root / "pack" / name
-                file.parent.mkdir(parents=True)
+                file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text(root.name + name)
         return names
 
@@ -398,6 +398,115 @@ class Components(unittest.TestCase):
 
     def install_story_pr(self):
         return self.install_files(["prompts/story-pr.md", "prompts/en/story-pr.md"])
+
+    def install_opencode_plugins(self, *, context=True):
+        names = ["plugins/opencode2/" + name for name in (
+            "dpek-watch.js", "dpek-session-size.js", "lib/preferences.mjs", "lib/preferences.d.mts")]
+        sidebar = "plugins/opencode2-sidebar/"
+        names.extend(sidebar + name for name in ("pages.tsx", "tui.tsx", "view.ts"))
+        added = [sidebar + name for name in ("budget.ts", "chat-preferences.ts", "overview.tsx", "summary.ts")]
+        if context:
+            names.extend(["plugins/opencode2/lib/agent-rules.mjs", "plugins/opencode2/lib/agent-rules.d.mts"])
+            added.extend([sidebar + "preference-browser.ts", sidebar + "project-context.ts",
+                          "plugins/opencode2/lib/project-context.mjs"])
+        self.install_files(names + added)
+        for name in added:
+            (self.old / "pack" / name).unlink()
+        return names + added
+
+    def test_earlier_opencode_pack_keeps_unchanged_rules_out_of_the_plugin_comparison(self):
+        names = self.install_opencode_plugins(context=False)
+        rules = ("plugins/opencode2/lib/agent-rules.mjs", "plugins/opencode2/lib/agent-rules.d.mts")
+        for root in (self.old, self.new):
+            for name in rules:
+                (root / "pack" / name).write_text("unchanged")
+        with components.pair("cli", self.old, self.new, include_opencode_plugins=True) as (_, middle, manifest):
+            self.assertEqual(set(manifest["opencode_plugins"]), set(names))
+            self.assertEqual(len(names), 11)
+            self.assertEqual((middle / "pack" / rules[0]).read_text(), "unchanged")
+        (self.new / "pack" / rules[0]).write_text("different")
+        with self.assertRaisesRegex(components.ComponentError, "OpenCode"), components.pair(
+                "cli", self.old, self.new, include_opencode_plugins=True):
+            self.fail("missing project context files")
+
+    def test_opencode_plugins_require_explicit_component_selection_and_share_one_control(self):
+        names = self.install_opencode_plugins()
+        self.assertEqual(len(names), 16)
+        self.install_plugins()
+        self.install_story_pr()
+        for flags in ([], ["--check"], ["--run", "--output", "fresh"], ["--component", "cli"],
+                      ["--component", "agent", "--assess", "saved"]):
+            with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                repeat.parse_args(["--include-opencode-plugins", *flags])
+        expected = {name: {
+            side: hashlib.sha256(file.read_bytes()).hexdigest() if file.exists() else None
+            for side, file in (("previous", self.old / "pack" / name), ("current", self.new / "pack" / name))
+        } for name in names}
+        for kind in ("cli", "agent"):
+            flags = ["--component", kind, "--check", "--include-run-state", "--include-story-pr",
+                     "--kit", str(self.new), "--baseline", str(self.old)]
+            with patch.object(repeat, "check_client"), patch.object(repeat, "BASE_KIT", repeat.run.kit_info(self.old)):
+                with self.assertRaisesRegex(components.ComponentError, "outside"):
+                    repeat.component_trial(repeat.parse_args(flags))
+                with redirect_stdout(StringIO()) as out:
+                    args = repeat.parse_args([*flags, "--include-opencode-plugins"])
+                    self.assertEqual(repeat.component_trial(args), 0)
+            result = json.loads(out.getvalue())
+            self.assertEqual(set(result), {"component", "kits", "run_state", "story_pr", "opencode_plugins"})
+            self.assertEqual(result["opencode_plugins"], expected)
+            if kind == "cli":
+                middle = result["kits"]["P"]
+            else:
+                self.assertEqual(result["kits"]["A"], middle)
+
+    def test_opencode_plugins_require_exact_files_on_each_side_and_no_extra_changes(self):
+        names = self.install_opencode_plugins()
+        for kit in (self.old, self.new):
+            for name in names:
+                file = kit / "pack" / name
+                if file.exists():
+                    file.unlink()
+                else:
+                    file.write_text("unexpected baseline file")
+                with self.subTest(kit=kit.name, name=name), self.assertRaisesRegex(
+                        components.ComponentError, "OpenCode"), components.pair(
+                        "cli", self.old, self.new, include_opencode_plugins=True):
+                    self.fail("unexpected plugin layout")
+                if file.exists():
+                    file.unlink()
+                else:
+                    file.write_text(kit.name + name)
+        for name in ("plugins/opencode2-sidebar/extra.ts", "plugins/opencode2/lib/extra.mjs",
+                     "plugins/opencode2/dpek-run-state.js", "extras/other"):
+            file = self.new / "pack" / name
+            file.write_text("changed")
+            with self.assertRaisesRegex(components.ComponentError, "outside"), components.pair(
+                    "agent", self.old, self.new, include_opencode_plugins=True):
+                self.fail("unselected pack change")
+            file.unlink()
+
+    def test_opencode_plugin_manifest_rejects_missing_or_forged_hashes_including_absent_files(self):
+        names = self.install_opencode_plugins()
+        with components.pair("cli", self.old, self.new, include_opencode_plugins=True) as (a, middle, manifest):
+            kits = {"A": repeat.run.kit_info(a), "P": repeat.run.kit_info(middle)}
+            for name in names:
+                self.assertEqual((middle / "pack" / name).read_bytes(), (self.new / "pack" / name).read_bytes())
+        metadata = manifest["opencode_plugins"]
+        for invalid in (None, {}, {k: v for k, v in metadata.items() if k != names[0]},
+                        {**metadata, "plugins/opencode2/extra.js": metadata[names[0]]}):
+            with self.assertRaises(components.ComponentError):
+                components.identities(dict(manifest, opencode_plugins=invalid))
+        for name in names:
+            for side in ("previous", "current"):
+                missing = {k: v for k, v in metadata[name].items() if k != side}
+                altered = {**metadata[name], side: "0" * 64}
+                for pair in (missing, altered, {**metadata[name], side: "invalid"}):
+                    with self.assertRaises(components.ComponentError):
+                        components.identities(dict(manifest, opencode_plugins={**metadata, name: pair}))
+                forged = {**manifest, "opencode_plugins": {**metadata, name: altered},
+                          side: {**manifest[side], name: "0" * 64}}
+                with self.assertRaises(components.ComponentError):
+                    components.verify_manifest("cli", forged, kits, kits["A"])
 
     def test_run_state_is_explicit_and_both_controls_share_identical_runtime_bytes(self):
         names = self.install_plugins()
@@ -471,12 +580,14 @@ class Components(unittest.TestCase):
         from test_targets import infra, prepared, write_batch
 
         self.install_plugins()
+        self.install_opencode_plugins()
         directory = self.root / "control"
         registration = json.loads(repeat.render_plan(components.flags("cli")))
         original = prepared(registration)
         pinned = repeat.run.kit_info(self.old)
         block = "K01", targets.MODELS[0], registration["reps"][0]
-        with components.pair("cli", self.old, self.new, include_run_state=True) as (a, p, manifest):
+        with components.pair("cli", self.old, self.new, include_run_state=True,
+                             include_opencode_plugins=True) as (a, p, manifest):
             original.design["kits"] = {"A": repeat.run.kit_info(a), "P": repeat.run.kit_info(p)}
         infra(original.unique((*block, "P")))
         write_batch(directory, original)
@@ -485,7 +596,8 @@ class Components(unittest.TestCase):
         with redirect_stdout(StringIO()) as out, patch.object(repeat, "check_client", side_effect=AssertionError), \
                 patch.object(repeat, "BASE_KIT", pinned):
             self.assertEqual(repeat.component_trial(args), 2)
-        self.assertEqual(json.loads(out.getvalue())["run_state"], manifest["run_state"])
+        for group in ("run_state", "opencode_plugins"):
+            self.assertEqual(json.loads(out.getvalue())[group], manifest[group])
 
         retry = prepared(json.loads(repeat.render_plan(components.flags("cli", block))))
         retry.design["kits"] = original.design["kits"]

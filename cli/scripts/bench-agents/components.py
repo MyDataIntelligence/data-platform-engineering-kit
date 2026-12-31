@@ -18,6 +18,31 @@ SETTINGS = {"cli": (150342, 241), "agent": (150343, 242)}
 TEXT = ("agents", "skills")
 RUN_STATE = ("plugins/opencode/dpek-run-state.js", "plugins/opencode2/dpek-run-state.js")
 STORY_PR = ("prompts/story-pr.md", "prompts/en/story-pr.md")
+NEW_OPENCODE_PLUGINS = (
+    "plugins/opencode2-sidebar/budget.ts",
+    "plugins/opencode2-sidebar/chat-preferences.ts",
+    "plugins/opencode2-sidebar/overview.tsx",
+    "plugins/opencode2-sidebar/summary.ts",
+)
+OPENCODE_PLUGINS = (
+    "plugins/opencode2/dpek-session-size.js",
+    "plugins/opencode2/dpek-watch.js",
+    "plugins/opencode2/lib/preferences.d.mts",
+    "plugins/opencode2/lib/preferences.mjs",
+    "plugins/opencode2-sidebar/pages.tsx",
+    "plugins/opencode2-sidebar/tui.tsx",
+    "plugins/opencode2-sidebar/view.ts",
+    *NEW_OPENCODE_PLUGINS,
+)
+PROJECT_RULES = (
+    "plugins/opencode2/lib/agent-rules.d.mts",
+    "plugins/opencode2/lib/agent-rules.mjs",
+)
+NEW_PROJECT_PLUGINS = (
+    "plugins/opencode2/lib/project-context.mjs",
+    "plugins/opencode2-sidebar/preference-browser.ts",
+    "plugins/opencode2-sidebar/project-context.ts",
+)
 ARMS = ("A", "P")
 METRICS = ("seconds", "total", "uncached", "tool_calls", "api_requests", "user_messages")
 
@@ -79,8 +104,21 @@ def story_pr_files(manifest):
     return file_pairs(manifest, STORY_PR, "The story-pr comparison needs both templates in both builds.")
 
 
+def opencode_plugin_files(manifest):
+    """Keep the original comparison usable while requiring a complete project-context bundle."""
+    old, new = manifest["previous"], manifest["current"]
+    names, added = OPENCODE_PLUGINS, NEW_OPENCODE_PLUGINS
+    if (any(name in old or name in new for name in NEW_PROJECT_PLUGINS)
+            or any(old.get(name) != new.get(name) for name in PROJECT_RULES)):
+        names += PROJECT_RULES + NEW_PROJECT_PLUGINS
+        added += NEW_PROJECT_PLUGINS
+    if {name for name in names if name not in old} != set(added) or any(name not in new for name in names):
+        raise ComponentError("The OpenCode plugin files do not match a supported layout.")
+    return {name: {"previous": old.get(name), "current": new[name]} for name in names}
+
+
 def included_files(manifest):
-    return {key: manifest[key] for key in ("run_state", "story_pr") if key in manifest}
+    return {key: manifest[key] for key in ("run_state", "story_pr", "opencode_plugins") if key in manifest}
 
 
 def identities(manifest):
@@ -95,6 +133,10 @@ def identities(manifest):
         if manifest["story_pr"] != story_pr_files(manifest):
             raise ComponentError("The story-pr digests do not match the two installed templates.")
         runtime.update(STORY_PR)
+    if "opencode_plugins" in manifest:
+        if manifest["opencode_plugins"] != opencode_plugin_files(manifest):
+            raise ComponentError("The OpenCode digests do not match the installed plugin files.")
+        runtime.update(manifest["opencode_plugins"])
 
     def fixed(files):
         return {k: v for k, v in files.items() if k not in runtime and k.split("/")[0] not in TEXT}
@@ -122,13 +164,16 @@ def save_manifest(directory, manifest):
 
 
 @contextmanager
-def pair(component, previous, current, *, include_run_state=False, include_story_pr=False):
+def pair(component, previous, current, *, include_run_state=False, include_story_pr=False,
+         include_opencode_plugins=False):
     """The middle kit uses the candidate CLI with both 1.4.0 text trees intact."""
     manifest = {"previous": pack_files(previous), "current": pack_files(current)}
     if include_run_state:
         manifest["run_state"] = run_state_files(manifest)
     if include_story_pr:
         manifest["story_pr"] = story_pr_files(manifest)
+    if include_opencode_plugins:
+        manifest["opencode_plugins"] = opencode_plugin_files(manifest)
     _, mixed, new = identities(manifest)
     if component == "cli":
         changed = run.digest_tree(current / "dist") != run.digest_tree(previous / "dist")
