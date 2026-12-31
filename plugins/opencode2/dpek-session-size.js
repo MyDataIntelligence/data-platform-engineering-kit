@@ -541,8 +541,12 @@ export function budgetGuard(directory, session, env = process.env, run = execFil
   const pending = new Map();
   const home = configHome(env);
   const retry = "DPEK kan het chatbudget niet controleren. Probeer opnieuw of wijzig het via /dpek-budget.";
-  const check = (id) => new Promise((resolve, reject) => {
+  const check = (id, info) => new Promise((resolve, reject) => {
     const options = { cwd: directory, timeout: 20000, shell: process.platform === "win32", env: { ...env, OPENCODE_SESSION_ID: id, DPEK_NO_UPDATE: "1" } };
+    if (info?.id === id && Number.isFinite(info.cost) && info.cost > 0) {
+      options.env.DPEK_COST_SESSION = id;
+      options.env.DPEK_COST_USD = String(info.cost);
+    }
     run("dpek", ["budget", "check", "--session", id, "--json"], options, (err, stdout) => {
       try {
         if (!err) return resolve(JSON.parse(stdout).budget);
@@ -553,13 +557,13 @@ export function budgetGuard(directory, session, env = process.env, run = execFil
     });
   });
   return async ({ sessionID }) => {
-    let id = sessionID;
+    let id = sessionID, info;
     const visited = new Set();
     while (true) {
       if (typeof id !== "string" || !/^[\w-][\w.-]{0,79}$/.test(id) || visited.has(id)) throw new Error(retry);
       visited.add(id);
       if (!parents.has(id)) {
-        const info = await session.get({ sessionID: id });
+        info = await session.get({ sessionID: id });
         parents.set(id, info.parentID);
       }
       if (!parents.get(id)) break;
@@ -570,7 +574,10 @@ export function budgetGuard(directory, session, env = process.env, run = execFil
     if (saved?.sessionID === id && saved.off) return;
     if (saved?.sessionID !== id && !existsSync(scoped) && !(read(join(home, "settings.json"))?.chatBudgetPercentOfMonthlyCopilot > 0)) return;
     // Concurrent title and primary requests share a reading, never reuse it on a later step.
-    if (!pending.has(id)) pending.set(id, check(id).finally(() => pending.delete(id)));
+    if (!pending.has(id)) {
+      const current = info?.id === id ? Promise.resolve(info) : Promise.resolve().then(() => session.get({ sessionID: id })).catch(() => undefined);
+      pending.set(id, current.then((root) => check(id, root)).finally(() => pending.delete(id)));
+    }
     const b = await pending.get(id);
     if (!b || b.sessionID !== id) throw new Error(retry);
     if (b.off) return;

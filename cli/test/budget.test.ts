@@ -784,3 +784,31 @@ it("retains a matching chat cost when another tab owns the folder and never star
   state.status = 401;
   expect((await check()).state.problem).toContain("aanmelding");
 });
+
+it("reads the live root chat on every budget check even without a usage event or a Git folder", async () => {
+  const { budgetGuard } = await import("../../plugins/opencode2/dpek-session-size.js");
+  const { ctx, lines } = world();
+  const dir = tmp();
+  const id = "ses_live";
+  const run = async (args: string[], env = ctx.env) => {
+    expect(await main(args, { ...ctx, cwd: dir, env })).toBe(0);
+    return lines.at(-1)!;
+  };
+  await run(["budget", "monthly", "200"]);
+  await run(["budget", "set", "--usd", "3", "--session", id]);
+  const check = ["budget", "check", "--session", id, "--json"];
+  expect(JSON.parse(await run(check)).budget.state.problem).toContain("geen AI-credits");
+  const retry = (session: string, cost: string) => run(check, { ...ctx.env, DPEK_COST_SESSION: session, DPEK_COST_USD: cost });
+  expect(JSON.parse(await retry("ses_other", "2.29")).budget.state.level).toBe("unmeasured");
+  expect(JSON.parse(await retry(id, "0")).budget.state.level).toBe("unmeasured");
+  expect(JSON.parse(await retry(id, "2.29")).budget.state.chatUsedUsd).toBe(2.29);
+  let cost = 2.29;
+  const gate = budgetGuard(dir, { get: async ({ sessionID }: { sessionID: string }) =>
+    sessionID === id ? { id, cost } : { id: sessionID, parentID: id, cost: 99 } }, ctx.env,
+    async (_exe: string, args: string[], opts: { env: NodeJS.ProcessEnv }, done: (err: unknown, out: string) => void) =>
+      done(null, await run(args, opts.env)));
+  await gate({ sessionID: "ses_child" });
+  expect(JSON.parse(lines.at(-1)!).budget.state).toMatchObject({ level: "ok", chatUsedUsd: 2.29, limitUsd: 3, measuredBy: "opencode" });
+  cost = 3;
+  await expect(gate({ sessionID: id })).rejects.toThrow("$3");
+});

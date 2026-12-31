@@ -30,12 +30,12 @@ const MARK: Record<string, string> = { pass: "✓", fail: "✗", open: "○" }
 let lastFailure = ""
 
 /** One dpek command's output; undefined when dpek is not there or fails. */
-function dpek(directory: string, args: string[], input?: string): Promise<string | undefined> {
+function dpek(directory: string, args: string[], input?: string, env?: NodeJS.ProcessEnv): Promise<string | undefined> {
   return new Promise((done) => {
     // dpek is the user's own npm-installed CLI, found on their PATH like in their shell (as dpek-watch.js does). On Windows it
     // is dpek.cmd, which only a shell starts: every argument quoted, so a folder with a space stays one argument.
     const win = process.platform === "win32"
-    const child = execFile("dpek", win ? args.map(winArg) : args, { cwd: directory, timeout: 90_000, windowsHide: true, shell: win, maxBuffer: 16 * 1024 * 1024 }, (error: Error | null, stdout: string, stderr: string) => { // NOSONAR
+    const child = execFile("dpek", win ? args.map(winArg) : args, { cwd: directory, env, timeout: 90_000, windowsHide: true, shell: win, maxBuffer: 16 * 1024 * 1024 }, (error: Error | null, stdout: string, stderr: string) => { // NOSONAR
       if (!error) return done(String(stdout))
       lastFailure = `dpek ${args.slice(0, 2).join(" ")}: ${String(stderr || error.message).trim().split("\n").filter(Boolean).pop() ?? "failed"}`.slice(0, 160)
       done(undefined)
@@ -279,7 +279,13 @@ export default Plugin.define({
       const route = context.ui.router.current()
       return route.type === "session" && route.sessionID === id && dir === curDir()
     }
-    const edit = budgetEditor(context.ui, dpek, isCurrent, updateMeter)
+    const edit = budgetEditor(context.ui, (dir, args) => {
+      const index = args.indexOf("--session")
+      const id = index >= 0 ? args[index + 1] : undefined
+      const chat = id ? data.session.get(id) : undefined
+      if (!chat || chat.id !== id || !Number.isFinite(chat.cost) || chat.cost <= 0) return dpek(dir, args)
+      return dpek(dir, args, undefined, { ...process.env, DPEK_COST_SESSION: id, DPEK_COST_USD: String(chat.cost) })
+    }, isCurrent, updateMeter)
     const editBudget = (id: string) => void edit(curDir(), id, factsOf(id)?.budget)
     const explorer = createExplorer(context, state, curDir, dpek, (id) => subagentsOf(id).map((a) => `${a.agent} · ${a.task}`).join("\n"))
     const openPage = (sessionID: string, page: Page = "werk") => {
