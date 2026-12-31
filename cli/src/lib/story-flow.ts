@@ -51,13 +51,14 @@ function targets(ctx: Ctx, repos: string[] | undefined, root: string, team: Team
 const stateIs = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 type StateKey = "active" | "finished";
+type ProcessStates = ReturnType<typeof processStates>;
 
 /** What team.yaml names, else what the process of this work item type says (cached by detectGroup), without asking. */
-async function stateHint(ctx: Ctx, root: string, team: TeamConfig, wi: WorkItem, key: StateKey, client?: AdoClient): Promise<{ named?: string; found?: Detection }> {
+async function stateHint(ctx: Ctx, root: string, team: TeamConfig, wi: WorkItem, key: StateKey, states: ProcessStates): Promise<{ named?: string; found?: Detection }> {
   const named = ((team.workItems as { states?: Partial<StoryStates> } | undefined)?.states ?? {})[key];
   if (named) return { named };
   // a work item from another project of the organisation has that project's process: its states are read there
-  if (wi.type && client && otherProject(client, wi)) return { found: await statesOfItemProject(client, wi, key) };
+  if (wi.type && states.foreign) return { found: await statesOfItemProject(states, wi, key) };
   const found = wi.type ? (await detectGroup(ctx, root, "workItems", { storyType: wi.type })).find((d) => d.key === `workItems.states.${key}`) : undefined;
   return { found };
 }
@@ -67,8 +68,20 @@ const otherProject = (client: AdoClient, wi: WorkItem) => !!wi.project && wi.pro
 /** The client for the work item's own project (states, types); the repository's client otherwise. */
 export const itemClient = (client: AdoClient, wi: WorkItem) => (otherProject(client, wi) ? client.forProject(wi.project!) : client);
 
-async function statesOfItemProject(client: AdoClient, wi: WorkItem, key: StateKey): Promise<Detection | undefined> {
-  const list = await workItemTypeStates(itemClient(client, wi), wi.type);
+/** One state decision for this work item. Keep a successful list only, so a failed read can be retried. */
+function processStates(client: AdoClient, wi: WorkItem) {
+  let known: Awaited<ReturnType<typeof workItemTypeStates>>;
+  return {
+    foreign: otherProject(client, wi),
+    read: async () => {
+      if (!wi.type) return undefined;
+      return known ??= await workItemTypeStates(itemClient(client, wi), wi.type);
+    },
+  };
+}
+
+async function statesOfItemProject(states: ProcessStates, wi: WorkItem, key: StateKey): Promise<Detection | undefined> {
+  const list = await states.read();
   if (!list) return undefined;
   const cat = key === "active" ? "InProgress" : "Completed";
   const names = list.filter((x) => x.category === cat).map((x) => x.name);
@@ -83,10 +96,10 @@ async function statesOfItemProject(client: AdoClient, wi: WorkItem, key: StateKe
  * InProgress (active) or Completed (finished) of the type; more than one is a question for the user (exit 3,
  * "dpek team set ..."). When Azure DevOps does not answer, the default name is used as before.
  */
-export async function resolveStoryState(ctx: Ctx, root: string, client: AdoClient, team: TeamConfig, wi: WorkItem, key: StateKey): Promise<string> {
-  const { named, found } = await stateHint(ctx, root, team, wi, key, client);
+export async function resolveStoryState(ctx: Ctx, root: string, client: AdoClient, team: TeamConfig, wi: WorkItem, key: StateKey, states = processStates(client, wi)): Promise<string> {
+  const { named, found } = await stateHint(ctx, root, team, wi, key, states);
   if (named) {
-    const list = wi.type ? await workItemTypeStates(itemClient(client, wi), wi.type) : undefined;
+    const list = await states.read();
     if (!list) return named;
     const hit = list.find((x) => stateIs(x.name, named));
     if (!hit) {
@@ -102,16 +115,16 @@ export async function resolveStoryState(ctx: Ctx, root: string, client: AdoClien
 }
 
 /** True when the work item already is in one of the states of this kind (named, detected or a candidate): nothing to set. */
-async function alreadyIn(ctx: Ctx, root: string, team: TeamConfig, wi: WorkItem, key: StateKey, client?: AdoClient): Promise<boolean> {
+async function alreadyIn(ctx: Ctx, root: string, team: TeamConfig, wi: WorkItem, key: StateKey, states: ProcessStates): Promise<boolean> {
   if (stateIs(wi.state, storyStates(team)[key])) return true;
-  const { named, found } = await stateHint(ctx, root, team, wi, key, client);
+  const { named, found } = await stateHint(ctx, root, team, wi, key, states);
   const names = named ? [named] : [...(found?.choices ?? []), ...(found ? [String(found.value)] : [])];
   return names.some((n) => stateIs(wi.state, n));
 }
 
 /** A state the user chose for this start: the name as the process writes it, or a clear error with the states there are. */
-async function checkedState(client: AdoClient, wi: WorkItem, state: string): Promise<string> {
-  const list = wi.type ? await workItemTypeStates(itemClient(client, wi), wi.type) : undefined;
+async function checkedState(states: ProcessStates, wi: WorkItem, state: string): Promise<string> {
+  const list = await states.read();
   if (!list) return state;
   const hit = list.find((x) => stateIs(x.name, state));
   if (!hit) throw new DpekError(`state '${state}' does not exist for ${wi.type} (this project uses: ${list.map((x) => x.name).join(", ")}); nothing was created`);
@@ -245,8 +258,9 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
   const originalRelations = raw ? [...(raw.relations ?? [])] : [];
   if (!wi.title) throw new DpekError(`work item ${o.id} not found or has no title`);
   // the state first: a wrong or unclear state must stop before a branch is created, pushed or linked
-  const needsState = !o.noState && !(await alreadyIn(ctx, root, team, wi, "active", mainClient)) && !(await alreadyIn(ctx, root, team, wi, "finished", mainClient));
-  const active = needsState ? (o.activeState ? await checkedState(mainClient, wi, o.activeState) : await resolveStoryState(ctx, root, mainClient, team, wi, "active")) : undefined;
+  const states = processStates(mainClient, wi);
+  const needsState = !o.noState && !(await alreadyIn(ctx, root, team, wi, "active", states)) && !(await alreadyIn(ctx, root, team, wi, "finished", states));
+  const active = needsState ? (o.activeState ? await checkedState(states, wi, o.activeState) : await resolveStoryState(ctx, root, mainClient, team, wi, "active", states)) : undefined;
   const single = !o.repos?.length;
   const lines: string[] = [];
   const results: Record<string, unknown>[] = [];
@@ -443,9 +457,10 @@ export async function finishStory(ctx: Ctx, o: FinishOpts): Promise<string> {
   const { root, client: mainClient } = repoClient(ctx);
   const team = loadTeam(root);
   const wi = await getWorkItem(mainClient, o.id);
-  const done = await alreadyIn(ctx, root, team, wi, "finished", mainClient);
+  const states = processStates(mainClient, wi);
+  const done = await alreadyIn(ctx, root, team, wi, "finished", states);
   // resolved before any branch is deleted, so an unclear state stops the run while nothing has changed yet
-  const finished = done || o.noState ? wi.state : await resolveStoryState(ctx, root, mainClient, team, wi, "finished");
+  const finished = done || o.noState ? wi.state : await resolveStoryState(ctx, root, mainClient, team, wi, "finished", states);
   const lines: string[] = [];
   let allMerged = true;
   let anyBranch = false;
