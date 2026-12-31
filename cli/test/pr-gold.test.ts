@@ -153,6 +153,18 @@ describe("dpek pr tests add", () => {
     expect(await main(["pr", "tests", "add", "--pr", "7", "--from-run", "55", "--checked", "orders export for 2 days in the feature workspace", "--actual", "2 files, 1,204 rows"], fn.ctx)).toBe(0);
   });
 
+  it("reports what the scenario proved even when a different pipeline step failed", async () => {
+    const w = world(D, "language: en\n", buildRoutes(build({ result: "failed" }), []));
+    const args = ["pr", "tests", "add", "--pr", "7", "--from-run", "55", "--checked", "Run sync twice with unchanged input", "--actual", "0 new commits", "--result", "pass"];
+    expect(await main(args, w.ctx)).toBe(0);
+    const description = w.patches[0].description;
+    expect(description).toContain("| Functional test | Observed result | Evidence |");
+    expect(description).toContain("| Run sync twice with unchanged input | ✅ 0 new commits · Full run (fail) |");
+    expect(description).toContain(`[Run 55](${EV.link})`);
+    expect(description).toContain(`[Logs](${EV.link}&view=logs)`);
+    expect(description).not.toContain("3m 12s");
+  });
+
   it("a failed run is recorded as fail; a still running run is refused; --name renames; --from-robot labels it", async () => {
     const f = world(D, "language: en\n", buildRoutes(build({ result: "failed" }), []));
     await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-run", "55", "--name", "orders suite"], f.ctx);

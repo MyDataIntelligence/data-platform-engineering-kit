@@ -21,9 +21,9 @@ describe("independent test evidence", () => {
     }
     const result = addTestRow(d, { ...ev, actual: "updated result", result: "fail" }, "en");
     expect(result.replaced).toBe(true);
-    expect(body(result.description)).toContain("updated result (fail)");
+    expect(body(result.description)).toContain("❌ Expected order_id=17. updated result");
     for (const fact of ["consumer=17", "other result", "scope result", "new measurement"]) expect(body(result.description)).toContain(fact);
-    expect(body(result.description).match(/\| Export check \| Producer output \(criterion R7\)/g)).toHaveLength(2);
+    expect(body(result.description).match(/\| Export check · Producer output \(criterion R7\)/g)).toHaveLength(2);
     expect(addTestRow(result.description, { ...ev, actual: "updated result", result: "fail" }, "en").description).toBe(result.description);
   });
 
@@ -38,7 +38,7 @@ describe("independent test evidence", () => {
     expect(result.description).toContain("| new | [run]");
     const appended = addTestRow(`${base}\n${criteria}\n`, ev, "en");
     expect(appended.description).toContain(criteria);
-    expect(appended.description).toContain("| Test | What was checked | Expected | Actual | Evidence |");
+    expect(appended.description).toContain("| Functional test | Observed result | Evidence |");
   });
 
   it("preserves legacy values and extra columns when upgrading a result table", () => {

@@ -14,7 +14,7 @@ describe("without team.yaml the language comes from the team's template", () => 
   it("a test row in a Dutch PR without team.yaml gets Dutch table headings", () => {
     const desc = "## Beschrijving\nExport.\n\n## Testen\nNog niet uitgevoerd.\n";
     const out = addTestRow(desc, { name: "unit", result: "pass", checked: "export", expected: "csv", actual: "csv" } as never, teamLanguage({} as never, desc));
-    expect(out.description).toContain("| Test | Wat gecontroleerd | Verwacht | Werkelijk | Bewijs |");
+    expect(out.description).toContain("| Functionele test | Waargenomen resultaat | Bewijs |");
   });
 });
 

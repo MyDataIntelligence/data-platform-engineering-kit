@@ -4,6 +4,7 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 
 ## 1.7.4
 
+- Show functional PR tests as a table of scenarios, observed results and evidence. Link Azure pipeline logs and distinguish a scenario verdict from the full run.
 - Stop an OpenCode conversation with **Stop** or `/dpek-stop`. Resume it explicitly with **Hervat**. Keep the history and leave other conversations alone.
 - On handover, stop the original session, its subagents, background jobs and linked watches before sending the summary. Reopen the successor from the original chat and review estimated costs.
 - End automatic pipeline watches with the turn. Late results no longer wake an idle conversation.

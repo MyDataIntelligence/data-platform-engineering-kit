@@ -2,7 +2,7 @@ import { AdoWriteUncertain, getPr, type AdoClient } from "./ado.js";
 import { prLanguage, teamLanguage } from "./language.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { editSection, evidenceMarkup, headingsMatch, isEmptyText, overflowTitle, parseSections, splitOverflow, tableStarts } from "./templates.js";
+import { FUNCTIONAL, functionalHeader, editSection, evidenceMarkup, headingsMatch, isEmptyText, overflowTitle, parseSections, splitOverflow, tableStarts } from "./templates.js";
 import { atCommit, columnRole, testSectionOf, UNIT_OR_LINT, type Outcome, type Role } from "./prTestRows.js";
 import { resolvePr, resolvePrForWrite } from "./pr.js";
 import { withLiveReads } from "./adoCache.js";
@@ -151,6 +151,8 @@ export type { Outcome };
 
 export interface Evidence {
   name: string;
+  autoName?: boolean;
+  runResult?: Outcome;
   result: Outcome;
   link: string;
   durationMs?: number;
@@ -279,6 +281,35 @@ function withoutNotRun(lines: string[]): string[] {
   return lines.filter((line, i) => protectedLines.has(i) || !NOT_RUN.test(line.trim()));
 }
 
+/** One scenario can pass in a failed build. Keep the observation and the run verdict distinct. */
+function functionalRow(lines: string[], old: ResultTable | undefined, ev: Evidence, lang: "nl" | "en") {
+  const nl = lang === "nl";
+  const run = /[?&]buildId=(\d+)\b/i.exec(ev.link)?.[1];
+  const check = ev.checked!.trim();
+  const title = ev.autoName || normalized(ev.name) === normalized(check) ? check : `${ev.name} · ${check}`;
+  const name = cell(title + (ev.criterion ? ` (${nl ? "criterium" : "criterion"} ${ev.criterion})` : ""));
+  const icon = { pass: "✅", fail: "❌", partial: "⚠️" }[ev.result];
+  const expected = ev.expected && normalized(ev.expected) !== normalized(ev.actual!)
+    ? `${nl ? "Verwacht" : "Expected"} ${ev.expected}. ` : "";
+  const result = cell(`${icon} ${expected}${ev.actual}`);
+  const scope = ev.runResult && ev.runResult !== ev.result ? ` · ${nl ? "Hele run" : "Full run"} (${WORDS[lang][ev.runResult]})` : "";
+  const match = old ? lines.slice(old.first + 2, old.last + 1).flatMap((line, i) => {
+    const cells = rowCells(line);
+    return normalized(cells[0]) === normalized(name) && cells[2].includes(`](${ev.link})`) ? [old.first + 2 + i] : [];
+  }) : [];
+  const index = match.length === 1 ? match[0] : -1;
+  const prior = index >= 0 ? rowCells(lines[index])[2] : "";
+  const label = run ? `Run ${run}` : nl ? "Bron" : "Source";
+  let links = evidenceCell({ ...ev, durationMs: undefined }, prior || linked(label, ev));
+  if (run && /\/_build\/results\?/i.test(ev.link) && !/[?&]view=|#/.test(ev.link) && !links.includes("view=logs"))
+    links += ` · [Logs](${ev.link}&view=logs)`;
+  const row = rowText([name, result + scope, links]);
+  if (index >= 0) lines[index] = row;
+  else if (old) lines.splice(old.last + 1, 0, row);
+  else lines.push("", rowText(FUNCTIONAL[lang]), "|---|---|---|", row);
+  return { body: withoutNotRun(lines).join("\n").trim(), replaced: index >= 0 };
+}
+
 /**
  * Adds or refreshes one fact row in the team's test section. An older result
  * table gets the gold columns, retaining extra columns and the surrounding text.
@@ -290,6 +321,10 @@ export function addResultRow(description: string, ev: Evidence, lang: string | u
   const heading = sec?.heading ?? "Tests";
   const lines = (sec?.body ?? "").split("\n");
   const old = resultTable(lines, false);
+  if (ev.checked && ev.actual && (!old || functionalHeader(old.header))) {
+    const row = functionalRow(lines, old, ev, L);
+    return { description: editSection(description, heading, { replace: row.body }), heading, replaced: row.replaced };
+  }
   const oldHeader = old?.header ?? [];
   const oldRoles = old?.roles ?? [];
   const want: Role[] = ["name", "checked", "expected", "actual", "link"];
@@ -435,7 +470,7 @@ export interface TestsAddOpts {
   fromFabricJob?: string;
   /** a test without a run in Azure DevOps or Fabric: its evidence link (a query result, a screenshot, a report) */
   link?: string;
-  /** with --link: pass | fail | partial (default pass) */
+  /** The observed scenario verdict. With a build, retain a different overall run verdict. */
   result?: string;
   name?: string;
   /** what the test checked */
@@ -469,6 +504,8 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
   if (given.length !== 1) throw new DpekError("pass exactly one of --from-run <build id>, --from-robot <build id>, --from-fabric-job <workspace>/<item>/<job> or --link <url> --name <test>");
   if (o.link && !o.name?.trim()) throw new DpekError("--link needs --name \"<test>\"");
   if (!o.asIs && !(o.checked?.trim() && o.actual?.trim())) throw new DpekError(NEEDS_FACTS);
+  if (!o.asIs && /^(?:[✅❌⚠️]\s*)?(?:pass(?:ed)?|success(?:ful)?|succeeded|ok|all green|green|geslaagd|groen|fail(?:ed)?|mislukt|not (?:run|tested)(?: yet)?|pending|niet (?:getest|uitgevoerd)|n\/a|unknown|-+)[.!]?$/i.test(o.actual!.trim()))
+    throw new DpekError(NEEDS_FACTS);
   const details = o.detailsFile ? readUtf8(o.detailsFile).trim() : "";
   if (details) requireYesComment(ctx, "detail");
   // inline text through a PowerShell string: lost backticks are put back or refused before anything is written
@@ -488,6 +525,13 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
     ev = await evidenceFromBuild(client, id, o.fromRobot ? "Robot" : "", pr.sourceRefName);
   }
   if (o.name) ev.name = o.name;
+  else ev.autoName = true;
+  if (!o.link && o.result && !o.asIs) {
+    const verdict = o.result.toLowerCase();
+    if (!["pass", "fail", "partial"].includes(verdict)) throw new DpekError("--result must be pass, fail or partial");
+    ev.runResult = ev.result;
+    ev.result = verdict as Outcome;
+  }
   if (o.checked?.trim()) ev.checked = o.checked.trim();
   if (o.expected?.trim()) ev.expected = o.expected.trim();
   if (o.actual?.trim()) ev.actual = o.actual.trim();
