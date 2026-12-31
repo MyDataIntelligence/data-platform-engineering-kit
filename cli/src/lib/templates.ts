@@ -763,6 +763,15 @@ function appendLabelledEvidence(lines: string[], clean: string[], protectedLines
   return [...lines.slice(0, i), base + addition + lines[i].slice(base.length), ...lines.slice(i + 1)].join("\n");
 }
 
+export const FUNCTIONAL = {
+  en: ["Functional test", "Observed result", "Evidence"],
+  nl: ["Functionele test", "Waargenomen resultaat", "Bewijs"],
+};
+
+export function functionalHeader(cells: string[]): boolean {
+  return Object.values(FUNCTIONAL).some(h => cells.length === h.length && h.every((key, i) => cells[i].toLowerCase() === key.toLowerCase()));
+}
+
 /** A local observation is deliberately a raw, one-section addition. It preserves
  * named pending tests, author prose, the title and generated sections. */
 export function appendEvidenceInPlace(description: string, input: string, genericPendingLines: readonly string[], label?: string): { description: string; heading: string } {
@@ -805,6 +814,25 @@ export function appendEvidenceInPlace(description: string, input: string, generi
   // protected block is not an earlier visible observation, even when its bytes happen to match.
   for (let i = from; i + addedLines.length <= until; i++) {
     if (!markup.insideLines.has(i) && addedLines.every((line, j) => clean[i + j] === line)) return { description, heading };
+  }
+  // Evidence files from the PR skill carry a whole table. Append only new rows when the layout already exists.
+  if (addedLines.length > 2 && tableStarts(addedLines[0], addedLines[1]) && functionalHeader(tableCells(addedLines[0]))
+      && addedLines.slice(2).every(line => isRow(line) && tableCells(line).length === 3)) {
+    const key = (line: string) => tableCells(line).join("\0").toLowerCase();
+    const tables = clean.flatMap((line, i) => i >= from && i + 1 < until && !markup.protectedLines.has(i) && tableStarts(line, clean[i + 1])
+      && key(line) === key(addedLines[0]) ? [i] : []);
+    if (tables.length === 1) {
+      const first = tables[0] + 2;
+      let end = first;
+      while (end < until && isRow(clean[end]) && !markup.protectedLines.has(end) && !tableStarts(clean[end], clean[end + 1])) end++;
+      const seen = new Set(clean.slice(first, end).map(line => line.trim()));
+      const extra = [...new Set(addedLines.slice(2).map(line => line.trim()))].filter(line => !seen.has(line));
+      if (!extra.length) return { description, heading };
+      const eol = lines[first - 1].endsWith("\r") ? "\r\n" : "\n";
+      const result = [...lines.slice(0, end - 1), clean[end - 1] + eol + extra.join(eol) + (lines[end - 1].endsWith("\r") ? "\r" : ""), ...lines.slice(end)].join("\n");
+      if (result.length > MAX_DESCRIPTION || hasOverflowPointer(result)) throw new DpekError("--evidence-file cannot move evidence into a PR comment: shorten the new text or use an explicit update");
+      return { description: result, heading };
+    }
   }
   const pending = clean.flatMap((line, i) => i >= from && i < until && !markup.protectedLines.has(i) && genericPendingLines.includes(line)
     && (i === from || !clean[i - 1].trim()) && (i + 1 === until || !clean[i + 1].trim()) ? [i] : []);

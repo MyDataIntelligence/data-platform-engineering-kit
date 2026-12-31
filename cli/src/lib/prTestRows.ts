@@ -64,6 +64,11 @@ const NO_RESULT = /^(?:⏳\s*)?(?:n\/?a|n\.?v\.?t\.?|todo|tbd|not run|not yet|no
 function outcomeOf(cell: string, column: "actual" | "result"): Outcome | "unknown" | undefined {
   const c = cell.replace(/<!--[\s\S]*?-->/g, "").trim();
   if (NO_RESULT.test(c)) return undefined;
+  if (column === "result") {
+    if (/^❌/.test(c)) return "fail";
+    if (/^⚠/.test(c)) return "partial";
+    if (/^✅\s+\S/.test(c)) return "pass";
+  }
   if (FAIL.test(c)) return "fail";
   if (PARTIAL.test(c)) return "partial";
   // "11/12 tests" (a run recorded without its real outcome): not all of them passed
@@ -98,7 +103,7 @@ export function recordedTests(description: string): RecordedTest[] {
       const link = /\]\((https?:\/\/[^)\s]+)\)/.exec(by("link") || lines[i])?.[1];
       if (!link) continue;
       const name = (by("name") || cells[0] || "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim();
-      const run = /[?&]buildId=(\d+)/i.exec(link)?.[1];
+      const run = /[?&]buildId=(\d+)/i.exec(by("link") || link)?.[1];
       const result = by("actual") && by("actual") !== "-" ? outcomeOf(by("actual"), "actual") : outcomeOf(by("result"), "result");
       if (!result) continue;
       const commit = AT.exec(lines[i])?.[1]?.toLowerCase();

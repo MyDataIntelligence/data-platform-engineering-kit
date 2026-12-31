@@ -18,6 +18,15 @@ Use `dpek status --delivery` to compare the live branch, PR source and published
 inconsistent count needs investigation. Never change evidence just to make the count green.
 
 ## Tests
+For create, commit --pr and updates, keep TL;DR and Summary. Under the existing test heading write one Markdown table in the PR language. Each row describes one functional scenario actually exercised. Use the same columns for a heading-free evidence file. Respect a mandatory team table. Preserve previous evidence on updates. Never invent outcomes or links.
+
+| Functional test | Observed result | Evidence |
+|---|---|---|
+| Run sync twice without changing files | ✅ The second run created 0 commits. The branch head stayed unchanged. | [Logs](https://example.invalid/logs) · [Run 42](https://example.invalid/run/42) |
+| Repeat an order request after a timeout | ❌ Expected one order. The retry created two different order IDs. | [Retry log](https://example.invalid/retry) |
+
+Examples only. Replace every fact and URL. In Dutch use `Functionele test | Waargenomen resultaat | Bewijs`. Lead with the user action, then the actual behavior or values. ✅ verified, ❌ failed, ⚠️ incomplete. Where useful summarize mixed outcomes in one sentence. Separate earlier evidence from the current revision. Explain a failing pipeline separately if the tested step passed. A green run alone proves no specific effect. For an API give method and path, input case, response code and checked side effect. A 201 alone cannot prove storage. Mention a workspace ID only when identity matters. Link available step logs and pipeline run, or cite safe local evidence. No raw logs, credentials or sensitive payloads.
+
 - Unit tests and lint (pytest, ruff, vitest, mypy, YAML checks) never go in the PR: the test table holds only functional tests the team really did, with evidence; none yet: "Not run yet: <which functional test>" (pr create/update name it). Never counts of tests, lint, format or files, Ruff, guidelines notes or module names, also not in Context or a note. `pr tests add` refuses a unit or lint row unless the user asks (`--unit`).
 - Per test what was checked and the REAL outcome (rows before/after, values, deviations), never only "passed + link":
 
@@ -25,6 +34,8 @@ inconsistent count needs investigation. Never change evidence just to make the c
 dpek pr tests add --from-fabric-job ws/item/job --checked "<what>" --expected "<should>" --actual "<real>"
 dpek pr tests add --from-run 123 --checked "<what>" --expected "<should>" --actual "<real numbers or values>"
 ```
+
+  If the whole run failed elsewhere, use `--result pass` only with proof that the specific scenario passed. Use `--result partial` for incomplete evidence. Never infer success from an HTTP status alone.
 
   Or `--link <url> --name <test>`. For a requested closed comment with the query and result, add `--details-file q.md --yes-comment`. The test row links to it.
 - To post a separate detail when requested, use `dpek pr comment --title "<what>" --body-file d.md --closed --link-section "<test heading>" --yes-comment`. Check whether the comment already exists before retrying a failed link.

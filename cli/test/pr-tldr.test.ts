@@ -1015,7 +1015,7 @@ describe("green needs a row that says it passed, on the commit the pull request 
     t.checks.builds[8841] = finished();
     const add = await t.run(ADD);
     expect(add.code, add.err).toBe(0);
-    expect(t.pr().description).toContain(`[run](${RUN})<!-- dpek:at 1111111111 -->`);
+    expect(t.pr().description).toContain(`[Run 8841](${RUN})<!-- dpek:at 1111111111 -->`);
     expect(head(t.pr().description)).toContain("> ✅ integration test (run 8841) · ✅ 2 of 2 criteria proven");
     // a push: the pipeline ran again and is green, the Robot run is of the commit before: this the block does follow
     t.pr().lastMergeSourceCommit = { commitId: "2222222222aaaaaaaaaabbbbbbbbbbcccccccccc" };
@@ -1212,4 +1212,21 @@ describe("only dpek's own block is dpek's", () => {
     expect(summary).not.toMatch(/TL;DR|merge|pipeline|⏳/);
     expect(summary).toContain("The Fabric base URL now lives in one place");
   });
+});
+
+it("keeps functional PR evidence together from creation through subsequent table updates", async () => {
+  const t = world();
+  const header = "| Functional test | Observed result | Evidence |\n|---|---|---|\n";
+  const first = "| GET /orders/42 | ✅ 200 with order 42 | [Response](https://example.invalid/a) |";
+  const second = "| GET /orders/0 | ✅ 404 with no order data | [Response](https://example.invalid/b) |";
+  const created = await t.run(["pr", "create", "--body-file", file(`## Summary\n${SUMMARY}\n\n## Tests\n${header}${first}\n`)]);
+  expect(created.code, created.err).toBe(0);
+  const original = t.pr().description;
+  expect(original).toContain(first);
+  const args = ["pr", "update", "--pr", String(t.id()), "--evidence-file", file(header + second)];
+  for (let i = 0; i < 2; i++) {
+    const updated = await t.run(args);
+    expect(updated.code, updated.err).toBe(0);
+    expect(t.pr().description).toBe(original.replace(first, first + "\n" + second));
+  }
 });

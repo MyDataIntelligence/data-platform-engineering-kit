@@ -6,11 +6,12 @@ description: "Creates, edits and tracks PRs. Local changes use dpek commit --pr.
 
 ## When
 Run a safe local check for requested proof.
+Create/update Tests with [Functional test | Observed result | Evidence](references/results.md).
 Open feedback now? `dpek comments get --pr 42 --context`. Read only.
 
 ## Steps
 ### Create (/pr)
-`--draft` only on request. Failed tests? Stop. Tested? First write a regular file outside the repo with the target's test heading and exact observed I/O for unchanged code. Add `--body-file <path>`. Else keep the not-run line. Redact sensitive data. For an explicitly requested set use `--all-repos --body-dir <dir>` instead, one `<repo>.md` per changed repo.
+`--draft` only on request. Failed tests? Stop. Tested? First write a regular file outside the repo with the target's test heading and exact observed I/O for unchanged code. Add `--body-file <path>`. Else keep the not-run line. Redact data. For an explicitly requested set use `--all-repos --body-dir <dir>` instead, one `<repo>.md` per changed repo.
 
 Local edits? Check status/diff/index. Reuse current `--work` PR steps only if one repo, all edits tested and in scope, else `code`.
 
@@ -24,7 +25,7 @@ dbt? `dpek dbt impact --write` after creation.
 
 Exit 5: end with ONE team-language chat question. Test first, draft (`--draft`) or publish anyway (`--anyway`)? No question tool. Wait for their explicit choice. Silence or cancellation never authorizes a retry.
 
-Keep headings. Short user impact. User actions for CI, tests, tooling? "None". No counts, lint, Ruff, module names or environment problems. Fix validation errors first. Extra comment only on explicit request (`--yes-comment`). Inline? `dpek pr comment --pr 42 --file <path>` per [results](references/results.md). Never edit code for a PR note. Link the requested thread, then read the updated description back.
+User actions for CI, tests, tooling? "None". No tool noise. Fix validation errors first. Extra comment only on explicit request (`--yes-comment`). Inline? `dpek pr comment --pr 42 --file <path>` per [results](references/results.md). Never edit code for a PR note. Link the requested thread, then read the updated description back.
 
 ### Update (/pr-update)
 Omit the heading. Unsure? `dpek pr explain --pr 42`.
@@ -47,7 +48,7 @@ Missing image? Ask. Per image:
 dpek evidence add --pr 42 --file shot.png --caption "<what it shows, in English>"
 ```
 
-Report its section. Only synthetic, non-sensitive screens.
+Name section. Only synthetic, non-sensitive screens.
 
 ## What the CLI fills
 Target, title, story, template, IDs, images. `dpek status --delivery --all-repos` for a set. Give links and next actor per repo. Post-merge list? `dpek pr show --pr 42 --after-merge`.

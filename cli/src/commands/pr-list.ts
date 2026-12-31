@@ -14,8 +14,8 @@ export const PR_LIST_USAGE =
   "dpek pr show [--pr <n|url> | --id <n|url>] [--after-merge] [--json]   (no --pr: the open PR of the current branch. --after-merge reads checks in the PR description)\n" +
   "dpek pr comment [--pr <n|url>] --title \"<what>\" (--text <markdown>|--body-file f) [--file <path> [--line <n>]] [--closed] [--link-section <section>] [--yes-comment] [--json]\n" +
   "    Posts a new thread, active by default or closed with --closed. An agent adds --yes-comment only when the user explicitly requested this separate comment.\n" +
-  "dpek pr tests add [--pr <n|url>] (--from-run <build> | --from-robot <build> | --from-fabric-job <ws>/<item>/<job> | --link <url> --name <test> [--result pass|fail|partial]) --checked \"<what>\" --actual \"<real outcome>\" [--expected \"<what should>\"] [--criterion <n>] [--details-file q.md] [--name <n>] [--as-is] [--unit] [--yes-comment] [--json]\n" +
-  "    Adds a test row. --details-file posts a separate closed comment. An agent adds --yes-comment only if the user explicitly requested that comment.\n" +
+  "dpek pr tests add [--pr <n|url>] (--from-run <build> | --from-robot <build> | --from-fabric-job <ws>/<item>/<job> | --link <url> --name <test>) [--result pass|fail|partial] --checked \"<what>\" --actual \"<real outcome>\" [--expected \"<what should>\"] [--criterion <n>] [--details-file q.md] [--name <n>] [--as-is] [--unit] [--yes-comment] [--json]\n" +
+  "    Adds a functional scenario, observed result and evidence. Use --result for a verified scenario verdict that differs from the overall run. --details-file posts a separate closed comment. An agent adds --yes-comment only if the user explicitly requested that comment.\n" +
   "dpek pr copy --from <n|url> --to <n|url> [--yes-comment] [--json]   (e.g. dpek pr copy --from 41 --to 57: the description and every comment thread of PR 41 onto PR 57, as they are)\n" +
   "dpek pr data-diff [--pr <n|url>] [--write] [--baseline <workspace>] [--feature <workspace>] [--yes-comment] [--json]\n" +
   "    list: pull requests of the team.yaml repositories (or --repo); show: title, description head, branches, reviewers with votes, policies, threads.";

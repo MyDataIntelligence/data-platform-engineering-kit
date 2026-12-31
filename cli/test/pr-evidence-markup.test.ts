@@ -62,7 +62,7 @@ describe("PR evidence outside examples and comments", () => {
     const changed = addTestRow(initial, { ...functional, actual: "43", result: "fail", commit: "b".repeat(40) }, "en");
     expect(changed.replaced).toBe(true);
     expect(changed.description).toContain(hidden);
-    expect(visible(changed.description)).toContain("43 (fail)");
+    expect(visible(changed.description)).toContain("❌ Expected 42. 43");
     expect(changed.description).toContain(atCommit("b".repeat(40)));
     expect(changed.description).not.toContain(atCommit("a".repeat(40)));
   });
