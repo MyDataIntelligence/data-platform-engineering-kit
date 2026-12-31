@@ -774,7 +774,7 @@ describe("where dpek learns the outcome of the pipeline later: the block is left
   it.each([
     ["wait", "--pr", "42"],
     ["pipeline", "follow", "--pr", "42"],
-  ])("reads build policies only once for a current PR description (%s)", async (...argv) => {
+  ])("reads the PR detail and policies only once for a current PR description (%s)", async (...argv) => {
     const s = pushed({ result: "succeeded", policy: "approved", description: FRESH });
     s.ctx.env.DPEK_ADO_CACHE = "0";
     expect(await main(argv, s.ctx)).toBe(0);
@@ -782,6 +782,24 @@ describe("where dpek learns the outcome of the pipeline later: the block is left
     expect(s.pr.description).toBe(FRESH);
     expect(s.lines.join("\n")).not.toContain("TL;DR");
     expect(s.calls.filter(c => /policy\/evaluations/.test(c.url))).toHaveLength(1);
+    expect(s.calls.filter(c => /\/pullrequests\/42\?/i.test(c.url))).toHaveLength(1);
+  });
+
+  it.each([
+    ["wait", "--pr", "42"],
+    ["pipeline", "follow", "--pr", "42"],
+  ])("reads the PR again before refreshing a stale block and keeps a concurrent edit (%s)", async (...argv) => {
+    const s = pushed({ result: "succeeded", policy: "approved" });
+    s.ctx.env.DPEK_ADO_CACHE = "0";
+    const send = s.ctx.fetch;
+    s.ctx.fetch = async (input, init) => {
+      if (String(input).includes("/policy/evaluations") && s.pr.description === STALE)
+        s.pr.description += "\n## Review\n\nKeep this addition.\n";
+      return send(input, init);
+    };
+    expect(await main(argv, s.ctx)).toBe(0);
+    expect(s.patched).toEqual([FRESH + "\n## Review\n\nKeep this addition.\n"]);
+    expect(s.calls.filter(c => /\/pullrequests\/42\?/i.test(c.url)).map(c => c.method)).toEqual(["GET", "GET", "PATCH"]);
   });
 
   it("dpek wait --pr and a block of an older dpek: its verdict and pipeline go with one write, and the answer gives the author the verdict", async () => {
@@ -814,10 +832,12 @@ describe("where dpek learns the outcome of the pipeline later: the block is left
 
   it("a pull request without the block: a command that only looks writes nothing and asks nothing more for it", async () => {
     const s = pushed({ result: "succeeded", policy: "approved", description: "## Summary\n\nTyped by hand.\n" });
+    s.ctx.env.DPEK_ADO_CACHE = "0";
     expect(await main(["wait", "--pr", "42"], s.ctx)).toBe(0);
     expect(await main(["pipeline", "follow", "--pr", "42"], s.ctx)).toBe(0);
     expect(await main(["pr", "checks", "--pr", "42"], s.ctx)).toBe(0);
     expect(s.patched).toEqual([]);
+    expect(s.calls.filter(c => /\/pullrequests\/42\?/i.test(c.url))).toHaveLength(3);
     expect(s.lines.join("\n")).not.toContain("TL;DR");
   });
 

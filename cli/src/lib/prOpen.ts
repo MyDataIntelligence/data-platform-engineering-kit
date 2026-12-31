@@ -136,9 +136,11 @@ export async function branchPr(i: BranchPrInput): Promise<BranchPr> {
     if (t.note) notes.push(t.note);
   }
   const lang = prLanguage(team);
-  // the TL;DR on top, as pr create writes it (prTldr.ts): the result in one sentence and what is proven now
+  // Only the stored block is used here. The author verdict is the only consumer of target build policies.
   const tl = await import("./prTldr.js");
-  description = tl.withFreshTldr(description, await tl.newPrFacts(i.ctx.env, client, team, { title, target: i.target, branch: i.branch, files: i.files, template: tpl?.content }));
+  description = tl.withFreshTldr(description, await tl.newPrFacts(i.ctx.env, client, team, {
+    title, target: i.target, branch: i.branch, files: i.files, template: tpl?.content, build: null,
+  }));
   const fit = splitOverflow(description, lang);
   if (fit.overflow) requireYesComment(i.ctx);
   description = (await import("./e2e/prSection.js")).withoutBrokenCriteria(fit.description);

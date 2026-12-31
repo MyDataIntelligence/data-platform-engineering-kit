@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { chatFile, run as chat, type ChatRecord } from "../src/commands/chat.js";
 import { agentStatusFile } from "../src/commands/session.js";
+import { main } from "../src/router.js";
 import { boardFor, readJob, type Machine } from "../src/lib/jobs.js";
 import type { ApiRunner } from "../src/lib/opencodeApi.js";
 import { ctxFor, fakeFetch } from "./helpers.js";
@@ -202,6 +203,18 @@ describe("recover a missed request without turning the chat into a task list", (
     const ask = (...args: string[]) => chat(["requests", ...args], w.ctx, api.run, BIG);
     return { ...w, file, body, ask, calls: api.calls };
   }
+
+  it("routes chat requests to the caller and rejects a different session on the command line", async () => {
+    const w = prepare();
+    expect(await main(["chat", "requests", "--json"], w.ctx)).toBe(0);
+    expect(JSON.parse(w.lines.join("\n")).requests[0].text).toBe("Please compare totals");
+    expect(w.lines.join("\n")).not.toContain("private-value");
+    w.lines.length = 0;
+    expect(await main(["chat", "requests", "--session", CHAT, "--json"], w.ctx)).toBe(1);
+    expect(w.errs.join("\n")).toContain("current chat");
+    expect(w.lines.join("\n")).not.toContain("compare totals");
+    expect(readFileSync(w.file, "utf8")).toBe(w.body);
+  });
 
   it("only reads the caller, marks old requests as data, and keeps answers and credentials out", async () => {
     const w = prepare();

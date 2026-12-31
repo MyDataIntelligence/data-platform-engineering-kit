@@ -79,6 +79,8 @@ describe("Create Pull Request from a change: the description by the one rule of 
     // lint and unit-test lines of verify are in the Tests section only, never a check of the block
     expect(d.split("\n\n")[0]).toBe("<!-- dpek:tldr -->\n> **TL;DR** Alleen orders van actieve klanten worden geladen.");
     expect(w.calls.filter(c => /wit\/workitems\/4711/.test(c.url))).toHaveLength(1);
+    const afterPush = w.calls.slice(w.calls.findIndex(c => c.method === "POST" && /\/pushes\?/.test(c.url)) + 1);
+    expect(afterPush.filter(c => /policy\/configurations|repositories\/repo-a\?/.test(c.url))).toHaveLength(0);
   });
 
   it("unproven criteria hold nothing back unless the team asks for it: the PR is made, not as a draft", async () => {

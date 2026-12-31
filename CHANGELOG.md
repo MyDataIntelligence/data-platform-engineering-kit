@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.7.5
+
+- Starting or finishing a story across projects, creating a pull request and checking delivery now take fewer repeated Azure DevOps requests.
+- Review comments on identical file paths in different repositories now show the code from the correct repository. Repeated references to the same PR share one read.
+- `dpek pr create` stops before publishing when all changes are local and the branch has no commits ahead of the known target.
+- Status, test selection and guideline checks preserve the Git index when Git refreshes file timestamps.
+
 ## 1.7.4
 
 - Show functional PR tests as a table of scenarios, observed results and evidence. Link Azure pipeline logs and distinguish a scenario verdict from the full run.

@@ -206,8 +206,11 @@ export async function getStatus(ctx: Ctx, o: {
   const story = storyId ? { id: storyId, title: wi?.title ?? (setTitle || "(unknown)"), state: wi?.state ?? "?" } : null;
 
   const pr = active ?? done;
-  o.onDelivery?.({ client, read, listed: pr, detail: active ? sel?.pr : undefined, checksRead: !!sel && !changedPr, threadsRead: !!threads && !changedPr });
   const verified = sel && (changedPr ? { builds: [], uncertain: true } : await summaryBuilds(client, sel));
+  o.onDelivery?.({
+    client, read, listed: pr, detail: active ? sel?.pr : undefined, checksRead: !!sel && !changedPr, threadsRead: !!threads && !changedPr,
+    sourceHead: sel?.source === branch ? verified?.sourceHead : undefined,
+  });
   const latest = latestPerDefinition(verified?.builds ?? []);
   const result = checksOf(latest);
   const warning = verified && summaryWarning(verified);

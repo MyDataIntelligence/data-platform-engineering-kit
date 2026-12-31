@@ -48,7 +48,7 @@ import { impactWarning } from "./prImpact.js";
 import { cutElsewhereNote, derivedNote, targetFor } from "./baseBranch.js";
 import { knownPrTarget, rememberPrTarget, sawActivePr } from "./prTarget.js";
 import { fullDescription, lostRestLine, overflowNotVerified, postOverflow, requireYesComment, writeDescription } from "./prWrite.js";
-import { PLAIN_PATHS } from "./gitx.js";
+import { hasWorkToCommit, PLAIN_PATHS } from "./gitx.js";
 import { spawnSync } from "./proc.js";
 
 export interface CreateOpts {
@@ -232,6 +232,9 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   let title = prTitle({ given: o.title, pattern: team?.pullRequest?.title, storyId: wi, storyTitle: wiTitle, branch, firstCommit: commits[0]?.subject, summary: summaryLine });
 
   const existing = await existingP;
+  // A new PR publishes commits only. No known base is different from a verified empty range.
+  if (!existing && !o.dryRun && !trace.dryRun && !reuse?.source && expectedHead && base === expectedHead && hasWorkToCommit(root))
+    throw new DpekError(`no commits ahead of '${target}' locally. A PR would omit your local changes. Check the target and refresh its ref if stale. For tested edits all in scope, use dpek commit --pr --subject "<what>" only if authorized. Nothing pushed or created.`);
   // A retry that leaves an existing draft alone does not publish it. Explicitly making it ready still checks the gate.
   const staysDraft = o.draft ?? existing?.isDraft;
   // what dpek remembers on the existing PR (one read, beside the story's links): the criteria block taken out of this PR stays out

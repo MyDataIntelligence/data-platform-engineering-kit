@@ -20,6 +20,7 @@ export interface DeliverySnapshot {
   read: boolean;
   listed?: PullRequest;
   detail?: PullRequest;
+  sourceHead?: string;
   checksRead: boolean;
   threadsRead: boolean;
 }
@@ -72,7 +73,7 @@ async function delivery(ctx: Ctx, expected?: string) {
   const online = status.signedIn && status.reachable !== false;
   const [detail, origin] = await Promise.all([
     online ? verifiedDetail(snap, branch) : undefined,
-    online ? headCommit(snap.client, { source: branch }) : undefined,
+    online ? snap.sourceHead ?? headCommit(snap.client, { source: branch }) : undefined,
   ]);
   const head = local.head;
   if (freshBranchRef(local.root) !== branchRef(branch) || head !== freshRefSha(local.root, "HEAD"))

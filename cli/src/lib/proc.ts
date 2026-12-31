@@ -33,19 +33,23 @@ export function withHidden(args: unknown[]): unknown[] {
  * The arguments every child process of dpek starts with: hidden, and without the repository variables (dbt deps, a test
  * command or a hook may run git).
  */
-const prepared = (args: unknown[]): unknown[] => nonInteractive(withHidden(withGitSignIn(withGitEnvironment(oneShellLine(args)))));
+const prepared = (args: unknown[]): unknown[] => nonInteractive(withHidden(withGitOptions(withGitEnvironment(oneShellLine(args)))));
 
-/** A network git call (fetch, push, ...) to Azure DevOps with the setting on: dpek's own token in its environment (gitSignIn.ts). */
-function withGitSignIn(args: unknown[]): unknown[] {
+/** Per Git child: optional index updates off for reads, and sign-in for Azure DevOps (gitSignIn.ts). */
+function withGitOptions(args: unknown[]): unknown[] {
   const [cmd, list] = args;
   if (cmd !== "git" || !Array.isArray(list)) return args;
   const at = args.length > 2 ? args.length - 1 : args.length; // after withGitEnvironment the options are always last
   const o = (args[at] && typeof args[at] === "object" && !Array.isArray(args[at]) ? args[at] : {}) as { cwd?: string; env?: NodeJS.ProcessEnv };
   const words = list.map(String);
-  if (words.find((w, i) => !w.startsWith("-") && !(i > 0 && (words[i - 1] === "-c" || words[i - 1] === "-C"))) === "push") dropAdoCacheAfterPush(); // adoCache.ts
+  const sub = words.find((w, i) => !w.startsWith("-") && !(i > 0 && (words[i - 1] === "-c" || words[i - 1] === "-C")));
+  if (sub === "push") dropAdoCacheAfterPush(); // adoCache.ts
+  const read = sub === "status" || sub === "diff";
   const extra = gitSignInEnv(o.cwd, words, o.env ?? process.env);
-  if (!extra) return args;
-  return [...args.slice(0, at), { ...o, env: { ...(o.env ?? process.env), ...extra } }];
+  if (!extra && !read) return args;
+  const env = { ...(o.env ?? process.env), ...extra };
+  if (read) env.GIT_OPTIONAL_LOCKS = "0";
+  return [...args.slice(0, at), { ...o, env }];
 }
 
 /**
