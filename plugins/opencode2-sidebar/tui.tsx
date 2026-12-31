@@ -3,7 +3,7 @@
 // or on manual refresh. Pictures read local facts only on demand. No model or extra work while a tab is hidden.
 import { budgetEditor } from "./budget.ts"
 import { overviewControls } from "./overview.tsx"
-import { activity, overview, savedBudget, savedTasks, taskDetails, type ChatBudget } from "./summary.ts"
+import { activity, allowOnce, overrideHint, overview, savedBudget, savedTasks, taskDetails, type ChatBudget } from "./summary.ts"
 import { createExplorer } from "./explore.ts"
 import { pageControls } from "./pages.tsx"
 import type { Page } from "./panel.ts"
@@ -759,7 +759,37 @@ export default Plugin.define({
       if (!view.filesOpen) toggle("filesOpen")
       openPage(id)
     }
-    type Info = ReturnType<typeof overview>
+    const permissionFor = (id: string) => {
+      const requests = data.session.permission.list(id)
+      return requests?.length === 1 && requests[0].sessionID === id ? requests[0] : undefined
+    }
+    const actionFor = (id: string) => {
+      const b = factsOf(id)?.budget
+      if (b?.stopped) return { kind: "budget", label: b.progress ? "Budget bereikt" : "Budget onbekend", next: "Wijzig limiet" } as const
+      if (permissionFor(id)) return { kind: "permission", label: "Toestemming", next: "Bekijk aanvraag" } as const
+      if (data.session.status(id) === "running" || data.session.form.list(id)?.length || data.session.permission.list(id)?.length) return
+      const hint = overrideHint(data.session.message?.list(id) ?? [])
+      if (hint) return { kind: "hint", ...hint, next: "Bekijk override" } as const
+    }
+    const overviewOf = (id: string) => {
+      const info = overview(state(), agentOf(id), factsOf(id)?.tasks)
+      const action = actionFor(id)
+      if (!action) return { ...info, action }
+      const primary = { mark: "⏸", text: action.kind === "hint" ? "Override · " + action.label : action.label + " · " + action.next, tone: "warning" as const }
+      return { ...info, action, primary, issue: undefined, build: undefined, job: undefined, next: "Open paneel" }
+    }
+    type Info = ReturnType<typeof overviewOf>
+    const inspectAction = async (id: string, action: NonNullable<Info["action"]>) => {
+      const dir = curDir()
+      if (!isCurrent(dir, id) || JSON.stringify(actionFor(id)) !== JSON.stringify(action)) return
+      if (action.kind === "budget") return editBudget(id)
+      if (action.kind === "hint") return context.ui.dialog.alert({ title: "Eenmalige uitzondering", message: action.detail })
+      const current = () => isCurrent(dir, id) && actionFor(id)?.kind === "permission" ? permissionFor(id) : undefined
+      const result = await allowOnce(id, current,
+        message => context.ui.dialog.confirm({ title: "Deze aanvraag één keer toestaan?", message }),
+        requestID => context.client.permission.reply({ sessionID: id, requestID, decision: "once" }))
+      if (result) context.ui.toast.show({ message: result === "expired" ? "Aanvraag gewijzigd. Controleer de huidige aanvraag." : "Bekijk de volledige aanvraag in OpenCode." })
+    }
     const runOf = (info: Info) => info.issue?.kind === "build" ? info.issue.build : info.build
     const buildLink = (info: Info) => {
       const id = runOf(info)?.buildId
@@ -767,6 +797,7 @@ export default Plugin.define({
     }
     // A linked headline goes to the exact run. The next step opens its timeline inside OpenCode.
     const inspectOverview = (id: string, info: Info) => {
+      if (info.action) return void inspectAction(id, info.action).catch(fail("de aanvraag bekijken"))
       const url = buildLink(info)
       if (url) return openUrl(url, "de pipeline-run")
       if (info.build) return void showRun(id, info.build)
@@ -800,7 +831,7 @@ export default Plugin.define({
       append: "sidebar.content",
       render: (props) => {
         const agent = createMemo(() => agentOf(props.sessionID))
-        const info = createMemo(() => overview(state(), agent(), factsOf(props.sessionID)?.tasks))
+        const info = createMemo(() => overviewOf(props.sessionID))
         const issue = () => info().issue
         const primary = () => info().primary
         const inspectNow = () => inspectOverview(props.sessionID, info())
@@ -907,7 +938,7 @@ export default Plugin.define({
     context.ui.slot({
       append: "session.composer.top",
       render: (props) => {
-        const info = createMemo(() => overview(state(), agentOf(props.sessionID), factsOf(props.sessionID)?.tasks))
+        const info = createMemo(() => overviewOf(props.sessionID))
         return (
           <Composer info={info()} columns={cols()} inspect={() => inspectOverview(props.sessionID, info())}
             open={() => openPage(props.sessionID)} fresh={() => void startChat(props.sessionID)} />
@@ -931,7 +962,7 @@ export default Plugin.define({
         const narrow = () => props.width < 54
         // the numbers stay next to the names, also on a wide screen
         const pathWidth = () => Math.min(36, Math.max(16, width() - 18))
-        const details = createMemo(() => overview(state(), agentOf(props.sessionID), factsOf(props.sessionID)?.tasks))
+        const details = createMemo(() => overviewOf(props.sessionID))
         const issue = () => details().issue
         const builds = () => buildsToList(state()?.checks).filter(p =>
           !narrow() || !p.buildId || p.buildId !== runOf(details())?.buildId || (!issue() && details().next !== "Controleer de build"))

@@ -61,8 +61,8 @@ export function budgetEditor(ui: Plugin.Context["ui"], run: (dir: string, args: 
         const old = kind === "month" ? month : percent ? budget?.limit : budget?.limitUsd
         const description = kind === "month"
           ? "Je eigen maandbedrag in USD, voor alle gesprekken. Bestaande dollargrenzen blijven gelijk."
-          : percent ? "Percentage van je maandelijkse Copilot-tegoed, alleen voor dit gesprek."
-          : `Alleen voor dit gesprek. Je maandbudget is ${amount(month!, true)}. Het gemeten verbruik blijft staan.`
+          : percent ? "Bij dit percentage van je Copilot-tegoed stopt deze chat. Verhoog hier de limiet om verder te gaan."
+          : `Deze chat stopt bij dit bedrag. Je maandbudget is ${amount(month!, true)}. Het gemeten verbruik blijft staan.`
         while (here()) {
           const raw = await ui.dialog.prompt({
             title: kind === "month" ? "Maandbudget in USD" : percent ? "Chatlimiet in %" : "Chatlimiet in USD",

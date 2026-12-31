@@ -6,7 +6,7 @@
 // One small JSON file per folder in the user's dpek config folder (<config home>/sessions/<key>.json, never in a work folder,
 // so no editor sees a change): written when a turn ends, after a compaction, when the context passed another 10K tokens within
 // a turn, and when another top-level session of this folder starts. Subagent
-// sessions (with a parent) are not counted. No process is started, no network is used.
+// sessions (with a parent) are not counted. The separate model hook calls the CLI only for chats with a budget.
 // Two more, so the CLI finds the right chat and the user hears in time that a new chat saves costs:
 // - <config home>/sessions/last-dpek-call.json: which chat (and its folder) just started a dpek command, so a dpek run in a
 //   sister repository or another worktree reads the size of the chat that started it, not of the folder it runs in;
@@ -34,6 +34,7 @@
 //   that moved to another folder, whose events every folder's plugin sees, gets each of them once.
 // - <config home>/plugin-errors.log: the first error per event type that a handler of a dpek plugin threw (once per server
 //   start; the event is skipped and the loop goes on), so a part that does nothing after an opencode change shows why.
+import { execFile } from "./lib/hidden-process.js";
 import { negative, prefKey } from "./lib/preferences.mjs";
 import { configHome, dpekOff, dpekSwitch, modeFile, notePrefs, notTheUser, read } from "./lib/observations.mjs";
 export { configHome, dpekOff, dpekSwitch, modeFile, notePrefs, prefsFile } from "./lib/observations.mjs";
@@ -371,6 +372,7 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
       if (type === "session.usage.updated" && ourChildren.has(id) && num(data.cost) > 0 && state.current) {
         childCost.set(id, num(data.cost));
         state.current.subagentCostUsd = [...childCost.values()].reduce((x, y) => x + y, 0);
+        if (existsSync(join(configHome(env), "sessions", `budget-${state.current.sessionID}.json`))) save();
       }
       return;
     }
@@ -489,7 +491,10 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
         save();
       }
     } else if (type === "session.usage.updated") {
-      if (num(data.cost) > 0) s.costUsd = num(data.cost);
+      if (num(data.cost) > 0) {
+        s.costUsd = num(data.cost);
+        if (existsSync(join(configHome(env), "sessions", `budget-${id}.json`))) save();
+      }
     } else if (type === "session.compaction.ended") {
       s.compactions = num(s.compactions) + 1;
       save();
@@ -522,6 +527,53 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
   };
 }
 
+/** A budget belongs to the top-level chat. A resumed subagent may predate this plugin instance. */
+export function budgetGuard(directory, session, env = process.env, run = execFile) {
+  const parents = new Map();
+  const pending = new Map();
+  const home = configHome(env);
+  const retry = "DPEK kan het chatbudget niet controleren. Probeer opnieuw of wijzig het via /dpek-budget.";
+  const check = (id) => new Promise((resolve, reject) => {
+    const options = { cwd: directory, timeout: 20000, shell: process.platform === "win32", env: { ...env, OPENCODE_SESSION_ID: id, DPEK_NO_UPDATE: "1" } };
+    run("dpek", ["budget", "check", "--session", id, "--json"], options, (err, stdout) => {
+      try {
+        if (!err) return resolve(JSON.parse(stdout).budget);
+      } catch {
+        // Never expose process output to the chat.
+      }
+      reject(new Error(retry));
+    });
+  });
+  return async ({ sessionID }) => {
+    let id = sessionID;
+    const visited = new Set();
+    while (true) {
+      if (typeof id !== "string" || !/^[\w-][\w.-]{0,79}$/.test(id) || visited.has(id)) throw new Error(retry);
+      visited.add(id);
+      if (!parents.has(id)) {
+        const info = await session.get({ sessionID: id });
+        parents.set(id, info.parentID);
+      }
+      if (!parents.get(id)) break;
+      id = parents.get(id);
+    }
+    const scoped = join(home, "sessions", `budget-${id}.json`);
+    const saved = existsSync(scoped) ? read(scoped) : read(budgetFile(directory, env));
+    if (saved?.sessionID === id && saved.off) return;
+    if (saved?.sessionID !== id && !existsSync(scoped) && !(read(join(home, "settings.json"))?.chatBudgetPercentOfMonthlyCopilot > 0)) return;
+    // Concurrent title and primary requests share a reading, never reuse it on a later step.
+    if (!pending.has(id)) pending.set(id, check(id).finally(() => pending.delete(id)));
+    const b = await pending.get(id);
+    if (!b || b.sessionID !== id) throw new Error(retry);
+    if (b.off) return;
+    if (b.reached === b.limit || b.state?.level === "reached") {
+      const limit = b.limitUsd ? "$" + b.limitUsd : b.limit + "%";
+      throw new Error(`DPEK: chatbudget van ${limit} bereikt. Verhoog de limiet via /dpek-budget of schakel de bewaking voor deze chat uit.`);
+    }
+    if (!["ok", "warning"].includes(b.state?.level)) throw new Error(retry);
+  };
+}
+
 export default {
   id: "dpek-session-size",
   setup: async (ctx) => {
@@ -531,6 +583,13 @@ export default {
     const notify = (sessionID, text, description = "dpek: a new chat saves costs") =>
       void Promise.resolve(ctx.session && ctx.session.synthetic && ctx.session.synthetic({ sessionID, text, description, resume: false })).catch(() => {});
     const t = tracker(directory, process.env, () => Date.now(), notify, { chatLine: chatLineShows(ctx && ctx.app && ctx.app.version) });
+    if (ctx.session?.hook && ctx.session.get) {
+      try {
+        await ctx.session.hook("model.request", budgetGuard(directory, ctx.session));
+      } catch (e) {
+        notePluginError("dpek-session-size", { type: "model.request" }, e);
+      }
+    }
     const events = ctx.event.subscribe();
     void (async () => {
       try {

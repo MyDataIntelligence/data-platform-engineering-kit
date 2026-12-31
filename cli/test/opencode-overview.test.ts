@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { activity, budgetSummary, composerParts, meter, overview, savedBudget, savedTasks, taskDetails } from "../../plugins/opencode2-sidebar/summary.ts";
+import { allowOnce, overrideHint, activity, budgetSummary, composerParts, meter, overview, savedBudget, savedTasks, taskDetails } from "../../plugins/opencode2-sidebar/summary.ts";
 import { actions, agentLine, chipLine, storyLink, type Sidebar } from "../../plugins/opencode2-sidebar/view.ts";
 import { budgetFile } from "../src/lib/budget.js";
 import { pointerFile } from "../src/lib/todo.js";
@@ -150,5 +150,36 @@ describe("last known chat budget in OpenCode", () => {
     expect(await savedBudget(home, folder, "../ses_a")).toBeUndefined();
     writeFileSync(saved, JSON.stringify({ ...dollars, off: true }));
     expect(await savedBudget(home, folder, "ses_a")).toBeUndefined();
+  });
+});
+
+describe("actions for an unresolved block", () => {
+  const turn = (command: string, text: string) => ({ type: "assistant", content: [
+    { type: "tool", name: "shell", state: { status: "completed", input: { command }, content: [{ type: "text", text }] } },
+  ] });
+  const blocked = turn("dpek commit --subject demo", "dpek: not committed: guideline violation\n  skip only this check: dpek commit --subject demo --skip-hooks guidelines");
+  it("only explains the actual option from the recent blocked DPEK tool", () => {
+    expect(overrideHint([blocked, { type: "idle" }])?.detail).toContain("--skip-hooks guidelines");
+    expect(overrideHint([blocked, { type: "user" }])).toBeUndefined();
+    expect(overrideHint([blocked, turn("dpek commit", "success")])).toBeUndefined();
+    expect(overrideHint([turn("dpek commit", "dpek: not committed: secrets --skip-hooks check")])).toBeUndefined();
+    expect(overrideHint([turn("echo dpek commit", "dpek: not committed: --skip-hooks check")])).toBeUndefined();
+    expect(overrideHint([turn("dpek preflight --apply", 'dpek: workspace is TEST. Blocked: after the user\'s "ga door"/"override" for this run, again with --force')])?.detail).toContain("--force");
+    const refusal = 'dpek: Blocked: deleting work items needs the user\'s go for this one delete. After "ga door"/"override" run again with --override.';
+    expect(overrideHint([turn("dpek workitem delete --id 123", refusal)])?.detail).toContain("--override");
+    expect(overrideHint([turn("dpek fabric delete --workspace PRD", refusal)])).toBeUndefined();
+    expect(overrideHint([turn("dpek workitem delete --id 123", refusal + " Refused: protected branch")])).toBeUndefined();
+  });
+
+  it("requires a fresh confirmation for exactly one permission and rejects stale requests", async () => {
+    const ids: string[] = [];
+    let request = { sessionID: "ses_a", id: "p1", action: "read", resources: ["foo.txt"] };
+    const reply = async (id: string) => { ids.push(id); };
+    await allowOnce("ses_b", () => request, async () => true, reply);
+    await allowOnce("ses_a", () => request, async () => false, reply);
+    await allowOnce("ses_a", () => request, async () => { request = { ...request, id: "p2" }; return true; }, reply);
+    expect(ids).toEqual([]);
+    await allowOnce("ses_a", () => request, async message => message.includes("foo.txt"), reply);
+    expect(ids).toEqual(["p2"]);
   });
 });
