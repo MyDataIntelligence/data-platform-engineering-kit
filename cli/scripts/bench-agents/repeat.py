@@ -428,6 +428,9 @@ def component_trial(args):
                     print("The candidate CLI includes both OpenCode run-state plugins. See --json for digests.")
                 if "story_pr" in data:
                     print("The candidate CLI includes both story-pr templates. See --json for digests.")
+                if "opencode_plugins" in data:
+                    print(f"The candidate CLI includes {len(data['opencode_plugins'])} OpenCode plugin files."
+                          " See --json for digests.")
                 for arm, totals in data["arms"].items():
                     print(f"{arm}: {totals['full']} passed and {totals['technical']} delivered in verified pairs. "
                           f"Across {totals['attempts']} attempts, {totals['failures_in_all_attempts']} conversations "
@@ -463,7 +466,8 @@ def component_trial(args):
     check_client(targets.CLIENT_VERSION)
     with baseline(args.baseline, args.tarball) as previous:
         with components.pair(args.component, previous, current, include_run_state=args.include_run_state,
-                             include_story_pr=args.include_story_pr) as (left, right, manifest):
+                             include_story_pr=args.include_story_pr,
+                             include_opencode_plugins=args.include_opencode_plugins) as (left, right, manifest):
             kits = {"A": run.kit_info(left), "P": run.kit_info(right)}
             components.verify_manifest(args.component, manifest, kits, BASE_KIT)
             if args.check:
@@ -509,6 +513,8 @@ def parse_args(argv=None):
                         help="Include both OpenCode run-state plugins with the CLI in a component check or run")
     parser.add_argument("--include-story-pr", action="store_true",
                         help="Include both story-pr templates with the CLI in a component check or run")
+    parser.add_argument("--include-opencode-plugins", action="store_true",
+                        help="Include the supported OpenCode plugin files with the CLI in a component check or run")
     parser.add_argument("--output", type=Path, help="Fresh main result directory")
     parser.add_argument("--retry", nargs=4, metavar=("MAIN_DIR", "CASE", "MODEL", "REP"),
                         help="With --run, retry one original infrastructure block")
@@ -517,9 +523,9 @@ def parse_args(argv=None):
     source.add_argument("--baseline", type=Path, help="Locally unpacked pinned baseline kit")
     source.add_argument("--tarball", type=Path, help="Use an existing pinned 1.4.0 npm tarball")
     args = parser.parse_args(argv)
-    if (args.include_run_state or args.include_story_pr) and not (args.component and (args.run or args.check)):
-        option = "--include-run-state" if args.include_run_state else "--include-story-pr"
-        parser.error(f"{option} is only for --component with --check or --run")
+    for name in ("include_run_state", "include_story_pr", "include_opencode_plugins"):
+        if getattr(args, name) and not (args.component and (args.run or args.check)):
+            parser.error(f"--{name.replace('_', '-')} is only for --component with --check or --run")
     if args.component and (args.round is not None or args.status or args.view):
         parser.error("--component is separate from main rounds, collection status and release charts")
     if args.json and not args.assess:
