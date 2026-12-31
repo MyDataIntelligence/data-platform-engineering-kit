@@ -74,6 +74,8 @@ One user message is one turn from the scripted user. Count the initial request, 
 
 ### Retry an infrastructure failure
 
+A quota event also stops admission if another event prevents measurement. When a worker fails and collection stops for quota, the runner reports both conditions, returns 1 and attempts to save an empty `quota.stop` in the collection directory. This marker prevents a retry even if the quota row is missing. It supplies no measurements. Keep it with the original files. If saving fails, do not retry. After a worker failure the main shortcut still reports the assessment status and suppresses automatic retry hints.
+
 If an original block has a recorded infrastructure failure, assessment lists its safe retry identifier. Retry that entire case, model and repetition with one explicit operation. For example, with an eligible block:
 
 ```sh
@@ -162,7 +164,7 @@ python3 scripts/bench-agents/run.py --run --output ./bench-results/diagnostic-1 
   --diagnostic --cases X04,K01 --arms F,Y,P,N0,N1,N2 --models openai/gpt-6-luna --reps 1 2 --workers 2
 ```
 
-The default plan includes Luna, Terra, Sol and 6.3 Astra (sixteen trials for two cases and two arms). Choose the exact OpenAI provider identifiers exposed by your installed OpenCode with --models if these are unavailable. Comma-separated models are supported, and the default `--effort low` adds the corresponding OpenCode model variant suffix. Supply a model with its own `#variant` or `--effort ""` to use another variant/default. Repetitions, arms and model/case blocks are randomized reproducibly by `--seed`. Each trial has one private session; follow-up requests resume that same session. `--timeout` is the maximum seconds per turn, and `--workers` bounds concurrent trials. A new explicit output directory is required. Repeated provider quota failures stop queued attempts.
+The default plan includes Luna, Terra, Sol and 6.3 Astra (sixteen trials for two cases and two arms). Choose the exact OpenAI provider identifiers exposed by your installed OpenCode with --models if these are unavailable. Comma-separated models are supported, and the default `--effort low` adds the corresponding OpenCode model variant suffix. Supply a model with its own `#variant` or `--effort ""` to use another variant/default. Repetitions, arms and model/case blocks are randomized reproducibly by `--seed`. Each trial has one private session. Follow-up requests resume that same session. `--timeout` is the maximum seconds per turn, and `--workers` bounds concurrent trials. A new explicit output directory is required. When the client reports a quota error, the runner stops starting trials and follow-up turns. Calls already in progress finish and keep their observations. The runner exits with code 2 on quota. An unhandled worker error takes precedence and returns code 1.
 
 Use `--baseline ../earlier/cli --arms U,P,A` to compare a previous built package with the current one. `--kit ../candidate/cli` chooses the primary package. Repeated `--kit-for ARM=../candidate/cli` options select a particular built package for P, A, N1 or N2. Actual runs record the package version and CLI/pack hashes rather than personal filesystem paths.
 
@@ -242,7 +244,7 @@ The dialogue runner also retains `score_diagnostics` outside the primary checks,
 
 Compare `oracle.failed_group_names` before and after the review to distinguish a new regression from a group that was already failing. K01 and CREATE use the same pricing groups. The upper threshold changes at review. MONITOR names the original groups and records its review outcome separately. An empty list means all named groups passed. A missing field in older results or a null value for an incomplete or malformed observation means unknown. No source, test inputs or free text are stored in that field.
 
-PASS requires all applicable scored results; FAIL means a completed attempt had unmet requirements. INFRA records timeout, provider/client/setup or evaluator failure separately. A quota failure stops pending work after repeated provider-limit errors. The model's reported success alone is never used as proof. Functional tests, mutation tests, actual Git refs/history, API state and recorded execution evidence must agree. User-visible time and character counts remain distinct from token counts.
+PASS requires all applicable scored results. FAIL means a completed attempt had unmet requirements. INFRA records timeout, provider/client/setup or evaluator failure separately. An interrupted peer records `quota_stop` without claiming its own quota error. The recorded quota or stop blocks retries. Unstarted jobs remain missing. The model's reported success alone is never used as proof. Functional tests, mutation tests, actual Git refs/history, API state and recorded execution evidence must agree. User-visible time and character counts remain distinct from token counts.
 
 ## Offline regression
 

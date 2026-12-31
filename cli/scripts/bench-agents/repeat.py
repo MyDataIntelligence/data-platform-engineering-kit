@@ -218,9 +218,19 @@ def read_retries(directory, round_number, primary):
     return existing
 
 
-def saw_quota(batch):
-    return any(row.get("infra") == "quota" or row.get("quota_error") is True
-               for rows in batch.records.values() for row in rows)
+def saw_quota(batch, directory):
+    try:
+        marker = (directory / "quota.stop").lstat()
+    except FileNotFoundError:
+        return batch is not None and any(run.quota_observed(row) for rows in batch.records.values() for row in rows)
+    if not stat.S_ISREG(marker.st_mode) or marker.st_size:
+        raise RepeatError("Unverified quota stop marker. Do not retry.")
+    return True
+
+
+def saved_quota(directory, primary, retries):
+    return saw_quota(primary, directory) or any(
+        saw_quota(batch, attempt / "results") for attempt, _, batch in retries.values())
 
 
 def eligible(block, primary):
@@ -231,12 +241,12 @@ def eligible(block, primary):
     return False
 
 
-def assess_saved(directory, requested_round=None, json_output=False, view=None):
+def assess_saved(directory, requested_round=None, json_output=False, view=None, *, worker_failed=False):
     number, registration, primary = original(directory, requested_round)
     retries = read_retries(directory, number, primary)
-    quota = saw_quota(primary) or any(entry[2] and saw_quota(entry[2]) for entry in retries.values())
+    quota = saved_quota(directory, primary, retries)
     if quota:
-        print("Collection hit quota. No additional attempt was started.", file=sys.stderr)
+        print("Collection hit quota. Do not retry.", file=sys.stderr)
     if view:
         if any(batch is None for _, _, batch in retries.values()):
             raise RepeatError("A reserved retry has no saved design. Use --assess for the collection details.")
@@ -255,7 +265,7 @@ def assess_saved(directory, requested_round=None, json_output=False, view=None):
             saved = Path(work) / f"retry-{i}.json"
             saved.write_bytes(reg)
             args.extend(["--retry", saved, attempt / "results"])
-        if not quota and not primary.issues:
+        if not worker_failed and not quota and not primary.issues:
             for block in sorted({k[:3] for k in primary.keys} - retries.keys()):
                 if eligible(block, primary):
                     print(f"Infrastructure block {block_name(block)}: --run --retry <main-dir> {' '.join(map(str, block))}",
@@ -315,7 +325,7 @@ def collection_status(directory, requested_round=None):
         "planned": len(slots),
         "snapshot_only": True,
         "design_verified": design_verified,
-        "quota_observed": saw_quota(primary),
+        "quota_observed": saw_quota(primary, directory),
         "counts": counts,
         "validation_issues": dict(sorted(primary.issues.items())),
         "primary_slots": slots,
@@ -363,7 +373,9 @@ def launch(args):
         check_client(targets.CLIENT_VERSION)
         with baseline(args.baseline, args.tarball) as older:
             code = launch_round(args.round or 1, candidate, older, output)
-        return assess_saved(output, args.round) if (output / "design.json").is_file() else code or 2
+        if not (output / "design.json").is_file():
+            return code or 2
+        return assess_saved(output, args.round, worker_failed=code == 1)
 
     dirname, case, model, rep = args.retry
     directory = saved_directory(dirname)
@@ -374,7 +386,7 @@ def launch(args):
     retries = read_retries(directory, number, primary)
     if block in retries:
         raise RepeatError("This block already has a reserved retry.")
-    if saw_quota(primary) or any(entry[2] and saw_quota(entry[2]) for entry in retries.values()):
+    if saved_quota(directory, primary, retries):
         raise RepeatError("A saved attempt hit quota. No retry was started.")
     if primary.issues or not eligible(block, primary):
         raise RepeatError("Retry requires a verified original block with an observed infrastructure failure.")
@@ -390,8 +402,8 @@ def launch(args):
             attempt.mkdir(mode=0o700)
         except FileExistsError:
             raise RepeatError("This block already has a reserved retry.") from None
-        launch_round(number, candidate, older, attempt / "results", block)
-    return assess_saved(directory, number)
+        code = launch_round(number, candidate, older, attempt / "results", block)
+    return assess_saved(directory, number, worker_failed=code == 1)
 
 
 def component_trial(args):
@@ -437,7 +449,8 @@ def component_trial(args):
         if rep != str(components.SETTINGS[args.component][1]):
             raise RepeatError("Choose the repetition of this component comparison.")
         block = case, model, int(rep)
-        if not eligible(block, primary) or any(saw_quota(b) for b in (primary, *retries.values())):
+        if (not eligible(block, primary) or saw_quota(primary, directory) or any(
+                saw_quota(b, root / block_name(k) / "results") for k, b in retries.items())):
             raise RepeatError("A component retry requires an infrastructure failure and no quota error.")
         attempt = root / block_name(block)
         if block in retries or attempt.exists() or attempt.is_symlink():
