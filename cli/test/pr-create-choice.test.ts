@@ -109,6 +109,30 @@ describe("PR creation on a branch with multiple targets", () => {
     expect(t.errs.join(" ")).toMatch(/fetch|multiple|more than one/i);
   });
 
+  it.each(["unstaged", "staged", "untracked"])("stops a new PR before any push or write when all work is %s", async kind => {
+    const t = setup(() => [], false, false);
+    if (kind === "staged") sh(t.dir, ["add", "README.md"]);
+    if (kind === "untracked") {
+      sh(t.dir, ["restore", "README.md"]);
+      write(t.dir, "orders.txt", "Approved orders\n");
+    }
+    const before = t.refs();
+    expect(await t.run("create", "main", "--draft")).toBe(1);
+    expect(t.writes()).toEqual([]);
+    expect(t.refs()).toEqual(before);
+    expect(t.errs.join(" ")).toMatch(/no commits ahead.*local changes.*dpek commit --pr/i);
+  });
+
+  it("allows a new PR for a committed change and leaves unrelated edits local", async () => {
+    const t = setup(() => [], false, false);
+    sh(t.dir, ["commit", "-am", "report"]);
+    write(t.dir, "orders.txt", "Keep this local\n");
+    expect(await t.run("create", "main"), t.errs.join(" ")).toBe(0);
+    expect(t.writes()[0].method).toBe("POST");
+    expect(sh(t.bare, ["rev-parse", source])).toBe(sh(t.dir, ["rev-parse", "HEAD"]));
+    expect(sh(t.dir, ["status", "--porcelain"])).toContain("?? orders.txt");
+  });
+
   it("keeps a first push to a new branch at one PR list request", async () => {
     const t = setup(() => [], false, false);
     expect(await t.run("commit"), t.errs.join(" ")).toBe(0);
