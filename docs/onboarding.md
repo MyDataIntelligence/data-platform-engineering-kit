@@ -145,9 +145,22 @@ Copilot (`~/.copilot/hooks/dpek.json`); `--project` writes them into the reposit
   When you run `dpek wait --branch topic` yourself, the CLI asks for a PR number if the choice
   is ambiguous or the selected PR changes target during the wait.
 
-opencode needs no hooks: its dpek plugins do the same (a follow-up while the goal is open, `dpek-watch.js` for the
-context of a new chat and the pipeline after a push). Codex asks once to trust the new hooks (`/hooks`). Off for one shell:
+OpenCode uses its DPEK plugins for goal follow-ups and project context. After a push, the automatic pipeline watcher
+can send a passive status update during the turn. It stops when the turn ends, fails or is interrupted. A late
+pipeline result cannot restart the chat. Separate monitors you started explicitly can outlive a turn. Codex asks once to trust the new hooks (`/hooks`). Off for one shell:
 `DPEK_HOOKS=off`; off for good: `dpek hooks remove`; what is on: `dpek hooks status`.
+
+### Stop or transfer an OpenCode conversation
+
+Use **Stop** above the input, **Stop gesprek** in the sidebar or `/dpek-stop`. Confirm to cancel pending messages,
+interrupt the session and its subagents, and stop their OpenCode jobs and linked local watchers. Other chats and
+external pipelines keep running. **Hervat** enables new messages again. It does not restart cancelled work.
+
+**+ Overdracht** prepares a summary and checks that the original conversation has stopped before sending the
+first message in the new chat. Handle any queued user messages first. The original conversation retains a
+summary of what stopped, available usage figures and **Open vervolg** with an `opencode --session` command.
+OpenCode costs are estimates. Copilot account usage can include activity in other chats.
+**+ Nieuw** opens an empty conversation and leaves the original running.
 
 ### The DPEK panel in opencode 2
 

@@ -47,10 +47,11 @@ export function overviewControls(context: Plugin.Context, color: (t: Tone) => Pl
       : date.toLocaleDateString("nl-NL")
     return " · " + format
   }
-  const Chats = (p: { inline?: boolean; start: (transfer: boolean) => void }) => (
+  const Chats = (p: { inline?: boolean; stopped?: boolean; exit: () => void; start: (transfer: boolean) => void }) => (
     <box paddingTop={1} flexDirection={p.inline ? "row" : "column"} gap={p.inline ? 2 : 0} flexWrap="wrap">
       <box onMouseUp={() => p.start(false)}><text fg={link}>+ Nieuw gesprek (leeg)</text></box>
-      <box onMouseUp={() => p.start(true)}><text fg={link}>↗ Verder met overdracht</text></box>
+      <Show when={!p.stopped}><box onMouseUp={() => p.start(true)}><text fg={link}>↗ Verder met overdracht</text></box></Show>
+      <box onMouseUp={p.exit}><text fg={p.stopped ? link : color("warning")}>{p.stopped ? "▷ Hervat gesprek" : "■ Stop gesprek"}</text></box>
     </box>
   )
   const Budget = (p: { budget?: ChatBudget; edit: () => void }) => (
@@ -71,9 +72,10 @@ export function overviewControls(context: Plugin.Context, color: (t: Tone) => Pl
       )}</Show>
     </box>
   )
-  const Composer = (p: { info: Overview; columns: number; inspect: () => void; open: () => void; start: (transfer: boolean) => void }) => {
+  const Composer = (p: { info: Overview; columns: number; exit: () => void; inspect: () => void; open: () => void; start: (transfer: boolean) => void }) => {
     const [width, setWidth] = createSignal(0)
-    const parts = createMemo(() => composerParts(p.info, width() || p.columns - 4))
+    const available = () => width() || p.columns - 4
+    const parts = createMemo(() => composerParts(p.info, available() - (available() >= 48 ? 7 : 0)))
     return (
       <Show when={p.info.issue?.kind !== "waiting"}>
         <box flexDirection="row" alignItems="center" width="100%" gap={1} height={1}
@@ -91,6 +93,7 @@ export function overviewControls(context: Plugin.Context, color: (t: Tone) => Pl
           <box flexShrink={0} onMouseUp={p.open}><text fg={link}>{parts().menu}</text></box>
           <box flexShrink={0} onMouseUp={() => p.start(false)}><text fg={link}>{parts().fresh}</text></box>
           <box flexShrink={0} onMouseUp={() => p.start(true)}><text fg={link}>{parts().transfer}</text></box>
+          <Show when={available() >= 48}><box flexShrink={0} onMouseUp={p.exit}><text fg={color("warning")}>[Stop]</text></box></Show>
         </box>
       </Show>
     )

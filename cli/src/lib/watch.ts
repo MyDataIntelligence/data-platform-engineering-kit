@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "./proc.js";
+import { sessionWatch } from "./sessionWatch.js";
 import { deliver } from "./notifyPolicy.js";
 import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { uptime } from "node:os";
@@ -931,7 +932,7 @@ export function startWatch(
     beat: now,
     repo: root,
     client: detectClient(ctx.env, o.client),
-    session: o.session ?? ctx.env.DPEK_SESSION_ID,
+    session: o.session ?? ctx.env.DPEK_SESSION_ID ?? ctx.env.OPENCODE_SESSION_ID,
   });
   spec.pid = spawner(root, spec.id);
   writeSpec(root, spec);
@@ -962,7 +963,7 @@ function startRunWatch(ctx: Ctx, o: StartOpts, spawner: Spawner, alive: (pid?: n
     beat: now,
     repo: root,
     client: detectClient(ctx.env, o.client),
-    session: o.session ?? ctx.env.DPEK_SESSION_ID,
+    session: o.session ?? ctx.env.DPEK_SESSION_ID ?? ctx.env.OPENCODE_SESSION_ID,
   });
   spec.pid = spawner(root, spec.id);
   writeSpec(root, spec);
@@ -1058,12 +1059,14 @@ export async function runDetached(ctx: Ctx, id: string): Promise<void> {
   if (!spec) throw new DpekError(`watch '${id}' not found`);
   const beat = () => beatSpec(root, id, (ctx.now ?? Date.now)());
   try {
-    if (spec.target) await (await import("./watchRun.js")).runTargetWatch(ctx, spec, { beat });
-    else {
-      const skipTldr = spec.skipTldr || !!agentOf(ctx.env);
-      const result = await runWatch(ctx, spec, { beat });
-      if (!skipTldr) await tldrAfter(ctx, result);
-    }
+    await sessionWatch(ctx, spec.session, async (child) => {
+      if (spec.target) await (await import("./watchRun.js")).runTargetWatch(child, spec, { beat });
+      else {
+        const skipTldr = spec.skipTldr || !!agentOf(ctx.env);
+        const result = await runWatch(child, spec, { beat });
+        if (!skipTldr) await tldrAfter(child, result);
+      }
+    });
   } finally {
     removeOwnSpec(root, id);
   }

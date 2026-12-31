@@ -569,6 +569,9 @@ export function budgetGuard(directory, session, env = process.env, run = execFil
       if (!parents.get(id)) break;
       id = parents.get(id);
     }
+    if (existsSync(join(home, "sessions", `transfer-${id}.json`))) {
+      throw new Error("DPEK: dit gesprek is gestopt. Kies Hervat om hier verder te gaan.");
+    }
     const scoped = join(home, "sessions", `budget-${id}.json`);
     const saved = existsSync(scoped) ? read(scoped) : read(budgetFile(directory, env));
     if (saved?.sessionID === id && saved.off) return;
