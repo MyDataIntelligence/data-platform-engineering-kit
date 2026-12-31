@@ -5,17 +5,18 @@ import { DpekError } from "../lib/errors.js";
 import { trace } from "../lib/trace.js";
 import { cleanUntrusted } from "../lib/untrusted.js";
 import {
-  acceptRule, activeRules, contradictions, explicit, knownScope, feedback, learning, matchesRule, observe, prefsFile, profile,
+  opencodeRuleIds, acceptRule, activeRules, contradictions, explicit, knownScope, feedback, learning, matchesRule, observe, prefsFile, profile,
   question, readPrefs, releaseReplaced, ruleLine, scopeLabel, sessions, syncAgentFiles, withPrefs, writePrefs, type Pref, type Prefs,
 } from "../lib/prefs.js";
 
-export const PREFS_USAGE = `dpek prefs profile [--for <command>] [--json]   (your defaults and proposals, with the number of chats behind each)
+export const PREFS_USAGE = `dpek prefs profile [--for <command>] [--project] [--json]   (your defaults and proposals, with the number of chats behind each)
 dpek prefs mode [ask|auto|off] [--after <2-20>] [--json]   (ask first by default, auto for recognised styles only)
 dpek prefs learn "<feedback>" [--session <id>] [--for <command>] [--json]   (one observation per chat)
 dpek prefs list [--all] [--json]   (your own rules on this PC and the proposals from your chats)
 dpek prefs accept <n> [--json]    (use it as a personal default)
 dpek prefs once <n> [--json]      (only this time, forget the evidence)
 dpek prefs reject <n> [--json]    (never propose it again)
+dpek prefs context --session <id> [agents|skills|both on|off] --json   (OpenCode project context in this checkout)
 dpek prefs scan --stdin --json   (preview a JSON list of user messages without learning)
 dpek prefs add "<rule>"|--stdin [--for <command>] [--json]   (set a preference directly)
 dpek prefs edit <n> "<new words>"|--stdin [--for <command>] [--json]
@@ -63,11 +64,26 @@ function showProfile(ctx: Ctx, p: Prefs, scope?: string) {
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub = "list", ...rest] = argv;
   const { positionals, values: v } = parse(rest, {
-    all: { type: "boolean" }, json: { type: "boolean" }, yes: { type: "boolean" }, for: { type: "string" }, stdin: { type: "boolean" },
+    project: { type: "boolean" }, all: { type: "boolean" }, json: { type: "boolean" }, yes: { type: "boolean" }, for: { type: "string" }, stdin: { type: "boolean" },
     session: { type: "string" }, after: { type: "string" },
   }, true);
   const pos: string[] = [...positionals];
   const scope = checkScope(v.for?.toLowerCase().trim().replace(/^\//, ""));
+  if (v.project && (sub !== "profile" || !v.json || scope)) throw new DpekError("use dpek prefs profile --project --json");
+  if (sub === "context") {
+    const [target, choice] = pos;
+    if (!v.json || !v.session || v.stdin || v.after || v.all || v.yes || scope || (pos.length &&
+        (pos.length !== 2 || !["agents", "skills", "both"].includes(target) || !["on", "off"].includes(choice)))) {
+      throw new DpekError("use dpek prefs context --session <id> [agents|skills|both on|off] --json");
+    }
+    const { projectContext } = await import("../lib/projectContext.js");
+    const enabled = choice === "on";
+    ctx.out(JSON.stringify(projectContext(ctx, v.session, {
+      ...(target === "agents" || target === "both" ? { agents: enabled } : {}),
+      ...(target === "skills" || target === "both" ? { skills: enabled } : {}),
+    })));
+    return;
+  }
   const singleId = ["accept", "once", "reject", "remove", "share"].includes(sub);
   if ((singleId && pos.length !== 1) || (["profile", "list", "reset"].includes(sub) && pos.length) ||
       (v.all && sub !== "list") || (v.yes && sub !== "reset") ||
@@ -89,6 +105,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
 
   if (sub === "profile") {
     const p = read();
+    if (v.project) {
+      const { projectPreferences } = await import("../lib/guidelinesKeep.js");
+      const data = profile(ctx.env, p);
+      const included = new Set(opencodeRuleIds(ctx.env, p));
+      const active = data.active.map((r) => ({ ...r, included: included.has(r.id) }));
+      return json({ ...data, active, project: projectPreferences(ctx.cwd) });
+    }
     return v.json ? json(profile(ctx.env, p, scope)) : showProfile(ctx, p, scope);
   }
   if (sub === "list") {

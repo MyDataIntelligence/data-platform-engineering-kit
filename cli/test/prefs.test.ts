@@ -113,3 +113,29 @@ it("can keep a reviewed project rule over stdin without creating a personal pref
   expect(await main(["prefs", "list", "--json"], ctx, commands)).toBe(0);
   expect(JSON.parse(lines.join("\n")).active).toEqual([]);
 });
+
+it("reports the actual OpenCode instruction block and the linked file patterns on demand", async () => {
+  const { dir, home } = world();
+  const { ctx, lines } = ctxFor(dir, fakeFetch([]).fn);
+  ctx.env.HOME = home;
+  ctx.env.OPENCODE_CONFIG_DIR = join(home, ".config", "opencode");
+  const call = async (...args: string[]) => {
+    lines.length = 0;
+    expect(await main(args, ctx, commands)).toBe(0);
+    return JSON.parse(lines.join("\n"));
+  };
+  await call("prefs", "add", "Keep answers short.", "--json");
+  await call("prefs", "add", "Use a table.", "--for", "pipeline", "--json");
+  await call("guidelines", "keep", "Check every input.", "--topic", "workflow", "--applies-to", "*.py", "--json");
+  write(dir, ".github/instructions/second.instructions.md", '---\napplyTo: "src/**"\n---\nRead [workflow](../guidelines/workflow.md).');
+  const view = () => call("prefs", "profile", "--project", "--json");
+  const data = await view();
+  expect(data.active).toMatchObject([{ included: true }, { included: true, scope: "pipeline" }]);
+  const rule = data.project.find((r: { text: string }) => r.text === "Check every input.");
+  expect(rule.patterns.sort()).toEqual(["*.py", "src/**"]);
+  expect((await call("prefs", "profile", "--json")).project).toBeUndefined();
+  write(dir, "AGENTS.md", "- Use this repository's release script.");
+  write(home, ".config/opencode/AGENTS.md", "- Keep answers short.\n");
+  expect((await view()).active).toMatchObject([{ included: false }, { included: false }]);
+  expect((await view()).project).toContainEqual(expect.objectContaining({ file: "AGENTS.md", patterns: ["**"] }));
+});

@@ -23,16 +23,18 @@ const demo: Sidebar = {
 };
 
 describe("OpenCode sidebar and composer", () => {
-  it("uses the same observed run and criteria above the prompt, with space for both actions", () => {
+  it("uses the same observed run and criteria above the prompt, with space for the menu, blank chat and handover", () => {
     const info = overview(demo, idle);
     expect(info).toMatchObject({ title: "CSV-export herstellen", next: "Controleer de build", badge: "Draft", count: "2/3", build: job });
     expect(info.progress?.filled).toHaveLength(24);
     expect(composerLine(info, 150)).toBe("Pipeline 2418 draait · 2/3 criteria");
     expect(composerLine(info, 70)).toBe("Pipeline 2418 draait · 2/3");
     for (const cols of [29, 34, 36, 40, 44, 48, 50, 70, 72, 90, 150]) {
-      const { status, extra, menu, fresh } = composerParts(info, cols);
+      const { status, extra, menu, fresh, transfer } = composerParts(info, cols);
       expect(status).toContain("2418");
-      expect(`● ${status}${extra} ${menu} ${fresh}`.length).toBeLessThanOrEqual(cols);
+      expect(transfer).toBe(cols < 34 ? "[↗]" : cols < 42 ? "[↗ Verder]" : "[+ Overdracht]");
+      expect(fresh).not.toEqual(transfer);
+      expect(`● ${status}${extra} ${menu} ${fresh} ${transfer}`.length).toBeLessThanOrEqual(cols);
     }
     expect(chipLine(demo, idle, 0, 150, true)).not.toContain("2/3");
     expect(chipLine(demo, idle, 0, 68, true)).not.toContain("2/3");

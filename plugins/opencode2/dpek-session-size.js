@@ -34,6 +34,7 @@
 //   that moved to another folder, whose events every folder's plugin sees, gets each of them once.
 // - <config home>/plugin-errors.log: the first error per event type that a handler of a dpek plugin threw (once per server
 //   start; the event is skipped and the loop goes on), so a part that does nothing after an opencode change shows why.
+import { registerProjectContext } from "./lib/project-context.mjs";
 import { execFile } from "./lib/hidden-process.js";
 import { negative, prefKey } from "./lib/preferences.mjs";
 import { configHome, dpekOff, dpekSwitch, modeFile, notePrefs, notTheUser, read } from "./lib/observations.mjs";
@@ -355,6 +356,13 @@ export function tracker(directory, env = process.env, now = () => Date.now(), no
   const save = () => {
     state.current.updatedAt = new Date(now()).toISOString();
     write(fileOf(state.current.sessionID), state.current);
+    // Another tab can replace the folder measurement before this chat's next budget check.
+    const { sessionID, costUsd, subagentCostUsd, updatedAt } = state.current;
+    const sessions = join(configHome(env), "sessions");
+    if (/^[\w-][\w.-]{0,79}$/.test(sessionID) && num(costUsd) + num(subagentCostUsd) > 0 &&
+        existsSync(join(sessions, `budget-${sessionID}.json`))) {
+      write(join(sessions, `chat-cost-${sessionID}.json`), { sessionID, total: num(costUsd) + num(subagentCostUsd), updatedAt });
+    }
   };
   const onEvent = (event) => {
     const type = event && event.type;
@@ -570,7 +578,11 @@ export function budgetGuard(directory, session, env = process.env, run = execFil
       const limit = b.limitUsd ? "$" + b.limitUsd : b.limit + "%";
       throw new Error(`DPEK: chatbudget van ${limit} bereikt. Verhoog de limiet via /dpek-budget of schakel de bewaking voor deze chat uit.`);
     }
-    if (!["ok", "warning"].includes(b.state?.level)) throw new Error(retry);
+    if (!["ok", "warning"].includes(b.state?.level)) {
+      const problem = b.state?.problem;
+      throw new Error(typeof problem === "string" && problem.length < 240
+        ? `DPEK kan het chatbudget niet controleren. ${problem} Klik op Budget onbekend of gebruik /dpek-budget.` : retry);
+    }
   };
 }
 
@@ -590,12 +602,19 @@ export default {
         notePluginError("dpek-session-size", { type: "model.request" }, e);
       }
     }
+    let invalidateSkills;
+    try {
+      invalidateSkills = await registerProjectContext(ctx, directory, folderKey, write);
+    } catch (e) {
+      notePluginError("dpek-session-size", { type: "project-context" }, e);
+    }
     const events = ctx.event.subscribe();
     void (async () => {
       try {
         for await (const event of events) {
           // one event of a shape this plugin does not expect must not end the loop: the next ones still count
           try {
+            if (event?.type?.startsWith("skill.")) invalidateSkills?.();
             t.onEvent(event);
           } catch (e) {
             notePluginError("dpek-session-size", event, e);

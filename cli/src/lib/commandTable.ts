@@ -86,7 +86,7 @@ export const SUBS: Record<string, string[]> = {
   todo: ["add", "list", "show", "done", "wait", "drop", "take", "next", "start", "clear"],
   insights: ["show", "weekly", "inbox", "remember", "recall", "prevent", "improve", "effect"],
   report: [],
-  prefs: ["scan", "profile", "mode", "learn", "list", "accept", "once", "reject", "add", "edit", "remove", "reset", "share"],
+  prefs: ["context", "scan", "profile", "mode", "learn", "list", "accept", "once", "reject", "add", "edit", "remove", "reset", "share"],
   wish: ["add", "build", "list", "share", "team", "export", "done", "drop", "mode"],
   sonar: ["check", "issues", "learn", "setup"],
   refine: ["ask", "write", "show", "list", "context", "comment", "verdict", "answer", "request", "send", "take-back", "approve", "reopen", "session"],

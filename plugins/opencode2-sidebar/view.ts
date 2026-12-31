@@ -66,6 +66,7 @@ export interface Sidebar {
 }
 export interface Job { id: string; state: string; task: string; last?: string; reason?: string }
 export interface Preference {
+  included?: boolean
   id: number
   nl: string
   scope?: string

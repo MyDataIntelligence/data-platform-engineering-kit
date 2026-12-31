@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.7.3
+
+- Retry an unavailable budget reading without changing the limit. Keep recent OpenCode cost estimates separate per chat when switching tabs.
+- Start a blank chat or continue with a handover directly above the prompt. Confirm before continuing without a conversation summary.
+- Search saved preferences and current project rules in OpenCode. Filter by scope, review pending proposals and check when a preference applies with `/dpek-voorkeuren`.
+- Inspect AGENTS.md sources and listed or loaded skills in the last observed OpenCode context. Toggle automatic project instructions and skills per checkout with `/dpek-context`.
+
 ## 1.7.2
 
 - Review preferences from your own messages in the OpenCode sidebar before saving them for yourself, a command or the project. New chat and handover show remaining suggestions.

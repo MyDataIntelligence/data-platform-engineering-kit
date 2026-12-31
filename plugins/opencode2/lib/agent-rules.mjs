@@ -7,9 +7,14 @@ import { renameInPlace } from "./file-lock.js";
 const START = "<!-- dpek personal rules: written by `dpek prefs`; change them with dpek prefs edit/remove -->";
 const END = "<!-- end dpek personal rules -->";
 
+function opencodeHome(env) {
+  const home = env.HOME || env.USERPROFILE;
+  return env.OPENCODE_CONFIG_DIR || (env.XDG_CONFIG_HOME ? join(env.XDG_CONFIG_HOME, "opencode") : home && join(home, ".config", "opencode"));
+}
+
 export function agentRuleFiles(env) {
   const home = env.HOME || env.USERPROFILE;
-  const opencode = env.OPENCODE_CONFIG_DIR || (env.XDG_CONFIG_HOME ? join(env.XDG_CONFIG_HOME, "opencode") : home && join(home, ".config", "opencode"));
+  const opencode = opencodeHome(env);
   const codex = env.CODEX_HOME || (home && join(home, ".codex"));
   const claude = env.CLAUDE_CONFIG_DIR || (home && join(home, ".claude"));
   const out = [];
@@ -80,4 +85,22 @@ export function syncAgentFiles(env, p) {
     }
   }
   return written;
+}
+
+/** Only report presence in the generated instructions. A running client may have cached an older version. */
+export function opencodeRuleIds(env, p) {
+  const home = opencodeHome(env);
+  if (!home) return [];
+  try {
+    const file = join(home, "AGENTS.md");
+    if (!lstatSync(file).isFile()) return [];
+    const lines = readFileSync(file, "utf8").split(/\r?\n/);
+    const start = lines.indexOf(START);
+    const end = lines.indexOf(END);
+    if (start < 0 || end <= start) return [];
+    const saved = new Set(lines.slice(start + 1, end));
+    return activeRules(p).filter(r => saved.has("- " + ruleLine(r))).map(r => r.id);
+  } catch {
+    return [];
+  }
 }

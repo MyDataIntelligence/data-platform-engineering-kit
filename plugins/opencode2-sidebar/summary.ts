@@ -45,17 +45,19 @@ export function meter(n: number, total: number) {
 export function composerParts(info: ReturnType<typeof overview>, columns: number) {
   const compact = columns < 72
   const menu = compact ? "[DPEK]" : "[Overzicht]"
-  const fresh = columns < 50 ? "[+]" : "[+ Nieuw]"
-  const available = Math.max(1, columns - menu.length - fresh.length - 4) // mark, space and two gaps
+  const fresh = columns < 42 ? "[+]" : columns >= 100 ? "[+ Nieuw (leeg)]" : "[+ Nieuw]"
+  const transfer = columns < 34 ? "[↗]" : columns < 42 ? "[↗ Verder]" : "[+ Overdracht]"
+  const available = Math.max(1, columns - menu.length - fresh.length - transfer.length - 5) // mark, space and three gaps
   const extra = info.count ? ` · ${info.count}${compact ? "" : info.todo ? " taken" : " criteria"}` : ""
   const run = info.build?.buildId
   const shortened = run && info.primary.text.length > available ? `Run ${run}` : info.primary.text
   const status = cut(shortened, available)
-  return { status, extra: status.length + extra.length <= available ? extra : "", menu, fresh }
+  return { status, extra: status.length + extra.length <= available ? extra : "", menu, fresh, transfer }
 }
 
 export interface ChatBudget {
   stopped?: boolean
+  problem?: string
   line: string
   limit?: number
   limitUsd?: number
@@ -70,7 +72,7 @@ interface StoredBudget {
   off?: boolean
   limit?: number
   limitUsd?: number
-  state?: { level?: string; chatUsedUsd?: number; chatPercent?: number; measuredBy?: string; at?: string }
+  state?: { level?: string; problem?: string; chatUsedUsd?: number; chatPercent?: number; measuredBy?: string; at?: string }
 }
 
 const decimal = (n: number, min = 0) => n.toLocaleString("nl-NL", { minimumFractionDigits: min, maximumFractionDigits: min || 4, useGrouping: false })
@@ -87,7 +89,7 @@ export function budgetSummary(b: StoredBudget | undefined, sessionID: string): C
   const setting = { ...(usd ? { limitUsd: limit } : { limit }), ...(b.state?.level === "reached" || b.state?.level === "unmeasured" ? { stopped: true } : {}) }
   const cap = amount(limit, usd)
   if (b.state?.level === "unmeasured" || typeof value !== "number" || !Number.isFinite(value) || value < 0 || !Number.isFinite(value / limit * 100))
-    return { ...setting, line: `Niet gemeten · limiet ${cap}`, tone: "muted" }
+    return { ...setting, problem: b.state?.problem, line: `Niet gemeten · limiet ${cap}`, tone: "muted" }
   const ratio = value / limit * 100
   const estimated = b.state?.measuredBy === "opencode"
   // Truncate only the fractional tenth so the bar never says 100% before the limit.

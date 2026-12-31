@@ -146,8 +146,12 @@ function fileEntries(v: unknown): { path: string; applyTo: string[] }[] {
 
 /** The repository paths of the team's guideline files, in either form of team.yaml (for doctor and `team learn`). */
 export function guidelineFilePaths(team: TeamConfig): string[] {
+  return guidelineFiles(team).map((e) => e.path);
+}
+
+export function guidelineFiles(team: TeamConfig) {
   const g = (team as Record<string, unknown>).guidelines;
-  return fileEntries(Array.isArray(g) ? g : g && typeof g === "object" ? (g as Record<string, unknown>).files : undefined).map((e) => e.path);
+  return fileEntries(Array.isArray(g) ? g : g && typeof g === "object" ? (g as Record<string, unknown>).files : undefined);
 }
 
 /**

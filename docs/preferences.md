@@ -86,3 +86,24 @@ Accepted defaults are copied into a marked block in the personal opencode and Co
 Claude Code `CLAUDE.md` where installed. Preferences and proposals can appear in the model's context.
 Keep secrets out of them. The profile is separate from the client's chat history.
 Sharing an active rule with a team requires an explicit `dpek prefs share <n>` and the team's review process.
+
+## Find a rule in OpenCode 2
+
+Use `/dpek-voorkeuren` or **Alle voorkeuren**. Search locally by text, command, file pattern or source.
+Use **Filter wijzigen** to separate general preferences, command overrides, current project rules and pending proposals.
+Personal rules have a **Wanneer geldt dit?** action. It checks the generated block in the personal OpenCode
+`AGENTS.md` on disk. A request can carry command-specific instructions even when they do not apply to the current
+task. The client decides when to reload instructions. Project rules are read-only here and can have file patterns.
+Use `dpek prefs profile --project --json` for the same data in the CLI.
+
+## Automatic project context in OpenCode 2
+
+Use **AGENTS.md en skills** or `/dpek-context`. The latest observed context is scoped to the checkout and chat.
+DPEK stores source paths, content hashes, skill identifiers, locations and status under the local DPEK sessions folder.
+The menu reads matching AGENTS.md files on demand. A listed skill may never be loaded. A skill result in context
+does not establish that the assistant followed its guidance.
+
+The two settings apply to the next request across chats in this checkout. OpenCode 2.6.1 exposes generated instructions,
+skill listings and skill tool calls to the plugin. Filtering these preserves personal instructions and globally installed
+skills. This does not change file access, DPEK CLI checks, explicit reads or saved conversation history. Start a fresh chat
+to avoid material already quoted or summarized. The menu displays the last measurement separately from the current settings.

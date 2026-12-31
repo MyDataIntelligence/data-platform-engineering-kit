@@ -7,7 +7,7 @@ import { dpekDir, ensureDir } from "./dpekDir.js";
 import { DpekError } from "./errors.js";
 import { currentBranch, git, repoRoot } from "./git.js";
 import { diffWithStatus, PLAIN_PATHS } from "./gitx.js";
-import { type RuleCheck, applyToOf, checkOf, globMatches, guidelineFilePaths, guidelinesCheck, type CheckResult, hasTeamFile, linksOf, rulesOf, rulesSection, rulesShown } from "./guidelines.js";
+import { type RuleCheck, applyToOf, checkOf, globMatches, guidelineFilePaths, guidelineFiles, guidelinesCheck, type CheckResult, hasTeamFile, linksOf, rulesOf, rulesSection, rulesShown } from "./guidelines.js";
 import { outputLanguage } from "./language.js";
 import { opposite, prefKey, readPrefs, sameRule } from "./prefs.js";
 import { loadTeam, type TeamConfig } from "./team.js";
@@ -112,6 +112,37 @@ export function repoRules(root: string, team: TeamConfig, paths: string[] = []):
     }
   }
   return out;
+}
+
+/** On-demand overview only. A guideline can be linked by several instruction files. */
+export function projectPreferences(cwd: string) {
+  let root: string;
+  try {
+    root = repoRoot(cwd);
+  } catch {
+    return [];
+  }
+  const team = loadTeam(root);
+  const scopes = new Map<string, Set<string>>();
+  const add = (file: string, patterns: string[]) => {
+    const set = scopes.get(file) ?? new Set<string>();
+    for (const pattern of patterns.length ? patterns : ["**"]) set.add(pattern);
+    scopes.set(file, set);
+  };
+  for (const file of ["AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md"]) add(file, []);
+  for (const file of linksOf(read(root, "AGENTS.md") ?? "", "AGENTS.md")) {
+    if (file.startsWith(GUIDELINES + "/")) add(file, []);
+  }
+  for (const file of list(root, INSTRUCTIONS, ".instructions.md")) {
+    const body = read(root, file) ?? "";
+    const patterns = applyToOf(body);
+    add(file, patterns);
+    for (const target of linksOf(body, file)) add(target, patterns);
+  }
+  for (const entry of guidelineFiles(team)) add(posix.normalize(entry.path.replace(/\\/g, "/")), entry.applyTo);
+  return repoRules(root, team).map(({ file, line, text }) => ({
+    file, line, text, patterns: [...(scopes.get(file) ?? [])],
+  }));
 }
 
 function findRule(root: string, rules: RepoRule[], ref: string): RepoRule {
