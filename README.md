@@ -36,7 +36,7 @@ and the post-merge list in `dpek pr show --pr 42 --after-merge`.
 Set a personal monthly reference with `dpek budget monthly 100`. Check the percentage with `dpek budget convert 5`.
 Only `dpek budget set --usd 5` sets a chat limit in this example. [How usage is measured](docs/how-it-works.md).
 
-See the [release notes](docs/releases/1.7.4.md) for examples.
+See the [release notes](docs/releases/1.7.5.md) for examples.
 
 ## Install
 
