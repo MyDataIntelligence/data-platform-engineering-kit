@@ -43,6 +43,8 @@ NEW_PROJECT_PLUGINS = (
     "plugins/opencode2-sidebar/preference-browser.ts",
     "plugins/opencode2-sidebar/project-context.ts",
 )
+AGENT_STATUS = "plugins/opencode2/dpek-agent-status.js"
+TRANSFER = "plugins/opencode2-sidebar/transfer.ts"
 ARMS = ("A", "P")
 METRICS = ("seconds", "total", "uncached", "tool_calls", "api_requests", "user_messages")
 
@@ -108,10 +110,14 @@ def opencode_plugin_files(manifest):
     """Keep the original comparison usable while requiring a complete project-context bundle."""
     old, new = manifest["previous"], manifest["current"]
     names, added = OPENCODE_PLUGINS, NEW_OPENCODE_PLUGINS
-    if (any(name in old or name in new for name in NEW_PROJECT_PLUGINS)
+    handover = TRANSFER in old or TRANSFER in new or old.get(AGENT_STATUS) != new.get(AGENT_STATUS)
+    if (handover or any(name in old or name in new for name in NEW_PROJECT_PLUGINS)
             or any(old.get(name) != new.get(name) for name in PROJECT_RULES)):
         names += PROJECT_RULES + NEW_PROJECT_PLUGINS
         added += NEW_PROJECT_PLUGINS
+    if handover:
+        names += (AGENT_STATUS, TRANSFER)
+        added += (TRANSFER,)
     if {name for name in names if name not in old} != set(added) or any(name not in new for name in names):
         raise ComponentError("The OpenCode plugin files do not match a supported layout.")
     return {name: {"previous": old.get(name), "current": new[name]} for name in names}

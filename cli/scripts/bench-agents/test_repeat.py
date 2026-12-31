@@ -429,6 +429,47 @@ class Components(unittest.TestCase):
                 "cli", self.old, self.new, include_opencode_plugins=True):
             self.fail("missing project context files")
 
+    def test_handover_pack_includes_status_and_transfer_in_both_component_plans(self):
+        names = self.install_opencode_plugins()
+        status = "plugins/opencode2/dpek-agent-status.js"
+        transfer = "plugins/opencode2-sidebar/transfer.ts"
+        self.install_files([status, transfer])
+        (self.old / "pack" / transfer).unlink()
+        for kind in ("cli", "agent"):
+            with components.pair(kind, self.old, self.new, include_opencode_plugins=True) as (a, p, manifest):
+                changes = manifest["opencode_plugins"]
+                self.assertEqual(set(changes), set(names + [status, transfer]))
+                self.assertIsNone(changes[transfer]["previous"])
+                self.assertNotEqual(changes[status]["previous"], changes[status]["current"])
+                middle = p if kind == "cli" else a
+                for name in (status, transfer):
+                    self.assertEqual((middle / "pack" / name).read_bytes(), (self.new / "pack" / name).read_bytes())
+
+    def test_handover_rejects_part_of_a_bundle_and_a_transfer_in_the_baseline(self):
+        self.install_opencode_plugins()
+        status = "plugins/opencode2/dpek-agent-status.js"
+        transfer = "plugins/opencode2-sidebar/transfer.ts"
+        self.install_files([status])
+        for case in ("missing transfer", "old transfer", "missing status"):
+            with self.subTest(case=case):
+                if case == "old transfer":
+                    self.install_files([transfer])
+                elif case == "missing status":
+                    (self.old / "pack" / transfer).unlink()
+                    (self.new / "pack" / status).unlink()
+                with self.assertRaisesRegex(components.ComponentError, "OpenCode"), components.pair(
+                        "cli", self.old, self.new, include_opencode_plugins=True):
+                    self.fail("incomplete handover bundle")
+
+    def test_handover_requires_project_context(self):
+        self.install_opencode_plugins(context=False)
+        transfer = "plugins/opencode2-sidebar/transfer.ts"
+        self.install_files(["plugins/opencode2/dpek-agent-status.js", transfer])
+        (self.old / "pack" / transfer).unlink()
+        with self.assertRaisesRegex(components.ComponentError, "OpenCode"), components.pair(
+                "cli", self.old, self.new, include_opencode_plugins=True):
+            self.fail("missing project context bundle")
+
     def test_opencode_plugins_require_explicit_component_selection_and_share_one_control(self):
         names = self.install_opencode_plugins()
         self.assertEqual(len(names), 16)

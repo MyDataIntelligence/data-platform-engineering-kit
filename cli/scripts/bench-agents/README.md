@@ -140,6 +140,13 @@ Kits with project context include five more files. If either rule file changes o
 | `plugins/opencode2/lib/` | `agent-rules.mjs`, `agent-rules.d.mts` | `project-context.mjs` |
 | `plugins/opencode2-sidebar/` | None | `preference-browser.ts`, `project-context.ts` |
 
+Conversation handover adds two more files to the sixteen above. If the agent status file changes or either kit has the transfer file, the check requires all eighteen.
+
+| OpenCode directory | Required in both builds | Required only in the candidate and absent in 1.4.0 |
+| --- | --- | --- |
+| `plugins/opencode2/` | `dpek-agent-status.js` | None |
+| `plugins/opencode2-sidebar/` | None | `transfer.ts` |
+
 Any other difference outside the agent, skills and release notes still fails. The CLI comparison measures the combined effect of the CLI and the selected plugins and templates. The agent comparison keeps them identical on both sides.
 
 To compare the exact kit identities offline, supply `--check --tarball /path/to/1.4.0.tgz` or `--check --baseline /path/to/unpacked/cli` with each option. The right side of the CLI comparison should match the left side of the agent comparison.
