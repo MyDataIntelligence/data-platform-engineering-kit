@@ -124,8 +124,30 @@ When the candidate changes bundled files, select the relevant options with `--ch
 | --- | --- |
 | `--include-run-state` | `plugins/opencode/dpek-run-state.js` and `plugins/opencode2/dpek-run-state.js` |
 | `--include-story-pr` | Dutch `prompts/story-pr.md` and English `prompts/en/story-pr.md` |
+| `--include-opencode-plugins` | The OpenCode files listed below. Run-state files require their own option. |
 
-Use either option alone or both together. Each requires both listed files in both builds. Any other difference outside the agent, skills and release notes still fails. The CLI comparison measures the combined change. It cannot isolate the effect of a plugin or template. The agent comparison keeps the candidate CLI and the selected files identical on both sides.
+Use the same options on each side. The basic OpenCode comparison covers eleven files.
+
+| OpenCode directory | Required in both builds | Required only in the candidate and absent in 1.4.0 |
+| --- | --- | --- |
+| `plugins/opencode2/` | `dpek-session-size.js`, `dpek-watch.js`, `lib/preferences.d.mts`, `lib/preferences.mjs` | None |
+| `plugins/opencode2-sidebar/` | `pages.tsx`, `tui.tsx`, `view.ts` | `budget.ts`, `chat-preferences.ts`, `overview.tsx`, `summary.ts` |
+
+Kits with project context include five more files. If either rule file changes or any new project file appears, the comparison requires the full set of sixteen.
+
+| OpenCode directory | Required in both builds | Required only in the candidate and absent in 1.4.0 |
+| --- | --- | --- |
+| `plugins/opencode2/lib/` | `agent-rules.mjs`, `agent-rules.d.mts` | `project-context.mjs` |
+| `plugins/opencode2-sidebar/` | None | `preference-browser.ts`, `project-context.ts` |
+
+Conversation handover adds two more files to the sixteen above. If the agent status file changes or either kit has the transfer file, the check requires all eighteen.
+
+| OpenCode directory | Required in both builds | Required only in the candidate and absent in 1.4.0 |
+| --- | --- | --- |
+| `plugins/opencode2/` | `dpek-agent-status.js` | None |
+| `plugins/opencode2-sidebar/` | None | `transfer.ts` |
+
+Any other difference outside the agent, skills and release notes still fails. The CLI comparison measures the combined effect of the CLI and the selected plugins and templates. The agent comparison keeps them identical on both sides.
 
 To compare the exact kit identities offline, supply `--check --tarball /path/to/1.4.0.tgz` or `--check --baseline /path/to/unpacked/cli` with each option. The right side of the CLI comparison should match the left side of the agent comparison.
 
@@ -139,9 +161,9 @@ npm run --silent bench:repeat -- --component agent
 Each `--run` below uses model quota for 16 conversations. Use a fresh output directory for each. The same [runtime and credentials](#repeat-the-registered-main-comparison) apply, including the verified baseline download when no local input is given. Keep the results private. Read the results offline with `--assess`. Add `--json` to see the totals, permission checks, missing values, exclusions and replacement pairs.
 
 ```sh
-npm run bench:repeat -- --component cli --include-run-state --include-story-pr --run --output ./results/cli
+npm run bench:repeat -- --component cli --include-run-state --include-story-pr --include-opencode-plugins --run --output ./results/cli
 npm run bench:repeat -- --component cli --assess ./results/cli
-npm run bench:repeat -- --component agent --include-run-state --include-story-pr --run --output ./results/agent
+npm run bench:repeat -- --component agent --include-run-state --include-story-pr --include-opencode-plugins --run --output ./results/agent
 npm run bench:repeat -- --component agent --assess ./results/agent
 ```
 
@@ -149,7 +171,7 @@ If a complete collection records an infrastructure failure, the [retry syntax](#
 
 Positive reductions mean the right side used less. Each comparison reports the pairs where both delivered a working change and, separately, where both passed every check. The comparisons use different conversations. Their effects depend on the order in which the components changed. Never add their percentages or pool these conversations with the release result.
 
-Keep `components.json` with each result. It contains relative pack file names and SHA-256 values. For each selected file, `--check` and `--assess --json` show both the previous and current SHA-256 under `run_state` or `story_pr`. Offline assessment detects the selections from the manifest, verifies the digests and recomputes the identity of the temporary kit against the pinned baseline. Each retry must match the entire original manifest.
+Keep `components.json` with each result. It contains relative pack file names and SHA-256 values. For each selected file, `--check` and `--assess --json` show the previous and current SHA-256 under `run_state`, `story_pr` or `opencode_plugins`. The four or seven new files have an explicit `null` for `previous`. Offline assessment detects the selections from the manifest, verifies the digests and recomputes the identity of the temporary kit against the pinned baseline. Each retry must match the entire original manifest.
 
 Keep the original result area trusted. These consistency checks do not authenticate an edited archive. If one side failed a check and the other timed out, both original attempts still count in the failure totals. Only the replacement pair enters the paired comparison.
 

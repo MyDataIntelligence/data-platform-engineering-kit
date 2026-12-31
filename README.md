@@ -24,7 +24,7 @@ After `dpek skills install --client opencode`, restart OpenCode. Click the statu
 to review the work. The sidebar links to the story, PR and pipeline run. Click a criterion to see its evidence.
 Click **Chatbudget** or use `/dpek-budget` to change a limit without losing the first reading. Use `/dpek-nieuw`
 for an empty tab and `/dpek-verder` to continue with a summary.
-[Stop, resume or transfer a conversation](docs/releases/1.8.0.md#het-overzicht-in-opencode-2).
+[Stop, resume or transfer a conversation](docs/releases/1.7.5.md#het-overzicht-in-opencode-2).
 
 ## Check scope and delivery
 
@@ -36,7 +36,7 @@ and the post-merge list in `dpek pr show --pr 42 --after-merge`.
 Set a personal monthly reference with `dpek budget monthly 100`. Check the percentage with `dpek budget convert 5`.
 Only `dpek budget set --usd 5` sets a chat limit in this example. [How usage is measured](docs/how-it-works.md).
 
-See the [release notes](docs/releases/1.8.0.md) for examples.
+See the [release notes](docs/releases/1.7.5.md) for examples.
 
 ## Install
 
