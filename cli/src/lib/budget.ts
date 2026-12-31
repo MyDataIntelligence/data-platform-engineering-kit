@@ -520,7 +520,7 @@ export async function budgetState(ctx: Ctx, o: { fresh?: boolean; keepLast?: boo
     if (o.keepLast && s.chatPercent === undefined && b.state?.chatPercent !== undefined) return { file, b, s };
     b.state = {
       level: levelOf(b, s), ...dollarFields(s), measuredBy: s.measuredBy,
-      chatPercent: s.limitUsd ? s.chatPercent : round2(s.chatPercent),
+      chatPercent: s.chatPercent,
       monthPercent: s.limitUsd ? s.monthPercent : round2(s.monthPercent),
       at: new Date((ctx.now ?? Date.now)()).toISOString(),
     };
@@ -528,6 +528,7 @@ export async function budgetState(ctx: Ctx, o: { fresh?: boolean; keepLast?: boo
     const { state, base } = b;
     updateBudget(file, b, (cur) => {
       if (cur.off !== b.off || cur.limit !== b.limit || cur.limitUsd !== b.limitUsd) return;
+      if (cur.state?.level === "reached" && state.level !== "reached" && !cur.off) return;
       cur.state = state;
       if (base) cur.base = base;
     });
@@ -556,7 +557,7 @@ export async function budgetState(ctx: Ctx, o: { fresh?: boolean; keepLast?: boo
     // the endpoint cannot be read now: opencode's cost of the session, against the allowance of the chat's first reading (credits only)
     if (opencodeCostUsd && b.base && /credit/i.test(b.base.quota)) {
       const chatUsed = opencodeCostUsd / USD_PER_CREDIT;
-      return note({ limit: b.limit, off: !!b.off, chatUsed, chatPercent: (chatUsed / b.base.total) * 100, why: r.why, measuredBy: "opencode", opencodeCostUsd, since: b.base.at, method: "opencode's cost of this session and its subagents as credits ($0.01 each), an estimate with the list price of the model; the usage endpoint could not be read" });
+      return note({ limit: b.limit, off: !!b.off, chatUsed, chatPercent: (chatUsed * 100) / b.base.total, why: r.why, measuredBy: "opencode", opencodeCostUsd, since: b.base.at, method: "opencode's cost of this session and its subagents as credits ($0.01 each), an estimate with the list price of the model; the usage endpoint could not be read" });
     }
     return note({ limit: b.limit, off: !!b.off, why: r.why, opencodeCostUsd, method: "not measured" });
   }
@@ -570,7 +571,7 @@ export async function budgetState(ctx: Ctx, o: { fresh?: boolean; keepLast?: boo
     limit: b.limit,
     off: !!b.off,
     chatUsed,
-    chatPercent: (chatUsed / u.total) * 100,
+    chatPercent: (chatUsed * 100) / u.total,
     monthPercent: (u.used / u.total) * 100,
     usage: u,
     since: b.base.at,
@@ -658,6 +659,7 @@ export async function changeBudget(ctx: Ctx, how: "raise" | "off") {
     if (how === "off") cur.off = true;
     else {
       Object.assign(cur, raised(cur));
+      delete cur.state;
       cur.off = false;
     }
     delete cur.reached;
@@ -711,10 +713,10 @@ function clearRunWait(ctx: Ctx, sessionID: string): void {
 }
 
 /** After a finished step: the warning at 80% and the stop at 100% of the chat's limit, each once per limit. */
-export async function budgetHint(ctx: Ctx): Promise<string[]> {
+export async function budgetHint(ctx: Ctx, reading?: Awaited<ReturnType<typeof budgetState>>): Promise<string[]> {
   const first = readBudget(ctx);
   if (!first.b || first.b.off) return [];
-  const { file, b, s } = await budgetState(ctx);
+  const { file, b, s } = reading ?? await budgetState(ctx);
   if (!b || !s || s.chatPercent === undefined) return [];
   const nl = lang(ctx);
   const at = new Date((ctx.now ?? Date.now)()).toISOString();
@@ -735,19 +737,12 @@ export async function budgetHint(ctx: Ctx): Promise<string[]> {
     });
     if (!first) return [];
     const h = writeHandoff(ctx);
-    // a goal the user set is a run the user asked to go on with: the budget is said, never a stop (the user stops it himself)
-    // and no handoff file or paste line for a new chat in it: the agent took those for an order and handed the chat off by itself
-    const { autopilotOn } = await import("./goal.js");
-    if (h.goal || autopilotOn(ctx)) {
-      markRun(ctx, { ...info, state: "reached", line: h.line, handoff: h.file }, false);
-      return [
-        nl
-          ? `${reached} Het doel loopt door in dit gesprek; stoppen of een nieuw gesprek alleen als jij erom vraagt.`
-          : `${reached} The goal goes on in this chat; stopping or a new chat only when you ask for it.`,
-        "(agent: the goal is active: give the line above in your next report and go on with the goal; no question, no stop, no new chat)",
-      ];
-    }
     markRun(ctx, { ...info, state: "reached", line: h.line, handoff: h.file }, true);
+    if (validBudgetSession(b.sessionID)) return [
+      nl ? `${reached} De chat stopt. Wijzig de limiet via /dpek-budget. Overdracht: ${h.file}`
+        : `${reached} Chat stopped. Change the limit via /dpek-budget. Handoff: ${h.file}`,
+      "(agent: stop now, including active goals. Only the user may change the limit.)",
+    ];
     const next = raised(b);
     const more = next.limitUsd ? `${dollars(next.limitUsd, nl)} (${percentText(next.limit, nl)})` : `${fmt(next.limit, nl)}%`;
     return [
@@ -773,6 +768,15 @@ export async function budgetHint(ctx: Ctx): Promise<string[]> {
     ];
   }
   return [];
+}
+
+/** OpenCode calls this before a model request. Preserve a reached limit across retries and stale readings. */
+export async function checkBudget(ctx: Ctx) {
+  const prior = readBudget(ctx);
+  if (!prior.b || prior.b.off || prior.b.reached === prior.b.limit) return prior.b;
+  const reading = await budgetState(ctx, { fresh: true });
+  if (reading.b?.state?.level === "reached") await budgetHint(ctx, reading);
+  return readBudget(ctx).b;
 }
 
 /** Takes the chat's first reading early (any dpek command of a chat with a budget), so the chat counts from its start. */

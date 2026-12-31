@@ -259,18 +259,33 @@ describe("dpek budget: one chat at most N% of the month", () => {
     expect(dir).toBeTruthy();
   });
 
-  it("with an active goal the budget is said and the goal goes on: no question, no stop, no new chat", async () => {
+  it("stops autopilot at exactly 5% and keeps the stop until the user raises the limit", async () => {
+    const { ctx, lines, state } = world();
+    ctx.env.DPEK_AUTOPILOT = "1";
+    const action = async (...args: string[]) => {
+      expect(await main(["budget", ...args, "--session", "ses_stop", "--json"], ctx)).toBe(0);
+      return JSON.parse(lines.at(-1)!);
+    };
+    await action("set", "5%");
+    state.used = 149;
+    expect((await action("check")).budget.state.level).toBe("warning");
+    state.used = 150;
+    expect((await action("check")).budget).toMatchObject({ reached: 5, state: { level: "reached" } });
+    state.used = 141;
+    expect((await action("check")).budget.reached).toBe(5);
+    expect((await action("raise")).budget.limit).toBe(10);
+    expect((await action("check")).budget.reached).toBeUndefined();
+  });
+
+  it("never instructs an active goal to continue when the limit is reached", async () => {
     const { ctx, lines, state, later } = world();
     ctx.env.DPEK_AUTOPILOT = "1";
     await main(["budget", "set", "5%"], ctx);
-    state.used = 152;
+    state.used = 150;
     later();
     await main(["note", "add", "stap"], ctx);
-    const said = lines.find((l) => /^Budget bereikt/.test(l))!;
-    // no handoff file and no line to paste in a new chat: the agent took those for an order and handed the chat off by itself
-    expect(said).toBe("Budget bereikt: deze chat heeft 5,2% van je maandelijkse Copilot-tegoed gebruikt (grens 5,0%). Het doel loopt door in dit gesprek; stoppen of een nieuw gesprek alleen als jij erom vraagt.");
-    expect(lines.join("\n")).not.toMatch(/Overdracht:|Handoff:|dpek resume|Mag ik hier doorgaan/);
-    expect(lines[lines.indexOf(said) + 1]).toBe("(agent: the goal is active: give the line above in your next report and go on with the goal; no question, no stop, no new chat)");
+    expect(lines.join("\n")).toMatch(/Budget bereikt: .*Mag ik hier doorgaan/);
+    expect(lines.join("\n")).not.toMatch(/doel loopt door|go on with the goal/);
   });
 
   it("the folder's budget file for the bar; dpek session status --folder shows it (no request)", async () => {
@@ -638,7 +653,7 @@ describe("personal monthly USD budget and dollar limits", () => {
     expect(lines.filter(l => l.startsWith("Budget bereikt"))).toHaveLength(1);
   });
 
-  it("reaches an exact 29-cent limit and continues an active goal without asking", async () => {
+  it("reaches an exact 29-cent limit and stops an active goal", async () => {
     const { ctx, state, later, lines } = credits(101);
     ctx.env.DPEK_AUTOPILOT = "1";
     await main(["budget", "monthly", "150"], ctx);
@@ -647,8 +662,7 @@ describe("personal monthly USD budget and dollar limits", () => {
     later();
     await main(["note", "add", "step"], ctx);
     const line = lines.find(l => l.startsWith("Budget bereikt"));
-    expect(line).toMatch(/\$0,29.*Het doel loopt door/);
-    expect(line).not.toContain("Mag ik");
+    expect(line).toMatch(/\$0,29.*Mag ik hier doorgaan/);
   });
 
   it("changing the personal month updates percentages, not the dollar step or a warning already given", async () => {
@@ -714,5 +728,37 @@ describe("personal monthly USD budget and dollar limits", () => {
       expect(await main(["budget", "monthly", "200"], ctx)).toBe(1);
       expect(readFileSync(file, "utf8")).toBe(content);
     }
+  });
+});
+
+describe("OpenCode budget gate", () => {
+  it("checks the root chat before model work, isolates other tabs and fails closed on a missing reading", async () => {
+    const { budgetGuard } = await import("../../plugins/opencode2/dpek-session-size.js");
+    const dir = tmp(), env = { DPEK_CONFIG_HOME: tmp() };
+    const file = join(env.DPEK_CONFIG_HOME, "sessions", "budget-ses_A.json");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ sessionID: "ses_A", limit: 5 }));
+    const calls: string[][] = [];
+    let level = "warning";
+    const parents: Record<string, string> = { ses_B: "ses_A", ses_C: "ses_B" };
+    const gate = budgetGuard(dir, { get: async ({ sessionID }: { sessionID: string }) => ({ parentID: parents[sessionID] }) }, env,
+      (_exe: string, args: string[], _opts: unknown, done: (error: unknown, text: string) => void) => {
+        calls.push(args);
+        done(null, JSON.stringify({ budget: { sessionID: "ses_A", limit: 5, state: { level } } }));
+      });
+    const check = (sessionID: string) => gate({ sessionID });
+    await check("ses_D");
+    expect(calls).toHaveLength(0);
+    await check("ses_C");
+    expect(calls[0]).toEqual(["budget", "check", "--session", "ses_A", "--json"]);
+    level = "reached";
+    await expect(check("ses_A")).rejects.toThrow("5%");
+    await expect(check("ses_B")).rejects.toThrow("/dpek-budget");
+    level = "unmeasured";
+    await expect(check("ses_C")).rejects.toThrow("niet controleren");
+    await expect(check("ses_&")).rejects.toThrow("niet controleren");
+    writeFileSync(file, JSON.stringify({ sessionID: "ses_A", limit: 5, off: true }));
+    await check("ses_C");
+    expect(calls).toHaveLength(4);
   });
 });

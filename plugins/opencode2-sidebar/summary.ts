@@ -55,6 +55,7 @@ export function composerParts(info: ReturnType<typeof overview>, columns: number
 }
 
 export interface ChatBudget {
+  stopped?: boolean
   line: string
   limit?: number
   limitUsd?: number
@@ -83,7 +84,7 @@ export function budgetSummary(b: StoredBudget | undefined, sessionID: string): C
   const limit = usd ? b.limitUsd : b.limit
   if (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0) return
   const value = usd ? b.state?.chatUsedUsd : b.state?.chatPercent
-  const setting = usd ? { limitUsd: limit } : { limit }
+  const setting = { ...(usd ? { limitUsd: limit } : { limit }), ...(b.state?.level === "reached" || b.state?.level === "unmeasured" ? { stopped: true } : {}) }
   const cap = amount(limit, usd)
   if (b.state?.level === "unmeasured" || typeof value !== "number" || !Number.isFinite(value) || value < 0 || !Number.isFinite(value / limit * 100))
     return { ...setting, line: `Niet gemeten · limiet ${cap}`, tone: "muted" }
@@ -156,4 +157,57 @@ export function activity(tool: string | undefined) {
     case "task": case "agent": return "Werk verdelen"
     case "webfetch": case "websearch": return "Bronnen raadplegen"
   }
+}
+
+/** Only display guidance for the last blocked tool in the current turn. No command, log or path is executable UI. */
+type ToolResult = { type: string; name?: string; state?: {
+  status?: string; input?: string | Record<string, unknown>; error?: { message?: string }
+  content?: readonly { type: string; text?: string }[]
+} }
+type TurnPart = { type: string; content?: readonly ToolResult[] }
+
+export function overrideHint(messages: readonly TurnPart[]) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.type === "idle") continue
+    if (m.type !== "assistant") return
+    const tool = m.content?.slice().reverse().find(p => p.type === "tool")
+    if (!tool) continue
+    const s = tool.state
+    if (!s || !["shell", "bash"].includes(tool.name ?? "") || !["completed", "error"].includes(s.status ?? "")) return
+    if (typeof s.input === "string") return
+    const cmd = s.input?.command ?? s.input?.cmd
+    if (typeof cmd !== "string" || /[\r\n;&|`<>]|--allow-env\b|\b(?:acc|prd|prod|production)\b/i.test(cmd)) return
+    const name = /^\s*dpek(?:\.cmd)?\s+([\w-]+)\b/i.exec(cmd)?.[1]?.toLowerCase()
+    if (!name) return
+    const text = [s.error?.message, ...(s.content ?? []).filter(c => c.type === "text").map(c => c.text)].join("\n")
+    if (!text.includes("dpek: ") || /\b(?:ACC|PRD|neverTouchWorkspaces|protected branch|secret|secrets|force push|Refused)\b/i.test(text)) return
+    if (name === "commit" && !/--only\b/.test(cmd) && /not (committed|pushed):/.test(text)) {
+      const ids = /--skip-hooks ([\w.-]+(?:,[\w.-]+)*)[ \t]*$/m.exec(text)?.[1]
+      if (ids && ids.length <= 90 && !ids.startsWith("-") && !/secret|left-out/i.test(ids))
+        return { label: "Commit geblokkeerd", detail: `Controleer de gemelde fout. Wil je deze controle eenmalig overslaan? Schrijf in de chat “Herhaal dezelfde opdracht één keer met --skip-hooks ${ids}”. De andere controles blijven aan.` }
+      if (/skip all hooks this once:|the tests of the changed files failed/.test(text) && text.includes("--no-verify"))
+        return { label: "Git-controle mislukt", detail: "Herstel eerst de fout. Wil je alle lokale hooks voor deze ene poging overslaan? Schrijf expliciet in de chat welke commit of push je met --no-verify bedoelt. Ook de andere lokale hooks worden dan overgeslagen." }
+    }
+    if (name === "preflight" && text.includes('Blocked: after the user\'s "ga door"/"override" for this run, again with --force'))
+      return { label: "Preflight gestopt", detail: "Controleer eerst de doelworkspace en de geplande wijzigingen. Vraag in de chat alleen voor die ene preflight om --force als je de wijziging daar wilt toestaan." }
+    if (["fabric", "workitem", "library"].includes(name) && text.includes("--override") && text.includes('"ga door"/"override"') &&
+      /Blocked: (deleting (work items|variable libraries)|fabric sql removes|the code contains)|Blocked before the run:/.test(text))
+      return { label: "Actie geblokkeerd", detail: "Laat eerst het exacte doel en het gevolg zien. Een verwijdering kan onomkeerbaar zijn. Geef in de chat alleen akkoord voor de genoemde actie op dat doel met --override. De overige beveiligingen blijven gelden." }
+    return
+  }
+}
+
+export type Permission = { id: string; sessionID: string; action: string; resources: readonly string[]; message?: string }
+
+/** The native OpenCode request remains authoritative. Never persist an approval or approve a replacement. */
+export async function allowOnce(id: string, current: () => Permission | undefined, confirm: (message: string) => Promise<boolean | undefined>, reply: (requestID: string) => Promise<void>) {
+  const request = current()
+  if (!request || request.sessionID !== id) return
+  const snapshot = JSON.stringify(request)
+  const details = [request.action, ...request.resources, request.message].filter(Boolean).join("\n")
+  if (!request.resources.length || details.length > 420 || /[\x00-\x08\x0b-\x1f\u202a-\u202e\u2066-\u2069]/.test(details)) return "native"
+  if (!await confirm(details)) return
+  if (snapshot !== JSON.stringify(current())) return "expired"
+  await reply(request.id)
 }

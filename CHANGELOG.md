@@ -2,6 +2,11 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.7.1
+
+- OpenCode checks the configured chat limit before each model request, including subagents and autopilot. A reached limit stops the chat until you change it via `/dpek-budget`.
+- See the available action when a chat stops. Review a single OpenCode permission or see which exception a blocked DPEK command offers.
+
 ## 1.7.0
 
 - Mijn kennis shows each error's linked private notes, cause, fix and recorded retest. Find a failure by solution text or save a private solution from the selected error with VS Code extension 1.1.1.

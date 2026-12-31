@@ -92,7 +92,7 @@ It is never a stop: who goes on, goes on. With an active goal (`dpek goal`) the 
   folder (subagents do not count) and writes one small file `<config home>/sessions/<folder key>.json` when a turn ends (and within a long
   turn each time the context passed another 10K tokens); never in a work folder. Other clients (GitHub Copilot, Codex, Claude Code, opencode 1.x) have no size: there `start-here` gives the line
   of `dpek handoff --new-chat` only when the user says "nieuw gesprek" (not measured). With an active goal nothing stops the
-  run for a new chat: the size, the budget and a restart of opencode are said (one line, without a handoff file or a line to
+  run for a new chat: the size and a restart of opencode are said (one line, without a handoff file or a line to
   paste), and the goal goes on. `dpek handoff --new-chat` itself writes nothing and does not pause the goal then, unless the
   user asked for a new chat: their last message says so ("nieuw gesprek", "new chat", "handoff", "overdracht"), or the flag
   `--user-asked`. A goal such a handoff paused goes on with `dpek goal resume` (`dpek goal check` says so). When the model's window
@@ -197,10 +197,14 @@ deze chat: 2,1% van je maandtegoed (21,0 van 1000 premium requests), grens 5,0% 
 - **At 80%** of the limit, after a finished step (any dpek command that changes something; never after `--json`): one line in the
   chat, `budget: {state: "warning", ...}` in a story's run state, and the folder's budget file
   (`<config home>/sessions/<key>.budget.json`, field `state`), which `dpek session status --folder <dir> [--json]` shows for the bar
-  without a request. **At 100%** the agent finishes its step and dpek writes a handoff. With an active goal the agent
-  reports the limit and continues. Otherwise it asks whether to continue and a story run waits (`waitingBy: "budget"`).
-  "Ga door" means `dpek budget raise`. "Ga door zonder grens" means `dpek budget off` for this chat.
-  These alerts cannot enforce a billing cap.
+  without a request. **At 100%** a goal and autopilot must also stop.
+  OpenCode 2 with the `model.request` hook checks configured chat budgets before each model request, including requests
+  by subagents. It reads the current usage via `dpek budget check --session <id> --json`. A missing measurement blocks the
+  request until usage can be read or the user disables the limit. A reached limit stays blocked. In the affected tab,
+  open `/dpek-budget` and raise the limit or explicitly turn it off. This works locally without a model call.
+  A message such as "ga door" cannot unlock a blocked model. The personal monthly amount alone does not set a chat limit.
+  Other clients without the hook rely on the agent following the CLI stop instruction. Already started calls, delayed usage
+  and activity on the same account can cause spending to exceed the selected amount.
 - **How it is measured**: the Copilot usage endpoint (`GET https://api.<host>/copilot_internal/user`, what VS Code's Copilot status
   reads) gives the month's allowance and what is used (credits, else premium requests, else chat on a free plan). A chat's use is
   the difference in "used" between the chat's first reading (its first dpek command; `budget set` reads at once) and now. So

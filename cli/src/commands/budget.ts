@@ -2,13 +2,14 @@ import { parse } from "../lib/args.js";
 import type { Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import {
-  budgetLine, budgetState, changeBudget, dollars, monthlyBudget, monthLine, monthUsage,
+  budgetLine, budgetState, changeBudget, checkBudget, dollars, monthlyBudget, monthLine, monthUsage,
   parseDollars, parsePercent, percentOfMonth, percentText, readUsage, setBudget, setMonthlyBudget, validBudgetSession,
 } from "../lib/budget.js";
 import { trace } from "../lib/trace.js";
 import { where } from "../lib/newChat.js";
 
 export const BUDGET_USAGE =
+  "dpek budget check --session <id> --json   (OpenCode model request)\n" +
   "dpek budget show [--json]   (default, usage, limit and method)\n" +
   "dpek budget monthly [<USD>|off] [--json]   (personal monthly budget, no chat limit)\n" +
   "dpek budget convert <USD> [--json]   (share of the month, no changes)\n" +
@@ -23,13 +24,18 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub = "show", ...args] = positionals;
   const setting = sub === "set" || sub === "edit";
   if (v.session !== undefined) {
-    if (!validBudgetSession(v.session) || !["set", "edit", "raise", "off", "show"].includes(sub))
+    if (!validBudgetSession(v.session) || !["set", "edit", "raise", "off", "show", "check"].includes(sub))
       throw new DpekError("--session needs an OpenCode session ID and a chat budget action");
     ctx = { ...ctx, budgetSession: v.session };
   }
   if (v.usd && (!setting || args.length || v.usd.length !== 1)) throw new DpekError("give one amount, e.g. dpek budget set --usd 5");
   if (args.length > 1 && !(args.length === 2 && /^(?:usd|\$)$/i.test(args[1]))) throw new DpekError(BUDGET_USAGE);
   const value = args.length ? args.join(" ") : undefined;
+  if (sub === "check") {
+    if (!v.session || !v.json || args.length) throw new DpekError("use dpek budget check --session <id> --json");
+    if (trace.dryRun) return void trace.plan("would check the chat budget");
+    return void ctx.out(JSON.stringify({ budget: (await checkBudget(ctx)) ?? null }));
+  }
   let nl = false;
   try {
     nl = where(ctx).lang === "nl";
