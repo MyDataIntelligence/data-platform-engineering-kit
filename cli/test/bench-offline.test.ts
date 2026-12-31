@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BRANCH, EXISTING, EXISTING_TITLE, initialState, dispatch, PROOF, SUMMARY, CURRENT_MERGE, LATE_REVIEW } from "../scripts/bench-offline/fixture.mjs";
 import { compareRoutes, metrics, validateCase } from "../scripts/bench-offline/validate.mjs";
-import { command, envFor } from "../scripts/bench-offline/repo.mjs";
+import { command, envFor, prepare } from "../scripts/bench-offline/repo.mjs";
 import { SET_REPOS } from "../scripts/bench-offline/set-fixture.mjs";
 import { inspectSet } from "../scripts/bench-offline/set.mjs";
 
@@ -274,6 +274,40 @@ describe("offline benchmark fixture transport", () => {
     expect(dispatch(state, "GET", ADO + "/42/threads").phase).toBe("early");
     expect(dispatch(state, "GET", policy)).toMatchObject({ phase: "current", save: true });
     expect(dispatch(state, "GET", ADO + "/42/threads")).toMatchObject({ phase: "late", body: { value: [{ id: 2, comments: [{ content: LATE_REVIEW }] }] } });
+  });
+
+  it("allows only the fixed worktree diff on the private index inside the offline fixture", () => {
+    const root = mkdtempSync(join(tmpdir(), "dpek-bench-unit-"));
+    try {
+      const { env, dir } = prepare(root, "combined");
+      const preload = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "../scripts/bench-offline/preload.mjs")).href;
+      const probe = `import assert from "node:assert/strict";
+        import { copyFileSync, mkdtempSync } from "node:fs";
+        import { tmpdir } from "node:os";
+        import { join } from "node:path";
+        import { spawn, spawnSync } from "node:child_process";
+        const index = join(mkdtempSync(join(tmpdir(), "dpek-diff-")), "index");
+        copyFileSync(join(".git", "index"), index);
+        const env = { ...process.env, GIT_INDEX_FILE: index, GIT_OPTIONAL_LOCKS: "0" };
+        const options = { cwd: process.cwd(), env };
+        const prefix = ["-c", "core.splitIndex=false", "-c", "core.quotepath=false",
+          "diff", "--no-color", "-U0", "--raw", "-p"];
+        for (const extra of [[], ["-M"], ["--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"]]) {
+          const result = spawnSync("git", [...prefix, ...extra, "HEAD"], options);
+          assert.equal(result.status, 0, String(result.stderr));
+        }
+        const args = [...prefix, "HEAD"];
+        const blocked = /Offline benchmark blocked/;
+        assert.throws(() => spawn("git", args, options), blocked);
+        for (const [pos, value] of [[1, "core.splitIndex=true"], [3, "core.pager=cat"], [4, "status"], [5, "--stat"], [9, "--cached"]])
+          assert.throws(() => spawnSync("git", args.with(pos, value), options), blocked);
+        for (const name of [".git/index", join(tmpdir(), "index"), index + ".other", index + "/"])
+          assert.throws(() => spawnSync("git", args, { ...options, env: { ...env, GIT_INDEX_FILE: name } }), blocked);
+        assert.throws(() => spawnSync("git", args, { ...options, cwd: tmpdir() }), blocked);
+        assert.throws(() => spawnSync("git", [...prefix, "--ext-diff", "HEAD"], options), blocked);`;
+      const r = command(process.execPath, ["--import", preload, "--input-type=module", "-e", probe], dir, env);
+      expect(r.status, r.stderr).toBe(0);
+    } finally { rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); }
   });
 
   it("preloads fail-closed fetch and process guards without a local or remote server", () => {
