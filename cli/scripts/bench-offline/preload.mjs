@@ -7,13 +7,14 @@ import tls from "node:tls";
 import dgram from "node:dgram";
 import { syncBuiltinESMExports } from "node:module";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { dispatch } from "./fixture.mjs";
 
 const stateFile = process.env.DPEK_BENCH_STATE;
 const traceFile = process.env.DPEK_BENCH_TRACE;
-const fixtureDispatch = process.env.DPEK_BENCH_SET === "1" ? (await import("./set-fixture.mjs")).dispatchSet
+const set = process.env.DPEK_BENCH_SET === "1" ? await import("./set-fixture.mjs") : undefined;
+const fixtureDispatch = set ? set.dispatchSet
   : process.env.DPEK_BENCH_DIAGNOSIS === "1" ? (await import("./diagnosis.mjs")).dispatchDiagnosis : dispatch;
 if (!stateFile || !traceFile) throw new Error("Missing isolated benchmark state");
 const record = event => appendFileSync(traceFile, JSON.stringify(event) + "\n", "utf8");
@@ -58,11 +59,29 @@ for (const [object, keys] of [[net.Socket.prototype, ["connect"]], [net, ["conne
 // also restricts transport to file, even if a future route tries to fetch a URL.
 const originalSpawnSync = cp.spawnSync;
 const originalSpawn = cp.spawn;
-function checkChild(file, args, options) {
+// Only the CLI's synchronous comparison may turn off split indexes for its private copy.
+function privateIndexDiff(args, { cwd, env } = {}) {
+  const root = dirname(stateFile);
+  if (set ? !set.SET_REPOS.some(repo => cwd === join(root, repo, "work")) : cwd !== join(root, "work")) return false;
+  const index = env?.GIT_INDEX_FILE;
+  if (env?.GIT_OPTIONAL_LOCKS !== "0" || typeof index !== "string") return false;
+  const folder = basename(dirname(index));
+  if (!/^dpek-diff-[a-zA-Z0-9]{6}$/.test(folder) || index !== join(root, "tmp", folder, "index")) return false;
+  const prefix = ["-c", "core.splitIndex=false", "-c", "core.quotepath=false",
+    "diff", "--no-color", "-U0", "--raw", "-p"];
+  if (!prefix.every((s, i) => args[i] === s)) return false;
+  const ref = args.at(-1);
+  if (ref !== "HEAD" && !(typeof ref === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(ref))) return false;
+  const extra = args.slice(prefix.length, -1);
+  return extra.length === 0 || (extra.length === 1 && extra[0] === "-M")
+    || (extra.length === 3 && extra[0] === "--no-ext-diff" && extra[1] === "--src-prefix=a/" && extra[2] === "--dst-prefix=b/");
+}
+function checkChild(file, args, options, sync = false) {
   const program = basename(String(file).replaceAll("\\", "/")).replace(/\.exe$/i, "").toLowerCase();
   if (!Array.isArray(args) || options?.shell) blocked("shell or opaque executable");
   if (program === "git") {
-    if (args.includes("credential") || args.some((arg, i) => /^--config-env/.test(arg) || (arg === "-c" && args[i + 1]?.includes("=") && args[i + 1] !== "core.quotepath=false"))) blocked("git credentials or config override");
+    const override = args.some((arg, i) => /^--config-env/.test(arg) || (arg === "-c" && args[i + 1]?.includes("=") && args[i + 1] !== "core.quotepath=false"));
+    if (args.includes("credential") || (override && !(sync && file === "git" && privateIndexDiff(args, options)))) blocked("git credentials or config override");
     const env = { ...(options?.env ?? process.env), GIT_ALLOW_PROTOCOL: "file", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
     record({ kind: "child", program: "git" });
     return { ...options, env };
@@ -74,7 +93,7 @@ function checkChild(file, args, options) {
   return blocked("unexpected executable");
 }
 cp.spawnSync = (file, args, options) => {
-  const checked = checkChild(file, args, options);
+  const checked = checkChild(file, args, options, true);
   const result = originalSpawnSync(file, args, checked);
   if (basename(String(file).replaceAll("\\", "/")).replace(/\.exe$/i, "").toLowerCase() === "node") {
     const output = (String(result.stdout ?? "") + "\n" + String(result.stderr ?? "")).replaceAll("\r\n", "\n");
