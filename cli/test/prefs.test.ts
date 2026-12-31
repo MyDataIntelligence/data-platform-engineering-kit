@@ -31,6 +31,36 @@ function world() {
   return { dir, bare, home };
 }
 
+describe("dpek prefs context", () => {
+  it("keeps the two switches independent across sessions in a checkout and leaves another checkout alone", async () => {
+    const api = fakeFetch([]);
+    const { ctx, lines } = ctxFor(makeRepo().dir, api.fn);
+    const context = async (session: string, ...args: string[]) => {
+      lines.length = 0;
+      expect(await main(["prefs", "context", "--session", session, ...args, "--json"], ctx)).toBe(0);
+      return JSON.parse(lines.join("\n"));
+    };
+    expect(await context("ses_first", "agents", "off")).toMatchObject({ agents: false, skills: true });
+    expect(await context("ses_next")).toMatchObject({ agents: false, skills: true });
+    expect(await context("ses_next", "skills", "off")).toMatchObject({ agents: false, skills: false });
+    const other = { ...ctx, cwd: makeRepo().dir };
+    lines.length = 0;
+    expect(await main(["prefs", "context", "--session", "ses_first", "--json"], other)).toBe(0);
+    expect(JSON.parse(lines.join("\n"))).toMatchObject({ agents: true, skills: true });
+    expect(await context("ses_first", "both", "on")).toMatchObject({ agents: true, skills: true });
+    expect(api.calls).toEqual([]);
+  });
+
+  it("rejects a malformed session before saving any preference", async () => {
+    const { ctx, lines, errs } = ctxFor(makeRepo().dir, fakeFetch([]).fn);
+    expect(await main(["prefs", "context", "--session", "../other", "both", "off", "--json"], ctx)).toBe(1);
+    expect(errs.join("\n")).toContain("valid OpenCode session");
+    lines.length = 0;
+    expect(await main(["prefs", "context", "--session", "ses_ok", "--json"], ctx)).toBe(0);
+    expect(JSON.parse(lines.join("\n"))).toMatchObject({ agents: true, skills: true });
+  });
+});
+
 describe("dpek prefs: a correction said in two chats becomes the user's own rule", () => {
   it("proposal after the second chat, said once; accept; guidelines show and every agent get it; share; a newer opposite rule wins", async () => {
     const { dir, bare, home } = world();
