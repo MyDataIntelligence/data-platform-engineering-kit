@@ -130,7 +130,7 @@ describe("opencode agent permissions: everything allowed, only the dangerous ref
   it("the main agent: three hard refusals, every other block is facts and choices, done after the user's go for that action", () => {
     const body = readFileSync(join(AGENTS, "opencode2", "dpek.md"), "utf8").replace(/\r\n/g, "\n");
     expect(body).toContain("Refused (show the command): own force-push, push to protected branch, PRD/neverTouch, ACC unasked.");
-    expect(body).toContain('Other blocks (delete, red check, hook, unknown workspace, not your story): facts and choices, never just "not allowed"; the user\'s "push"/"ga door"/"override" does it, for that action.');
+    expect(body).toContain('Other blocks (delete, red check, hook, unknown workspace, not your story): give facts and options. "push"/"ga door"/"override" approves that action only.');
   });
 
   it("PRD is refused to every agent, ACC on the user's ask is not", () => {

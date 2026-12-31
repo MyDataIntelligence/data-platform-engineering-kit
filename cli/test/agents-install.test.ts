@@ -69,7 +69,9 @@ describe("dpek skills install: optional agents", () => {
     expect(agent.indexOf("Report threads. STOP.")).toBeLessThan(agent.indexOf("Handle my threads?"));
     expect(start).toContain("start/klaarzetten?");
     expect(agent).toMatch(/Commit\/push\/PR\/comments by request[^\n]*separately/);
-    expect(agent).toContain("Watch? `dpek wait --pr 42 --after-push`. Merged? `--until merged`. CI fix? Even deps beyond story. No PR edits.");
+    expect(agent).toContain("Watch? `dpek wait --pr 42 --after-push`. Merged? `--until merged`. Read only. CI fix? Even deps beyond story. No PR edits.");
+    expect(agent).toContain('"Ja": last offer only. Keep limits.');
+    expect(agent).toContain("No index writes? Skip status/diff.");
     expect(agent).toMatch(/dpek pr update --pr 42 --evidence-file \S+ --verify-head/);
     expect(fix).toContain("--verify-head`. Reply in scope? `dpek comments reply --pr 42 --reply \"<id@hash>:fixed:SHA fix\"`");
   });
