@@ -2,6 +2,10 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.7.3
+
+- Search saved preferences and current project rules in OpenCode. Filter by scope, review pending proposals and check when a preference applies with `/dpek-voorkeuren`.
+
 ## 1.7.2
 
 - Review preferences from your own messages in the OpenCode sidebar before saving them for yourself, a command or the project. New chat and handover show remaining suggestions.

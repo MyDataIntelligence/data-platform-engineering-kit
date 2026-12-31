@@ -86,3 +86,12 @@ Accepted defaults are copied into a marked block in the personal opencode and Co
 Claude Code `CLAUDE.md` where installed. Preferences and proposals can appear in the model's context.
 Keep secrets out of them. The profile is separate from the client's chat history.
 Sharing an active rule with a team requires an explicit `dpek prefs share <n>` and the team's review process.
+
+## Find a rule in OpenCode 2
+
+Use `/dpek-voorkeuren` or **Alle voorkeuren**. Search locally by text, command, file pattern or source.
+Use **Filter wijzigen** to separate general preferences, command overrides, current project rules and pending proposals.
+Personal rules have a **Wanneer geldt dit?** action. It checks the generated block in the personal OpenCode
+`AGENTS.md` on disk. A request can carry command-specific instructions even when they do not apply to the current
+task. The client decides when to reload instructions. Project rules are read-only here and can have file patterns.
+Use `dpek prefs profile --project --json` for the same data in the CLI.

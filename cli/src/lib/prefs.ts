@@ -4,7 +4,7 @@ import { configHome, readUserSettings } from "./configHome.js";
 import { DpekError } from "./errors.js";
 import { renameInPlace, withFileLock } from "./fileLock.js";
 import { conflicts, feedback, label, observe, recogniseLegacy, sessions, validPrefs, activeRules, ruleLine, scopeLabel, settings, previousRule } from "../../../plugins/opencode2/lib/preferences.mjs";
-export { agentRuleFiles, withBlock, syncAgentFiles } from "../../../plugins/opencode2/lib/agent-rules.mjs";
+export { opencodeRuleIds, agentRuleFiles, withBlock, syncAgentFiles } from "../../../plugins/opencode2/lib/agent-rules.mjs";
 export { releaseReplaced, activeRules, ruleLine, scopeLabel, PRIORITY, knownScope, acceptRule, conflicts, explicit, feedback, label, matchesRule, observe, opposite, prefKey, prefWords, sameRule, sessions } from "../../../plugins/opencode2/lib/preferences.mjs";
 
 export interface Sighting {

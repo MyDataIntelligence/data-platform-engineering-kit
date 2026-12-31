@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 // Sidebar, footer and panel share a single sidebar read per refresh. Live PR details at most every three minutes
 // or on manual refresh. Pictures read local facts only on demand. No model or extra work while a tab is hidden.
+import { preferenceBrowser } from "./preference-browser.ts"
 import { preferenceReview, userMessages } from "./chat-preferences.ts"
 import { budgetEditor } from "./budget.ts"
 import { overviewControls } from "./overview.tsx"
@@ -17,7 +18,7 @@ import { homedir } from "node:os"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js"
-import { preferenceHead, preferenceRows, actions, BROWSE, agentLine, ago, heading, changesLine, jobLine, type Attention, type Job, evidenceLinks, runUrl, storyLink, type Criterion, isAdoUrl, openerFor, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, type CheckFactsLite, fabricSummary, runRows, type FabricSummary, type Policy, type Timeline, blocker, buildsToList, chipLine, cut, cutLeft, fileDiffArgs, filesBlock, filetypeOf, rulesLine, jobsHead, liveJobs, repoState, reposHead, reviewOnly, HANDOVER_ASK, handoverPrompt, policyMark, subagentsAtWork, type Action, type FileChange, type Sidebar, type Tone, winArg } from "./view.ts"
+import { preferenceHead, preferenceRows, actions, BROWSE, agentLine, ago, heading, changesLine, jobLine, type Attention, type Job, evidenceLinks, runUrl, storyLink, type Criterion, isAdoUrl, openerFor, workDirOf, checkGradeAsk, checkQuestionsAsk, firstJson, type CheckFactsLite, fabricSummary, runRows, type FabricSummary, type Policy, type Timeline, blocker, buildsToList, chipLine, cut, cutLeft, fileDiffArgs, filesBlock, filetypeOf, rulesLine, jobsHead, liveJobs, repoState, reposHead, reviewOnly, HANDOVER_ASK, handoverPrompt, policyMark, subagentsAtWork, type Action, type FileChange, type Sidebar, type Preference, type Tone, winArg } from "./view.ts"
 
 const LIVE_MS = 3 * 60_000
 const QUIET_MS = 4_000
@@ -352,7 +353,7 @@ export default Plugin.define({
     const reviewChat = (id: string, leaving = false) => review(curDir(), id, userMessages(data.session.message?.list(id) ?? []), leaving)
     const ScanChat = (props: { id: string }) => (
       <box onMouseUp={() => void reviewChat(props.id).catch(fail("voorkeuren bekijken"))}>
-        <text fg={color("info")}>[Analyseer chat op voorkeuren]</text>
+        <text fg={color("info")}>[Analyseer deze chat]</text>
       </box>
     )
     let creating = false
@@ -518,20 +519,20 @@ export default Plugin.define({
         )
       })
     }
-    const openPreferences = (sessionID: string) => {
-      if (!view.preferencesOpen) toggle("preferencesOpen")
-      openPage(sessionID)
-    }
     const [savingPreference, saving] = createSignal(false)
-    const preference = async (id: number, action: string) => {
+    const preference = async (id: number, action: string, session?: string, expected?: Preference) => {
       if (savingPreference() || !Number.isSafeInteger(id) || !["accept", "once", "reject", "edit", "remove"].includes(action)) return
       const dir = curDir()
       const row = preferenceRows(state()?.preferences).find((r) => r.id === id)
-      if (!row?.choices.some((b) => b.action === action)) return
+      if (!row?.choices.some((b) => b.action === action) || (expected && (expected.nl !== row.nl || expected.scope !== row.scope))) {
+        soon(true)
+        context.ui.toast.show({ message: "Voorkeur gewijzigd. Ververs het overzicht." })
+        return
+      }
       saving(true)
       try {
         const input = action === "edit" ? (await context.ui.dialog.prompt({ title: "Voorkeur wijzigen", description: row.nl, placeholder: "Nieuwe voorkeur" }))?.trim() : undefined
-        if (dir !== curDir() || (action === "edit" && !input)) return
+        if (dir !== curDir() || (session && !isCurrent(dir, session)) || (action === "edit" && !input)) return
         const result = await dpek(dir, ["prefs", action, String(id), ...(input ? ["--stdin"] : []), "--json"], input)
         if (!result) throw new Error(lastFailure)
         const prefs = JSON.parse(result) as NonNullable<Sidebar["preferences"]> & { restored?: number[] }
@@ -546,6 +547,19 @@ export default Plugin.define({
         saving(false)
       }
     }
+    const browsePrefs = preferenceBrowser(context.ui, dpek, isCurrent, preference)
+    const preferenceMenu = (id: string, proposals = false) => void browsePrefs(curDir(), id, proposals).catch(fail("voorkeuren openen"))
+    const PreferenceButtons = (props: { id: string }) => (
+      <box flexDirection="column">
+        <box onMouseUp={() => preferenceMenu(props.id)}>
+          <text fg={theme.text.base}>[Alle voorkeuren ({(state()?.preferences?.active.length ?? 0) + (state()?.rules?.rules ?? 0)})]</text>
+        </box>
+        <ScanChat id={props.id} />
+        <box onMouseUp={() => preferenceMenu(props.id, true)}>
+          <text fg={state()?.preferences?.proposed.length ? color("warning") : theme.text.muted}>[Openstaande voorstellen ({state()?.preferences?.proposed.length ?? 0})]</text>
+        </box>
+      </box>
+    )
     const send = (sessionID: string, a: Action) => {
       if (a.command === "vscode") return void vscode(sessionID)
       if (a.command === "open-url") return openUrl(a.text, a.label)
@@ -560,6 +574,11 @@ export default Plugin.define({
       mode: "global",
       commands: [
         { id: "dpek.panel", title: "dpek: paneel open/dicht", group: "dpek", palette: true, slash: { name: "dpek" }, run: () => void togglePanel() },
+        { id: "dpek.preferences", title: "dpek: alle voorkeuren", group: "dpek", palette: true, slash: { name: "dpek-voorkeuren" }, run: () => {
+          const route = context.ui.router.current()
+          if (route.type === "session") preferenceMenu(route.sessionID)
+          else context.ui.toast.show({ message: "Open eerst een gesprek om je voorkeuren te bekijken." })
+        } },
         { id: "dpek.budget", title: "dpek: budget wijzigen", group: "dpek", palette: true, slash: { name: "dpek-budget" }, run: () => {
           const route = context.ui.router.current()
           if (route.type === "session") editBudget(route.sessionID)
@@ -747,7 +766,7 @@ export default Plugin.define({
 
     const inspect = (sessionID: string, issue?: Attention) => {
       if (issue?.kind === "waiting") return context.ui.panel.close()
-      if (issue?.kind === "preference") return openPreferences(sessionID)
+      if (issue?.kind === "preference") return preferenceMenu(sessionID, true)
       if (issue?.kind === "build") return void showRun(sessionID, issue.build)
       if (issue?.kind === "criterion") return showCriterion(issue.criterion)
       if (issue?.kind === "job") return showJob(issue.job)
@@ -911,12 +930,7 @@ export default Plugin.define({
                 </Show>
               </Show>
 
-              <Show when={state()?.preferences && issue()?.kind !== "preference"}>
-                <box onMouseUp={() => openPreferences(props.sessionID)}>
-                  <text fg={state()?.preferences?.proposed.length ? theme.text.base : theme.text.muted}>{cut(preferenceHead(state()?.preferences), 34)}</text>
-                </box>
-              </Show>
-              <ScanChat id={props.sessionID} />
+              <PreferenceButtons id={props.sessionID} />
               <Budget budget={factsOf(props.sessionID)?.budget} edit={() => editBudget(props.sessionID)} />
               <Chats start={transfer => void startChat(props.sessionID, transfer)} />
               <box flexDirection="row" flexWrap="wrap" justifyContent="space-between" gap={1} paddingTop={1}>
@@ -1056,7 +1070,7 @@ export default Plugin.define({
             { id: "dpek.panel.refresh", title: "dpek: verversen", bind: "r", run: refreshPanel },
             { id: "dpek.panel.fullscreen", title: "dpek: volledig scherm", bind: "f", run: () => props.toggleFullscreen() },
             { id: "dpek.panel.more", title: "dpek: meer", bind: "?", run: () => x.page("meer") },
-            ...keys.map((k) => ({ id: `dpek.panel.key.${k}`, title: `dpek: knop ${k}`, bind: k, run: () => page() === "meer" && k === "1" ? openPreferences(props.sessionID) : invoke(k) })),
+            ...keys.map((k) => ({ id: `dpek.panel.key.${k}`, title: `dpek: knop ${k}`, bind: k, run: () => page() === "meer" && k === "1" ? preferenceMenu(props.sessionID) : invoke(k) })),
             { id: "dpek.panel.diff", title: "dpek: diff", bind: "g", run: () => context.keymap.dispatch("diff.open") },
             { id: "dpek.panel.down", title: "dpek: volgende regel", bind: "down,j", run: () => move(1) },
             { id: "dpek.panel.up", title: "dpek: vorige regel", bind: "up,k", run: () => move(-1) },
@@ -1115,7 +1129,7 @@ export default Plugin.define({
                           {preferenceHead(p())}
                         </Fold>
                         <Show when={view.preferencesOpen}>
-                          <ScanChat id={props.sessionID} />
+                          <PreferenceButtons id={props.sessionID} />
                           <text fg={theme.text.muted}>Alleen op deze pc · {p().mode === "auto" ? `stijl automatisch na ${p().after} gesprekken` : p().mode === "ask" ? "eerst vragen" : "leren uit"}</text>
                           <For each={preferenceRows(p())}>
                             {(r) => (
@@ -1329,15 +1343,7 @@ export default Plugin.define({
                     <Show when={rulesLine(state())}>
                       {(r) => <Line mark={r().mark} tone={r().tone} text={r().text} muted={r().tone !== "warning"} />}
                     </Show>
-                    <Show when={state()?.preferences}>
-                      {(prefs) => (
-                        <box onMouseUp={() => openPreferences(props.sessionID)}>
-                          <text fg={theme.text.base}>[1 Voorkeuren] {prefs().active.length} actief
-                            <span style={{ fg: color("warning") }}>{prefs().proposed.length ? ` · ${prefs().proposed.length} te beslissen` : ""}</span>
-                          </text>
-                        </box>
-                      )}
-                    </Show>
+                    <PreferenceButtons id={props.sessionID} />
                   </box>
                 </scrollbox>
               </Show>

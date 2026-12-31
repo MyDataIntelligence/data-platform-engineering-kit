@@ -5,11 +5,11 @@ import { DpekError } from "../lib/errors.js";
 import { trace } from "../lib/trace.js";
 import { cleanUntrusted } from "../lib/untrusted.js";
 import {
-  acceptRule, activeRules, contradictions, explicit, knownScope, feedback, learning, matchesRule, observe, prefsFile, profile,
+  opencodeRuleIds, acceptRule, activeRules, contradictions, explicit, knownScope, feedback, learning, matchesRule, observe, prefsFile, profile,
   question, readPrefs, releaseReplaced, ruleLine, scopeLabel, sessions, syncAgentFiles, withPrefs, writePrefs, type Pref, type Prefs,
 } from "../lib/prefs.js";
 
-export const PREFS_USAGE = `dpek prefs profile [--for <command>] [--json]   (your defaults and proposals, with the number of chats behind each)
+export const PREFS_USAGE = `dpek prefs profile [--for <command>] [--project] [--json]   (your defaults and proposals, with the number of chats behind each)
 dpek prefs mode [ask|auto|off] [--after <2-20>] [--json]   (ask first by default, auto for recognised styles only)
 dpek prefs learn "<feedback>" [--session <id>] [--for <command>] [--json]   (one observation per chat)
 dpek prefs list [--all] [--json]   (your own rules on this PC and the proposals from your chats)
@@ -63,11 +63,12 @@ function showProfile(ctx: Ctx, p: Prefs, scope?: string) {
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub = "list", ...rest] = argv;
   const { positionals, values: v } = parse(rest, {
-    all: { type: "boolean" }, json: { type: "boolean" }, yes: { type: "boolean" }, for: { type: "string" }, stdin: { type: "boolean" },
+    project: { type: "boolean" }, all: { type: "boolean" }, json: { type: "boolean" }, yes: { type: "boolean" }, for: { type: "string" }, stdin: { type: "boolean" },
     session: { type: "string" }, after: { type: "string" },
   }, true);
   const pos: string[] = [...positionals];
   const scope = checkScope(v.for?.toLowerCase().trim().replace(/^\//, ""));
+  if (v.project && (sub !== "profile" || !v.json || scope)) throw new DpekError("use dpek prefs profile --project --json");
   const singleId = ["accept", "once", "reject", "remove", "share"].includes(sub);
   if ((singleId && pos.length !== 1) || (["profile", "list", "reset"].includes(sub) && pos.length) ||
       (v.all && sub !== "list") || (v.yes && sub !== "reset") ||
@@ -89,6 +90,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
 
   if (sub === "profile") {
     const p = read();
+    if (v.project) {
+      const { projectPreferences } = await import("../lib/guidelinesKeep.js");
+      const data = profile(ctx.env, p);
+      const included = new Set(opencodeRuleIds(ctx.env, p));
+      const active = data.active.map((r) => ({ ...r, included: included.has(r.id) }));
+      return json({ ...data, active, project: projectPreferences(ctx.cwd) });
+    }
     return v.json ? json(profile(ctx.env, p, scope)) : showProfile(ctx, p, scope);
   }
   if (sub === "list") {
