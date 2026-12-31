@@ -330,7 +330,7 @@ export interface Budget {
   warned?: number;
   reached?: number;
   /** for the bar (read with the folder's key, no command needed): where the chat stands at the last reading */
-  state?: { level: BudgetLevel; chatPercent?: number; monthPercent?: number; at: string; measuredBy?: BudgetState["measuredBy"] } & DollarUsage;
+  state?: { level: BudgetLevel; problem?: string; chatPercent?: number; monthPercent?: number; at: string; measuredBy?: BudgetState["measuredBy"] } & DollarUsage;
 }
 
 /** The chat that runs here: the folder of the opencode 2.0 size file, else this folder. */
@@ -338,6 +338,17 @@ function chatOf(ctx: Ctx): { sessionID: string; dir: string; costUsd?: number } 
   const s = sessionSize(ctx);
   const own = ctx.env.OPENCODE_SESSION_ID?.trim();
   const id = ctx.budgetSession ?? (!ctx.env.DPEK_JOB && own && validBudgetSession(own) ? own : undefined);
+  if (id && validBudgetSession(id) && (id !== s?.sessionID || !s.costUsd)) {
+    const file = join(configHome(ctx.env), "sessions", `chat-cost-${id}.json`);
+    try {
+      const own = JSON.parse(readFileSync(file, "utf8"));
+      const age = (ctx.now ?? Date.now)() - Date.parse(own.updatedAt);
+      if (own.sessionID === id && age >= 0 && age < 15 * 60_000 && Number.isFinite(own.total) && own.total > 0)
+        return { sessionID: id, dir: s?.sessionID === id ? s.directory : ctx.cwd, costUsd: own.total };
+    } catch {
+      // No matching cost. Never borrow another chat's measurement.
+    }
+  }
   if (id && id !== s?.sessionID) return { sessionID: id, dir: ctx.cwd };
   return s ? { sessionID: s.sessionID, dir: s.directory, costUsd: (s.costUsd || 0) + (s.subagentCostUsd || 0) } : { sessionID: "manual", dir: ctx.cwd };
 }
@@ -511,6 +522,16 @@ function dollarFields(s: BudgetState): DollarUsage {
 }
 
 /** Where the budget of this chat stands; takes the first reading of the chat when there is none. Notes it in the budget file. */
+function measurementProblem(s: BudgetState): string {
+  const why = s.why ?? "";
+  if (/no GitHub Copilot sign-in|answered (401|403)/i.test(why)) return "Controleer je GitHub Copilot-aanmelding en toegang.";
+  if (/answered 429/i.test(why)) return "Copilot vraagt om later opnieuw te meten.";
+  if (/no monthly allowance/i.test(why)) return "Copilot meldt geen persoonlijk maandtegoed. Controleer of een dollargrens past.";
+  if (/reports requests or messages/i.test(why)) return "Copilot meldt geen AI-credits en er zijn geen bruikbare chatkosten.";
+  if (s.opencodeCostUsd && !s.limitUsd) return "De kosten zijn bekend, maar het Copilot-tegoed voor de procentgrens ontbreekt.";
+  return "Geen bruikbare Copilot-meting of kosten voor deze chat. Probeer opnieuw.";
+}
+
 export async function budgetState(ctx: Ctx, o: { fresh?: boolean; keepLast?: boolean } = {}): Promise<{ file: string; b?: Budget; s?: BudgetState }> {
   const { file, b, chat } = readBudget(ctx);
   if (!b) return { file };
@@ -520,6 +541,7 @@ export async function budgetState(ctx: Ctx, o: { fresh?: boolean; keepLast?: boo
     if (o.keepLast && s.chatPercent === undefined && b.state?.chatPercent !== undefined) return { file, b, s };
     b.state = {
       level: levelOf(b, s), ...dollarFields(s), measuredBy: s.measuredBy,
+      ...(s.chatPercent === undefined && !b.off ? { problem: measurementProblem(s) } : {}),
       chatPercent: s.chatPercent,
       monthPercent: s.limitUsd ? s.monthPercent : round2(s.monthPercent),
       at: new Date((ctx.now ?? Date.now)()).toISOString(),

@@ -33,6 +33,31 @@ export function budgetEditor(ui: Plugin.Context["ui"], run: (dir: string, args: 
         }
         return result
       }
+      if (budget?.stopped && !budget.progress) {
+        const retry = await ui.dialog.confirm({
+          title: "Budget onbekend · opnieuw meten?",
+          message: (budget.problem ?? "De verbruiksmeting ontbreekt.") + "\n\nDe limiet blijft staan. Opnieuw meten stuurt geen chatbericht.",
+          label: { confirm: "Opnieuw meten", cancel: "Instellingen" },
+        })
+        if (!here() || retry === undefined) return
+        if (retry) {
+          const raw = await run(dir, ["budget", "check", "--session", id, "--json"])
+          if (!here()) return
+          const result = raw ? firstJson<{ budget?: { sessionID: string; state?: { level: string; problem?: string } } }>(raw)?.budget : undefined
+          await refresh()
+          if (!here()) return
+          const state = result?.sessionID === id ? result.state : undefined
+          if (state && ["ok", "warning"].includes(state.level)) {
+            ui.toast.show({ variant: "success", message: "Budget gemeten. Stuur je bericht opnieuw." })
+            return
+          }
+          await ui.dialog.alert({
+            title: state?.level === "reached" ? "Budget bereikt" : "Budget nog onbekend",
+            message: state?.level === "reached" ? "Je limiet is bereikt. De harde stop blijft actief." : state?.problem ?? "Controleer of de nieuwste DPEK CLI beschikbaar is en of Copilot is aangemeld.",
+          })
+          return
+        }
+      }
       const settings = await command("monthly")
       if (!settings || !here()) return
       let month = settings.monthlyBudgetUsd

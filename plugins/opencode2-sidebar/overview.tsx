@@ -49,7 +49,7 @@ export function overviewControls(context: Plugin.Context, color: (t: Tone) => Pl
   }
   const Chats = (p: { inline?: boolean; start: (transfer: boolean) => void }) => (
     <box paddingTop={1} flexDirection={p.inline ? "row" : "column"} gap={p.inline ? 2 : 0} flexWrap="wrap">
-      <box onMouseUp={() => p.start(false)}><text fg={link}>+ Nieuw gesprek</text></box>
+      <box onMouseUp={() => p.start(false)}><text fg={link}>+ Nieuw gesprek (leeg)</text></box>
       <box onMouseUp={() => p.start(true)}><text fg={link}>↗ Verder met overdracht</text></box>
     </box>
   )
@@ -71,7 +71,7 @@ export function overviewControls(context: Plugin.Context, color: (t: Tone) => Pl
       )}</Show>
     </box>
   )
-  const Composer = (p: { info: Overview; columns: number; inspect: () => void; open: () => void; fresh: () => void }) => {
+  const Composer = (p: { info: Overview; columns: number; inspect: () => void; open: () => void; start: (transfer: boolean) => void }) => {
     const [width, setWidth] = createSignal(0)
     const parts = createMemo(() => composerParts(p.info, width() || p.columns - 4))
     return (
@@ -89,7 +89,8 @@ export function overviewControls(context: Plugin.Context, color: (t: Tone) => Pl
             )}</Show>
           </box>
           <box flexShrink={0} onMouseUp={p.open}><text fg={link}>{parts().menu}</text></box>
-          <box flexShrink={0} onMouseUp={p.fresh}><text fg={link}>{parts().fresh}</text></box>
+          <box flexShrink={0} onMouseUp={() => p.start(false)}><text fg={link}>{parts().fresh}</text></box>
+          <box flexShrink={0} onMouseUp={() => p.start(true)}><text fg={link}>{parts().transfer}</text></box>
         </box>
       </Show>
     )

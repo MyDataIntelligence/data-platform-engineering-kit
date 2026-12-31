@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 // Sidebar, footer and panel share a single sidebar read per refresh. Live PR details at most every three minutes
 // or on manual refresh. Pictures read local facts only on demand. No model or extra work while a tab is hidden.
+import { contextMenu } from "./project-context.ts"
 import { preferenceBrowser } from "./preference-browser.ts"
 import { preferenceReview, userMessages } from "./chat-preferences.ts"
 import { budgetEditor } from "./budget.ts"
@@ -374,6 +375,14 @@ export default Plugin.define({
             dpek(dir, ["handoff"]),
           ])
           if (!current()) return
+          if (!summary?.trim() && !note?.trim()) {
+            await context.ui.dialog.alert({ title: "Geen overdracht beschikbaar", message: "Het gesprek blijft open. Controleer het budget of probeer later opnieuw." })
+            return
+          }
+          if (!summary?.trim()) {
+            const proceed = await context.ui.dialog.confirm({ title: "Alleen werkstatus overdragen?", message: "De gesprekssamenvatting ontbreekt. De nieuwe chat krijgt alleen de beschikbare DPEK-werkstatus.", label: { confirm: "Doorgaan", cancel: "Terug" } })
+            if (!proceed || !current()) return
+          }
           text = handoverPrompt(summary, note, snapshot)
         }
         const created = await context.client.session.create({
@@ -547,6 +556,8 @@ export default Plugin.define({
         saving(false)
       }
     }
+    const projectMenu = contextMenu(context.ui, dpek, isCurrent)
+    const showContext = (id: string) => void projectMenu(curDir(), id).catch(fail("projectcontext openen"))
     const browsePrefs = preferenceBrowser(context.ui, dpek, isCurrent, preference)
     const preferenceMenu = (id: string, proposals = false) => void browsePrefs(curDir(), id, proposals).catch(fail("voorkeuren openen"))
     const PreferenceButtons = (props: { id: string }) => (
@@ -558,6 +569,9 @@ export default Plugin.define({
         <box onMouseUp={() => preferenceMenu(props.id, true)}>
           <text fg={state()?.preferences?.proposed.length ? color("warning") : theme.text.muted}>[Openstaande voorstellen ({state()?.preferences?.proposed.length ?? 0})]</text>
         </box>
+        <Show when={state()?.repo}>
+          <box onMouseUp={() => showContext(props.id)}><text fg={color("info")}>[AGENTS.md en skills]</text></box>
+        </Show>
       </box>
     )
     const send = (sessionID: string, a: Action) => {
@@ -574,6 +588,11 @@ export default Plugin.define({
       mode: "global",
       commands: [
         { id: "dpek.panel", title: "dpek: paneel open/dicht", group: "dpek", palette: true, slash: { name: "dpek" }, run: () => void togglePanel() },
+        { id: "dpek.context", title: "dpek: AGENTS.md en skills", group: "dpek", palette: true, slash: { name: "dpek-context" }, run: () => {
+          const route = context.ui.router.current()
+          if (route.type === "session") showContext(route.sessionID)
+          else context.ui.toast.show({ message: "Open eerst een gesprek in een Git-repository." })
+        } },
         { id: "dpek.preferences", title: "dpek: alle voorkeuren", group: "dpek", palette: true, slash: { name: "dpek-voorkeuren" }, run: () => {
           const route = context.ui.router.current()
           if (route.type === "session") preferenceMenu(route.sessionID)
@@ -796,7 +815,7 @@ export default Plugin.define({
     }
     const actionFor = (id: string) => {
       const b = factsOf(id)?.budget
-      if (b?.stopped) return { kind: "budget", label: b.progress ? "Budget bereikt" : "Budget onbekend", next: "Wijzig limiet" } as const
+      if (b?.stopped) return { kind: "budget", label: b.progress ? "Budget bereikt" : "Budget onbekend", next: b.progress ? "Wijzig limiet" : "Opnieuw meten" } as const
       if (permissionFor(id)) return { kind: "permission", label: "Toestemming", next: "Bekijk aanvraag" } as const
       if (data.session.status(id) === "running" || data.session.form.list(id)?.length || data.session.permission.list(id)?.length) return
       const hint = overrideHint(data.session.message?.list(id) ?? [])
@@ -961,14 +980,14 @@ export default Plugin.define({
       },
     })
 
-    // Give native questions the full composer. The overview and blank-chat button work without a sidebar.
+    // Give native questions the full composer. The overview and both chat actions work without a sidebar.
     context.ui.slot({
       append: "session.composer.top",
       render: (props) => {
         const info = createMemo(() => overviewOf(props.sessionID))
         return (
           <Composer info={info()} columns={cols()} inspect={() => inspectOverview(props.sessionID, info())}
-            open={() => openPage(props.sessionID)} fresh={() => void startChat(props.sessionID)} />
+            open={() => openPage(props.sessionID)} start={transfer => void startChat(props.sessionID, transfer)} />
         )
       },
     })

@@ -73,3 +73,20 @@ describe("OpenCode budget editor", () => {
     expect(e.calls).toHaveLength(2);
   });
 });
+
+it("rechecks an unknown budget without editing its limit, changing tabs or sending a prompt", async () => {
+  for (const level of ["ok", "reached", "unmeasured"]) {
+    const calls: string[][] = [], messages: string[] = [];
+    const ui = {
+      dialog: { confirm: async () => true, alert: async ({ title }: { title: string }) => void messages.push(title) },
+      toast: { show: ({ message }: { message: string }) => void messages.push(message) },
+    };
+    const edit = budgetEditor(ui as unknown as Parameters<typeof budgetEditor>[0], async (_, args) => {
+      calls.push(args);
+      return JSON.stringify({ budget: { sessionID: "ses_a", state: { level } } });
+    }, () => true, async () => {});
+    await edit("repo", "ses_a", budgetSummary({ sessionID: "ses_a", limit: 5, state: { level: "unmeasured" } }, "ses_a"));
+    expect(calls).toEqual([["budget", "check", "--session", "ses_a", "--json"]]);
+    expect(messages[0]).toContain(level === "ok" ? "Budget gemeten" : level === "reached" ? "Budget bereikt" : "Budget nog onbekend");
+  }
+});

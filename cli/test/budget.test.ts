@@ -762,3 +762,25 @@ describe("OpenCode budget gate", () => {
     expect(calls).toHaveLength(4);
   });
 });
+
+it("retains a matching chat cost when another tab owns the folder and never starts at zero on an outage", async () => {
+  const { ctx, dir, state, lines, later } = world();
+  const { tracker } = await import("../../plugins/opencode2/dpek-session-size.js");
+  const check = async () => {
+    expect(await main(["budget", "check", "--session", "ses_own", "--json"], ctx)).toBe(0);
+    return JSON.parse(lines.at(-1)!).budget;
+  };
+  state.status = 503;
+  await main(["budget", "monthly", "200"], ctx);
+  await main(["budget", "set", "--usd", "10", "--session", "ses_own"], ctx);
+  size(ctx.env.DPEK_CONFIG_HOME!, dir, { sessionID: "ses_other", costUsd: 99 });
+  expect((await check()).state).toMatchObject({ level: "unmeasured", problem: expect.stringContaining("Copilot") });
+  const t = tracker(dir, ctx.env, ctx.now);
+  t.onEvent({ type: "session.usage.updated", location: { directory: dir }, data: { sessionID: "ses_own", cost: 1.15 } });
+  size(ctx.env.DPEK_CONFIG_HOME!, dir, { sessionID: "ses_other", costUsd: 99 });
+  expect((await check()).state).toMatchObject({ level: "ok", chatUsedUsd: 1.15, measuredBy: "opencode" });
+  later(16);
+  expect((await check()).state.level).toBe("unmeasured");
+  state.status = 401;
+  expect((await check()).state.problem).toContain("aanmelding");
+});
