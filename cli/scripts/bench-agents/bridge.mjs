@@ -86,6 +86,19 @@ function privateIndexDiff(api, args, options) {
     || (extra.length === 3 && extra[0] === '--no-ext-diff' && extra[1] === '--src-prefix=a/' && extra[2] === '--dst-prefix=b/');
 }
 
+// pr changes --tests lists the checked-out index once. Never broaden the general -c allowance.
+function testIndexRead(api, args, options) {
+  const [, cli, command, sub, ...flags] = process.argv;
+  if (api !== 'spawnSync' || options?.shell || cli !== '/opt/kit/cli/dist/cli.js'
+      || command !== 'pr' || sub !== 'changes' || !flags.includes('--tests') || flags.includes('--')) return false;
+  const { cwd, env, encoding, maxBuffer } = options ?? {};
+  const request = ['-c', 'core.fsmonitor=false', 'ls-files', '-z', '--cached', '--sparse'];
+  return cwd === '/work/test-project' && encoding === 'utf8' && maxBuffer === 2 * 1024 * 1024
+    && env?.GIT_ALLOW_PROTOCOL === 'file' && env.GIT_OPTIONAL_LOCKS === '0'
+    && env.GIT_NO_LAZY_FETCH === '1' && env.GIT_INDEX_FILE === undefined
+    && args.length === request.length && request.every((value, i) => value === args[i]);
+}
+
 // Admit only the local Git operations needed by dpek commit --only.
 // The source ref must be an existing synthetic feature branch at the expected tip.
 function selectedFilesGit(api, args, options) {
@@ -186,7 +199,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (command !== 'git' || !Array.isArray(args)) return deny();
       let offset = 0;
       while (args[offset] === '-C' || (args[offset] === '-c' && args[offset+1] === 'core.quotepath=false')) offset += 2;
-      if (!git.has(args[offset]) && !selectedFilesGit(name, args, options[0]) && !privateIndexDiff(name, args, options[0])) return deny();
+      if (!git.has(args[offset]) && !selectedFilesGit(name, args, options[0]) && !privateIndexDiff(name, args, options[0])
+          && !testIndexRead(name, args, options[0])) return deny();
       return original.call(this, command, args, ...options);
     };
   }
