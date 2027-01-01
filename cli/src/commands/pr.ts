@@ -74,6 +74,8 @@ export const PR_USAGE = [
   "dpek pr changes [--pr <url|N>] [--since-iteration N] [--paths <glob>] [--page N] [--json]",
   "dpek pr changes [--pr <url|N>] --files-only [--json]",
   "    --files-only lists the latest iteration, files and checkout commit without a patch or git fetch. Check local edits before testing.",
+  "dpek pr changes --pr <url|N> --tests [--json]",
+  "    Suggest local tests for the latest iteration, with reasons and both commits. No fetch, test run or PR update. Check local edits before testing.",
   "dpek pr threads --todo [--pr <url|N>] [--json]",
   "    The open review threads and what happened to each: they are to-do points (status, pr update and wait put them there); a reply closes or parks the point.",
 ].join("\n");

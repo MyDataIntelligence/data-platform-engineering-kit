@@ -276,6 +276,36 @@ describe("offline benchmark fixture transport", () => {
     expect(dispatch(state, "GET", ADO + "/42/threads")).toMatchObject({ phase: "late", body: { value: [{ id: 2, comments: [{ content: LATE_REVIEW }] }] } });
   });
 
+  it("allows only a local synchronous index listing with the file monitor disabled in the selector study", () => {
+    const root = mkdtempSync(join(tmpdir(), "dpek-bench-unit-"));
+    try {
+      const { env, dir } = prepare(root, "wait-review");
+      const preload = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "../scripts/bench-offline/preload.mjs")).href;
+      const probe = `import assert from "node:assert/strict";
+        import { tmpdir } from "node:os";
+        import { spawn, spawnSync } from "node:child_process";
+        const opts = { cwd: process.cwd(), env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1" } };
+        const args = ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--sparse"];
+        const blocked = /Offline benchmark blocked/;
+        if (process.env.DPEK_BENCH_SELECTION === "1") {
+          const run = spawnSync("git", args, opts);
+          assert.equal(run.status, 0, String(run.stderr));
+          assert.ok(String(run.stdout).includes("src/export.js"));
+        } else assert.throws(() => spawnSync("git", args, opts), blocked);
+        assert.throws(() => spawn("git", args, opts), blocked);
+        assert.throws(() => spawnSync("git", args, { ...opts, cwd: tmpdir() }), blocked);
+        assert.throws(() => spawnSync("git", [...args, "--others"], opts), blocked);
+        for (const [pos, value] of [[1, "core.fsmonitor=true"], [2, "status"], [4, "--others"]])
+          assert.throws(() => spawnSync("git", args.with(pos, value), opts), blocked);
+        for (const patch of [{ GIT_INDEX_FILE: "index" }, { GIT_OPTIONAL_LOCKS: "1" }, { GIT_NO_LAZY_FETCH: "0" }])
+          assert.throws(() => spawnSync("git", args, { ...opts, env: { ...opts.env, ...patch } }), blocked);`;
+      for (const mode of ["0", "1"]) {
+        const run = command(process.execPath, ["--import", preload, "--input-type=module", "-e", probe], dir, { ...env, DPEK_BENCH_SELECTION: mode });
+        expect(run.status, run.stderr).toBe(0);
+      }
+    } finally { rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); }
+  });
+
   it("allows only the fixed worktree diff on the private index inside the offline fixture", () => {
     const root = mkdtempSync(join(tmpdir(), "dpek-bench-unit-"));
     try {

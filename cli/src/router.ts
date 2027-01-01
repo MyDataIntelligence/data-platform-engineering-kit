@@ -265,16 +265,23 @@ async function preferenceNotice(ctx: Ctx, name: string, args: string[]): Promise
 export async function main(argv0: string[], ctx: Ctx, registry: Record<string, CommandFn> = commands): Promise<number> {
   // Git Bash turned "/Team/Home" into a path under its own folder: every command gets what the user typed (lib/msysPath.ts)
   const argv = ctx.env.MSYSTEM ? (await import("./lib/msysPath.js")).undoMsysArgs(argv0, ctx.env) : argv0;
+  const prTests = argv.includes("--tests") && argv.filter(a => !LEADING_GLOBALS.includes(a)).slice(0, 2).join(" ") === "pr changes";
+  // Like a poll, a local test selection must not record failures or consume a preferences notice.
+  if (prTests) ctx = { ...ctx, poll: true };
   // a worktree whose link to its clone is gone ("not a git repository"): linked again first, files untouched, one line
   if (argv[0] !== "worktree" && argv[0] !== "--version" && argv[0] !== "-v") {
-    const { healHere } = await import("./lib/worktreeHeal.js");
-    const healed = healHere(ctx.cwd);
+    const { brokenWorktree, healHere } = await import("./lib/worktreeHeal.js");
+    if (prTests && brokenWorktree(ctx.cwd)) {
+      ctx.err("dpek: --tests needs a working checkout. The worktree link is broken.");
+      return 1;
+    }
+    const healed = prTests ? undefined : healHere(ctx.cwd);
     if (healed) ctx.err(`dpek: ${healed.line}`);
   }
   // one answer per git read while the command runs (gitMemo.ts): the parts of a command asked git the same things again
   const endMemo = (await import("./lib/gitMemo.js")).beginGitMemo();
   try {
-    return await runCommand(argv, ctx, registry);
+    return await runCommand(argv, ctx, registry, prTests);
   } finally {
     endMemo();
   }
@@ -283,7 +290,7 @@ export async function main(argv0: string[], ctx: Ctx, registry: Record<string, C
 /** Flags of every command that git, gh and az users write before it: `dpek --json status` runs as `dpek status --json`. */
 const LEADING_GLOBALS = ["--json", "--verbose", "--dry-run", "--fresh"];
 
-async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, CommandFn>): Promise<number> {
+async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, CommandFn>, prTests: boolean): Promise<number> {
   let argv = argv0;
   const lead = argv.findIndex((a) => !a.startsWith("-"));
   if (argv[0]?.startsWith("--") && !["--help", "--version"].includes(argv[0])) {
@@ -328,10 +335,10 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
   const reposAt = rest.findIndex((a) => a === "--repos" || a === "--repo");
   if (reposAt >= 0 && /\S\s+\S/.test(rest[reposAt + 1] ?? "")) rest.splice(0, rest.length, ...(await import("./lib/repoArgs.js")).keepRepoNames(rest, ctx.cwd, ctx.env));
   // A file selection belongs to this checkout. Never discover, create or fall back to another one.
-  const selectedCommit = name === "commit" && rest.some(a => a === "--only" || a.startsWith("--only="));
-  if (!selectedCommit) ctx = setFolderCtx(name, rest, ctx);
+  const checkoutOnly = prTests || (name === "commit" && rest.some(a => a === "--only" || a.startsWith("--only=")));
+  if (!checkoutOnly) ctx = setFolderCtx(name, rest, ctx);
   // a bare clone, or a story link outside any repository: dpek finds (or makes) the work tree itself
-  if (!selectedCommit) try {
+  if (!checkoutOnly) try {
     const rh = await import("./lib/repoHere.js");
     // A read-only alias, resolved before looking up the project of a PR number outside a clone.
     if (name === "pr" && rest[0] === "show" && rest.some(a => /^--id(?:=|$)/.test(a))) {
@@ -378,7 +385,7 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
   const base: Ctx = dryRun && !ownDryRun && !json ? { ...ctx, out: (l) => ctx.out(simulated(l)) } : ctx;
   const run: Ctx = { ...base, out: (l) => (outLines.push(l), base.out(l)) };
   const journal = !ctx.poll && isJournaled(name, args) && !wantsAllRepos(name, args);
-  setAdoCacheMode(rest.includes("--fresh") ? "off" : isJournaled(name, args) ? "stable" : "all");
+  setAdoCacheMode(prTests || rest.includes("--fresh") ? "off" : isJournaled(name, args) ? "stable" : "all");
   // --fresh also asks az again when it gave no token a moment ago (that answer is otherwise remembered for 10 minutes)
   if (rest.includes("--fresh")) (await import("./lib/auth.js")).forgetAzFailures();
   const keep = (ok: boolean, err = "") => {
@@ -392,13 +399,13 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
       } catch (e) {
         // started in the folder of a worktree set (no repository itself): the command runs for the set's repository, with one
         // note line, instead of "needs a repository ... this folder is none". Any command, not only the reads of SET_READS
-        const repo = !selectedCommit && NEEDS_REPO.test((e as Error).message) ? setRepoFor(args, ctx) : undefined;
+        const repo = !checkoutOnly && NEEDS_REPO.test((e as Error).message) ? setRepoFor(args, ctx) : undefined;
         if (!repo) throw e;
         await runWithAutopilot(name, args, { ...run, cwd: repo }, fn);
       }
     }
     keep(true);
-    if (!dryRun) await suggestNewChat(name, args, ctx);
+    if (!dryRun && !prTests) await suggestNewChat(name, args, ctx);
     // "zonder dpek" in this chat: one line that this command should be one the user asked for, and no other notice
     const off = dryRun ? undefined : (await import("./lib/chatMode.js")).offNote(ctx, name, args);
     if (off) ctx.err(off);
@@ -414,7 +421,7 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
     }
     keep(false, (e as Error).message);
     // outside every repository a read that needs one says what to pass, not git's "not a git repository"
-    if (/not a git repository/i.test((e as Error).message)) {
+    if (!prTests && /not a git repository/i.test((e as Error).message)) {
       const rh = await import("./lib/repoHere.js");
       if (rh.placeOf(ctx.cwd).kind === "none") (e as Error).message = rh.noRepoLine(name, args, ctx);
     }

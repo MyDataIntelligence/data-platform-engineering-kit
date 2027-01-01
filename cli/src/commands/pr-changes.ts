@@ -21,6 +21,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         paths: { type: "string", multiple: true },
         page: { type: "string" },
         "files-only": { type: "boolean" },
+        tests: { type: "boolean" },
         json: { type: "boolean" },
       },
     }).values;
@@ -34,6 +35,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       paths: (v.paths ?? []).flatMap((p) => p.split(",")),
       page: int(v.page, "--page"),
       filesOnly: v["files-only"],
+      tests: v.tests,
       json: v.json,
     }),
   );

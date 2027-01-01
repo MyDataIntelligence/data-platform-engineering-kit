@@ -57,7 +57,7 @@ export interface TestPlan {
 
 const PY_TEST = /(^|\/)(test_[^/]+|[^/]+_test)\.py$/i;
 const JS_TEST = /\.(test|spec)\.[cm]?[jt]sx?$/i;
-const isTest = (p: string): boolean => PY_TEST.test(p) || JS_TEST.test(p) || /(^|\/)__tests__\//.test(p);
+export const isTest = (p: string): boolean => PY_TEST.test(p) || JS_TEST.test(p) || /(^|\/)__tests__\//.test(p);
 /** A YAML/JSON/SQL file named by more test files than this is a shared file: its tests are the pipeline's, not a local check. */
 const MAX_CONFIG_TESTS = 3;
 const CONFIG = /\.(ya?ml|json|sql|toml)$/i;
@@ -279,9 +279,11 @@ export function planTests(
   read: (rel: string) => string = (rel) => readSome(root, rel),
   /** the changed lines per Python file (diffOfWork): with them a pytest run is narrowed to the test functions that touch the change */
   lines?: Map<string, number[]>,
+  /** Read-only suggestions can include standalone test scripts outside the runner's naming conventions. */
+  testFile = isTest,
 ): { tests: TestPlan["tests"]; unmapped: string[]; commands: string[]; wide: { file: string; tests: number }[] } {
   const wide: { file: string; tests: number }[] = [];
-  const testFiles = allFiles.filter(isTest);
+  const testFiles = allFiles.filter(testFile);
   const found = new Map<string, Set<string>>();
   const add = (t: string, forFile: string) => found.set(t, (found.get(t) ?? new Set()).add(forFile));
   const unmapped: string[] = [];
@@ -293,7 +295,7 @@ export function planTests(
       if (!anyGlob(arr(rule.source), f)) continue;
       for (const t of allFiles.filter((x) => anyGlob(arr(rule.tests), x))) (add(t, f), ownTests.add(pairKey(t, f)), (any = true));
     }
-    if (isTest(f)) (add(f, f), (any = true));
+    if (testFile(f)) (add(f, f), (any = true));
     else if (/(^|\/)tests?\/(.+\/)?__init__\.py$/i.test(f)) continue; // a test folder's __init__.py: no test of its own
     else if (/(^|\/)conftest\.py$/i.test(f)) {
       // a changed fixture: the tests under this folder that use it; a change outside a fixture (or no line facts): none chosen
