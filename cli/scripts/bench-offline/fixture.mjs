@@ -108,6 +108,12 @@ export function dispatch(state, method, input, body, readHead) {
   if (path === prPath + "/threads" && read) return { route: "threads", status: 200, body: value(state.threads), ...(state.monitor ? { phase: state.threads[0].id === 2 ? "late" : "early" } : {}) };
   if (path === prPath + "/commits" && read) return { route: "commits", status: 200, body: value([{ commitId: "example-commit", comment: "fix: " + TITLE }]) };
   if (path === prPath + "/workitems" && read) return { route: "workitems", status: 200, body: value(state.prs[0]?.workItemRefs ?? []) };
+  if (state.selection && read) {
+    if (path === prPath + "/iterations") return { route: "iterations", status: 200,
+      body: value([{ id: 3, sourceRefCommit: state.prs[0].lastMergeSourceCommit }]) };
+    if (path === prPath + "/iterations/3/changes") return { route: "changes", status: 200,
+      body: { changeEntries: state.selection.map(file => ({ changeType: "edit", item: { path: "/" + file } })) } };
+  }
   if (path === prPath + "/iterations" && read) return { route: "iterations", status: 200, body: value([{ id: 1 }, { id: 3 }, { id: 2 }]) };
   if (path === prPath + "/iterations/3/changes" && read) return { route: "changes", status: 200, body: { changeEntries: [{ changeType: "edit", item: { path: "/src/export.js" } }, { changeType: "edit", item: { path: "/tests/export.test.js" } }] } };
   if (path === "/ferron-test/test-project/_apis/policy/evaluations" && read) {

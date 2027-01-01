@@ -76,12 +76,20 @@ function privateIndexDiff(args, { cwd, env } = {}) {
   return extra.length === 0 || (extra.length === 1 && extra[0] === "-M")
     || (extra.length === 3 && extra[0] === "--no-ext-diff" && extra[1] === "--src-prefix=a/" && extra[2] === "--dst-prefix=b/");
 }
+// The PR test selector disables external file monitors for a single cached index listing.
+function selectionFiles(args, { cwd, env } = {}) {
+  const listing = ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--sparse"];
+  return !set && process.env.DPEK_BENCH_SELECTION === "1" && cwd === join(dirname(stateFile), "work") &&
+    env?.GIT_OPTIONAL_LOCKS === "0" && env.GIT_NO_LAZY_FETCH === "1" && env.GIT_INDEX_FILE === undefined &&
+    args.length === listing.length && listing.every((word, i) => args[i] === word);
+}
+
 function checkChild(file, args, options, sync = false) {
   const program = basename(String(file).replaceAll("\\", "/")).replace(/\.exe$/i, "").toLowerCase();
   if (!Array.isArray(args) || options?.shell) blocked("shell or opaque executable");
   if (program === "git") {
     const override = args.some((arg, i) => /^--config-env/.test(arg) || (arg === "-c" && args[i + 1]?.includes("=") && args[i + 1] !== "core.quotepath=false"));
-    if (args.includes("credential") || (override && !(sync && file === "git" && privateIndexDiff(args, options)))) blocked("git credentials or config override");
+    if (args.includes("credential") || (override && !(sync && file === "git" && (privateIndexDiff(args, options) || selectionFiles(args, options))))) blocked("git credentials or config override");
     const env = { ...(options?.env ?? process.env), GIT_ALLOW_PROTOCOL: "file", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
     record({ kind: "child", program: "git" });
     return { ...options, env };

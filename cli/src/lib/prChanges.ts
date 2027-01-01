@@ -4,7 +4,7 @@ import { freshRefSha, git, gitRaw } from "./git.js";
 import { resolvePr } from "./pr.js";
 import { shortBranch, type AdoClient } from "./ado.js";
 import { parallelOf } from "./pool.js";
-import { prIdIn, readPrPair } from "./prRef.js";
+import { matchesPrRepository, prIdIn, readPrPair } from "./prRef.js";
 
 export interface ChangesOpts {
   pr?: string;
@@ -12,6 +12,7 @@ export interface ChangesOpts {
   paths?: string[];
   page?: number;
   filesOnly?: boolean;
+  tests?: boolean;
   json?: boolean;
 }
 
@@ -39,7 +40,7 @@ function has(root: string, sha: string): boolean {
 
 async function readIterations(ctx: Ctx, client: AdoClient, root: string, o: ChangesOpts) {
   const list = (c: AdoClient, id: number) => c.list<Iteration>(`${c.repoPath()}/pullrequests/${id}/iterations`);
-  if (o.filesOnly && o.pr) {
+  if ((o.filesOnly || o.tests) && o.pr) {
     const id = prIdIn(client, o.pr);
     const [pr, iterations] = await readPrPair(client, parallelOf(ctx.env.DPEK_PARALLEL), c => resolvePr(ctx, c, root, o.pr), c => list(c, id));
     return { pr, iterations };
@@ -50,17 +51,21 @@ async function readIterations(ctx: Ctx, client: AdoClient, root: string, o: Chan
 
 /** Diff of a pull request against its real target, without touching the user's checkout. */
 export async function prChanges(ctx: Ctx, o: ChangesOpts): Promise<string> {
+  if (o.tests && (o.filesOnly || o.sinceIteration !== undefined || o.page !== undefined || o.paths?.length))
+    throw new DpekError("--tests cannot be combined with --files-only, --since-iteration, --page or --paths");
+  if (o.tests && !o.pr?.trim()) throw new DpekError("--tests requires --pr <number|url>");
   if (o.filesOnly && (o.sinceIteration !== undefined || o.page !== undefined || o.paths?.length))
     throw new DpekError("--files-only cannot be combined with --since-iteration, --page or --paths");
   const { root, client } = repoClient(ctx);
   const { pr, iterations } = await readIterations(ctx, client, root, o);
   const id = pr.pullRequestId;
+  if (o.tests && !matchesPrRepository(client, pr)) throw new DpekError("PR repository differs from the checkout");
   const its = iterations.sort((a, b) => a.id - b.id);
   const last = its[its.length - 1];
   const src = shortBranch(pr.sourceRefName);
   const tgt = shortBranch(pr.targetRefName);
 
-  if (o.filesOnly) {
+  if (o.filesOnly || o.tests) {
     if (!last) throw new DpekError(`PR !${id} has no iteration to list`);
     const { changesOf } = await import("./review.js");
     const files = await changesOf(client, id, last);
@@ -71,6 +76,10 @@ export async function prChanges(ctx: Ctx, o: ChangesOpts): Promise<string> {
     const head = validSha(source) ? source : null;
     const lastMergeSource = !head && validSha(merged) ? merged : undefined;
     const checkout = freshRefSha(root, "HEAD") ?? null;
+    if (o.tests) {
+      const { suggestPrTests } = await import("./prTestSelection.js");
+      return suggestPrTests(root, { id, source: src, target: tgt, iteration: last.id, head, lastMergeSource, checkout, files }, o.json);
+    }
     if (o.json) return JSON.stringify({ id, source: src, target: tgt, iteration: last.id, head, lastMergeSource, checkout, files });
     return [
       `PR !${id} ${src} -> ${tgt}  (iteration ${last.id})`,
