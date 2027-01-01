@@ -4,7 +4,7 @@ import { freshRefSha, git, gitRaw } from "./git.js";
 import { resolvePr } from "./pr.js";
 import { shortBranch, type AdoClient } from "./ado.js";
 import { parallelOf } from "./pool.js";
-import { prIdIn } from "./prRef.js";
+import { prIdIn, readPrPair } from "./prRef.js";
 
 export interface ChangesOpts {
   pr?: string;
@@ -39,14 +39,10 @@ function has(root: string, sha: string): boolean {
 
 async function readIterations(ctx: Ctx, client: AdoClient, root: string, o: ChangesOpts) {
   const list = (c: AdoClient, id: number) => c.list<Iteration>(`${c.repoPath()}/pullrequests/${id}/iterations`);
-  if (o.filesOnly && o.pr && parallelOf(ctx.env.DPEK_PARALLEL) > 1) {
-    // The address is known before either read. Wait for both, preserving the PR error on a double failure.
+  if (o.filesOnly && o.pr) {
     const id = prIdIn(client, o.pr);
-    const reads = client.limited(2);
-    const [pr, iterations] = await Promise.allSettled([resolvePr(ctx, reads, root, o.pr), list(reads, id)]);
-    if (pr.status === "rejected") throw pr.reason;
-    if (iterations.status === "rejected") throw iterations.reason;
-    return { pr: pr.value, iterations: iterations.value };
+    const [pr, iterations] = await readPrPair(client, parallelOf(ctx.env.DPEK_PARALLEL), c => resolvePr(ctx, c, root, o.pr), c => list(c, id));
+    return { pr, iterations };
   }
   const pr = await resolvePr(ctx, client, root, o.pr);
   return { pr, iterations: await list(client, pr.pullRequestId) };

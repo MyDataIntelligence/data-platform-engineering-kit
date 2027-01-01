@@ -15,7 +15,7 @@ import { neverDeleted, removeLocalAfterComplete } from "./branchCleanup.js";
 import { currentBranch, originDefaultBranch, workItemFromBranch } from "./git.js";
 import { evaluations } from "./policy.js";
 import { projectIdOf } from "./pr.js";
-import { getRequestedPr, parsePrRef, prIdIn, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
+import { getRequestedPr, parsePrRef, prIdIn, readPrPair, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
 import { summaryBuilds, summaryWarning, type Build } from "./pipeline.js";
 import { loadTeam, readUtf8, type TeamConfig } from "./team.js";
 import { untrustedBlock } from "./untrusted.js";
@@ -119,8 +119,8 @@ export interface ShowOpts {
 export async function reviewShow(ctx: Ctx, o: ShowOpts): Promise<string> {
   const { client, root } = repoClient(ctx);
   const id = prIdIn(client, o.pr);
-  const pr = await getFull(client, id);
-  const it = await latestIteration(client, id);
+  const parallel = parallelOf(ctx.env.DPEK_PARALLEL);
+  const [pr, it] = await readPrPair(client, parallel, c => getFull(c, id), c => latestIteration(c, id));
   const changes = await changesOf(client, id, it);
   const maxFiles = o.maxFiles ?? 25;
   // deploy code that does by hand what fabric-cicd does (find and replace, JSON edits, id look-ups): one line per added line
@@ -135,7 +135,6 @@ export async function reviewShow(ctx: Ctx, o: ShowOpts): Promise<string> {
   // The diff and inline context use the same immutable text for this client and
   // iteration. Only successful source reads can answer the second consumer.
   const sourceFiles = iterationCommit && /^[a-f0-9]{40}$/i.test(iterationCommit) ? new Map<string, string>() : undefined;
-  const parallel = parallelOf(ctx.env.DPEK_PARALLEL);
   let sourceBudget = 1_000_000; // keep at most this many source characters for inline context
   // An incomplete iteration must never turn a diff into an unversioned read.
   if (!o.noDiff && iterationCommit && baseCommit) {
