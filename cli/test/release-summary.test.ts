@@ -41,6 +41,17 @@ describe("offline release job summary", () => {
     }
   });
 
+  it("reports stored CLI numbers separately from the live CLI checks and agent scoring tests", () => {
+    const passed = releaseSummary(scenarios, undefined, true, "passed", true);
+    expect(passed).toContain("Verified the published CLI 1.7.7 tables");
+    const failed = releaseSummary(scenarios, undefined, true, "passed", false);
+    expect(failed).toContain("The published CLI 1.7.7 tables failed verification");
+    expect(failed).toContain("The agent assessment tests passed.");
+    expect(failed).not.toContain("Verified the published CLI");
+    for (const state of ["failed", "blocked", "platform"])
+      expect(releaseSummary(scenarios, undefined, true, state)).not.toContain("CLI 1.7.7 tables");
+  });
+
   it("appends to the step summary and ignores a file write failure", () => {
     const dir = tmp(), target = join(dir, "summary.md");
     writeFileSync(target, "# Another step\n");

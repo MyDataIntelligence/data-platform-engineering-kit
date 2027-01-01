@@ -32,7 +32,7 @@ function cleanup(directory) {
 
 const limitedCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 10_000 ? value : "—";
 
-export function releaseSummary(scenarios, report, cliPassed, scorer) {
+export function releaseSummary(scenarios, report, cliPassed, scorer, storedCli) {
   const scorerText = {
     passed: "The agent assessment tests passed.",
     failed: "The agent assessment tests failed. See the check log.",
@@ -70,6 +70,9 @@ export function releaseSummary(scenarios, report, cliPassed, scorer) {
     `**${scorerText[scorer]}**`,
     ...(scorer === "passed" ? ["Verified the stored round 15 tables and chart labels. This check uses the original observations."] : []),
     "",
+    ...(storedCli === undefined ? [] : [storedCli
+      ? "Verified the published CLI 1.7.7 tables using the original measurements."
+      : "**The published CLI 1.7.7 tables failed verification.** See the check log.", ""]),
     "These checks use local projects and simulated services. Live comparisons with AI models run separately.",
     "",
   ].join("\n");
