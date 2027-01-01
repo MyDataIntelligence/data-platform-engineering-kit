@@ -17,7 +17,7 @@ import { defaultTargetFor, teamTargetFor } from "../team.js";
 import { howKind, renderCriteria } from "./criteria.js";
 import { langOf, readCriteria } from "./workitem.js";
 import { prLanguage } from "../language.js";
-import { setFolderOf, storySetFolder } from "./state.js";
+import { readState, setFolderOf, stateFile, storySetFolder, type RunState } from "./state.js";
 import { addTodos, listText, listWhenOn, nextLine } from "../todo.js";
 
 /**
@@ -154,7 +154,10 @@ export function runOptions(given: Partial<Record<keyof RunOptions, unknown>> | u
   // Fabric is off only when the user chose it: a workspace dpek could not find (started outside the set) is no ban, the agent
   // looks it up (work laptop: "the run instruction forbids running on Fabric")
   void hasWorkspace;
-  return { planFirst: b(given?.planFirst, false), fabric: b(given?.fabric, true), setActive: b(given?.setActive, false), draft: b(given?.draft, false), anyway: b(given?.anyway, false) };
+  // Older runs could store both choices. Neither is an unambiguous instruction to the agent.
+  const draft = b(given?.draft, false);
+  const anyway = b(given?.anyway, false);
+  return { planFirst: b(given?.planFirst, false), fabric: b(given?.fabric, true), setActive: b(given?.setActive, false), draft: draft && !anyway, anyway: anyway && !draft };
 }
 
 /** `{{#if name}}...{{/if}}`: kept when the value is "true", left out otherwise (a block on its own lines leaves no empty line). */
@@ -294,11 +297,14 @@ export async function renderPrompt(ctx: Ctx, s: Stories, action: Action, id: num
   const meta = found.source === "story" ? { ...splitFront(findPrompt(s, action, { set }).text).meta, ...own } : own;
   const values = await valuesFor(ctx, s, id);
   const hasWs = values["workspace.known"] === "true";
-  const { readState, stateFile } = await import("./state.js");
-  const run = readState<{ options?: Partial<RunOptions>; goal?: { state?: string } }>(stateFile(ctx, id, "run"), {});
+  const run = readState<Partial<RunState> & { goal?: { state?: string } }>(stateFile(ctx, id, "run"), {});
   // an active goal: no plan stop unless the user chose "plan first" for this run (then the plan waits for an OK)
   const goalOn = run.goal?.state === "active";
-  const options = runOptions({ ...(goalOn ? { planFirst: false } : {}), ...run.options, ...given }, hasWs);
+  // The dialog records its choice before step one. It belongs to this action only, and a fresh choice replaces both flags.
+  const current = run.id === id && run.action === action && !run.stopped && !run.endedAt && (run.running === true || run.step === 0);
+  const { draft, anyway, ...preferences } = run.options ?? {};
+  const choice = current && given.draft === undefined && given.anyway === undefined ? { draft, anyway } : {};
+  const options = runOptions({ ...(goalOn ? { planFirst: false } : {}), ...preferences, ...choice, ...given }, hasWs);
   const flags = { ...options, noFabric: !options.fabric, wsUnknown: options.fabric && !hasWs, wsFallback: options.fabric && !hasWs && !!values["workspace.fallbackBranch"], wsNoFallback: options.fabric && !hasWs && !values["workspace.fallbackBranch"], askChoice: !options.draft && !options.anyway };
   const f = fill(conditionals(body, flags), values);
   return {

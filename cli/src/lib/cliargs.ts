@@ -13,12 +13,21 @@ export function parseFlags(argv: string[], options: Opts): Record<string, string
 
 /**
  * `dpek pr explain 42`: a number, !number or pull request link right after the subcommand is its --pr, as `pr update 42`
- * always was. The arguments stay as they are when --pr is given or the first one is something else.
+ * always was. A single target must be unambiguous before a command can select it.
  */
-export function prPositional(rest: string[]): string[] {
+export function prPositional(rest: string[], many = false): string[] {
   const [first, ...more] = rest;
-  if (!first || rest.some((a) => a === "--pr" || a.startsWith("--pr="))) return rest;
-  return /^!?\d+$/.test(first) || /^https?:\/\/\S+\/pullrequest\/\d+/i.test(first) ? ["--pr", first, ...more] : rest;
+  const positional = first && (/^!?\d+$/.test(first) || /^https?:\/\/\S+\/pullrequest\/\d+/i.test(first));
+  let found = !!positional;
+  for (const [i, arg] of rest.entries()) {
+    if (arg === "--") break;
+    if (arg !== "--pr" && !arg.startsWith("--pr=")) continue;
+    if (found && !many) throw new DpekError("pass --pr just once or give a single PR number or link");
+    const ref = arg === "--pr" ? rest[i + 1] : arg.slice(5);
+    if (ref !== undefined && !ref.trim()) throw new DpekError("empty --pr. Please pass a pull request number or a full Azure DevOps pull request URL.");
+    found = true;
+  }
+  return positional ? ["--pr", first, ...more] : rest;
 }
 
 /** A positive integer, also accepting AB#123 and !123. */

@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { CommandFn } from "../router.js";
 import type { Ctx } from "./context.js";
-import { DpekError } from "./errors.js";
+import { CRITERIA_NOT_PROVEN_EXIT, DpekError, PrChoiceRequired } from "./errors.js";
 import { branchRef, type PullRequest } from "./ado.js";
 import { currentBranch, freshRefSha, repoRoot, workItemFromBranch } from "./git.js";
 import { ARTIFACT_EXCLUDES, isInside, mustGit, tryGit, type RepoState } from "./gitx.js";
@@ -51,6 +51,8 @@ interface Row {
   pipeline: string;
   result: string;
   failed: boolean;
+  /** Only blocked PRs need a user choice. Never retry completed repositories as a group. */
+  exitCode?: typeof CRITERIA_NOT_PROVEN_EXIT;
   status?: Status;
   local?: Pick<RepoState, "branch" | "changed" | "dirty" | "unpushed">;
   prId?: number;
@@ -227,6 +229,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     const child: Ctx = { ...ctx, cwd: d.dir, allRepos: body ? { body } : {}, out: (l) => lines.push(l), err: (l) => lines.push(l) };
     let result = "";
     let failed = false;
+    let choice = false;
     let error: string | undefined;
     let skipped = false;
     try {
@@ -245,6 +248,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
       }
     } catch (e) {
       failed = true;
+      choice = e instanceof PrChoiceRequired;
       error = (e as Error).message;
       result = `failed: ${error.split("\n")[0]}`;
     }
@@ -288,6 +292,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     const pushSkipped = skipped && name === "commit" && rest.includes("--push") && !commitPr ? skippedPush(d.dir, local) : undefined;
     if (pushSkipped) result = `skipped: push not attempted (${pushSkipped.state})`;
     const row = rowOf(d.name, d.dir, status, local, name === "status" && status ? status.next : result.slice(0, 110), failed, lines, error);
+    if (choice) row.exitCode = CRITERIA_NOT_PROVEN_EXIT;
     if (pushSkipped) {
       row.pushed = "not attempted";
       row.pushSkipped = pushSkipped;
@@ -309,6 +314,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
   // one repository: what the command itself says, in full (hook digest, choices, notes), no table
   if (!json && rows.length === 1 && name !== "status") {
     for (const l of rows[0].said) ctx.out(l);
+    if (rows[0].error && rows[0].exitCode === CRITERIA_NOT_PROVEN_EXIT) throw new PrChoiceRequired(rows[0].error);
     if (rows[0].error) throw new DpekError(rows[0].error);
     if (!rows[0].said.length) ctx.out(`${rows[0].repo}: ${rows[0].pushSkipped?.message ?? rows[0].result}`);
     reportUnverified(rows[0]);
@@ -370,6 +376,8 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     }
   }
   if (json) ctx.out(JSON.stringify({ command: sub ? `${name} ${sub}` : name, story, repos: rows, notes }));
+  if (bad.length && bad.every(r => r.exitCode === CRITERIA_NOT_PROVEN_EXIT))
+    throw new PrChoiceRequired(`PR choice needed in ${bad.map(r => r.repo).join(", ")}. See the options above. After the user chooses, continue only in those repositories.`);
   if (bad.length) throw new DpekError(`${name}${sub ? ` ${sub}` : ""} failed in ${bad.map((r) => r.repo).join(", ")} (the other repositories were done; details per repository above: ${bad.map((r) => `${r.repo}: ${r.result}`).join("; ")})`);
 }
 

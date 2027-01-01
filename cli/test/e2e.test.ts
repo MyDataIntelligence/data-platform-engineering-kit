@@ -473,6 +473,91 @@ describe("the options of Run End to End and bugs", () => {
     expect(draft.text).not.toContain("Leg de keuze aan mij voor");
   });
 
+  it.each([
+    ["nl", "draft", "done", "Ik koos: als concept", "Leg de keuze aan mij voor"],
+    ["en", "anyway", "stop", "I chose: create anyway", "Put the choice to me"],
+  ] as const)("the %s PR prompt keeps %s until --%s, including the dialog before step one", async (language, choice, end, chosen, ask) => {
+    const t = world();
+    const s = t.s();
+    s.teamCfg = { ...s.teamCfg, language };
+    const preferences = { planFirst: true, fabric: false, setActive: true };
+    const dialog = progress(t.ctx, { id: 101, action: "story-pr", options: { ...preferences, [choice]: true } });
+    expect(dialog).toMatchObject({ running: false, step: 0 });
+    expect((await renderPrompt(t.ctx, s, "story-pr", 101)).text).toContain(chosen);
+    if (end === "stop") {
+      progress(t.ctx, { id: 101, step: 1 });
+      expect((await renderPrompt(t.ctx, s, "story-pr", 101)).text).toContain(chosen);
+    }
+    progress(t.ctx, { id: 101, [end]: true });
+    const next = await renderPrompt(t.ctx, s, "story-pr", 101);
+    expect(next.options).toEqual({ ...preferences, draft: false, anyway: false });
+    expect(next.text).toContain(ask);
+    expect(next.text).not.toMatch(/Ik koos:|I chose:/);
+    expect((await renderPrompt(t.ctx, s, "story-pr", 101, { [choice]: true })).text).toContain(chosen);
+  });
+
+  it("a fresh PR choice replaces the whole decision, and a different action or conflicting saved choices prompt again", async () => {
+    const t = world();
+    const s = t.s();
+    progress(t.ctx, { id: 101, action: "story-run", step: 1, options: { anyway: true } });
+    expect((await renderPrompt(t.ctx, s, "story-pr", 101)).text).toContain("Leg de keuze aan mij voor");
+    progress(t.ctx, { id: 101, action: "story-pr", options: { draft: true, anyway: true } });
+    const ambiguous = await renderPrompt(t.ctx, s, "story-pr", 101);
+    expect(ambiguous.text).toContain("Leg de keuze aan mij voor");
+    expect(ambiguous.text).not.toContain("Ik koos:");
+    progress(t.ctx, { id: 101, options: { anyway: true } });
+    const draft = await renderPrompt(t.ctx, s, "story-pr", 101, { draft: "true" });
+    expect(draft.options).toMatchObject({ draft: true, anyway: false });
+    expect(draft.text).toContain("Ik koos: als concept");
+    expect(draft.text).not.toContain("Ik koos: toch maken");
+    expect((await renderPrompt(t.ctx, s, "story-pr", 101, { anyway: "false" })).text).toContain("Leg de keuze aan mij voor");
+  });
+
+  it.each(["--option", "--options"])("rejects conflicting %s decisions before reading the story or writing progress", async (flag) => {
+    const t = world();
+    const args = flag === "--option" ? ["prompt", "render", "story-pr"] : ["story", "progress", "--action", "story-pr"];
+    for (const choices of [[flag, "draft=true,anyway=true"], [flag, "anyway=1", flag, "draft=yes"]]) {
+      t.lines.length = 0;
+      expect(await main([...args, "--id", "101", ...choices, "--json"], t.ctx)).toBe(1);
+      expect(JSON.parse(t.lines[0]).error).toMatchObject({ kind: "badInput", message: expect.stringMatching(/either .*draft.* or .*anyway/) });
+    }
+    expect(t.calls).toEqual([]);
+    expect(existsSync(stateFile(t.ctx, 101, "run"))).toBe(false);
+  });
+
+  it.each(["--option", "--options"])("rejects contradictory or malformed values of the same %s choice", async flag => {
+    const t = world();
+    const args = flag === "--option" ? ["prompt", "render", "story-pr"] : ["story", "progress", "--action", "story-pr"];
+    for (const choices of [[flag, "draft=no", flag, "draft=true"], [flag, "anyway=true=false"], [flag, "anyway=maybe"], [flag, "draft false"], [flag, "draft = false", flag, "draft"]]) {
+      t.lines.length = 0;
+      expect(await main([...args, "--id", "101", ...choices, "--json"], t.ctx)).toBe(1);
+      expect(JSON.parse(t.lines[0]).error.kind).toBe("badInput");
+    }
+    expect(t.calls).toEqual([]);
+    expect(existsSync(stateFile(t.ctx, 101, "run"))).toBe(false);
+  });
+
+  it("does not silently enable a choice when its value is a separate argument", async () => {
+    const t = world();
+    expect(await main(["prompt", "render", "story-pr", "--id", "101", "--option", "anyway", "false", "--json"], t.ctx)).toBe(1);
+    expect(JSON.parse(t.lines[0]).error.kind).toBe("badInput");
+    expect(t.calls).toEqual([]);
+  });
+
+  it("prompt render --option can override a saved draft without changing the dialog", async () => {
+    const t = world();
+    expect(await main(["story", "progress", "--id", "101", "--action", "story-pr", "--options", "draft=true,anyway=false,fabric=false", "--json"], t.ctx)).toBe(0);
+    const before = progress(t.ctx, { id: 101 });
+    expect(before.options).toEqual({ draft: true, anyway: false, fabric: false });
+    t.lines.length = 0;
+    expect(await main(["prompt", "render", "story-pr", "--id", "101", "--option", "anyway=true", "--json"], t.ctx)).toBe(0);
+    const prompt = JSON.parse(t.lines[0]);
+    expect(prompt.options).toMatchObject({ draft: false, anyway: true, fabric: false });
+    expect(prompt.text).toContain("I chose: create anyway");
+    expect(prompt.text).not.toContain("I chose: as a draft");
+    expect(progress(t.ctx, { id: 101 })).toEqual(before);
+  });
+
   it("Stop marks the run stopped; a new action starts a new run", () => {
     const t = world();
     progress(t.ctx, { id: 101, action: "story-run", step: 3, total: 8, label: "Testen" });

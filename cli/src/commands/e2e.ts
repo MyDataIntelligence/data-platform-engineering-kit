@@ -42,6 +42,27 @@ const need = (v: V, k: string) => {
 const idOf = (v: V) => num(need(v, "id"), "--id")!;
 const fileText = (f: string) => readFileSync(f, "utf8").replace(/^﻿/, "").replace(/\r\n/g, "\n");
 
+const enabled = (value: string | undefined) => /^(true|yes|1)$/i.test(value ?? "");
+
+/** Check the whole dialog before reading the story or saving its options, including repeated flags. */
+function dialogOptions(values: string[], flag: "--option" | "--options"): Record<string, string> {
+  const entries = values.join(",").split(",").map((x) => x.trim()).filter(Boolean);
+  const options: Record<string, string> = Object.create(null);
+  for (const entry of entries) {
+    const [key, value = "true", ...extra] = entry.split("=").map(x => x.trim());
+    if (/^(draft|anyway)\s/i.test(key)) throw new BrowseError("badInput", `use ${flag} draft=false or ${flag} anyway=false`);
+    if (key === "draft" || key === "anyway") {
+      if (extra.length || !/^(?:true|yes|1|false|no|0)$/i.test(value))
+        throw new BrowseError("badInput", `pass ${flag} ${key}=true or ${key}=false`);
+      if (options[key] !== undefined && enabled(options[key]) !== enabled(value))
+        throw new BrowseError("badInput", `conflicting ${flag} values for ${key}`);
+      options[key] = String(enabled(value));
+    } else options[key] = value;
+  }
+  if (enabled(options.draft) && enabled(options.anyway)) throw new BrowseError("badInput", `choose either ${flag} draft=true or ${flag} anyway=true`);
+  return options;
+}
+
 const COMMON = { org: { type: "string" }, project: { type: "string" }, team: { type: "string" }, id: { type: "string" }, json: { type: "boolean" }, refresh: { type: "boolean" } } as const;
 
 /** Runs one call: the answer as text or JSON; a failure as `{"error":...}` too when --json. */
@@ -79,10 +100,12 @@ export async function runPrompt(argv0: string[], ctx: Ctx): Promise<void> {
   const argv = argv0;
   const [sub, ...rest] = argv;
   if (!["render", "list", "save", "reset"].includes(sub ?? "")) throw new DpekError(PROMPT_USAGE);
-  const p = parse(rest, { ...COMMON, "text-file": { type: "string" }, option: { type: "string" } }, true);
-  const v = p.values as V;
+  const p = parse(rest, { ...COMMON, "text-file": { type: "string" }, option: { type: "string", multiple: true } }, true);
+  const { option, ...v } = p.values;
   const json = !!v.json;
   await answer(ctx, json, async () => {
+    if (sub === "render" && p.positionals.length > 1) throw new BrowseError("badInput", "one action only. Use --option name=value");
+    const given = sub === "render" && option ? dialogOptions(option, "--option") : {};
     const pr = await import("../lib/e2e/prompts.js");
     const s = await stories(ctx, v);
     if (sub === "list") {
@@ -93,7 +116,6 @@ export async function runPrompt(argv0: string[], ctx: Ctx): Promise<void> {
     const id = idOf(v);
     if (sub === "save") return { data: { action, id, ...pr.savePrompt(s, id, action, fileText(need(v, "text-file"))) }, text: `prompt ${action} for ${id} saved` };
     if (sub === "reset") return { data: { action, id, ...pr.resetPrompt(s, id, action) }, text: `prompt ${action} for ${id} back to the team version` };
-    const given = Object.fromEntries(String(v.option ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x.includes("=") ? x.split("=", 2) : [x, "true"])));
     const r = await pr.renderPrompt(ctx, s, action, id, given);
     // the bar's preview (--json) changes nothing; the agent's own render puts the steps of the run on the story's to-do list
     return { data: r, text: json ? r.text : pr.withStepsOnTodo(ctx, r.text) };
@@ -168,7 +190,7 @@ export async function runCriteria(argv: string[], ctx: Ctx): Promise<void> {
 /** dpek story progress --id N [--step k --total n --label t] [--steps a|b|c] [--done] [--stop] | dpek story yolo --on|--off [--folder F] */
 export async function runStoryE2e(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
-  const v = parse(rest, { ...COMMON, step: { type: "string" }, total: { type: "string" }, label: { type: "string" }, steps: { type: "string" }, done: { type: "boolean" }, stop: { type: "boolean" }, options: { type: "string" }, action: { type: "string" }, waiting: { type: "string" }, "plan-file": { type: "string" }, resume: { type: "boolean" }, on: { type: "boolean" }, off: { type: "boolean" }, folder: { type: "string" }, question: { type: "string" }, choices: { type: "string" }, kind: { type: "string" }, session: { type: "string" }, choice: { type: "string" }, "text-file": { type: "string" }, "request-id": { type: "string" } }).values as V;
+  const { options, ...v } = parse(rest, { ...COMMON, step: { type: "string" }, total: { type: "string" }, label: { type: "string" }, steps: { type: "string" }, done: { type: "boolean" }, stop: { type: "boolean" }, options: { type: "string", multiple: true }, action: { type: "string" }, waiting: { type: "string" }, "plan-file": { type: "string" }, resume: { type: "boolean" }, on: { type: "boolean" }, off: { type: "boolean" }, folder: { type: "string" }, question: { type: "string" }, choices: { type: "string" }, kind: { type: "string" }, session: { type: "string" }, choice: { type: "string" }, "text-file": { type: "string" }, "request-id": { type: "string" } }).values;
   const json = !!v.json;
   await answer(ctx, json, async () => {
     const run = await import("../lib/e2e/run.js");
@@ -237,7 +259,7 @@ export async function runStoryE2e(argv: string[], ctx: Ctx): Promise<void> {
       session: str(v, "session"),
       question: (await import("./jobs.js")).questionOf(str(v, "question"), str(v, "choices"), str(v, "kind")),
       action: str(v, "action"),
-      options: str(v, "options") ? Object.fromEntries(str(v, "options")!.split(",").map((x) => x.trim()).filter(Boolean).map((x) => (x.includes("=") ? [x.split("=")[0], /^(true|yes|1)$/i.test(x.split("=")[1])] : [x, true]))) : undefined,
+      options: options?.some((x) => x.trim()) ? Object.fromEntries(Object.entries(dialogOptions(options, "--options")).map(([k, v]) => [k, enabled(v)])) : undefined,
     });
     const tv = run.timesView(r, (ctx.now ?? Date.now)());
     const data = { ...r, stepsView: run.stepsView(r), timesView: tv.rows };

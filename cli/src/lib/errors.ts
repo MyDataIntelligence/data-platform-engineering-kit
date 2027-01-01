@@ -20,6 +20,15 @@ export class PrSelectionError extends DpekError {
   }
 }
 
+export const CRITERIA_NOT_PROVEN_EXIT = 5;
+
+/** A single PR or a set needs the user's choice. A repeated question must never suggest skipping it. */
+export class PrChoiceRequired extends DpekError {
+  readonly exitCode = CRITERIA_NOT_PROVEN_EXIT;
+  readonly kind = "criteriaNotProven";
+  readonly quiet = true;
+}
+
 /** Nothing happened before the time limit: the agent runs the same command again (its shell tool has a time limit). */
 export const WAIT_AGAIN_EXIT = 6;
 

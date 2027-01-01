@@ -2,7 +2,54 @@ import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main, commands } from "../src/router.js";
+import { parseCreateArgs } from "../src/commands/pr.js";
+import { parseCommitArgs } from "../src/commands/commit.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
+
+describe("explicit PR choices", () => {
+  it.each(["comments get", "comments reply", "pr update", "pr fill", "review post", "pr complete", "evidence add"])("refuses ambiguous targets before %s contacts a repository", async (command) => {
+    const { dir } = makeRepo();
+    for (const targets of [["--pr", "7", "--pr", "8"], ["--pr=7", "--pr=8"], ["7", "--pr", "8"], ["--pr="], ["--pr", "  "]]) {
+      const f = fakeFetch([]);
+      const s = ctxFor(dir, f.fn);
+      expect(await main([...command.split(" "), ...targets], s.ctx)).not.toBe(0);
+      expect(s.errs.join("\n")).toMatch(/--pr just once|empty --pr/);
+      expect(f.calls).toEqual([]);
+    }
+  });
+
+  it.each(["update", "tldr", "fill", "template"])("pr %s does not discard a positional PR after a different named target", async sub => {
+    const f = fakeFetch([]);
+    const s = ctxFor(makeRepo().dir, f.fn);
+    expect(await main(["pr", sub, "--pr", "7", "8"], s.ctx)).not.toBe(0);
+    expect(s.errs.join("\n")).toContain("one PR reference");
+    expect(f.calls).toEqual([]);
+  });
+
+  it.each(["--draft", "--anyway", "--yes-comment"])("%s followed by false is never consent", flag => {
+    expect(() => parseCreateArgs([flag, "false"])).toThrow(/takes no value|unexpected argument/i);
+    expect(() => parseCommitArgs(["--pr", "--subject", "rename a route", flag, "false"])).toThrow(/takes no value|unexpected argument/i);
+    expect(() => parseCommitArgs(["--pr", flag, "off"])).toThrow(/takes no value/i);
+  });
+
+  it.each(["false", " NO ", "0", "off"])("rejects a negated commit --pr or --push flag (%s) before staging", value => {
+    expect(() => parseCommitArgs(["--pr", value])).toThrow(/takes no value/i);
+    expect(() => parseCommitArgs(["--pr", "--push", value])).toThrow(/takes no value/i);
+    expect(parseCommitArgs(["--pr", "--subject", value]).values.subject).toBe(value);
+  });
+
+  it("does not discard a positional title or subject", () => {
+    expect(() => parseCreateArgs(["--title", "route", "other"])).toThrow(/unexpected argument/i);
+    expect(() => parseCommitArgs(["--pr", "--subject", "route", "other"])).toThrow(/unexpected argument/i);
+  });
+
+  it("keeps explicit choices, ordinary positional subjects and literal option-like text", () => {
+    expect(parseCreateArgs(["--anyway", "--title", "false"])).toMatchObject({ anyway: true, title: "false" });
+    expect(parseCommitArgs(["--pr", "--draft", "rename", "routes"]).positionals).toEqual(["rename", "routes"]);
+    expect(parseCommitArgs(["--pr", "--draft", "--subject", "false"]).values.subject).toBe("false");
+    expect(parseCommitArgs(["--pr", "--", "--anyway", "false"]).positionals).toEqual(["--anyway", "false"]);
+  });
+});
 
 const source = "feature/report";
 const pr = (pullRequestId: number, target: string) => ({
