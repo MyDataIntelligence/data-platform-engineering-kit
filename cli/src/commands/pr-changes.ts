@@ -20,6 +20,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         "since-iteration": { type: "string" },
         paths: { type: "string", multiple: true },
         page: { type: "string" },
+        "files-only": { type: "boolean" },
         json: { type: "boolean" },
       },
     }).values;
@@ -32,6 +33,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
       sinceIteration: int(v["since-iteration"], "--since-iteration"),
       paths: (v.paths ?? []).flatMap((p) => p.split(",")),
       page: int(v.page, "--page"),
+      filesOnly: v["files-only"],
       json: v.json,
     }),
   );

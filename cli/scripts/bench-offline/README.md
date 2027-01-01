@@ -74,6 +74,22 @@ Resource ceilings protect against clear regressions in API/Git counts and output
 
 The unit tests in `test/bench-offline.test.ts` exercise the transport and scoring against falsified evidence, missing test runs, stale tested trees, extra mutations, false exits, incorrect draft state, missing recovery reads, duplicate writes, false-green monitoring, stale review feedback and resource regression. They do not need a built CLI. The full benchmark command is the separate executable integration check.
 
+## Which files changed on this PR?
+
+For a list of files and revisions use `dpek pr changes --pr 42 --files-only`. It reads the latest iteration from Azure DevOps without a Git fetch. The output shows the iteration head and the local checkout commit separately. If the iteration has no usable source commit, the head is unknown. A last merge source, when available, is a separate hint. Check the revision and local edits before using any test result. For the patch, line counts, path filters or an earlier iteration, use `dpek pr changes` without `--files-only`.
+
+Build the CLI, then run these examples from `cli/`. The comparison is separate from the default scenarios.
+
+```sh
+node scripts/bench-offline/pr-files.mjs --repeat 12 --delay 25
+node scripts/bench-offline/pr-files.mjs --repeat 12 --delay 100
+node scripts/bench-offline/pr-files.mjs --repeat 12 --delay 100 --serial
+```
+
+Each pair starts the built CLI twice on equivalent local checkouts. The order alternates. Both routes must find the same two paths and leave the working tree, branches, test state and simulated service unchanged. The full patch can update private Git refs. The short list must leave those refs alone. The fixture supplies a last merge source and omits the iteration head to check that the CLI distinguishes them.
+
+The JSON counts requests, Git processes and output bytes. It times the CLI process including startup. `--delay` applies to each simulated API response. Git stays local. With a PR number or a same-repository link, the short route can read PR details and iterations at the same time. It waits for both before requesting changes. An unavailable PR can therefore cost one more read. `--serial` sets `DPEK_PARALLEL=1` for the two commands. Review the counts and failures before comparing times.
+
 ## Recovery and startup
 
 The [offline recovery comparisons](recovery/README.md) run story edits, PR conflicts, template selection, local work and command help against 1.4.0 and a built candidate. Start with `npm run bench -- --recovery --help` on Linux. A missing or lost service response can have a different result from the CLI exit code.

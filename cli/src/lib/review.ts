@@ -53,12 +53,13 @@ export async function latestIteration(c: AdoClient, id: number): Promise<Iterati
 
 export async function changesOf(c: AdoClient, id: number, it: Iteration | undefined): Promise<FileChange[]> {
   if (!it) return [];
-  const r = await c.get<{ changeEntries?: { changeType?: string; item?: { path?: string; isFolder?: boolean } }[] }>(
-    `${c.repoPath()}/pullrequests/${id}/iterations/${it.id}/changes`,
-  );
-  return (r.changeEntries ?? [])
-    .filter((e) => e.item?.path && !e.item.isFolder)
-    .map((e) => ({ path: e.item!.path!, type: String(e.changeType ?? "edit").split(",")[0].trim() }));
+  const files: FileChange[] = [];
+  for await (const entries of changePages(c, id, it.id)) {
+    for (const e of entries) {
+      if (e.item?.path && !e.item.isFolder) files.push({ path: e.item.path, type: String(e.changeType ?? "edit").split(",")[0].trim() });
+    }
+  }
+  return files;
 }
 
 interface IterationChange {
@@ -72,8 +73,10 @@ export async function* changePages(c: AdoClient, id: number, iteration: number) 
   let skip = 0;
   for (let page = 0; page < 25; page++) {
     const r = await c.get<{ changeEntries?: IterationChange[]; nextSkip?: number }>(`${c.repoPath()}/pullrequests/${id}/iterations/${iteration}/changes`, { $top: 2000, $skip: skip });
-    yield r.changeEntries ?? [];
-    if (!r.nextSkip) return;
+    // A missing continuation page must never look like the end of a complete review.
+    if (!Array.isArray(r?.changeEntries)) break;
+    yield r.changeEntries;
+    if (r.nextSkip == null || r.nextSkip === 0) return;
     if (!Number.isSafeInteger(r.nextSkip) || r.nextSkip <= skip) break;
     skip = r.nextSkip;
   }
