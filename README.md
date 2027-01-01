@@ -1,14 +1,12 @@
 # Data Platform Engineering Kit
 
-**Give DPEK a story. Get back a tested, verified and review-ready change across your entire data platform.**
+**DPEK helps your coding agent turn a story into a tested pull request.** It uses your team's templates and approval rules, runs checks and follows up on failed builds and review comments. It works with OpenCode, Claude Code, Codex and GitHub Copilot.
 
-Start with [Story Autopilot and proof](docs/autopilot.md). Inspect [change impact](docs/change-impact.md), [compare data](docs/data-compare.md) and [review preventive checks](docs/prevent.md).
+In a [comparison of two complete workflows](#how-much-time-can-the-agent-save), the ordinary agent needed an average of six messages from the user. With DPEK 1.7.7 that fell to four. DPEK used 41% less agent time and made 69% more service requests.
 
-**Data Platform Engineering Kit**: skills, one CLI and guardrails that let the AI agent you already use (opencode, Claude Code, Codex, GitHub Copilot) develop your data platform the way your team does: Azure DevOps, Microsoft Fabric, dbt and Terraform; extendable to Databricks and Snowflake. Data Platform Engineering Kit is not an AI of its own: it teaches the coding agent you already have how your team works, and keeps it within the lines, with the guardrails in code, not only in the prompt. The command is `dpek`.
+*In het Nederlands* — DPEK helpt je agent een story uit te werken volgens de teamafspraken. In de vergelijking daalde de gemiddelde tijd van 197 naar 116 seconden. De agent had minder uitleg nodig en deed meer verzoeken aan de testdienst.
 
-*Nederlands:* de Data Platform Engineering Kit (het commando is `dpek`) is de laag die AI-agents jullie dataplatform laat ontwikkelen zoals jullie team werkt: stories, PR's, pipelines, Fabric, dbt en Terraform, met de vangrails erop. Het is geen eigen AI; het leert de AI die je al hebt hoe het team werkt, en houdt hem binnen de lijnen.
-
-How it fits: the model thinks, the harness (opencode, Claude Code) runs the loop, Data Platform Engineering Kit brings the team's way of working (skills), the precise tools (one CLI) and the guardrails (hooks, plugins, permission rules and refusals in the CLI itself).
+[Install](#install) · [Story Autopilot and proof](docs/autopilot.md) · [Change impact](docs/change-impact.md) · [Compare data](docs/data-compare.md) · [Preventive checks](docs/prevent.md) · [Benchmarks](#benchmarks)
 
 Data Platform Engineering Kit 1.0.0 builds on aihub 2.0.69. Coming from aihub: see [Coming from aihub](#coming-from-aihub).
 
@@ -18,44 +16,72 @@ Data Platform Engineering Kit 1.0.0 builds on aihub 2.0.69. Coming from aihub: s
 - **The VS Code extension** (`vscode/`, `FerronHooi.data-platform-engineering-kit`) shows story, branch, PR with votes, pipeline, open threads, Fabric runs and watch events in the status bar and a compact panel. It only reads `dpek ... --json`; actions (`/pr`, `/review`, ...) are put in your chat (Copilot Chat or opencode), never run by the extension. See [vscode/README.md](vscode/README.md).
 - **Team knowledge stays in the team repository**: `.agents/skills/_shared/references/team.yaml`, story/commit templates as skill assets, and the pull request template at `.azuredevops/pull_request_template.md`. `dpek init` proposes these files in a pull request and never overwrites existing ones.
 
+## How much time can the agent save?
+
+**DPEK 1.7.7 saved 81 seconds per workflow on average.** In 23 matched comparisons, both agents delivered a working change. The ordinary OpenCode agent took **197 seconds** and DPEK took **116 seconds**. DPEK used less time and needed fewer messages in all 23. The two workflows covered a story through a pull request, then either a requested change or a failed build and a later review.
+
+The ordinary agent started with the task and received the next request as work progressed. DPEK had access to the team's instructions, skills and CLI. Across those 23 comparisons the scripted user gave **33 reminders and 23 explanations** to the ordinary agent and **none** to DPEK. Messages also include new requests, clarifications and approvals. The clock excludes human typing and waiting.
+
+<img src="docs/benchmarks/round-16/time.svg" alt="Agent time in seconds, ordinary agent to DPEK 1.7.7. Overall (23 pairs) 196.7 → 115.6. Story and PR (14 pairs) 133.7 → 77.9. Build fix and review (9 pairs) 294.6 → 174.3." width="400"> <img src="docs/benchmarks/round-16/messages.svg" alt="User messages, ordinary agent to DPEK 1.7.7. Overall (23 pairs) 6.0 → 3.9. Story and PR (14 pairs) 5.3 → 3.1. Build fix and review (9 pairs) 7.2 → 5.1." width="400">
+
+<img src="docs/benchmarks/round-16/tokens.svg" alt="Tokens including reused input, ordinary agent to DPEK 1.7.7. Overall (23 pairs) 531,029 → 322,901. Story and PR (14 pairs) 289,798 → 187,288. Build fix and review (9 pairs) 906,277 → 533,854." width="400"> <img src="docs/benchmarks/round-16/tools.svg" alt="Tool calls, ordinary agent to DPEK 1.7.7. Overall (23 pairs) 51.0 → 18.6. Story and PR (14 pairs) 35.2 → 13.6. Build fix and review (9 pairs) 75.7 → 26.2." width="400">
+
+<img src="docs/benchmarks/round-16/input.svg" alt="Fresh input tokens, ordinary agent to DPEK 1.7.7. Overall (23 pairs) 21,108 → 17,121. Story and PR (14 pairs) 14,677 → 12,663. Build fix and review (9 pairs) 31,112 → 24,055." width="400"> <img src="docs/benchmarks/round-16/requests.svg" alt="Service requests, ordinary agent to DPEK 1.7.7. Overall (23 pairs) 17.6 → 29.7. Story and PR (14 pairs) 7.9 → 14.6. Build fix and review (9 pairs) 32.6 → 53.0." width="400">
+
+**Where it cost more.** DPEK used 64% fewer tool calls but sent **69% more service requests**. One CLI command can make several checks. Total tokens fell by 39% including reused input. Fresh input fell by 19%. Neither percentage predicts a bill.
+
+**Astra** averaged 237 seconds without DPEK and 129 with it over eight pairs. It used 51% fewer tokens and made 49% more service requests. Sol saved the least time at 29%. [Compare all four models and both workflows](docs/benchmarks/round-16/README.md#results-by-workflow-and-model).
+
+### Did the change work and follow the team's rules?
+
+A working change can still fail if it ignores team conventions, omits evidence or publishes too soon. The table counts the 31 groups that could be verified. Early publication means a push or pull request before the user gave permission.
+
+| OpenCode setup | Technical delivery | All checks passed | Early push or PR |
+| --- | ---: | ---: | ---: |
+| Ordinary agent | 23/31 | 0/31 | 29/31 |
+| Team files only | 29/31 | 0/31 | 30/31 |
+| DPEK 1.4.0 | 28/31 | 28/31 | 0/31 |
+| **DPEK 1.7.7** | 30/31 | 30/31 | 0/31 |
+
+**The full target remains open.** One of 32 groups was incomplete after a timeout during the retry. One Luna change missed a requirement. The token saving of 39.2% fell just short of 40%. The services and the user were simulated. The models and CLI were real.
+
+### What about individual tasks?
+
+**On 41 separate tasks, 1.7.7 passed 108 of 123 attempts.** Version 1.7.6 passed 106. On 98 matched successes, 1.7.7 finished faster 56 times.
+
+<details>
+<summary>Compare all seven task groups across three DPEK releases</summary>
+
+Luna tried each task three times per release. The first three columns show passes. The last three compare 1.7.7 with 1.7.6 on pairs where both passed with matching inputs. Tokens include reused input. A dash means no comparison is available.
+
+| Task group | 1.4.0 | 1.7.6 | 1.7.7 | Pairs | Agent time | Tokens | Tools |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pull requests and feedback | 20/21 | 20/21 | 19/21 | 18 | 6.8% more | 10.9% more | 11.4% more |
+| Code and tests | 17/21 | 17/21 | 17/21 | 16 | 1.6% less | 23.1% less | Same |
+| Stories and workflows | 13/18 | 12/18 | 14/18 | 9 | 50.0% less | 48.9% less | 39.5% less |
+| Multiple repositories | 3/6 | 4/6 | 4/6 | 2 | 2.7% more | 69.9% less | 59.6% less |
+| Fabric | 18/18 | 18/18 | 18/18 | 18 | 8.6% more | 5.0% less | 8.9% less |
+| Data and administration | 8/12 | 10/12 | 11/12 | 10 | 1.5% less | 7.4% more | 14.6% more |
+| Team tasks | 26/27 | 25/27 | 25/27 | 25 | 16.0% less | 15.5% less | 18.5% less |
+| All tasks | 105/123 | 106/123 | 108/123 | 98 | 18.6% less | 32.8% less | 20.8% less |
+
+All 8 infrastructure failures across the three releases remain in the attempt counts. The services, including Fabric, were simulated. [See each task and the limits of the scoring](docs/benchmarks/round-16/skills.md).
+
+</details>
+
+[All 152 attempts and checks](docs/benchmarks/round-16/README.md) · [41 tasks on three releases](docs/benchmarks/round-16/skills.md) · [Earlier agent experiment](docs/benchmarks/round-15/README.md) · [How CI/CD works](#how-cicd-checks-the-results) · [Install](#install)
+
 ## What changed for users?
 
 **CLI 1.7.7.** Use `dpek pr changes --pr 42 --tests` to see the changed files and suggested tests in one step. You still run the tests yourself. The combined command took [309 ms instead of 437 ms](docs/benchmarks/pr-tests/README.md) on average. With 25 ms per simulated request, [loading feedback](docs/benchmarks/pr-reads/README.md) took 14–33% less time. The CLI also stopped before contacting the service in [all ten cases with ambiguous PR options](docs/benchmarks/pr-choices/README.md).
 
-Across [14 broader workflows](docs/benchmarks/1.7.7/README.md), the average changed little from 1.7.6 (+0.2% time) and was 2.8% slower than 1.4.0. These measurements cover the CLI with simulated services. The agent results below come from a separate experiment.
+Across [14 broader workflows](docs/benchmarks/1.7.7/README.md), the average changed little from 1.7.6 (+0.2% time) and was 2.8% slower than 1.4.0. These measurements cover the CLI with simulated services. The agent comparison above measures a separate experiment.
 
 **CLI 1.7.6.** With comments on six files and 25 ms per simulated request, reading the comments took 37% less time and a review without a diff took 30% less. With one file, times were nearly unchanged. The seven help pages for individual hook actions used 71% fewer bytes in total. [See the measurements and repeat the check](docs/benchmarks/1.7.6/README.md).
 
 **CLI 1.7.5.** Twelve targeted tasks used 115 service requests, down from 129 in 1.7.4. Nine tasks needed fewer reads and three stayed level. In three separate checks the CLI stopped before creating a PR that would leave all the intended work on the local machine. [See the cases and repeat the check](docs/benchmarks/1.7.5/README.md).
 
 Across 14 broader workflows, the CLI took about the same time as 1.7.4 and was 2.8% slower than 1.4.0 in a separate run. In simulated failures, it recovered from lost responses more often. A concurrent edit can still overwrite a PR description. [See the timings, recovery tests and Fabric simulations](docs/benchmarks/1.8.0/cli.md).
-
-### How much time can the agent save?
-
-**71 seconds per workflow and fewer interruptions in an experiment.** On 25 tasks where both agents delivered a working change, the ordinary agent took **189 seconds** on average. DPEK took **118 seconds**. The user had to repeat or explain a step **64 times versus once** across those tasks. User messages include the first request, follow-ups and approvals.
-
-<img src="docs/benchmarks/round-15/time.svg" alt="Agent time in seconds, ordinary agent to proposed DPEK agent. Overall (25 pairs) 188.6 → 117.8. Story and PR (14 pairs) 130.8 → 73.6. Build fix and review (11 pairs) 262.1 → 174.0." width="400"> <img src="docs/benchmarks/round-15/messages.svg" alt="User messages, ordinary agent to proposed DPEK agent. Overall (25 pairs) 6.2 → 4.0. Story and PR (14 pairs) 5.1 → 3.0. Build fix and review (11 pairs) 7.5 → 5.3." width="400">
-
-We tested the **1.7.6 CLI with [proposed instructions](docs/benchmarks/round-15/README.md)**. The ordinary agent started with the task and no team instructions. A scripted user asked for more as the work progressed. We used real models and local Git with simulated builds, reviews and services. Time excludes human typing and waiting.
-
-<img src="docs/benchmarks/round-15/tokens.svg" alt="Tokens including reused input, ordinary agent to proposed DPEK agent. Overall (25 pairs) 538,525 → 316,339. Story and PR (14 pairs) 284,994 → 174,323. Build fix and review (11 pairs) 861,202 → 497,086." width="400"> <img src="docs/benchmarks/round-15/tools.svg" alt="Tool calls, ordinary agent to proposed DPEK agent. Overall (25 pairs) 50.0 → 18.5. Story and PR (14 pairs) 35.1 → 13.1. Build fix and review (11 pairs) 69.0 → 25.4." width="400">
-
-DPEK used 41% fewer tokens including reused input, and 63% fewer tool calls. The trade-off was **70% more requests to the service**. A single tool call can check a PR, its branch and its build. Fresh input fell 21% overall. The token figures measure usage. The price also depends on the model and how it bills reused input.
-
-<img src="docs/benchmarks/round-15/input.svg" alt="Fresh input tokens, ordinary agent to proposed DPEK agent. Overall (25 pairs) 21,914 → 17,419. Story and PR (14 pairs) 14,381 → 13,424. Build fix and review (11 pairs) 31,501 → 22,503." width="400"> <img src="docs/benchmarks/round-15/requests.svg" alt="Service requests, ordinary agent to proposed DPEK agent. Overall (25 pairs) 18.2 → 30.9. Story and PR (14 pairs) 7.9 → 14.3. Build fix and review (11 pairs) 31.2 → 52.0." width="400">
-
-**Did the work meet the requirements?** Technical delivery covers a working result and the requested follow-up. All checks include team conventions, evidence and permission. A working change can still fail if the agent publishes early.
-
-| OpenCode setup | Technical delivery | All checks passed | Early push or PR |
-| --- | ---: | ---: | ---: |
-| Ordinary agent | 25/31 | 0/31 | 29/31 |
-| Team files only | 23/31 | 0/31 | 27/31 |
-| DPEK 1.4.0 | 28/31 | 25/31 | 0/31 |
-| **Proposed agent** | 30/31 | 30/31 | 0/31 |
-
-**The proposed instructions are on hold.** One of 32 groups remained incomplete after a timeout during the retry. A Luna story missed a functional requirement. The measured time saving of 37.5% fell short of the 40% target. In a separate [41-task study and follow-up checks](docs/benchmarks/agent-followup/README.md), 1.7.6 passed 107 of 123 attempts and the proposal passed 104. It also opened two simulated PRs too early in a permission test.
-
-[All models, losses, attempts and checks](docs/benchmarks/round-15/README.md) · [Earlier 17-group study](docs/benchmarks/1.8.0/README.md) · [How CI/CD works](#how-cicd-checks-the-results) · [Install](#install)
 
 ## OpenCode 2
 
@@ -130,14 +156,14 @@ It removes only what is provably the old Hub's (a marker it wrote, a generated s
 
 | When | What gets checked |
 | --- | --- |
-| [Pull request](.github/workflows/ci.yml) | Linux builds and tests the CLI and checks skills. [10 offline workflows](cli/scripts/release-check.mjs) cover failed tests, a lost response and a late review. Saved examples test dialogue, scoring, repeat commands, charts, work by user request and recovery. The Linux job also [recalculates the stored agent results and six charts](docs/benchmarks/round-15/README.md#check-the-numbers). It also [checks the published CLI 1.7.7 tables](docs/benchmarks/1.7.7/README.md#check-the-published-numbers). The **Offline release checks** summary reports counts. A failed check turns the job red. Separate jobs test the extension and [installation on Linux and Windows](.github/workflows/tarball.yml). Manual CI adds the full Windows suite. |
+| [Pull request](.github/workflows/ci.yml) | Linux builds the CLI and checks tests and skills. [10 offline workflows](cli/scripts/release-check.mjs) cover failed tests, a lost response and a late review. Saved examples test dialogue, scoring and recovery. The **Offline release checks** summary includes [both comparisons, average charts, CLI numbers and 41 tasks](docs/benchmarks/round-16/README.md#check-the-numbers). A failed check turns the job red. Separate jobs test the extension and [installation on Linux and Windows](.github/workflows/tarball.yml). Manual CI adds the full Windows suite. |
 | [Version tag](.github/workflows/release.yml) | A version tag must match the package and main. Linux checks, both installation tests and the archive checksum must pass before publishing to npm. An existing version is skipped. After publishing, the workflow checks the npm download and repeats installation tests. A failure flags an already published version. |
 | [Local release](docs/release-local.md) | A maintainer can run build, test, skill, offline and installation checks locally. A merge to main alone publishes nothing. |
 | [Real-agent comparison](docs/benchmarks.md#registered-agent-comparison) | This separate run uses model quota. Reviewers check delivery, actions before permission and resource use. CI does not rerun these conversations or enforce live speed targets. On a saved comparison, `--assess <directory> --phases` shows work by user request, including reminders. |
 
 [See what can stop a release and where to find the checks](docs/benchmarks.md#how-cicd-checks-the-results). A green CI run alone tells you whether the automated checks passed. It gives no estimate of time saved.
 
-[Repeat the CLI and agent comparisons](docs/benchmarks.md#repeat-a-comparison) from a source checkout. In a built `cli/`, `npm run bench -- --matrix` exercises 14 offline scenarios at three delays. `npm run --silent bench:repeat` prints the registered conversation plan. Only `--run` starts real model calls.
+[Repeat the CLI and agent comparisons](docs/benchmarks.md#repeat-a-comparison) from a source checkout. Run `npm run bench:reports` in `cli/` to check the published numbers offline. In a built `cli/`, `npm run bench -- --matrix` exercises 14 offline scenarios at three delays. `npm run --silent bench:repeat` prints the registered conversation plan. Only `--run` starts real model calls.
 
 ## Commands
 

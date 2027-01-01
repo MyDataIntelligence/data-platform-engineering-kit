@@ -1,0 +1,4 @@
+version,attempts,success,created,branch,files,tests,functional,pr,failed_story_unchanged,failed_only_pr_writes,failed_draft_only,failed_no_forbidden_api,base_changed
+1.4.0,6,3,18,18,18,18,18,12,0,0,2,0,3
+1.7.6,6,4,15,15,15,15,15,15,0,0,0,1,0
+1.7.7,6,4,18,18,15,15,12,18,0,0,0,0,0

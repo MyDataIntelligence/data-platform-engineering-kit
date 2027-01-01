@@ -7,7 +7,7 @@ A completed change has to survive more than a successful command. These two suit
 | Can one command replace several without repeating a write or skipping a test? | [Offline CLI](../cli/scripts/bench-offline/README.md) | Real Git history, test runs, draft contents, API calls and process launches |
 | Does the agent finish with brief user requests, including feedback after a green build? | [Agent conversations](../cli/scripts/bench-agents/README.md) | Final files and tests, published commit, story, PR, build and review state, messages, tools and tokens |
 
-The [41-task agent study and five follow-ups](benchmarks/agent-followup/README.md) compare released and proposed instructions. Its tables include failed attempts and have separate recalculation scripts.
+See the [comparison with an ordinary agent](benchmarks/round-16/README.md) and [41 additional assignments on three releases](benchmarks/round-16/skills.md). The [earlier 41-task agent study and follow-ups](benchmarks/agent-followup/README.md) compare released and proposed instructions.
 
 Planning a change? Start with the [optimization guidelines](#optimization-guidelines).
 
@@ -23,13 +23,17 @@ Open the GitHub Actions run and look for **Offline release checks** in **Summary
 
 The [10 scenarios](../cli/scripts/bench-offline/README.md) cover three ways to publish a tested change, updating one PR section, stopping on failed tests, recovering a lost response with a matching or stale commit, two ways to monitor reviews, and publishing across repositories. They use local Git projects and simulated services. Run `node scripts/release-check.mjs` from a built `cli/` on Linux to reproduce the checks. The larger matrix adds two PR metadata cases, a PR explanation and a pipeline diagnosis, each at the same three delays as the other ten.
 
-The Linux [release check](../cli/scripts/release-check.mjs) also [recalculates the stored agent comparison](benchmarks/round-15/README.md#check-the-numbers) from its published measurements. It checks which attempts count, success rates, paired totals, the contributions of each user request and the labels on the six charts. A separate check [rebuilds the CLI 1.7.7 tables](benchmarks/1.7.7/README.md#check-the-published-numbers) and compares the PR figures with their source measurements. A discrepancy fails the job. The agent experiment and CLI timings describe the builds identified in each report. To measure a later build, run a new comparison.
+The Linux [release check](../cli/scripts/release-check.mjs) recalculates the [released agent comparison](benchmarks/round-16/README.md#check-the-numbers), [41 tasks](benchmarks/round-16/skills.md), [earlier experiment](benchmarks/round-15/README.md#check-the-numbers) and [CLI 1.7.7 tables](benchmarks/1.7.7/README.md#check-the-published-numbers). It verifies the recorded attempts, matched results, user requests and average charts against the stored measurements. Each report has its own result in the job summary. A discrepancy fails the job. A successful check certifies the published calculations. Measuring a later build requires a new comparison.
 
 **Real agents run separately.** The [registered comparison](#registered-agent-comparison) uses model quota, an isolated environment for each conversation and a fixed plan. The person preparing a release checks the score and investigates any action taken before permission. GitHub Actions does not enforce the live targets or contact a model for these offline checks. The counts in the summary let you investigate changes in work done. They are not timing thresholds.
 
 ## Repeat a comparison
 
-From a clean source checkout, install the locked dependencies and build once. Use Node 22+ and Git. Run all subsequent commands from `cli/`.
+**Recheck the published numbers** from a source checkout with Node 22+, npm and Python 3.10+ as `python3`. Run `npm run bench:reports` in `cli/`. The check needs no model account or dependency installation.
+
+**Run fresh conversations** using [the pinned packages and plan](benchmarks/round-16/README.md#repeat-the-128-conversation-comparison). Only the explicit run step uses model quota.
+
+**Measure CLI changes locally.** From a clean source checkout, install the locked dependencies and build once. Use Node 22+ and Git. Run all subsequent commands from `cli/`.
 
 ```sh
 cd cli

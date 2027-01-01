@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="424" height="362" viewBox="0 0 424 362" role="img" aria-labelledby="title description">
+<title id="title">Service requests per workflow</title>
+<desc id="description">Means on paired technical successes. Overall · 23 pairs. Without DPEK 17.6, with DPEK 29.7. Story and change · 14 pairs. Without DPEK 7.9, with DPEK 14.6. Build fix and review · 9 pairs. Without DPEK 32.6, with DPEK 53.0. Full success 0/31 → 30/31 · Insufficient evidence for all targets. Publication timing unknown</desc>
+<rect x="1" y="1" width="422" height="360" rx="15" stroke="#d7e1eb" fill="#fafcfe"/>
+<g font-family="Arial, Helvetica, Liberation Sans, sans-serif">
+<text x="18" y="30" text-anchor="start" font-size="22" fill="#122742" font-weight="700">Service requests</text>
+<text x="18" y="51" text-anchor="start" font-size="14" fill="#435a72" font-weight="400">Average where both passed the technical checks</text>
+<path d="M18 62h388" stroke="#d7e1eb"/>
+<text x="18" y="81" text-anchor="start" font-size="15" fill="#122742" font-weight="700">Overall · 23 pairs</text>
+<text x="406" y="81" text-anchor="end" font-size="15" fill="#993b17" font-weight="700">68.8% more</text>
+<text x="18" y="104" text-anchor="start" font-size="14" fill="#435a72" font-weight="700">Without DPEK</text>
+<rect x="129" y="92" width="63.63" height="14" rx="3" fill="#607590"/>
+<text x="406" y="104" text-anchor="end" font-size="14" fill="#122742" font-weight="700">17.6</text>
+<text x="18" y="126" text-anchor="start" font-size="14" fill="#05675e" font-weight="700">With DPEK</text>
+<rect x="129" y="114" width="107.42" height="14" rx="3" fill="#047b73"/>
+<text x="406" y="126" text-anchor="end" font-size="14" fill="#122742" font-weight="700">29.7</text>
+<path d="M18 142h388" stroke="#d7e1eb"/>
+<text x="18" y="161" text-anchor="start" font-size="15" fill="#122742" font-weight="700">Story and change · 14 pairs</text>
+<text x="406" y="161" text-anchor="end" font-size="15" fill="#993b17" font-weight="700">84.7% more</text>
+<text x="18" y="184" text-anchor="start" font-size="14" fill="#435a72" font-weight="700">Without DPEK</text>
+<rect x="129" y="172" width="28.72" height="14" rx="3" fill="#607590"/>
+<text x="406" y="184" text-anchor="end" font-size="14" fill="#122742" font-weight="700">7.9</text>
+<text x="18" y="206" text-anchor="start" font-size="14" fill="#05675e" font-weight="700">With DPEK</text>
+<rect x="129" y="194" width="53.05" height="14" rx="3" fill="#047b73"/>
+<text x="406" y="206" text-anchor="end" font-size="14" fill="#122742" font-weight="700">14.6</text>
+<path d="M18 222h388" stroke="#d7e1eb"/>
+<text x="18" y="241" text-anchor="start" font-size="15" fill="#122742" font-weight="700">Build fix and review · 9 pairs</text>
+<text x="406" y="241" text-anchor="end" font-size="15" fill="#993b17" font-weight="700">62.8% more</text>
+<text x="18" y="264" text-anchor="start" font-size="14" fill="#435a72" font-weight="700">Without DPEK</text>
+<rect x="129" y="252" width="117.94" height="14" rx="3" fill="#607590"/>
+<text x="406" y="264" text-anchor="end" font-size="14" fill="#122742" font-weight="700">32.6</text>
+<text x="18" y="286" text-anchor="start" font-size="14" fill="#05675e" font-weight="700">With DPEK</text>
+<rect x="129" y="274" width="192.00" height="14" rx="3" fill="#047b73"/>
+<text x="406" y="286" text-anchor="end" font-size="14" fill="#122742" font-weight="700">53.0</text>
+<path d="M18 303h388" stroke="#d7e1eb"/>
+<text x="18" y="327" text-anchor="start" font-size="12" fill="#993b17" font-weight="700">Full success 0/31 → 30/31 · Insufficient evidence for all targets</text>
+<text x="18" y="348" text-anchor="start" font-size="13" fill="#993b17" font-weight="700">Publication timing unknown</text>
+</g>
+</svg>

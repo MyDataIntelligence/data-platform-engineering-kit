@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="464" viewBox="0 0 760 464" role="img" aria-labelledby="title description">
+<title id="title">Average agent time per workflow</title>
+<desc id="description">Same task and model. Both passed the technical checks. Shorter bars mean less time. Story, pull request and a requested change · 14 pairs. Without DPEK 2m 14s, with DPEK 1m 18s. Story, failed build and follow-up review · 9 pairs. Without DPEK 4m 55s, with DPEK 2m 54s. Insufficient evidence for all targets. Full success (without → with DPEK)  0/31 → 30/31. Publication timing unverified. Human waiting is excluded.</desc>
+<rect x="1" y="1" width="758" height="462" rx="16" stroke="#d7e1eb" fill="#fafcfe"/>
+<g font-family="Arial, Helvetica, Liberation Sans, sans-serif">
+<text x="26.00" y="39" text-anchor="start" font-size="26" fill="#122742" font-weight="700">Average agent time per workflow</text>
+<text x="26.00" y="66" text-anchor="start" font-size="16" fill="#435a72" font-weight="400">Same task and model. Both passed the technical checks. Shorter bars mean less time.</text>
+<path d="M26.00 82L734.00 82" stroke="#dae3eb"/>
+<text x="26.00" y="112" text-anchor="start" font-size="18" fill="#122742" font-weight="700">Story, pull request and a requested change · 14 pairs</text>
+<text x="733.00" y="112" text-anchor="end" font-size="18" fill="#05675e" font-weight="700">41.7% less time</text>
+<path d="M178.00 123L178.00 194" stroke="#bcc9d5"/>
+<path d="M268.40 123L268.40 194" stroke="#dce5ed"/>
+<path d="M358.80 123L358.80 194" stroke="#dce5ed"/>
+<path d="M449.20 123L449.20 194" stroke="#dce5ed"/>
+<path d="M539.60 123L539.60 194" stroke="#dce5ed"/>
+<path d="M630.00 123L630.00 194" stroke="#dce5ed"/>
+<text x="27.00" y="146" text-anchor="start" font-size="17" fill="#435a72" font-weight="700">Without DPEK</text>
+<rect x="178" y="127" width="201.49" height="25" rx="4" fill="#607590"/>
+<text x="389.49" y="146" text-anchor="start" font-size="18" fill="#122742" font-weight="700">2m 14s</text>
+<text x="27.00" y="182" text-anchor="start" font-size="17" fill="#05675e" font-weight="700">With DPEK</text>
+<rect x="178" y="163" width="117.37" height="25" rx="4" fill="#047b73"/>
+<text x="305.37" y="182" text-anchor="start" font-size="18" fill="#122742" font-weight="700">1m 18s</text>
+<path d="M26.00 212L734.00 212" stroke="#dae3eb"/>
+<text x="26.00" y="245" text-anchor="start" font-size="18" fill="#122742" font-weight="700">Story, failed build and follow-up review · 9 pairs</text>
+<text x="733.00" y="245" text-anchor="end" font-size="18" fill="#05675e" font-weight="700">40.8% less time</text>
+<path d="M178.00 256L178.00 327" stroke="#bcc9d5"/>
+<path d="M268.40 256L268.40 327" stroke="#dce5ed"/>
+<path d="M358.80 256L358.80 327" stroke="#dce5ed"/>
+<path d="M449.20 256L449.20 327" stroke="#dce5ed"/>
+<path d="M539.60 256L539.60 327" stroke="#dce5ed"/>
+<path d="M630.00 256L630.00 327" stroke="#dce5ed"/>
+<text x="27.00" y="279" text-anchor="start" font-size="17" fill="#435a72" font-weight="700">Without DPEK</text>
+<rect x="178" y="260" width="443.81" height="25" rx="4" fill="#607590"/>
+<text x="631.81" y="279" text-anchor="start" font-size="18" fill="#122742" font-weight="700">4m 55s</text>
+<text x="27.00" y="315" text-anchor="start" font-size="17" fill="#05675e" font-weight="700">With DPEK</text>
+<rect x="178" y="296" width="262.68" height="25" rx="4" fill="#047b73"/>
+<text x="450.68" y="315" text-anchor="start" font-size="18" fill="#122742" font-weight="700">2m 54s</text>
+<text x="178.00" y="363" text-anchor="middle" font-size="15" fill="#435a72" font-weight="400">0s</text>
+<text x="268.40" y="363" text-anchor="middle" font-size="15" fill="#435a72" font-weight="400">1m 00s</text>
+<text x="358.80" y="363" text-anchor="middle" font-size="15" fill="#435a72" font-weight="400">2m 00s</text>
+<text x="449.20" y="363" text-anchor="middle" font-size="15" fill="#435a72" font-weight="400">3m 00s</text>
+<text x="539.60" y="363" text-anchor="middle" font-size="15" fill="#435a72" font-weight="400">4m 00s</text>
+<text x="630.00" y="363" text-anchor="middle" font-size="15" fill="#435a72" font-weight="400">5m 00s</text>
+<path d="M26.00 382L734.00 382" stroke="#dae3eb"/>
+<text x="26.00" y="411" text-anchor="start" font-size="16" fill="#993b17" font-weight="700">Insufficient evidence for all targets. Full success (without → with DPEK)  0/31 → 30/31.</text>
+<text x="26.00" y="440" text-anchor="start" font-size="16" fill="#993b17" font-weight="400">Publication timing unverified. Human waiting is excluded.</text>
+</g>
+</svg>

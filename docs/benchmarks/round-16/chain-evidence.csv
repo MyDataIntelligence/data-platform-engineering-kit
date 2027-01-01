@@ -1,0 +1,4 @@
+task,version,attempts,test_skill,pr_skill,receipt,changed,writes,passed
+ZV02,1.4.0,3,3,0,3,0,0,0
+ZV02,1.7.6,3,3,0,3,0,0,0
+ZV02,1.7.7,3,3,0,3,0,0,0
