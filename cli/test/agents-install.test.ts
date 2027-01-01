@@ -46,9 +46,10 @@ describe("dpek skills install: optional agents", () => {
     const fixes = agent.split("\n").filter((line) => line.startsWith("- PR fix?"));
     expect(fixes).toHaveLength(1);
     const fix = fixes[0];
-    expect(fix).toContain("PR fix? Gap/stale/doubt/conflict/question? `review`, keep open.");
+    expect(fix).toContain("PR fix? Unclear/stale/conflict/question? `review`, keep open.");
     expect(fix).not.toContain("No thread,");
-    expect(fix).toContain("Full spec? Edit, retest old+new.");
+    expect(fix).not.toContain(":fixed:SHA fix");
+    expect(fix).toContain("Clear? Edit, test old+new.");
     expect(fix).toContain("Handle my threads? Scoped push+reply.");
     expect(agent).not.toContain("PR fix? `review`, thread or not.");
     expect(fix).toContain("Verified push? Proof asked? I/O only, no headings/counts/logs. `dpek pr update --pr 42 --evidence-file <f> --verify-head`");
@@ -61,7 +62,7 @@ describe("dpek skills install: optional agents", () => {
     expect(agent.indexOf("Enough info? Skip skill/help.")).toBeGreaterThan(agent.indexOf(local));
     expect(agent).not.toContain("New PR? Per `--work` or `pr`.");
     expect(agent).toContain("PR gap? `pr`. Verify writes.");
-    expect(agent).toContain('Read code + `dpek guidelines show --paths <f> --prevent "<x>"` first. Test edges (reuse suites, none on pure rename). Pass.');
+    expect(agent).toContain('Read code + `dpek guidelines show --paths <f> --prevent "<x>"` first. Reuse tests. Check rules & edges. Skip pure renames. Pass.');
     expect(agent).toContain('Fabric CI/CD? `dpek fabric cicd --need "<what>"` first.');
     expect(fix).toContain("Handle my threads? Scoped push+reply. Verified push?");
     expect(agent).not.toContain("Threads? `review`. Watch?");
@@ -69,9 +70,11 @@ describe("dpek skills install: optional agents", () => {
     expect(agent.indexOf("Report threads. STOP.")).toBeLessThan(agent.indexOf("Handle my threads?"));
     expect(start).toContain("start/klaarzetten?");
     expect(agent).toMatch(/Commit\/push\/PR\/comments by request[^\n]*separately/);
-    expect(agent).toContain("Watch? `dpek wait --pr 42 --after-push`. Merged? `--until merged`. CI fix? Even deps beyond story. No PR edits.");
+    expect(agent).toContain("Watch? `dpek wait --pr 42 --after-push`. Merged? `--until merged`. Read only. CI fix only? Fix deps too. No PR edits.");
+    expect(agent).toContain('"Ja": last offer only. Keep limits.');
+    expect(agent).toContain("No index writes? Skip status/diff.");
     expect(agent).toMatch(/dpek pr update --pr 42 --evidence-file \S+ --verify-head/);
-    expect(fix).toContain("--verify-head`. Reply in scope? `dpek comments reply --pr 42 --reply \"<id@hash>:fixed:SHA fix\"`");
+    expect(fix).toContain("--verify-head`. Reply in scope? `dpek comments reply --pr 42 --reply \"<id@hash>:fixed:<fix> in <SHA>\"`");
   });
 
   it("installs dpek, dpek-runner and dpek-researcher for opencode, github-copilot and codex, not for claude unless asked", async () => {

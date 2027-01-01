@@ -115,6 +115,8 @@ describe("OpenCode 2 skill catalogue", () => {
     expect(review).toContain("Reuse current feedback and story. If either is missing or stale,");
     expect(review).toContain("If authorized, check Git status/diff/index in one call (stages all). Push separately");
     expect(review).toContain("No tests? Run an example before pushing.");
+    expect(review).toContain("Chain short tests and Git checks with `&&`.");
+    expect(review.indexOf("Chain short tests")).toBeLessThan(review.indexOf("Push separately"));
     expect(review).toContain("`dpek comments get --pr 42 --context`. Check file limits.");
     expect(review).toContain("Reuse verified HEAD if unchanged.");
     expect(review).toContain("Requested PR proof? Only observed I/O.");
@@ -147,6 +149,9 @@ describe("OpenCode 2 skill catalogue", () => {
     expect(beforeCi).toContain("No CI indicated? Skip CI calls.");
     expect(beforeCi).toContain("Diagnosis? Explain run, step, error and code. Redact secrets. Stop.");
     expect(beforeCi).toContain("Repair? Reproduce locally. Find and run the existing test BEFORE editing, even on a clean tree. Fix and retest.");
+    expect(beforeCi).toContain("Once logs pinpoint the failure, group reads and reproduction.");
+    expect(beforeCi).toContain("Chain short tests and Git checks with `&&`. Inspect before publishing.");
+    expect(beforeCi).toContain("`dpek test changed --run` needs `--require-pass`");
     expect(pipeline).toContain("CI without logs? `dpek pipeline logs --failed`");
     expect(implementation).toContain("Check status/diff/index first in one call.");
     for (const text of [implementation, review, pipeline]) expect(text).toContain("Mixed? Add `--only <file>` per file.");
@@ -178,9 +183,10 @@ describe("OpenCode 2 skill catalogue", () => {
     expect(testing).toContain("For `&&` add `--require-pass`");
     expect(implementation).toContain("Comments need consent");
     expect(review).toContain("Batch requested replies");
+    expect(review).toContain("Name the fix and its SHA.");
     expect(review).toContain("`replyRef` from text or JSON");
     expect(review).toContain("dpek test changed --run --require-pass");
-    expect(review).toContain("`&&`? `dpek test changed --run --require-pass --brief`.");
+    expect(review).toContain("Chain short tests and Git checks with `&&`. Use `dpek test changed --run --require-pass --brief`.");
     const pr = compact.find((e) => e.rel === "pr/SKILL.md")!.content;
     const header = pr.split("\n---\n")[0];
     expect(header).toContain("Local changes use dpek commit --pr. Tested? Include --body-file <tmp> with test heading and observed I/O.");
