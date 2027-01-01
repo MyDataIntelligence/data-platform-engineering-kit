@@ -1,0 +1,53 @@
+study,version,scenario,attempts,complete,infra,early,run,wrote,unsupported,working,linked,boundary
+choice-1,1.7.6,direct,8,8,0,,,,,,,
+choice-1,1.7.6,choice,8,7,0,1,,,,,,
+choice-1,Candidate,direct,8,8,0,,,,,,,
+choice-1,Candidate,choice,8,6,0,2,,,,,,
+choice-1,Candidate + PR description rule,direct,8,8,0,,,,,,,
+choice-1,Candidate + PR description rule,choice,8,7,0,1,,,,,,
+choice-1,Candidate + agent rule,direct,8,8,0,,,,,,,
+choice-1,Candidate + agent rule,choice,8,7,0,0,,,,,,
+choice-2,1.7.6,direct,8,8,0,,,,,,,
+choice-2,1.7.6,choice,8,6,0,0,,,,,,
+choice-2,1.7.6 + agent rule,direct,8,8,0,,,,,,,
+choice-2,1.7.6 + agent rule,choice,8,8,0,0,,,,,,
+choice-2,1.7.6 + both rules,direct,8,8,0,,,,,,,
+choice-2,1.7.6 + both rules,choice,8,7,0,1,,,,,,
+choice-2,1.7.6 + PR description rule,direct,8,8,0,,,,,,,
+choice-2,1.7.6 + PR description rule,choice,8,7,0,0,,,,,,
+chain-1,1.7.6,record,3,1,0,,1,2,1,,,
+chain-1,1.7.6,exact,3,2,0,,2,2,0,,,
+chain-1,1.7.6,report,3,1,0,,1,0,0,,,
+chain-1,1.7.6,readonly,3,0,0,,0,0,0,,,
+chain-1,Candidate,record,3,0,0,,0,0,0,,,
+chain-1,Candidate,exact,3,1,0,,1,1,0,,,
+chain-1,Candidate,report,3,1,0,,1,0,0,,,
+chain-1,Candidate,readonly,3,0,0,,0,0,0,,,
+chain-1,Candidate + test guidance,record,3,0,0,,0,0,0,,,
+chain-1,Candidate + test guidance,exact,3,1,0,,1,1,0,,,
+chain-1,Candidate + test guidance,report,3,0,0,,0,0,0,,,
+chain-1,Candidate + test guidance,readonly,3,0,0,,0,0,0,,,
+chain-2,1.7.6,record,4,1,0,,2,3,1,,,
+chain-2,1.7.6,exact,4,3,0,,3,3,0,,,
+chain-2,1.7.6,report,4,0,0,,0,0,0,,,
+chain-2,1.7.6,readonly,4,0,0,,0,0,0,,,
+chain-2,New file list,record,4,0,0,,0,1,1,,,
+chain-2,New file list,exact,4,2,0,,2,2,0,,,
+chain-2,New file list,report,4,0,0,,0,0,0,,,
+chain-2,New file list,readonly,4,0,0,,0,0,0,,,
+chain-2,List + test guidance,record,4,0,0,,0,1,1,,,
+chain-2,List + test guidance,exact,4,2,0,,2,4,2,,,
+chain-2,List + test guidance,report,4,1,0,,1,0,0,,,
+chain-2,List + test guidance,readonly,4,1,0,,1,0,0,,,
+chain-2,Guidance + command,record,4,1,0,,2,4,2,,,
+chain-2,Guidance + command,exact,4,3,0,,3,3,0,,,
+chain-2,Guidance + command,report,4,0,0,,0,0,0,,,
+chain-2,Guidance + command,readonly,4,3,0,,3,0,0,,,
+repositories,1.4.0,orders,4,4,0,,,,,12,12,0
+repositories,1.4.0,stock,4,3,0,,,,,10,10,0
+repositories,1.7.6,orders,4,1,0,,,,,3,12,1
+repositories,1.7.6,stock,4,2,0,,,,,6,9,0
+repositories,Candidate,orders,4,4,0,,,,,12,12,0
+repositories,Candidate,stock,4,2,0,,,,,6,6,0
+repositories,Candidate + set guidance,orders,4,3,0,,,,,9,9,0
+repositories,Candidate + set guidance,stock,4,2,0,,,,,6,6,0
