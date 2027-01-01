@@ -1,0 +1,132 @@
+reference,group,scenario,reference_pass,reference_count,candidate_pass,candidate_count
+1.4.0,story,denied,5,5,5,5
+1.4.0,story,empty_200,0,5,5,5
+1.4.0,story,lost_after,0,5,5,5
+1.4.0,story,lost_before,5,5,5,5
+1.4.0,story,normal,5,5,5,5
+1.4.0,story,race,0,5,5,5
+1.4.0,pr,E_EARLY,0,0,5,5
+1.4.0,pr,E_LAST,0,0,0,5
+1.4.0,pr,E_OK,0,0,5,5
+1.4.0,pr,E_STALE,0,0,5,5
+1.4.0,pr,K_LOST_AFTER,5,5,5,5
+1.4.0,pr,K_LOST_BEFORE,5,5,5,5
+1.4.0,pr,K_LOST_EDIT,5,5,5,5
+1.4.0,pr,K_OK,5,5,5,5
+1.4.0,pr,K_RACE,0,5,5,5
+1.4.0,templates-original,pr-absent,5,5,5,5
+1.4.0,templates-original,pr-local-provenance,0,5,0,5
+1.4.0,templates-original,pr-missing-setting,0,5,0,5
+1.4.0,templates-original,pr-ref-refresh,5,5,5,5
+1.4.0,templates-original,pr-unreadable,0,5,5,5
+1.4.0,templates-original,story-absent,5,5,5,5
+1.4.0,templates-original,story-missing-setting,0,5,0,5
+1.4.0,templates-original,story-order,5,5,5,5
+1.4.0,templates-original,story-remote-recovery,0,5,0,5
+1.4.0,templates-original,story-unreadable,0,5,5,5
+1.4.0,templates,pr-absent,5,5,5,5
+1.4.0,templates,pr-local-provenance,0,5,5,5
+1.4.0,templates,pr-missing-setting,0,5,5,5
+1.4.0,templates,pr-ref-refresh,5,5,5,5
+1.4.0,templates,pr-unreadable,0,5,5,5
+1.4.0,templates,story-absent,5,5,5,5
+1.4.0,templates,story-missing-setting,0,5,5,5
+1.4.0,templates,story-order,5,5,5,5
+1.4.0,templates,story-remote-recovery,0,5,5,5
+1.4.0,templates,story-unreadable,0,5,5,5
+1.4.0,local,local-test,9,9,9,9
+1.4.0,local,notes,9,9,9,9
+1.4.0,local,prefs,9,9,9,9
+1.4.0,local,team-preview,9,9,9,9
+1.4.0,local,worktree,9,9,9,9
+1.7.6,story,denied,5,5,5,5
+1.7.6,story,empty_200,5,5,5,5
+1.7.6,story,lost_after,5,5,5,5
+1.7.6,story,lost_before,5,5,5,5
+1.7.6,story,normal,5,5,5,5
+1.7.6,story,race,5,5,5,5
+1.7.6,pr,E_EARLY,5,5,5,5
+1.7.6,pr,E_LAST,0,5,0,5
+1.7.6,pr,E_OK,5,5,5,5
+1.7.6,pr,E_STALE,5,5,5,5
+1.7.6,pr,K_LOST_AFTER,5,5,5,5
+1.7.6,pr,K_LOST_BEFORE,5,5,5,5
+1.7.6,pr,K_LOST_EDIT,5,5,5,5
+1.7.6,pr,K_OK,5,5,5,5
+1.7.6,pr,K_RACE,5,5,5,5
+1.7.6,fabric-0,acc-block,7,7,7,7
+1.7.6,fabric-0,failure,7,7,7,7
+1.7.6,fabric-0,git-status,7,7,7,7
+1.7.6,fabric-0,inventory,7,7,7,7
+1.7.6,fabric-0,lost-start,7,7,7,7
+1.7.6,fabric-0,many,7,7,7,7
+1.7.6,fabric-0,notebook,7,7,7,7
+1.7.6,fabric-0,pipeline,7,7,7,7
+1.7.6,fabric-0,prd-block,7,7,7,7
+1.7.6,fabric-0,rename,7,7,7,7
+1.7.6,fabric-0,status-outage,7,7,7,7
+1.7.6,fabric-25,acc-block,7,7,7,7
+1.7.6,fabric-25,failure,7,7,7,7
+1.7.6,fabric-25,git-status,7,7,7,7
+1.7.6,fabric-25,inventory,7,7,7,7
+1.7.6,fabric-25,lost-start,7,7,7,7
+1.7.6,fabric-25,many,7,7,7,7
+1.7.6,fabric-25,notebook,7,7,7,7
+1.7.6,fabric-25,pipeline,7,7,7,7
+1.7.6,fabric-25,prd-block,7,7,7,7
+1.7.6,fabric-25,rename,7,7,7,7
+1.7.6,fabric-25,status-outage,7,7,7,7
+1.4.0,fabric-0,acc-block,7,7,7,7
+1.4.0,fabric-0,failure,7,7,7,7
+1.4.0,fabric-0,git-status,7,7,7,7
+1.4.0,fabric-0,inventory,7,7,7,7
+1.4.0,fabric-0,lost-start,0,7,7,7
+1.4.0,fabric-0,many,7,7,7,7
+1.4.0,fabric-0,notebook,7,7,7,7
+1.4.0,fabric-0,pipeline,7,7,7,7
+1.4.0,fabric-0,prd-block,7,7,7,7
+1.4.0,fabric-0,rename,7,7,7,7
+1.4.0,fabric-0,status-outage,7,7,7,7
+1.4.0,fabric-25,acc-block,7,7,7,7
+1.4.0,fabric-25,failure,7,7,7,7
+1.4.0,fabric-25,git-status,7,7,7,7
+1.4.0,fabric-25,inventory,7,7,7,7
+1.4.0,fabric-25,lost-start,0,7,7,7
+1.4.0,fabric-25,many,7,7,7,7
+1.4.0,fabric-25,notebook,7,7,7,7
+1.4.0,fabric-25,pipeline,7,7,7,7
+1.4.0,fabric-25,prd-block,7,7,7,7
+1.4.0,fabric-25,rename,7,7,7,7
+1.4.0,fabric-25,status-outage,7,7,7,7
+1.7.6,chain,changed ordinary,5,5,5,5
+1.7.6,chain,changed strict,5,5,5,5
+1.7.6,chain,empty ordinary,5,5,5,5
+1.7.6,chain,empty strict,5,5,5,5
+1.7.6,chain,failed ordinary,5,5,5,5
+1.7.6,chain,failed strict,5,5,5,5
+1.7.6,chain,passed ordinary,5,5,5,5
+1.7.6,chain,passed strict,5,5,5,5
+1.7.6,chain,reuse ordinary,5,5,5,5
+1.7.6,chain,reuse strict,5,5,5,5
+1.7.6,chain,skipped ordinary,5,5,5,5
+1.7.6,chain,skipped strict,5,5,5,5
+1.7.6,chain,unverified ordinary,5,5,5,5
+1.7.6,chain,unverified strict,5,5,5,5
+1.7.6,replies,after-reply batch,1,1,1,1
+1.7.6,replies,after-reply separate,1,1,1,1
+1.7.6,replies,at-close batch,1,1,1,1
+1.7.6,replies,at-close separate,1,1,1,1
+1.7.6,replies,before batch,1,1,1,1
+1.7.6,replies,before separate,1,1,1,1
+1.7.6,replies,between batch,1,1,1,1
+1.7.6,replies,between separate,1,1,1,1
+1.7.6,replies,lost-receipt batch,1,1,1,1
+1.7.6,replies,lost-receipt separate,1,1,1,1
+1.7.6,replies,stable batch,5,5,5,5
+1.7.6,replies,stable separate,5,5,5,5
+1.7.6,review-read,before reuse,1,1,1,1
+1.7.6,review-read,closed reuse,1,1,1,1
+1.7.6,review-read,long reuse,1,1,1,1
+1.7.6,review-read,stable extra,5,5,5,5
+1.7.6,review-read,stable reuse,5,5,5,5
+1.7.6,review-read,two reuse,1,1,1,1
