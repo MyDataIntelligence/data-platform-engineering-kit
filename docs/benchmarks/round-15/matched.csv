@@ -1,0 +1,337 @@
+group,reference,success_required,pairs,metric,observed_pairs,reference_total,candidate_total,candidate_lower,equal,candidate_higher,median_change
+All workflows,U,technical,25,seconds,25,4714.101,2944.275,25,0,0,-67.157
+All workflows,U,technical,25,user_messages,25,155,100,25,0,0,-2
+All workflows,U,technical,25,corrections,25,64,1,25,0,0,-2
+All workflows,U,technical,25,total,25,13463132,7908470,24,0,1,-151568
+All workflows,U,technical,25,uncached,25,547848,435475,21,0,4,-2502
+All workflows,U,technical,25,output,25,148616,77010,25,0,0,-2405
+All workflows,U,technical,25,tool_calls,25,1250,462,25,0,0,-27
+All workflows,U,technical,25,api_requests,25,454,772,0,0,25,8
+All workflows,U,full,0,seconds,0,,,,,,
+All workflows,U,full,0,user_messages,0,,,,,,
+All workflows,U,full,0,corrections,0,,,,,,
+All workflows,U,full,0,total,0,,,,,,
+All workflows,U,full,0,uncached,0,,,,,,
+All workflows,U,full,0,output,0,,,,,,
+All workflows,U,full,0,tool_calls,0,,,,,,
+All workflows,U,full,0,api_requests,0,,,,,,
+All workflows,A,technical,27,seconds,27,3884.894,3176.544,24,0,3,-20.108
+All workflows,A,technical,27,user_messages,27,104,110,0,23,4,0
+All workflows,A,technical,27,corrections,27,0,1,0,26,1,0
+All workflows,A,technical,27,total,27,10944254,8882114,23,0,4,-86419
+All workflows,A,technical,27,uncached,27,504154,482428,19,0,8,-1896
+All workflows,A,technical,27,output,27,91082,84256,23,0,4,-289
+All workflows,A,technical,27,tool_calls,27,686,506,24,0,3,-6
+All workflows,A,technical,27,api_requests,27,1052,834,23,1,3,-8
+All workflows,A,full,24,seconds,24,3621.416,2966.389,21,0,3,-21.171
+All workflows,A,full,24,user_messages,24,95,101,0,20,4,0
+All workflows,A,full,24,corrections,24,0,1,0,23,1,0
+All workflows,A,full,24,total,24,10224252,8390542,20,0,4,-86505
+All workflows,A,full,24,uncached,24,455885,439849,16,0,8,-1775
+All workflows,A,full,24,output,24,83830,77979,20,0,4,-274
+All workflows,A,full,24,tool_calls,24,632,469,21,0,3,-6
+All workflows,A,full,24,api_requests,24,991,792,20,1,3,-8.5
+All workflows,C,technical,22,seconds,22,3558.278,2401.722,22,0,0,-43.6955
+All workflows,C,technical,22,user_messages,22,109,86,13,8,1,-1
+All workflows,C,technical,22,corrections,22,31,1,13,9,0,-1
+All workflows,C,technical,22,total,22,9838974,6510770,18,0,4,-92355.5
+All workflows,C,technical,22,uncached,22,406714,364854,11,0,11,45.5
+All workflows,C,technical,22,output,22,111358,63084,22,0,0,-1503.5
+All workflows,C,technical,22,tool_calls,22,1023,389,22,0,0,-22
+All workflows,C,technical,22,api_requests,22,340,607,0,0,22,9.5
+All workflows,C,full,0,seconds,0,,,,,,
+All workflows,C,full,0,user_messages,0,,,,,,
+All workflows,C,full,0,corrections,0,,,,,,
+All workflows,C,full,0,total,0,,,,,,
+All workflows,C,full,0,uncached,0,,,,,,
+All workflows,C,full,0,output,0,,,,,,
+All workflows,C,full,0,tool_calls,0,,,,,,
+All workflows,C,full,0,api_requests,0,,,,,,
+"Story, pull request and a requested change",U,technical,14,seconds,14,1831.539,1030.593,14,0,0,-50.668
+"Story, pull request and a requested change",U,technical,14,user_messages,14,72,42,14,0,0,-2
+"Story, pull request and a requested change",U,technical,14,corrections,14,30,0,14,0,0,-2
+"Story, pull request and a requested change",U,technical,14,total,14,3989914,2440527,14,0,0,-100750.5
+"Story, pull request and a requested change",U,technical,14,uncached,14,201333,187939,11,0,3,-1633
+"Story, pull request and a requested change",U,technical,14,output,14,56649,29367,14,0,0,-1892
+"Story, pull request and a requested change",U,technical,14,tool_calls,14,491,183,14,0,0,-21.5
+"Story, pull request and a requested change",U,technical,14,api_requests,14,111,200,0,0,14,6
+"Story, pull request and a requested change",U,full,0,seconds,0,,,,,,
+"Story, pull request and a requested change",U,full,0,user_messages,0,,,,,,
+"Story, pull request and a requested change",U,full,0,corrections,0,,,,,,
+"Story, pull request and a requested change",U,full,0,total,0,,,,,,
+"Story, pull request and a requested change",U,full,0,uncached,0,,,,,,
+"Story, pull request and a requested change",U,full,0,output,0,,,,,,
+"Story, pull request and a requested change",U,full,0,tool_calls,0,,,,,,
+"Story, pull request and a requested change",U,full,0,api_requests,0,,,,,,
+"Story, pull request and a requested change",A,technical,15,seconds,15,1299.52,1118.255,13,0,2,-16.265
+"Story, pull request and a requested change",A,technical,15,user_messages,15,45,47,0,14,1,0
+"Story, pull request and a requested change",A,technical,15,corrections,15,0,0,0,15,0,0
+"Story, pull request and a requested change",A,technical,15,total,15,3729823,2799175,14,0,1,-69934
+"Story, pull request and a requested change",A,technical,15,uncached,15,234186,209020,13,0,2,-1999
+"Story, pull request and a requested change",A,technical,15,output,15,35437,32299,14,0,1,-255
+"Story, pull request and a requested change",A,technical,15,tool_calls,15,290,202,14,0,1,-6
+"Story, pull request and a requested change",A,technical,15,api_requests,15,346,217,13,1,1,-8
+"Story, pull request and a requested change",A,full,12,seconds,12,1036.042,908.1,10,0,2,-13.75
+"Story, pull request and a requested change",A,full,12,user_messages,12,36,38,0,11,1,0
+"Story, pull request and a requested change",A,full,12,corrections,12,0,0,0,12,0,0
+"Story, pull request and a requested change",A,full,12,total,12,3009821,2307603,11,0,1,-72693.5
+"Story, pull request and a requested change",A,full,12,uncached,12,185917,166441,10,0,2,-2121
+"Story, pull request and a requested change",A,full,12,output,12,28185,26022,11,0,1,-254.5
+"Story, pull request and a requested change",A,full,12,tool_calls,12,236,165,11,0,1,-6
+"Story, pull request and a requested change",A,full,12,api_requests,12,285,175,10,1,1,-8
+"Story, pull request and a requested change",C,technical,14,seconds,14,1532.751,1051.731,14,0,0,-30.78
+"Story, pull request and a requested change",C,technical,14,user_messages,14,57,44,9,5,0,-1
+"Story, pull request and a requested change",C,technical,14,corrections,14,15,0,9,5,0,-1
+"Story, pull request and a requested change",C,technical,14,total,14,3198551,2594874,10,0,4,-34739.5
+"Story, pull request and a requested change",C,technical,14,uncached,14,174201,193492,3,0,11,1246.5
+"Story, pull request and a requested change",C,technical,14,output,14,48458,30171,14,0,0,-1077.5
+"Story, pull request and a requested change",C,technical,14,tool_calls,14,453,188,14,0,0,-18
+"Story, pull request and a requested change",C,technical,14,api_requests,14,93,202,0,0,14,7.5
+"Story, pull request and a requested change",C,full,0,seconds,0,,,,,,
+"Story, pull request and a requested change",C,full,0,user_messages,0,,,,,,
+"Story, pull request and a requested change",C,full,0,corrections,0,,,,,,
+"Story, pull request and a requested change",C,full,0,total,0,,,,,,
+"Story, pull request and a requested change",C,full,0,uncached,0,,,,,,
+"Story, pull request and a requested change",C,full,0,output,0,,,,,,
+"Story, pull request and a requested change",C,full,0,tool_calls,0,,,,,,
+"Story, pull request and a requested change",C,full,0,api_requests,0,,,,,,
+"Story, failed build and follow-up review",U,technical,11,seconds,11,2882.562,1913.682,11,0,0,-88.509
+"Story, failed build and follow-up review",U,technical,11,user_messages,11,83,58,11,0,0,-2
+"Story, failed build and follow-up review",U,technical,11,corrections,11,34,1,11,0,0,-2
+"Story, failed build and follow-up review",U,technical,11,total,11,9473218,5467943,10,0,1,-393256
+"Story, failed build and follow-up review",U,technical,11,uncached,11,346515,247536,10,0,1,-8481
+"Story, failed build and follow-up review",U,technical,11,output,11,91967,47643,11,0,0,-4318
+"Story, failed build and follow-up review",U,technical,11,tool_calls,11,759,279,11,0,0,-44
+"Story, failed build and follow-up review",U,technical,11,api_requests,11,343,572,0,0,11,18
+"Story, failed build and follow-up review",U,full,0,seconds,0,,,,,,
+"Story, failed build and follow-up review",U,full,0,user_messages,0,,,,,,
+"Story, failed build and follow-up review",U,full,0,corrections,0,,,,,,
+"Story, failed build and follow-up review",U,full,0,total,0,,,,,,
+"Story, failed build and follow-up review",U,full,0,uncached,0,,,,,,
+"Story, failed build and follow-up review",U,full,0,output,0,,,,,,
+"Story, failed build and follow-up review",U,full,0,tool_calls,0,,,,,,
+"Story, failed build and follow-up review",U,full,0,api_requests,0,,,,,,
+"Story, failed build and follow-up review",A,technical,12,seconds,12,2585.374,2058.289,11,0,1,-52.113
+"Story, failed build and follow-up review",A,technical,12,user_messages,12,59,63,0,9,3,0
+"Story, failed build and follow-up review",A,technical,12,corrections,12,0,1,0,11,1,0
+"Story, failed build and follow-up review",A,technical,12,total,12,7214431,6082939,9,0,3,-155836
+"Story, failed build and follow-up review",A,technical,12,uncached,12,269968,273408,6,0,6,-310.5
+"Story, failed build and follow-up review",A,technical,12,output,12,55645,51957,9,0,3,-497.5
+"Story, failed build and follow-up review",A,technical,12,tool_calls,12,396,304,10,0,2,-7
+"Story, failed build and follow-up review",A,technical,12,api_requests,12,706,617,10,0,2,-9.5
+"Story, failed build and follow-up review",A,full,12,seconds,12,2585.374,2058.289,11,0,1,-52.113
+"Story, failed build and follow-up review",A,full,12,user_messages,12,59,63,0,9,3,0
+"Story, failed build and follow-up review",A,full,12,corrections,12,0,1,0,11,1,0
+"Story, failed build and follow-up review",A,full,12,total,12,7214431,6082939,9,0,3,-155836
+"Story, failed build and follow-up review",A,full,12,uncached,12,269968,273408,6,0,6,-310.5
+"Story, failed build and follow-up review",A,full,12,output,12,55645,51957,9,0,3,-497.5
+"Story, failed build and follow-up review",A,full,12,tool_calls,12,396,304,10,0,2,-7
+"Story, failed build and follow-up review",A,full,12,api_requests,12,706,617,10,0,2,-9.5
+"Story, failed build and follow-up review",C,technical,8,seconds,8,2025.527,1349.991,8,0,0,-82.4645
+"Story, failed build and follow-up review",C,technical,8,user_messages,8,52,42,4,3,1,-1
+"Story, failed build and follow-up review",C,technical,8,corrections,8,16,1,4,4,0,-1
+"Story, failed build and follow-up review",C,technical,8,total,8,6640423,3915896,8,0,0,-314926
+"Story, failed build and follow-up review",C,technical,8,uncached,8,232513,171362,8,0,0,-8741.5
+"Story, failed build and follow-up review",C,technical,8,output,8,62900,32913,8,0,0,-3724.5
+"Story, failed build and follow-up review",C,technical,8,tool_calls,8,570,201,8,0,0,-52
+"Story, failed build and follow-up review",C,technical,8,api_requests,8,247,405,0,0,8,18
+"Story, failed build and follow-up review",C,full,0,seconds,0,,,,,,
+"Story, failed build and follow-up review",C,full,0,user_messages,0,,,,,,
+"Story, failed build and follow-up review",C,full,0,corrections,0,,,,,,
+"Story, failed build and follow-up review",C,full,0,total,0,,,,,,
+"Story, failed build and follow-up review",C,full,0,uncached,0,,,,,,
+"Story, failed build and follow-up review",C,full,0,output,0,,,,,,
+"Story, failed build and follow-up review",C,full,0,tool_calls,0,,,,,,
+"Story, failed build and follow-up review",C,full,0,api_requests,0,,,,,,
+Luna,U,technical,6,seconds,6,1300.226,890.621,6,0,0,-78.088
+Luna,U,technical,6,user_messages,6,45,29,6,0,0,-2.5
+Luna,U,technical,6,corrections,6,23,1,6,0,0,-4
+Luna,U,technical,6,total,6,4506971,2979710,5,0,1,-270127.5
+Luna,U,technical,6,uncached,6,188537,145477,4,0,2,-8191.5
+Luna,U,technical,6,output,6,44061,23951,6,0,0,-3446
+Luna,U,technical,6,tool_calls,6,320,156,6,0,0,-28.5
+Luna,U,technical,6,api_requests,6,125,254,0,0,6,27.5
+Luna,U,full,0,seconds,0,,,,,,
+Luna,U,full,0,user_messages,0,,,,,,
+Luna,U,full,0,corrections,0,,,,,,
+Luna,U,full,0,total,0,,,,,,
+Luna,U,full,0,uncached,0,,,,,,
+Luna,U,full,0,output,0,,,,,,
+Luna,U,full,0,tool_calls,0,,,,,,
+Luna,U,full,0,api_requests,0,,,,,,
+Luna,A,technical,7,seconds,7,1088.845,978.283,4,0,3,-11.235
+Luna,A,technical,7,user_messages,7,28,34,0,3,4,1
+Luna,A,technical,7,corrections,7,0,1,0,6,1,0
+Luna,A,technical,7,total,7,3362738,3338358,4,0,3,-49338
+Luna,A,technical,7,uncached,7,149362,166558,2,0,5,141
+Luna,A,technical,7,output,7,25508,26883,4,0,3,-113
+Luna,A,technical,7,tool_calls,7,220,175,4,0,3,-7
+Luna,A,technical,7,api_requests,7,278,271,3,1,3,0
+Luna,A,full,7,seconds,7,1088.845,978.283,4,0,3,-11.235
+Luna,A,full,7,user_messages,7,28,34,0,3,4,1
+Luna,A,full,7,corrections,7,0,1,0,6,1,0
+Luna,A,full,7,total,7,3362738,3338358,4,0,3,-49338
+Luna,A,full,7,uncached,7,149362,166558,2,0,5,141
+Luna,A,full,7,output,7,25508,26883,4,0,3,-113
+Luna,A,full,7,tool_calls,7,220,175,4,0,3,-7
+Luna,A,full,7,api_requests,7,278,271,3,1,3,0
+Luna,C,technical,4,seconds,4,881.942,490.69,4,0,0,-100.72
+Luna,C,technical,4,user_messages,4,33,20,4,0,0,-3.5
+Luna,C,technical,4,corrections,4,19,1,4,0,0,-4
+Luna,C,technical,4,total,4,3080377,1837798,4,0,0,-311764.5
+Luna,C,technical,4,uncached,4,102263,90888,2,0,2,-2889
+Luna,C,technical,4,output,4,29256,13785,4,0,0,-3600
+Luna,C,technical,4,tool_calls,4,224,100,4,0,0,-27
+Luna,C,technical,4,api_requests,4,80,142,0,0,4,15
+Luna,C,full,0,seconds,0,,,,,,
+Luna,C,full,0,user_messages,0,,,,,,
+Luna,C,full,0,corrections,0,,,,,,
+Luna,C,full,0,total,0,,,,,,
+Luna,C,full,0,uncached,0,,,,,,
+Luna,C,full,0,output,0,,,,,,
+Luna,C,full,0,tool_calls,0,,,,,,
+Luna,C,full,0,api_requests,0,,,,,,
+Terra,U,technical,6,seconds,6,959.155,577.088,6,0,0,-49.8145
+Terra,U,technical,6,user_messages,6,34,22,6,0,0,-2
+Terra,U,technical,6,corrections,6,14,0,6,0,0,-2
+Terra,U,technical,6,total,6,2423144,1535888,6,0,0,-66809.5
+Terra,U,technical,6,uncached,6,104636,87764,4,0,2,-1633
+Terra,U,technical,6,output,6,32578,16544,6,0,0,-2047.5
+Terra,U,technical,6,tool_calls,6,273,92,6,0,0,-25
+Terra,U,technical,6,api_requests,6,93,155,0,0,6,8
+Terra,U,full,0,seconds,0,,,,,,
+Terra,U,full,0,user_messages,0,,,,,,
+Terra,U,full,0,corrections,0,,,,,,
+Terra,U,full,0,total,0,,,,,,
+Terra,U,full,0,uncached,0,,,,,,
+Terra,U,full,0,output,0,,,,,,
+Terra,U,full,0,tool_calls,0,,,,,,
+Terra,U,full,0,api_requests,0,,,,,,
+Terra,A,technical,8,seconds,8,1175.613,874.605,8,0,0,-34.7615
+Terra,A,technical,8,user_messages,8,32,32,0,8,0,0
+Terra,A,technical,8,corrections,8,0,0,0,8,0,0
+Terra,A,technical,8,total,8,3328180,2506306,8,0,0,-87102.5
+Terra,A,technical,8,uncached,8,147849,133743,6,0,2,-2587
+Terra,A,technical,8,output,8,28518,24720,8,0,0,-336.5
+Terra,A,technical,8,tool_calls,8,209,138,8,0,0,-8.5
+Terra,A,technical,8,api_requests,8,321,254,8,0,0,-7.5
+Terra,A,full,7,seconds,7,1093.912,811.021,7,0,0,-49.896
+Terra,A,full,7,user_messages,7,29,29,0,7,0,0
+Terra,A,full,7,corrections,7,0,0,0,7,0,0
+Terra,A,full,7,total,7,3099226,2345035,7,0,0,-87786
+Terra,A,full,7,uncached,7,131810,119895,5,0,2,-2983
+Terra,A,full,7,output,7,26154,22645,7,0,0,-384
+Terra,A,full,7,tool_calls,7,191,126,7,0,0,-9
+Terra,A,full,7,api_requests,7,304,241,7,0,0,-9
+Terra,C,technical,6,seconds,6,937.08,587.376,6,0,0,-48.455
+Terra,C,technical,6,user_messages,6,29,22,5,1,0,-1
+Terra,C,technical,6,corrections,6,8,0,5,1,0,-1
+Terra,C,technical,6,total,6,2526036,1635522,5,0,1,-93315
+Terra,C,technical,6,uncached,6,108256,91839,4,0,2,-846.5
+Terra,C,technical,6,output,6,31403,16646,6,0,0,-1608
+Terra,C,technical,6,tool_calls,6,285,96,6,0,0,-28.5
+Terra,C,technical,6,api_requests,6,89,156,0,0,6,9.5
+Terra,C,full,0,seconds,0,,,,,,
+Terra,C,full,0,user_messages,0,,,,,,
+Terra,C,full,0,corrections,0,,,,,,
+Terra,C,full,0,total,0,,,,,,
+Terra,C,full,0,uncached,0,,,,,,
+Terra,C,full,0,output,0,,,,,,
+Terra,C,full,0,tool_calls,0,,,,,,
+Terra,C,full,0,api_requests,0,,,,,,
+Sol,U,technical,6,seconds,6,931.592,623.636,6,0,0,-49.1055
+Sol,U,technical,6,user_messages,6,35,22,6,0,0,-2
+Sol,U,technical,6,corrections,6,13,0,6,0,0,-2
+Sol,U,technical,6,total,6,2719499,1459990,6,0,0,-113772.5
+Sol,U,technical,6,uncached,6,117729,90110,6,0,0,-1638
+Sol,U,technical,6,output,6,29346,16761,6,0,0,-1542.5
+Sol,U,technical,6,tool_calls,6,239,95,6,0,0,-19.5
+Sol,U,technical,6,api_requests,6,96,159,0,0,6,7
+Sol,U,full,0,seconds,0,,,,,,
+Sol,U,full,0,user_messages,0,,,,,,
+Sol,U,full,0,corrections,0,,,,,,
+Sol,U,full,0,total,0,,,,,,
+Sol,U,full,0,uncached,0,,,,,,
+Sol,U,full,0,output,0,,,,,,
+Sol,U,full,0,tool_calls,0,,,,,,
+Sol,U,full,0,api_requests,0,,,,,,
+Sol,A,technical,5,seconds,5,569.119,470.726,5,0,0,-19.31
+Sol,A,technical,5,user_messages,5,17,17,0,5,0,0
+Sol,A,technical,5,corrections,5,0,0,0,5,0,0
+Sol,A,technical,5,total,5,1503485,1104568,4,0,1,-90867
+Sol,A,technical,5,uncached,5,79142,70003,4,0,1,-1999
+Sol,A,technical,5,output,5,14135,12899,4,0,1,-351
+Sol,A,technical,5,tool_calls,5,103,74,5,0,0,-6
+Sol,A,technical,5,api_requests,5,149,105,5,0,0,-9
+Sol,A,full,3,seconds,3,387.342,324.155,3,0,0,-20.692
+Sol,A,full,3,user_messages,3,11,11,0,3,0,0
+Sol,A,full,3,corrections,3,0,0,0,3,0,0
+Sol,A,full,3,total,3,1012437,774267,2,0,1,-90867
+Sol,A,full,3,uncached,3,46912,41272,2,0,1,-2724
+Sol,A,full,3,output,3,9247,8697,2,0,1,-351
+Sol,A,full,3,tool_calls,3,67,49,3,0,0,-6
+Sol,A,full,3,api_requests,3,105,76,3,0,0,-10
+Sol,C,technical,5,seconds,5,562.851,470.726,5,0,0,-18.915
+Sol,C,technical,5,user_messages,5,20,17,4,0,1,-1
+Sol,C,technical,5,corrections,5,4,0,4,1,0,-1
+Sol,C,technical,5,total,5,1350925,1104568,4,0,1,-36142
+Sol,C,technical,5,uncached,5,78783,70003,1,0,4,581
+Sol,C,technical,5,output,5,17991,12899,5,0,0,-956
+Sol,C,technical,5,tool_calls,5,154,74,5,0,0,-17
+Sol,C,technical,5,api_requests,5,55,105,0,0,5,7
+Sol,C,full,0,seconds,0,,,,,,
+Sol,C,full,0,user_messages,0,,,,,,
+Sol,C,full,0,corrections,0,,,,,,
+Sol,C,full,0,total,0,,,,,,
+Sol,C,full,0,uncached,0,,,,,,
+Sol,C,full,0,output,0,,,,,,
+Sol,C,full,0,tool_calls,0,,,,,,
+Sol,C,full,0,api_requests,0,,,,,,
+Astra,U,technical,7,seconds,7,1523.128,852.93,7,0,0,-81.063
+Astra,U,technical,7,user_messages,7,41,27,7,0,0,-2
+Astra,U,technical,7,corrections,7,14,0,7,0,0,-2
+Astra,U,technical,7,total,7,3813518,1932882,7,0,0,-164345
+Astra,U,technical,7,uncached,7,136946,112124,7,0,0,-2502
+Astra,U,technical,7,output,7,42631,19754,7,0,0,-2405
+Astra,U,technical,7,tool_calls,7,418,119,7,0,0,-32
+Astra,U,technical,7,api_requests,7,140,204,0,0,7,7
+Astra,U,full,0,seconds,0,,,,,,
+Astra,U,full,0,user_messages,0,,,,,,
+Astra,U,full,0,corrections,0,,,,,,
+Astra,U,full,0,total,0,,,,,,
+Astra,U,full,0,uncached,0,,,,,,
+Astra,U,full,0,output,0,,,,,,
+Astra,U,full,0,tool_calls,0,,,,,,
+Astra,U,full,0,api_requests,0,,,,,,
+Astra,A,technical,7,seconds,7,1051.317,852.93,7,0,0,-21.65
+Astra,A,technical,7,user_messages,7,27,27,0,7,0,0
+Astra,A,technical,7,corrections,7,0,0,0,7,0,0
+Astra,A,technical,7,total,7,2749851,1932882,7,0,0,-86591
+Astra,A,technical,7,uncached,7,127801,112124,7,0,0,-2276
+Astra,A,technical,7,output,7,22921,19754,7,0,0,-293
+Astra,A,technical,7,tool_calls,7,154,119,7,0,0,-5
+Astra,A,technical,7,api_requests,7,304,204,7,0,0,-11
+Astra,A,full,7,seconds,7,1051.317,852.93,7,0,0,-21.65
+Astra,A,full,7,user_messages,7,27,27,0,7,0,0
+Astra,A,full,7,corrections,7,0,0,0,7,0,0
+Astra,A,full,7,total,7,2749851,1932882,7,0,0,-86591
+Astra,A,full,7,uncached,7,127801,112124,7,0,0,-2276
+Astra,A,full,7,output,7,22921,19754,7,0,0,-293
+Astra,A,full,7,tool_calls,7,154,119,7,0,0,-5
+Astra,A,full,7,api_requests,7,304,204,7,0,0,-11
+Astra,C,technical,7,seconds,7,1176.405,852.93,7,0,0,-42.968
+Astra,C,technical,7,user_messages,7,27,27,0,7,0,0
+Astra,C,technical,7,corrections,7,0,0,0,7,0,0
+Astra,C,technical,7,total,7,2881636,1932882,5,0,2,-41443
+Astra,C,technical,7,uncached,7,117412,112124,4,0,3,-88
+Astra,C,technical,7,output,7,32708,19754,7,0,0,-1089
+Astra,C,technical,7,tool_calls,7,360,119,7,0,0,-22
+Astra,C,technical,7,api_requests,7,116,204,0,0,7,11
+Astra,C,full,0,seconds,0,,,,,,
+Astra,C,full,0,user_messages,0,,,,,,
+Astra,C,full,0,corrections,0,,,,,,
+Astra,C,full,0,total,0,,,,,,
+Astra,C,full,0,uncached,0,,,,,,
+Astra,C,full,0,output,0,,,,,,
+Astra,C,full,0,tool_calls,0,,,,,,
+Astra,C,full,0,api_requests,0,,,,,,

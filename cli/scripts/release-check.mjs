@@ -25,6 +25,10 @@ if (status === 0 && process.platform === "linux") {
   if (status === 0) {
     status = check("python3", ["-B", "-m", "unittest", "discover", "-s", "scripts/bench-offline/recovery"]);
   }
+  if (status === 0) {
+    // Recalculate the published comparison from safe numeric records, without a model or network.
+    status = check("python3", ["-IB", "../docs/benchmarks/round-15/verify.py", "--quiet"]);
+  }
   scorer = status === 0 ? "passed" : "failed";
 } else if (status === 0) {
   console.log("The agent dialogue and scorer checks run on Linux. The CLI workflow checks ran on this platform.");

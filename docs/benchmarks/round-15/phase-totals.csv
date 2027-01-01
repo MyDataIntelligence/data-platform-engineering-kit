@@ -1,0 +1,145 @@
+reference,role,pairs,metric,reference_total,candidate_total
+U,Story,25,messages,25,25
+U,Publish,25,messages,25,25
+U,Monitor,25,messages,11,11
+U,Repair build,25,messages,11,11
+U,Review,25,messages,19,25
+U,Reminders and explanations,25,messages,54,1
+U,Check again,25,messages,10,0
+U,Clarify or confirm,25,messages,0,2
+U,Story,25,seconds,1538.459,818.463
+U,Publish,25,seconds,202.758,347.389
+U,Monitor,25,seconds,188.784,105.493
+U,Repair build,25,seconds,619.867,502.431
+U,Review,25,seconds,773.268,1076.581
+U,Reminders and explanations,25,seconds,1033.618,10.651
+U,Check again,25,seconds,357.347,0
+U,Clarify or confirm,25,seconds,0,83.267
+U,Story,25,total,2667664,1349546
+U,Publish,25,total,467236,864750
+U,Monitor,25,total,805111,441290
+U,Repair build,25,total,2586890,1615634
+U,Review,25,total,2555042,3417924
+U,Reminders and explanations,25,total,2688897,61308
+U,Check again,25,total,1692292,0
+U,Clarify or confirm,25,total,0,158018
+U,Story,25,tool_calls,522,131
+U,Publish,25,tool_calls,25,49
+U,Monitor,25,tool_calls,47,15
+U,Repair build,25,tool_calls,173,82
+U,Review,25,tool_calls,185,171
+U,Reminders and explanations,25,tool_calls,210,3
+U,Check again,25,tool_calls,88,0
+U,Clarify or confirm,25,tool_calls,0,11
+U,Story,25,steps,321,151
+U,Publish,25,steps,45,74
+U,Monitor,25,steps,43,32
+U,Repair build,25,steps,115,99
+U,Review,25,steps,139,198
+U,Reminders and explanations,25,steps,210,4
+U,Check again,25,steps,54,0
+U,Clarify or confirm,25,steps,0,13
+U,Story,25,api_requests,134,100
+U,Publish,25,api_requests,17,158
+U,Monitor,25,api_requests,27,77
+U,Repair build,25,api_requests,82,127
+U,Review,25,api_requests,59,305
+U,Reminders and explanations,25,api_requests,78,5
+U,Check again,25,api_requests,57,0
+U,Clarify or confirm,25,api_requests,0,0
+A,Story,27,messages,27,27
+A,Publish,27,messages,27,27
+A,Monitor,27,messages,12,12
+A,Repair build,27,messages,12,12
+A,Review,27,messages,26,27
+A,Reminders and explanations,27,messages,0,1
+A,Check again,27,messages,0,0
+A,Clarify or confirm,27,messages,0,4
+A,Story,27,seconds,1050.607,862.353
+A,Publish,27,seconds,504.966,386.277
+A,Monitor,27,seconds,165.697,116.739
+A,Repair build,27,seconds,837.911,530.964
+A,Review,27,seconds,1325.713,1149.071
+A,Reminders and explanations,27,seconds,0,10.651
+A,Check again,27,seconds,0,0
+A,Clarify or confirm,27,seconds,0,120.489
+A,Story,27,total,1995277,1453503
+A,Publish,27,total,1547295,975293
+A,Monitor,27,total,740430,499574
+A,Repair build,27,total,2311995,1785024
+A,Review,27,total,4349257,3829760
+A,Reminders and explanations,27,total,0,61308
+A,Check again,27,total,0,0
+A,Clarify or confirm,27,total,0,277652
+A,Story,27,tool_calls,231,140
+A,Publish,27,tool_calls,96,55
+A,Monitor,27,tool_calls,35,16
+A,Repair build,27,tool_calls,116,88
+A,Review,27,tool_calls,208,186
+A,Reminders and explanations,27,tool_calls,0,3
+A,Check again,27,tool_calls,0,0
+A,Clarify or confirm,27,tool_calls,0,18
+A,Story,27,steps,215,162
+A,Publish,27,steps,127,82
+A,Monitor,27,steps,50,36
+A,Repair build,27,steps,125,108
+A,Review,27,steps,237,217
+A,Reminders and explanations,27,steps,0,4
+A,Check again,27,steps,0,0
+A,Clarify or confirm,27,steps,0,22
+A,Story,27,api_requests,106,108
+A,Publish,27,api_requests,201,167
+A,Monitor,27,api_requests,84,84
+A,Repair build,27,api_requests,230,134
+A,Review,27,api_requests,431,330
+A,Reminders and explanations,27,api_requests,0,5
+A,Check again,27,api_requests,0,0
+A,Clarify or confirm,27,api_requests,0,6
+C,Story,22,messages,22,22
+C,Publish,22,messages,22,22
+C,Monitor,22,messages,8,8
+C,Repair build,22,messages,8,8
+C,Review,22,messages,18,22
+C,Reminders and explanations,22,messages,25,1
+C,Check again,22,messages,6,0
+C,Clarify or confirm,22,messages,0,3
+C,Story,22,seconds,1364.191,712.797
+C,Publish,22,seconds,166.450,315.682
+C,Monitor,22,seconds,136.235,85.632
+C,Repair build,22,seconds,412.334,338.141
+C,Review,22,seconds,766.203,866.381
+C,Reminders and explanations,22,seconds,453.539,10.651
+C,Check again,22,seconds,259.326,0
+C,Clarify or confirm,22,seconds,0,72.438
+C,Story,22,total,2407969,1182786
+C,Publish,22,total,444878,776102
+C,Monitor,22,total,537736,329025
+C,Repair build,22,total,1632473,1163140
+C,Review,22,total,2237764,2819452
+C,Reminders and explanations,22,total,1411068,61308
+C,Check again,22,total,1167086,0
+C,Clarify or confirm,22,total,0,178957
+C,Story,22,tool_calls,478,115
+C,Publish,22,tool_calls,29,45
+C,Monitor,22,tool_calls,39,10
+C,Repair build,22,tool_calls,126,58
+C,Review,22,tool_calls,195,147
+C,Reminders and explanations,22,tool_calls,97,3
+C,Check again,22,tool_calls,59,0
+C,Clarify or confirm,22,tool_calls,0,11
+C,Story,22,steps,298,133
+C,Publish,22,steps,46,67
+C,Monitor,22,steps,32,24
+C,Repair build,22,steps,82,72
+C,Review,22,steps,144,171
+C,Reminders and explanations,22,steps,105,4
+C,Check again,22,steps,40,0
+C,Clarify or confirm,22,steps,0,14
+C,Story,22,api_requests,112,84
+C,Publish,22,api_requests,16,135
+C,Monitor,22,api_requests,26,56
+C,Repair build,22,api_requests,57,88
+C,Review,22,api_requests,55,233
+C,Reminders and explanations,22,api_requests,38,5
+C,Check again,22,api_requests,36,0
+C,Clarify or confirm,22,api_requests,0,6

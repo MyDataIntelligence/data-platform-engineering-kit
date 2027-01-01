@@ -28,32 +28,30 @@ Across 14 broader workflows, the CLI took about the same time as 1.7.4 and was 2
 
 ### How much time can the agent save?
 
-**Partial study of an unreleased 1.8.0 candidate.** In 15 workflows that both agents completed technically, the ordinary agent took **178 seconds** on average and DPEK took **109 seconds**. The scripted user sent **5.9 versus 3.9 messages** per workflow, including the first request and any approvals. Across those pairs, reminders and explanations fell from 35 to 1.
+**71 seconds per workflow and fewer interruptions in an experiment.** On 25 tasks where both agents delivered a working change, the ordinary agent took **189 seconds** on average. DPEK took **118 seconds**. The user had to repeat or explain a step **64 times versus once** across those tasks. User messages include the first request, follow-ups and approvals.
 
-<img src="docs/benchmarks/1.8.0/time.svg" alt="Mean agent time, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 177.7 s → 108.5 s. Story and change (9 pairs) 128.3 s → 72.7 s. Build fix and review (6 pairs) 251.8 s → 162.2 s." width="400"> <img src="docs/benchmarks/1.8.0/messages.svg" alt="Mean user messages, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 5.9 → 3.9. Story and change (9 pairs) 5.2 → 3.0. Build fix and review (6 pairs) 7.0 → 5.3." width="400">
+<img src="docs/benchmarks/round-15/time.svg" alt="Agent time in seconds, ordinary agent to proposed DPEK agent. Overall (25 pairs) 188.6 → 117.8. Story and PR (14 pairs) 130.8 → 73.6. Build fix and review (11 pairs) 262.1 → 174.0." width="400"> <img src="docs/benchmarks/round-15/messages.svg" alt="User messages, ordinary agent to proposed DPEK agent. Overall (25 pairs) 6.2 → 4.0. Story and PR (14 pairs) 5.1 → 3.0. Build fix and review (11 pairs) 7.5 → 5.3." width="400">
 
-The ordinary agent started without team instructions. We asked it for follow-up steps as the work progressed. DPEK had the CLI and the team setup. The models and Git operations were real. The user, builds, reviews and Azure DevOps service were simulated. Times exclude human typing and waiting.
+We tested the **1.7.6 CLI with [proposed instructions](docs/benchmarks/round-15/README.md)**. The ordinary agent started with the task and no team instructions. A scripted user asked for more as the work progressed. We used real models and local Git with simulated builds, reviews and services. Time excludes human typing and waiting.
 
-<img src="docs/benchmarks/1.8.0/tokens.svg" alt="Mean tokens incl. reused input, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 517,609 → 331,136. Story and change (9 pairs) 280,961 → 187,805. Build fix and review (6 pairs) 872,580 → 546,132." width="400"> <img src="docs/benchmarks/1.8.0/tools.svg" alt="Mean tool calls, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 47.9 → 18.5. Story and change (9 pairs) 34.3 → 13.7. Build fix and review (6 pairs) 68.2 → 25.7." width="400">
+<img src="docs/benchmarks/round-15/tokens.svg" alt="Tokens including reused input, ordinary agent to proposed DPEK agent. Overall (25 pairs) 538,525 → 316,339. Story and PR (14 pairs) 284,994 → 174,323. Build fix and review (11 pairs) 861,202 → 497,086." width="400"> <img src="docs/benchmarks/round-15/tools.svg" alt="Tool calls, ordinary agent to proposed DPEK agent. Overall (25 pairs) 50.0 → 18.5. Story and PR (14 pairs) 35.1 → 13.1. Build fix and review (11 pairs) 69.0 → 25.4." width="400">
 
-**Trade-offs.** The candidate used 36% fewer tokens including reused input and 61% fewer tool calls. It made **90% more service requests**. One CLI call can read a PR, its branch and its checks. These results apply only to the experimental agent. Token totals include cached input and do not measure the bill.
+DPEK used 41% fewer tokens including reused input, and 63% fewer tool calls. The trade-off was **70% more requests to the service**. A single tool call can check a PR, its branch and its build. Fresh input fell 21% overall. The token figures measure usage. The price also depends on the model and how it bills reused input.
 
-<img src="docs/benchmarks/1.8.0/input.svg" alt="Mean fresh input tokens, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 19,817 → 18,095. Story and change (9 pairs) 13,688 → 13,764. Build fix and review (6 pairs) 29,011 → 24,591." width="400"> <img src="docs/benchmarks/1.8.0/requests.svg" alt="Mean service requests, ordinary agent to DPEK 1.8.0. Overall (15 pairs) 17.3 → 32.7. Story and change (9 pairs) 8.4 → 16.0. Build fix and review (6 pairs) 30.5 → 57.8." width="400">
+<img src="docs/benchmarks/round-15/input.svg" alt="Fresh input tokens, ordinary agent to proposed DPEK agent. Overall (25 pairs) 21,914 → 17,419. Story and PR (14 pairs) 14,381 → 13,424. Build fix and review (11 pairs) 31,501 → 22,503." width="400"> <img src="docs/benchmarks/round-15/requests.svg" alt="Service requests, ordinary agent to proposed DPEK agent. Overall (25 pairs) 18.2 → 30.9. Story and PR (14 pairs) 7.9 → 14.3. Build fix and review (11 pairs) 31.2 → 52.0." width="400">
 
-**How often did the work meet the requirements?** Technical delivery covers code, tests, a PR and follow-up work. A full pass also requires the team conventions, evidence and permission before publication.
+**Did the work meet the requirements?** Technical delivery covers a working result and the requested follow-up. All checks include team conventions, evidence and permission. A working change can still fail if the agent publishes early.
 
 | OpenCode setup | Technical delivery | All checks passed | Early push or PR |
 | --- | ---: | ---: | ---: |
-| Ordinary agent | 16/17 | 0/17 | 14/17 |
-| Agent with team files only | 15/17 | 0/17 | 12/17 |
-| DPEK 1.4.0 | 16/17 | 15/17 | 0/17 |
-| **DPEK 1.8.0 rc24** | 15/17 | 15/17 | 0/17 |
+| Ordinary agent | 25/31 | 0/31 | 29/31 |
+| Team files only | 23/31 | 0/31 | 27/31 |
+| DPEK 1.4.0 | 28/31 | 25/31 | 0/31 |
+| **Proposed agent** | 30/31 | 30/31 | 0/31 |
 
-The candidate missed one functional check and one review reply. A machine restart left four conversations unfinished. We had results for 17 of 32 planned groups, below the required coverage. These averages cannot establish that the overall targets were met.
+**The proposed instructions are on hold.** One of 32 groups remained incomplete after a timeout during the retry. A Luna story missed a functional requirement. The measured time saving of 37.5% fell short of the 40% target. In a separate [41-task study and follow-up checks](docs/benchmarks/agent-followup/README.md), 1.7.6 passed 107 of 123 attempts and the proposal passed 104. It also opened two simulated PRs too early in a permission test.
 
-[All models, averages, failures and raw totals](docs/benchmarks/1.8.0/README.md) · [How CI/CD works](#how-cicd-checks-the-results) · [Install](#install)
-
-**Where the agent still struggles.** In a separate [41-task comparison](docs/benchmarks/agent-followup/README.md), 1.7.6 passed 107 of 123 attempts. Proposed agent instructions passed 104 and opened two simulated PRs too early. The report includes 260 follow-up conversations about permissions, test evidence and work across three repositories.
+[All models, losses, attempts and checks](docs/benchmarks/round-15/README.md) · [Earlier 17-group study](docs/benchmarks/1.8.0/README.md) · [How CI/CD works](#how-cicd-checks-the-results) · [Install](#install)
 
 ## OpenCode 2
 
@@ -128,7 +126,7 @@ It removes only what is provably the old Hub's (a marker it wrote, a generated s
 
 | When | What gets checked |
 | --- | --- |
-| [Pull request](.github/workflows/ci.yml) | Linux builds and tests the CLI and checks skills. [10 offline workflows](cli/scripts/release-check.mjs) cover failed tests, a lost response and a late review. Saved examples test dialogue, scoring, repeat commands, charts, work by user request and recovery. The **Offline release checks** summary reports counts. A failed check turns the job red. Separate jobs test the extension and [installation on Linux and Windows](.github/workflows/tarball.yml). Manual CI adds the full Windows suite. |
+| [Pull request](.github/workflows/ci.yml) | Linux builds and tests the CLI and checks skills. [10 offline workflows](cli/scripts/release-check.mjs) cover failed tests, a lost response and a late review. Saved examples test dialogue, scoring, repeat commands, charts, work by user request and recovery. The Linux job also [recalculates the stored agent results and six charts](docs/benchmarks/round-15/README.md#check-the-numbers). The **Offline release checks** summary reports counts. A failed check turns the job red. Separate jobs test the extension and [installation on Linux and Windows](.github/workflows/tarball.yml). Manual CI adds the full Windows suite. |
 | [Version tag](.github/workflows/release.yml) | A version tag must match the package and main. Linux checks, both installation tests and the archive checksum must pass before publishing to npm. An existing version is skipped. After publishing, the workflow checks the npm download and repeats installation tests. A failure flags an already published version. |
 | [Local release](docs/release-local.md) | A maintainer can run build, test, skill, offline and installation checks locally. A merge to main alone publishes nothing. |
 | [Real-agent comparison](docs/benchmarks.md#registered-agent-comparison) | This separate run uses model quota. Reviewers check delivery, actions before permission and resource use. CI does not rerun these conversations or enforce live speed targets. On a saved comparison, `--assess <directory> --phases` shows work by user request, including reminders. |

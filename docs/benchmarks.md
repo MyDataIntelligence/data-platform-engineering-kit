@@ -23,6 +23,8 @@ Open the GitHub Actions run and look for **Offline release checks** in **Summary
 
 The [10 scenarios](../cli/scripts/bench-offline/README.md) cover three ways to publish a tested change, updating one PR section, stopping on failed tests, recovering a lost response with a matching or stale commit, two ways to monitor reviews, and publishing across repositories. They use local Git projects and simulated services. Run `node scripts/release-check.mjs` from a built `cli/` on Linux to reproduce the checks. The larger matrix adds two PR metadata cases, a PR explanation and a pipeline diagnosis, each at the same three delays as the other ten.
 
+The Linux [release check](../cli/scripts/release-check.mjs) also [recalculates the stored agent comparison](benchmarks/round-15/README.md#check-the-numbers) from its published measurements. It checks which attempts count, success rates, paired totals, the contributions of each user request and the labels on the six charts. A discrepancy fails the check. These are historical observations from an experimental build. They do not measure the speed of the current commit.
+
 **Real agents run separately.** The [registered comparison](#registered-agent-comparison) uses model quota, an isolated environment for each conversation and a fixed plan. The person preparing a release checks the score and investigates any action taken before permission. GitHub Actions does not enforce the live targets or contact a model for these offline checks. The counts in the summary let you investigate changes in work done. They are not timing thresholds.
 
 ## Repeat a comparison

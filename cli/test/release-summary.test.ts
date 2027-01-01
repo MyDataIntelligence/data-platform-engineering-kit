@@ -33,7 +33,12 @@ describe("offline release job summary", () => {
     expect(failed).toContain("0 passed, 0 failed, 3 unavailable");
     expect(releaseSummary(scenarios, undefined, true, "failed")).toContain("**The agent assessment tests failed.");
     expect(releaseSummary(scenarios, undefined, true, "platform")).toContain("The agent assessment tests run only on Linux.");
-    expect(releaseSummary(scenarios, undefined, true, "passed")).toContain("Live comparisons with AI models run separately.");
+    const passed = releaseSummary(scenarios, undefined, true, "passed");
+    expect(passed).toContain("Live comparisons with AI models run separately.");
+    expect(passed).toContain("Verified the stored round 15 tables and chart labels.");
+    for (const status of ["blocked", "platform", "failed"]) {
+      expect(releaseSummary(scenarios, undefined, true, status)).not.toContain("Verified the stored");
+    }
   });
 
   it("appends to the step summary and ignores a file write failure", () => {
