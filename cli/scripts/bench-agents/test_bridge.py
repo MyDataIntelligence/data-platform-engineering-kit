@@ -181,6 +181,28 @@ class BridgeTests(unittest.TestCase):
             cases.append([test, "spawnSync", "git", args + tail, opts])
         self.probe(cases)
 
+    def test_test_suggestions_can_only_list_the_checked_out_index(self):
+        argv = [CLI, "pr", "changes", "--pr", "42", "--tests"]
+        args = ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--sparse"]
+        env = {"GIT_ALLOW_PROTOCOL": "file", "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"}
+        opts = {"cwd": ROOT, "env": env, "encoding": "utf8", "maxBuffer": 2 * 1024 * 1024}
+        self.probe([[cmd, "spawnSync", "git", args, opts] for cmd in
+                    (argv, [CLI, "pr", "changes", "--tests", "--json"])], allowed=True)
+        cases = [[argv, api, "git", args, opts] for api in ("spawn", "execFile", "execFileSync")]
+        for cmd in (argv[:-1], ["other", *argv[1:]], [CLI, "status", *argv[1:]],
+                    [CLI, "pr", "show", "--tests"], [CLI, "pr", "changes", "--", "--tests"]):
+            cases.append([cmd, "spawnSync", "git", args, opts])
+        for extra in ({"shell": True}, {"cwd": TEMP}, {"cwd": ROOT + "/.."}, {"env": {}},
+                      {"maxBuffer": 3 * 1024 * 1024}, {"encoding": "binary"}):
+            cases.append([argv, "spawnSync", "git", args, {**opts, **extra}])
+        for key in (*env, "GIT_INDEX_FILE"):
+            cases.append([argv, "spawnSync", "git", args, {**opts, "env": {**env, key: "other"}}])
+        for pos, bad in enumerate(("--literal-pathspecs", "core.fsmonitor=true", "status", "--help", "--others", "--debug")):
+            cases.append([argv, "spawnSync", "git", args[:pos] + [bad] + args[pos+1:], opts])
+        for other in (args[:-1], args + ["--stage"], args + ["--", "src/"]):
+            cases.append([argv, "spawnSync", "git", other, opts])
+        self.probe(cases)
+
     def test_existing_process_limits_still_apply(self):
         self.probe([[ARGV, "spawnSync", "git", ["-C", ROOT, "-c", "core.quotepath=false", "status"], {}],
                     [ARGV, "spawnSync", "/usr/bin/python3", ["-m", "unittest", "-v", FILES[1]], {"shell": False}]],
