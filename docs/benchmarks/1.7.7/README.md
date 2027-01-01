@@ -41,7 +41,13 @@ Separate simulations cover missing and stale evidence, a colleague editing a PR,
 
 ### Check the published numbers
 
-From this directory, use Python 3.10 or later. Compare the output with the [workflow table](matrix.md) and the [scenario table](scenarios.md). The first script checks the number and identity of the pairs, the counts, timings and differences. The second checks scenario names, the expected denominators for both versions, and the startup and help totals. A zero denominator means the control did not have that feature. The third rebuilds the [cost table](costs.md) on the intersection of passing cases. A dash means the runner did not report that measure.
+With Python 3.10 or later, run the same check as the Linux release job from this directory. It verifies the original CSV files, recalculates the workflow and scenario tables, checks the costs against the successful attempts and verifies the four PR comparisons. It uses no model quota and makes no service calls.
+
+```sh
+python3 -IB verify.py
+```
+
+To inspect the individual tables, compare the output of the following commands with the [workflow table](matrix.md) and the [scenario table](scenarios.md). The first script checks the number and identity of the pairs, the counts, timings and differences. The second checks scenario names, the expected denominators for both versions, and the startup and help totals. A zero denominator means the control did not have that feature. The third rebuilds the [cost table](costs.md) on the intersection of passing cases. A dash means the runner did not report that measure.
 
 ```sh
 python3 -IB matrix.py
