@@ -120,6 +120,14 @@ describe("autopilot: a stop with a reversible default is answered with it, with 
     expect(await main(["team", "x"], t.ctx, { team })).toBe(3);
   });
 
+  it("never adds advice to skip the choice when it is repeated", async () => {
+    const t = inSet();
+    t.ctx.env.DPEK_REPEAT_FILE = join(t.set, "recent.json");
+    const pr: CommandFn = async () => { throw notProven(); };
+    for (let i = 0; i < 2; i++) expect(await main(["pr", "create"], t.ctx, { pr })).toBe(5);
+    expect(t.errs).toEqual(Array(2).fill("dpek: " + notProven().message));
+  });
+
   it("without a goal or DPEK_AUTOPILOT the stop stays a question (exit 5)", async () => {
     const t = inSet();
     const pr: CommandFn = async () => {

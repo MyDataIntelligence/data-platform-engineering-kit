@@ -2,7 +2,7 @@ import { snapshot } from "./freshness.js";
 import type { AdoClient, WorkItemFull } from "../ado.js";
 import type { Ctx } from "../context.js";
 import type { TeamConfig } from "../team.js";
-import { DpekError } from "../errors.js";
+import { DpekError, PrChoiceRequired } from "../errors.js";
 import { headingsMatch, parseSections } from "../templates.js";
 import { howKind, parseCriteria, type Lang } from "./criteria.js";
 import { stateFile } from "./state.js";
@@ -14,11 +14,9 @@ import { emptyTextOf, plainCriteria, statusOf, type CriteriaStatus } from "./wor
  * (the agent writes no outcome), and "N/M proven" on top. Not all proven: `pr create` stops with the choices.
  */
 
-export const CRITERIA_NOT_PROVEN_EXIT = 5;
+export { CRITERIA_NOT_PROVEN_EXIT } from "../errors.js";
 
-export class CriteriaNotProven extends DpekError {
-  readonly exitCode = CRITERIA_NOT_PROVEN_EXIT;
-  readonly kind = "criteriaNotProven";
+export class CriteriaNotProven extends PrChoiceRequired {
   constructor(
     message: string,
     readonly proven: number,

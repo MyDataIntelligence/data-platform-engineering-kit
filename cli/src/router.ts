@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import type { Ctx } from "./lib/context.js";
 import { withPresentation } from "./lib/personalOutput.js";
 import { findSet } from "./lib/setInfo.js";
-import { DpekError, WAIT_AGAIN_EXIT } from "./lib/errors.js";
+import { DpekError, PrChoiceRequired, WAIT_AGAIN_EXIT } from "./lib/errors.js";
 import { prPositional } from "./lib/cliargs.js";
 import { cliVersion } from "./lib/pack.js";
 import { agentOf, setTrace } from "./lib/trace.js";
@@ -22,9 +22,9 @@ const lazy =
 
 /** `dpek review show 42`: a PR number or link right after the subcommand is its --pr (lib/cliargs.ts prPositional). */
 const prRefFirst =
-  (fn: CommandFn, without: string[] = []): CommandFn =>
+  (fn: CommandFn, without: string[] = [], many?: string): CommandFn =>
   async (argv, ctx) =>
-    fn(argv[0] && !without.includes(argv[0]) ? [argv[0], ...prPositional(argv.slice(1))] : argv, ctx);
+    fn(argv[0] && !without.includes(argv[0]) ? [argv[0], ...prPositional(argv.slice(1), argv[0] === many)] : argv, ctx);
 
 /**
  * Command registry. To add a command: create src/commands/<name>.ts exporting
@@ -44,7 +44,7 @@ export const commands: Record<string, CommandFn> = {
     if (review.PR_EXTRA_SUBS.includes(sub)) return review.runPrExtra(argv, ctx);
     return (await import("./commands/pr.js")).run(argv, ctx);
   }, ["create", "list", "impact", "copy"]),
-  comments: prRefFirst(lazy(() => import("./commands/comments.js"))),
+  comments: prRefFirst(lazy(() => import("./commands/comments.js")), [], "threads"),
   init: lazy(() => import("./commands/init.js")),
   skills: lazy(() => import("./commands/skills.js")),
   doctor: lazy(() => import("./commands/doctor.js")),
@@ -437,7 +437,7 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
     }
     else ctx.err(`dpek: unexpected error: ${(e as Error).message}`);
     // a failed command is a natural point too: the proposal does not wait for the next command that works
-    if (!dryRun && !ctx.poll && !json && !(await import("./lib/chatMode.js")).callerMode(ctx)) await preferenceNotice(ctx, name, args);
+    if (!(e instanceof PrChoiceRequired) && !dryRun && !ctx.poll && !json && !(await import("./lib/chatMode.js")).callerMode(ctx)) await preferenceNotice(ctx, name, args);
     // 3: one team setting is unclear (MissingTeamSetting); the agent asks the user and runs the `dpek team set` it names
     return (e as { exitCode?: number }).exitCode ?? 1;
   } finally {

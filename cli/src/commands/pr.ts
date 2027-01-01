@@ -79,7 +79,7 @@ export const PR_USAGE = [
 ].join("\n");
 
 export function parseCreateArgs(rest: string[]) {
-  const v = parse(rest, {
+  const { values: v, positionals } = parse(rest, {
     title: { type: "string" },
     "summary-text": { type: "string" },
     "body-file": { type: "string" },
@@ -94,9 +94,17 @@ export function parseCreateArgs(rest: string[]) {
     "overwrite-sections": { type: "boolean" },
     tldr: { type: "string" },
     json: { type: "boolean" },
-  }).values;
+  });
+  if (positionals.length) throw new DpekError("unexpected argument to pr create. Use --title for a title and omit a flag to leave it off");
   if (v.draft && v.anyway) throw new DpekError("choose either --draft or --anyway");
   return v;
+}
+
+function singlePr(named: string | undefined, positionals: string[]): string | undefined {
+  if (positionals.length > 1 || (named !== undefined && positionals.length)) throw new DpekError("give at most one PR reference");
+  const ref = named ?? positionals[0];
+  if (ref !== undefined && !ref.trim()) throw new DpekError("empty PR reference");
+  return ref;
 }
 
 function parseUpdateArgs(argv: string[]) {
@@ -172,7 +180,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     }
     const v = parsed.values;
     const run = await import("../lib/prFillRun.js");
-    const pr = v.pr ?? parsed.positionals[0];
+    const pr = singlePr(v.pr, parsed.positionals);
     if (sub === "template") return void ctx.out(await run.prTemplateInfo(ctx, { pr, section: v.section, json: v.json }));
     ctx.out(await run.prFill(withCommentChoice(ctx, v), { pr, section: v.section, set: v.set, overwrite: v.overwrite, dryRun: v["dry-run"], noRequeue: v["no-requeue"], json: v.json }));
     return;
@@ -181,7 +189,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const parsed = parse(withEmptyValues(rest, ["--text"]), { pr: { type: "string" }, text: { type: "string" }, "yes-comment": { type: "boolean" }, json: { type: "boolean" } });
     const v = parsed.values;
     ctx = withCommentChoice(ctx, v);
-    ctx.out(await (await import("../lib/prTldr.js")).prTldr(ctx, { pr: (v.pr as string | undefined) ?? parsed.positionals[0], text: v.text as string | undefined, json: v.json as boolean | undefined }));
+    ctx.out(await (await import("../lib/prTldr.js")).prTldr(ctx, { pr: singlePr(v.pr as string | undefined, parsed.positionals), text: v.text as string | undefined, json: v.json as boolean | undefined }));
     return;
   }
   if (sub === "impact") {
@@ -223,13 +231,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     const v = parsed.values;
     const evidenceFor = v["evidence-for"] as string[] | undefined;
     if (evidenceFor && evidenceFor.length !== 1) throw new DpekError("--evidence-for takes one label: nothing written");
-    if (v["evidence-file"] !== undefined && (parsed.positionals.length > 1 || (v.pr && parsed.positionals.length))) throw new DpekError("--evidence-file takes at most one PR reference");
     let draft: boolean | undefined;
     if (v.draft !== undefined) {
       if (v.draft !== "true" && v.draft !== "false") throw new DpekError("--draft must be true or false");
       draft = v.draft === "true";
     }
-    const given = (v.pr as string | undefined) ?? parsed.positionals[0];
+    const given = singlePr(v.pr as string | undefined, parsed.positionals);
     ctx.out(
       await updatePr(withCommentChoice(ctx, v), {
         pr: given,

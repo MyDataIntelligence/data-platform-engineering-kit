@@ -2,7 +2,9 @@ import { chmodSync, existsSync, mkdirSync, renameSync, symlinkSync, unlinkSync, 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { observeSpawns } from "../src/lib/proc.js";
-import { commands, main } from "../src/router.js";
+import { commands, main, type CommandFn } from "../src/router.js";
+import { DpekError } from "../src/lib/errors.js";
+import { CriteriaNotProven } from "../src/lib/e2e/prSection.js";
 import { ctxFor, fakeFetch, sh, write, type Route } from "./helpers.js";
 import { makeNamedRepo, newParent, storyRoutes } from "./parity-helpers.js";
 
@@ -93,7 +95,7 @@ function setup(count = 2, duringFirstPublish?: () => void, statusFixture?: "comp
     hook: existsSync(r.marker),
   }));
   return {
-    input, repos, lines, errs, snapshot, calls: http.calls,
+    input, repos, ctx, lines, errs, snapshot, calls: http.calls,
     run: (...args: string[]) => main([...ARGS, ...args], ctx, commands),
     create: (...args: string[]) => main(["pr", "create", "--all-repos", "--draft", "--json", ...args], ctx, commands),
     createText: (...args: string[]) => main(["pr", "create", "--all-repos", "--draft", ...args], ctx, commands),
@@ -119,6 +121,63 @@ async function expectPreflightRefusal(t: ReturnType<typeof setup>, input: string
   expect(writes).toEqual([]);
   expect(t.calls.filter(c => c.method !== "GET")).toEqual([]);
 }
+
+describe("waiting for a PR choice in a set", () => {
+  const wait = () => new CriteriaNotProven("Test first, create a draft (--draft) or publish anyway (--anyway)?", 1, 2);
+
+  it.each([1, 2])("preserves exit 5 when all %i repositories need a choice, even on autopilot", async count => {
+    const t = setup(count);
+    const start = t.snapshot();
+    t.ctx.env.DPEK_AUTOPILOT = "1";
+    const seen: string[][] = [];
+    const commit: CommandFn = async args => { seen.push(args); throw wait(); };
+    expect(await main(["commit", "--pr", "--all-repos", "--subject", "rename a route"], t.ctx, { commit })).toBe(5);
+    expect(seen).toHaveLength(count);
+    for (const args of seen) expect(args).not.toContain("--draft");
+    expect([...t.lines, ...t.errs].join("\n")).toMatch(/--draft.*--anyway/);
+    expect(t.errs.join("\n")).not.toMatch(/go on without it|chose:|other repositories were done/);
+    expect(t.calls.filter(c => c.method !== "GET")).toEqual([]);
+    expect(t.snapshot()).toEqual(start);
+  });
+
+  it.each([false, true])("reports each blocked repo once and keeps real failures distinct (mixed %s)", async mixed => {
+    const t = setup();
+    const seen: string[] = [];
+    const commit: CommandFn = async (_, child) => {
+      seen.push(child.cwd);
+      if (child.cwd === t.repos[0].dir) throw wait();
+      if (mixed) throw new DpekError("tests failed");
+      child.out("committed and pushed");
+    };
+    const code = await main(["commit", "--pr", "--all-repos", "--subject", "rename a route", "--json"], t.ctx, { commit });
+    expect(code).toBe(mixed ? 1 : 5);
+    const result = JSON.parse(t.lines.join("\n"));
+    expect(result.repos[0]).toMatchObject({ repo: "repo-a", failed: true, exitCode: 5, error: wait().message });
+    expect(result.repos[1].exitCode).toBeUndefined();
+    expect(result.repos[1].failed).toBe(mixed);
+    if (!mixed) {
+      expect(t.errs.join("\n")).toMatch(/repo-a/);
+      expect(t.errs.join("\n")).not.toContain("repo-b");
+    }
+    expect(seen.sort()).toEqual(t.repos.map(r => r.dir).sort());
+    expect(t.links).toHaveLength(0);
+  });
+
+  it("also returns the choice to pr create on existing commits, leaving an untouched repo alone", async () => {
+    const t = setup(3);
+    for (const r of t.repos.slice(0, 2)) {
+      sh(r.dir, ["add", "route.txt"]);
+      sh(r.dir, ["commit", "-m", "preserve route labels"]);
+    }
+    const seen: string[] = [];
+    const pr: CommandFn = async (_, child) => { seen.push(child.cwd); throw wait(); };
+    expect(await main(["pr", "create", "--all-repos", "--target", "main", "--json"], t.ctx, { pr })).toBe(5);
+    const result = JSON.parse(t.lines.join("\n"));
+    expect(result.repos.map((r: { exitCode?: number }) => r.exitCode)).toEqual([5, 5, undefined]);
+    expect(seen.sort()).toEqual(t.repos.slice(0, 2).map(r => r.dir).sort());
+    expect(t.calls.filter(c => c.method !== "GET")).toEqual([]);
+  });
+});
 
 describe("pr create --all-repos for commits already made", () => {
   function committed(duringFirstPublish?: () => void) {
