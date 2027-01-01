@@ -96,6 +96,7 @@ function setup(count = 2, duringFirstPublish?: () => void, statusFixture?: "comp
     input, repos, lines, errs, snapshot, calls: http.calls,
     run: (...args: string[]) => main([...ARGS, ...args], ctx, commands),
     create: (...args: string[]) => main(["pr", "create", "--all-repos", "--draft", "--json", ...args], ctx, commands),
+    createText: (...args: string[]) => main(["pr", "create", "--all-repos", "--draft", ...args], ctx, commands),
     get posts() { return http.calls.filter(c => c.method === "POST" && /\/pullrequests\?/.test(c.url)); },
     get links() { return http.calls.filter(c => c.method === "PATCH" && /\/pullrequests\/\d+\?/.test(c.url)); },
   };
@@ -419,6 +420,55 @@ describe("live batch status after opening a PR", () => {
 });
 
 describe("the text table after PR publication", () => {
+  it("reads a story for each new PR but not for a clean sibling or a clean repeat", async () => {
+    const t = setup(3, undefined, "complete");
+    const run = () => t.run("--body-dir", t.input);
+    expect(await run(), t.errs.join("\n")).toBe(0);
+    expect(t.calls.filter(c => c.url.includes("/wit/workitems/5?"))).toHaveLength(2);
+    expect(t.posts).toHaveLength(2);
+    for (const repo of t.repos.slice(0, 2)) {
+      repo.reportPr({ lastMergeSourceCommit: { commitId: sh(repo.dir, ["rev-parse", "HEAD"]) } });
+    }
+    const before = t.calls.length;
+    expect(await run(), t.errs.join("\n")).toBe(0);
+    const calls = t.calls.slice(before);
+    expect(calls.every(c => c.method === "GET")).toBe(true);
+    expect(calls.filter(c => c.url.includes("/wit/workitems/5?"))).toHaveLength(0);
+    expect(calls.filter(c => c.url.includes("searchCriteria.status=all"))).toHaveLength(3);
+    expect(calls.filter(c => c.url.includes("/threads?"))).toHaveLength(2);
+  });
+
+  it.each(["current", "old tip"])("checks the live PR on a clean repeat without reading an unused story (%s)", async mode => {
+    const t = setup(1, undefined, "complete");
+    expect(await t.run("--body-dir", t.input)).toBe(0);
+    const repo = t.repos[0];
+    const head = sh(repo.dir, ["rev-parse", mode === "current" ? "HEAD" : "HEAD~"]);
+    repo.reportPr({ lastMergeSourceCommit: { commitId: head } });
+    t.lines.length = 0;
+    const before = t.calls.length;
+    expect(await t.run("--body-dir", t.input) === 0).toBe(mode === "current");
+    const calls = t.calls.slice(before);
+    expect(calls.every(c => c.method === "GET")).toBe(true);
+    expect(calls.some(c => c.url.includes("searchCriteria.status=all"))).toBe(true);
+    expect(calls.some(c => c.url.includes("/threads?"))).toBe(true);
+    expect(calls.filter(c => c.url.includes("/build/builds?"))).toHaveLength(2);
+    if (mode === "old tip") expect(t.errs.join("\n")).toContain("repo-a.md");
+    expect(calls.filter(c => c.url.includes("/wit/workitems/5?"))).toEqual([]);
+  });
+
+  it("uses the story only in JSON when no repository is ahead of the target", async () => {
+    const t = setup(1);
+    expect(await t.createText("--target", "main")).toBe(0);
+    expect(t.lines.join("\n")).toContain("no commits ahead");
+    const before = t.calls.length;
+    t.lines.length = 0;
+    expect(await t.create("--target", "main")).toBe(0);
+    expect(JSON.parse(t.lines[0]).repos[0].status.story).toMatchObject({ id: 5, title: "Keep route labels", state: "Active" });
+    expect(t.calls.every(c => c.method === "GET")).toBe(true);
+    expect(t.calls.slice(0, before).some(c => c.url.includes("/build/builds?"))).toBe(true);
+    expect(t.calls.slice(0, before).filter(c => c.url.includes("/wit/workitems/5?"))).toEqual([]);
+  });
+
   it.each(["complete", "partial receipt", "closed"] as const)("keeps live status with a %s response", async response => {
     const t = setup(2, undefined, response);
     expect(await t.run("--body-dir", t.input), t.errs.join("\n")).toBe(0);
