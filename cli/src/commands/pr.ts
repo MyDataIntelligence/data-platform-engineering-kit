@@ -71,7 +71,9 @@ export const PR_USAGE = [
   "    A number is a PR of this repository; a full link works for a PR of any repository or project of that organisation, from any folder. Without one: the open PR of the current branch (pr complete needs it named).",
   "dpek pr impact [--target b] [--json]",
   "    What changed in the platform contract (team.yaml pullRequest.userImpact) and which user files still use removed keys: the facts for the user-actions section.",
-  "dpek pr changes [--pr <url|N>]",
+  "dpek pr changes [--pr <url|N>] [--since-iteration N] [--paths <glob>] [--page N] [--json]",
+  "dpek pr changes [--pr <url|N>] --files-only [--json]",
+  "    --files-only lists the latest iteration, files and checkout commit without a patch or git fetch. Check local edits before testing.",
   "dpek pr threads --todo [--pr <url|N>] [--json]",
   "    The open review threads and what happened to each: they are to-do points (status, pr update and wait put them there); a reply closes or parks the point.",
 ].join("\n");

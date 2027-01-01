@@ -1,14 +1,17 @@
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { git, gitRaw } from "./git.js";
+import { freshRefSha, git, gitRaw } from "./git.js";
 import { resolvePr } from "./pr.js";
-import { shortBranch } from "./ado.js";
+import { shortBranch, type AdoClient } from "./ado.js";
+import { parallelOf } from "./pool.js";
+import { prIdIn } from "./prRef.js";
 
 export interface ChangesOpts {
   pr?: string;
   sinceIteration?: number;
   paths?: string[];
   page?: number;
+  filesOnly?: boolean;
   json?: boolean;
 }
 
@@ -34,15 +37,52 @@ function has(root: string, sha: string): boolean {
   return gitRaw(root, ["cat-file", "-e", `${sha}^{commit}`]).status === 0;
 }
 
+async function readIterations(ctx: Ctx, client: AdoClient, root: string, o: ChangesOpts) {
+  const list = (c: AdoClient, id: number) => c.list<Iteration>(`${c.repoPath()}/pullrequests/${id}/iterations`);
+  if (o.filesOnly && o.pr && parallelOf(ctx.env.DPEK_PARALLEL) > 1) {
+    // The address is known before either read. Wait for both, preserving the PR error on a double failure.
+    const id = prIdIn(client, o.pr);
+    const reads = client.limited(2);
+    const [pr, iterations] = await Promise.allSettled([resolvePr(ctx, reads, root, o.pr), list(reads, id)]);
+    if (pr.status === "rejected") throw pr.reason;
+    if (iterations.status === "rejected") throw iterations.reason;
+    return { pr: pr.value, iterations: iterations.value };
+  }
+  const pr = await resolvePr(ctx, client, root, o.pr);
+  return { pr, iterations: await list(client, pr.pullRequestId) };
+}
+
 /** Diff of a pull request against its real target, without touching the user's checkout. */
 export async function prChanges(ctx: Ctx, o: ChangesOpts): Promise<string> {
+  if (o.filesOnly && (o.sinceIteration !== undefined || o.page !== undefined || o.paths?.length))
+    throw new DpekError("--files-only cannot be combined with --since-iteration, --page or --paths");
   const { root, client } = repoClient(ctx);
-  const pr = await resolvePr(ctx, client, root, o.pr);
+  const { pr, iterations } = await readIterations(ctx, client, root, o);
   const id = pr.pullRequestId;
-  const its = (await client.list<Iteration>(`${client.repoPath()}/pullrequests/${id}/iterations`)).sort((a, b) => a.id - b.id);
+  const its = iterations.sort((a, b) => a.id - b.id);
   const last = its[its.length - 1];
   const src = shortBranch(pr.sourceRefName);
   const tgt = shortBranch(pr.targetRefName);
+
+  if (o.filesOnly) {
+    if (!last) throw new DpekError(`PR !${id} has no iteration to list`);
+    const { changesOf } = await import("./review.js");
+    const files = await changesOf(client, id, last);
+    // A previous merge source need not identify this iteration. Never label it as the tested commit.
+    const { validSha } = await import("./pipeline.js");
+    const source = last.sourceRefCommit?.commitId;
+    const merged = pr.lastMergeSourceCommit?.commitId;
+    const head = validSha(source) ? source : null;
+    const lastMergeSource = !head && validSha(merged) ? merged : undefined;
+    const checkout = freshRefSha(root, "HEAD") ?? null;
+    if (o.json) return JSON.stringify({ id, source: src, target: tgt, iteration: last.id, head, lastMergeSource, checkout, files });
+    return [
+      `PR !${id} ${src} -> ${tgt}  (iteration ${last.id})`,
+      `head ${head ?? "unknown"}${lastMergeSource ? "  last merge source " + lastMergeSource : ""}  checkout ${checkout ?? "unknown"}`,
+      `${files.length} file(s) changed`,
+      ...files.map(f => `${f.type} ${f.path}`),
+    ].join("\n");
+  }
 
   // Hidden refs under refs/dpek/: nothing visible in the user's branch list changes.
   const srcRef = `refs/dpek/pr/${id}/source`;
