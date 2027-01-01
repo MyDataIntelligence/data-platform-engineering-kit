@@ -217,7 +217,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     inputs = bodies.setPrBodies(resolve(ctx.cwd, parsed.dir), repos, creating ? (dir) => aheadOfTarget(dir, ctx, target) : changedFiles);
   }
   const json = rest.includes("--json");
-  const textCommitPr = !json && name === "commit" && rest.includes("--pr");
+  const commitPr = name === "commit" && rest.includes("--pr");
   // pipeline follow prints its verdict last; the router reads its lines from the end too
   const said = (lines: string[]) => (name === "pipeline" && sub === "follow" ? [...lines].reverse() : lines);
   // the repositories at the same time (at most parallelRepos; worktrees of one clone one after the other); the table keeps their order
@@ -228,14 +228,15 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
     let result = "";
     let failed = false;
     let error: string | undefined;
-    let skippedCleanPush = false;
+    let skipped = false;
     try {
       if (name === "status") {
         result = "";
       } else if (name === "commit" && (inputs ? !body : changedFiles(d.dir) === 0)) {
-        skippedCleanPush = rest.includes("--push") && !rest.includes("--pr");
+        skipped = true;
         result = "skipped: nothing to commit";
       } else if (creating && (inputs ? !body : aheadOfTarget(d.dir, ctx, target) === 0)) {
+        skipped = true;
         result = "skipped: no commits ahead of the target";
       } else {
         await registry[name](body ? [...rest, "--body-file", body.file] : rest, child);
@@ -254,8 +255,8 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
       status = await getStatus(child, {
         onLocal: git => { local = git; },
         onActive: pr => { active = pr; },
-        // The text publication table has no story title, state or next-step column.
-        omitStoryDetails: textCommitPr && !failed && !!child.allRepos?.createdPr,
+        // Skipped checkouts still need live branch, PR, build and review data. Only JSON shows their story.
+        omitStoryDetails: !json && !failed && (skipped || (commitPr && !!child.allRepos?.createdPr)),
       });
     } catch (e) {
       // An unavailable follow-up status must never turn a completed write into a failed write.
@@ -284,7 +285,7 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
         error = `${unused} was not used because ${issue}. ${advice}`;
       }
     }
-    const pushSkipped = skippedCleanPush ? skippedPush(d.dir, local) : undefined;
+    const pushSkipped = skipped && name === "commit" && rest.includes("--push") && !commitPr ? skippedPush(d.dir, local) : undefined;
     if (pushSkipped) result = `skipped: push not attempted (${pushSkipped.state})`;
     const row = rowOf(d.name, d.dir, status, local, name === "status" && status ? status.next : result.slice(0, 110), failed, lines, error);
     if (pushSkipped) {
@@ -335,10 +336,10 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
   const bad = rows.filter((r) => r.failed);
   const uncertain = rows.some((r) => r.uncertainCreate);
   const link = !trace.dryRun && !rest.includes("--dry-run") && !uncertain && !bad.length;
-  if ((name === "commit" && rest.includes("--pr") || name === "pr" && sub === "create") && (uncertain || bad.length))
+  if ((commitPr || creating) && (uncertain || bad.length))
     report(`PRs not cross-linked: ${uncertain ? "a PR create response was uncertain" : "a repository failed"}. Check the PRs before linking them.`);
   // dpek commit --pr in several repositories: the PRs list each other, and one line holds every link
-  if (name === "commit" && rest.includes("--pr")) {
+  if (commitPr) {
     const made = rows.map((r, i) => ({ dir: dirs[i].dir, id: r.prId ?? 0 })).filter((x) => Number.isSafeInteger(x.id) && x.id > 0);
     if (link && made.length > 1) {
       try {
