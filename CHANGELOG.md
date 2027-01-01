@@ -2,6 +2,15 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.7.7
+
+- `dpek pr changes --pr 42 --files-only` lists the changed paths and revision without generating a patch. Review and change summaries now include changes from later pages.
+- `dpek pr changes --pr 42 --tests` suggests local tests for those paths and warns about a different checkout or incomplete coverage. It never runs tests or writes to the PR.
+- An empty or conflicting PR target and ambiguous publication switches stop the command before a write. A completed or stopped story run no longer supplies its draft or publish choice to the next prompt.
+- When a group of repositories needs a choice about missing evidence, the CLI returns exit 5 and identifies the affected repositories. Completed work stays in place.
+- Reading PR feedback can load details and discussion threads together. `DPEK_PARALLEL=1` keeps the requests sequential.
+- When repositories have no new PR work, text output skips unused story details.
+
 ## 1.7.6
 
 - Review comments on different files can load two source files at a time. The order stays the same. Set `DPEK_PARALLEL=1` for sequential reads.
