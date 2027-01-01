@@ -21,7 +21,7 @@ describe("the test run (vitest.config.ts)", () => {
     expect(realpathSync.native(tmpdir())).toBe(tmpdir());
   });
 
-  it("commits as one fixed author, also on a machine without a git identity, and never as the developer", () => {
+  it("uses the test identity for author and committer unless the fixture sets its own user", () => {
     const dir = tmp();
     const git = (...args: string[]) => spawnSync("git", args, { cwd: dir, encoding: "utf8" });
     expect(git("init", "-q").status).toBe(0);
@@ -30,6 +30,12 @@ describe("the test run (vitest.config.ts)", () => {
     const commit = git("commit", "-q", "-m", "x");
     expect(commit.stderr).toBe("");
     expect(commit.status).toBe(0);
-    expect(git("log", "-1", "--format=%an <%ae>").stdout.trim()).toBe("Test <test@example.com>");
+    const identities = () => git("log", "-1", "--format=%an <%ae>%n%cn <%ce>").stdout.trim().split(/\r?\n/);
+    expect(identities()).toEqual(["Test <test@example.com>", "Test <test@example.com>"]);
+
+    expect(git("config", "user.name", "Fixture").status).toBe(0);
+    expect(git("config", "user.email", "fixture@example.com").status).toBe(0);
+    expect(git("commit", "-q", "--allow-empty", "-m", "local user").status).toBe(0);
+    expect(identities()).toEqual(["Fixture <fixture@example.com>", "Fixture <fixture@example.com>"]);
   });
 });

@@ -28,6 +28,9 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) proce
 
 // One git identity for every test, in place of the developer's global git config: a commit a test makes works on a machine
 // without a user.name (CI), and no test depends on someone's own settings. core.longpaths as on the Windows machines it runs on.
+// Author and committer variables override even a repository's own user.name and user.email. Drop the shell's overrides
+// before global setup and the test workers start, so a fixture can still set its own user.
+for (const key of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) delete process.env[key];
 const gitConfig = join(run, ".gitconfig");
 writeFileSync(gitConfig, "[user]\n\tname = Test\n\temail = test@example.com\n[core]\n\tlongpaths = true\n");
 const home = join(run, "home");
