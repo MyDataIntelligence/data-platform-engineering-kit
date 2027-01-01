@@ -7,6 +7,8 @@ A completed change has to survive more than a successful command. These two suit
 | Can one command replace several without repeating a write or skipping a test? | [Offline CLI](../cli/scripts/bench-offline/README.md) | Real Git history, test runs, draft contents, API calls and process launches |
 | Does the agent finish with brief user requests, including feedback after a green build? | [Agent conversations](../cli/scripts/bench-agents/README.md) | Final files and tests, published commit, story, PR, build and review state, messages, tools and tokens |
 
+The [41-task agent study and five follow-ups](benchmarks/agent-followup/README.md) compare released and proposed instructions. Its tables include failed attempts and have separate recalculation scripts.
+
 Planning a change? Start with the [optimization guidelines](#optimization-guidelines).
 
 ## How CI/CD checks the results

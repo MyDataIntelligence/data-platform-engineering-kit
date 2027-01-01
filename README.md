@@ -53,6 +53,8 @@ The candidate missed one functional check and one review reply. A machine restar
 
 [All models, averages, failures and raw totals](docs/benchmarks/1.8.0/README.md) · [How CI/CD works](#how-cicd-checks-the-results) · [Install](#install)
 
+**Where the agent still struggles.** In a separate [41-task comparison](docs/benchmarks/agent-followup/README.md), 1.7.6 passed 107 of 123 attempts. Proposed agent instructions passed 104 and opened two simulated PRs too early. The report includes 260 follow-up conversations about permissions, test evidence and work across three repositories.
+
 ## OpenCode 2
 
 After `dpek skills install --client opencode`, restart OpenCode. Click the status above the prompt or open `/dpek`
