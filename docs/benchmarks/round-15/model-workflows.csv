@@ -1,0 +1,9 @@
+workflow,model,assessed,paired,ordinary_tech,dpek_tech,ordinary_full,dpek_full,ordinary_time_ms,dpek_time_ms,ordinary_messages,dpek_messages,ordinary_tokens,dpek_tokens,ordinary_tools,dpek_tools,ordinary_fresh_input,dpek_fresh_input,ordinary_service_requests,dpek_service_requests,ordinary_reminders_and_explanations,dpek_reminders_and_explanations,target_status,publication_status,investigate_actions
+K01,Luna,4,2,2,3,0,3,288212,133240,12,6,917111,425140,74,30,38793,30951,18,30,6,0,insufficient,insufficient,0
+K01,Terra,4,4,4,4,0,4,452330,262850,20,12,850446,651124,134,49,40032,47514,29,57,8,0,insufficient,insufficient,0
+K01,Sol,4,4,4,4,0,4,468886,301007,20,12,1022372,676541,119,51,59940,56247,30,56,8,0,insufficient,insufficient,0
+K01,Astra,4,4,4,4,0,4,622111,333496,20,12,1199985,687722,164,53,62568,53227,34,57,8,0,insufficient,insufficient,0
+MONITOR,Luna,4,4,4,4,0,4,1012014,757381,33,23,3589860,2554570,246,126,149744,114526,107,224,17,1,insufficient,insufficient,0
+MONITOR,Terra,4,2,2,4,0,4,506825,314238,14,10,1572698,884764,139,43,64604,40250,64,98,6,0,insufficient,insufficient,0
+MONITOR,Sol,4,2,2,4,0,4,462706,322629,15,10,1697127,783449,120,44,57789,33863,66,103,5,0,insufficient,insufficient,0
+MONITOR,Astra,3,3,3,3,0,3,901017,519434,21,15,2613533,1245160,254,66,74378,58897,106,147,6,0,insufficient,insufficient,0

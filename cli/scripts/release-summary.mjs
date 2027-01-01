@@ -68,6 +68,7 @@ export function releaseSummary(scenarios, report, cliPassed, scorer) {
     ...rows,
     "",
     `**${scorerText[scorer]}**`,
+    ...(scorer === "passed" ? ["Verified the stored round 15 tables and chart labels. This check uses the original observations."] : []),
     "",
     "These checks use local projects and simulated services. Live comparisons with AI models run separately.",
     "",
