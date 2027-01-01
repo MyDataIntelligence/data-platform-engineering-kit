@@ -64,6 +64,21 @@ export async function getRequestedPr(client: AdoClient, id: number, rawDescripti
   return pr;
 }
 
+/** Independent GETs for one already addressed PR. Finish both before returning and keep the detail error first. */
+export async function readPrPair<T extends PullRequest, R>(
+  client: AdoClient,
+  parallel: number,
+  detail: (c: AdoClient) => Promise<T>,
+  related: (c: AdoClient) => Promise<R>,
+): Promise<[T, R]> {
+  if (parallel <= 1) return [await detail(client), await related(client)];
+  const reads = client.limited(2);
+  const [pr, result] = await Promise.allSettled([detail(reads), related(reads)]);
+  if (pr.status === "rejected") throw pr.reason;
+  if (result.status === "rejected") throw result.reason;
+  return [pr.value, result.value];
+}
+
 /** Compare only like identifiers. Verification needs a positive match even if the service omits names. */
 export function matchesPrRepository(client: AdoClient, pr: PullRequest, requireMatch = false): boolean {
   const matches = (value: string, metadata?: { id?: string; name?: string }): boolean => {

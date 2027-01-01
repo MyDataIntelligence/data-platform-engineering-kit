@@ -4,7 +4,7 @@ import { AdoHttpError, type AdoClient, type PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { parsePrRef, resolvePr, resolvePrForWrite } from "./pr.js";
-import { matchesPrRepository, prClient } from "./prRef.js";
+import { matchesPrRepository, prClient, prIdIn, readPrPair } from "./prRef.js";
 import { editorThreads } from "./prThreads.js";
 import { readUtf8 } from "./team.js";
 import { cleanUntrusted, hiddenNote } from "./untrusted.js";
@@ -66,6 +66,8 @@ function replyReference(client: AdoClient, pr: number, t: RawThread): string | u
   return `${t.id}@${createHash("sha256").update(JSON.stringify(version)).digest("hex").slice(0, 12)}`;
 }
 
+const listThreads = (client: AdoClient, id: number) => client.list<RawThread>(`${client.repoPath()}/pullrequests/${id}/threads`);
+
 export async function getThreads(
   client: AdoClient,
   prId: number,
@@ -73,8 +75,9 @@ export async function getThreads(
   includeResolved: boolean,
   observedSource?: { commit: string; files: ReadonlyMap<string, string> },
   parallel = ADO_PARALLEL,
+  observedThreads?: RawThread[],
 ): Promise<ThreadView[]> {
-  const threads = await client.list<RawThread>(`${client.repoPath()}/pullrequests/${prId}/threads`);
+  const threads = observedThreads ?? await listThreads(client, prId);
   const snippets = new Map<string, { view: ThreadView; line: number; end: number }[]>();
   const out: ThreadView[] = [];
   for (const t of threads) {
@@ -351,8 +354,12 @@ function formatStoryContext(context: CommentContext): string[] {
 
 export async function commentsGet(ctx: Ctx, o: { pr?: string; includeResolved?: boolean; context?: boolean; json?: boolean }): Promise<string> {
   const { root, client } = prPlace(ctx, o.pr);
-  const pr = await resolvePr(ctx, client, root, o.pr);
-  const threads = await getThreads(client, pr.pullRequestId, pr.lastMergeSourceCommit?.commitId, !!o.includeResolved, undefined, parallelOf(ctx.env.DPEK_PARALLEL));
+  const parallel = parallelOf(ctx.env.DPEK_PARALLEL);
+  const id = o.pr ? prIdIn(client, o.pr) : undefined;
+  const [pr, observed] = id === undefined
+    ? [await resolvePr(ctx, client, root, o.pr), undefined] as const
+    : await readPrPair(client, parallel, c => resolvePr(ctx, c, root, o.pr), c => listThreads(c, id));
+  const threads = await getThreads(client, pr.pullRequestId, pr.lastMergeSourceCommit?.commitId, !!o.includeResolved, undefined, parallel, observed);
   const context = o.context && threads.length ? await storyContext(client, pr, o.pr) : undefined;
   if (o.json) return JSON.stringify({ pr: pr.pullRequestId, threads, ...(context ? { context } : {}) });
   const text = formatThreads(pr.pullRequestId, threads, o.context);
