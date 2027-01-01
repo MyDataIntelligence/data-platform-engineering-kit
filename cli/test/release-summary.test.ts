@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { appendReleaseSummary, captureReleaseReport, releaseSummary } from "../scripts/release-summary.mjs";
+import { verifyReports } from "../scripts/bench-reports.mjs";
 import { tmp } from "./helpers.js";
 
 const scenarios = ["combined", "split", "pr-set"];
@@ -35,21 +36,58 @@ describe("offline release job summary", () => {
     expect(releaseSummary(scenarios, undefined, true, "platform")).toContain("The agent assessment tests run only on Linux.");
     const passed = releaseSummary(scenarios, undefined, true, "passed");
     expect(passed).toContain("Live comparisons with AI models run separately.");
-    expect(passed).toContain("Verified the stored round 15 tables and chart labels.");
+    expect(passed).not.toContain("Published benchmarks");
     for (const status of ["blocked", "platform", "failed"]) {
       expect(releaseSummary(scenarios, undefined, true, status)).not.toContain("Verified the stored");
     }
   });
 
-  it("reports stored CLI numbers separately from the live CLI checks and agent scoring tests", () => {
-    const passed = releaseSummary(scenarios, undefined, true, "passed", true);
+  it("recalculates the same published reports on demand and in releases", () => {
+    const calls: string[][] = [];
+    const checked = verifyReports((command: string, args: string[]) => {
+      calls.push([command, ...args]);
+      return 0;
+    });
+    expect(calls).toEqual([
+      ["python3", "-IB", "../docs/benchmarks/round-15/verify.py", "--quiet"],
+      ["python3", "-IB", "../docs/benchmarks/1.7.7/verify.py"],
+      ["python3", "-IB", "../docs/benchmarks/round-16/readme.py", "--quiet"],
+      ["python3", "-IB", "../docs/benchmarks/round-16/skills.py", "--check-project"],
+    ]);
+    expect(checked.status).toBe(0);
+    const passed = releaseSummary(scenarios, undefined, true, "passed", checked.results);
+    expect(passed).toContain("Verified the stored round 15 tables and chart labels.");
     expect(passed).toContain("Verified the published CLI 1.7.7 tables");
-    const failed = releaseSummary(scenarios, undefined, true, "passed", false);
-    expect(failed).toContain("The published CLI 1.7.7 tables failed verification");
-    expect(failed).toContain("The agent assessment tests passed.");
-    expect(failed).not.toContain("Verified the published CLI");
+    expect(passed).toContain("Verified the round 16 agent comparison and six average charts.");
+    expect(passed).toContain("Verified the 41 tasks across three releases.");
     for (const state of ["failed", "blocked", "platform"])
-      expect(releaseSummary(scenarios, undefined, true, state)).not.toContain("CLI 1.7.7 tables");
+      expect(releaseSummary(scenarios, undefined, true, state, checked.results)).not.toContain("Published benchmarks");
+  });
+
+  it.each(["round15", "cli177", "round16", "skills177"])("fails the release for a broken %s report", id => {
+    let n = 0;
+    const ids = ["round15", "cli177", "round16", "skills177"];
+    const { status, results } = verifyReports(() => ids[n++] === id ? 2 : 0);
+    expect(n).toBe(4);
+    expect(status).toBe(2);
+    expect(results[id]).toBe(false);
+    const failed = releaseSummary(scenarios, undefined, true, "passed", results);
+    expect(failed).toContain("The agent assessment tests passed.");
+    expect(failed.match(/Failed to verify the/g)).toHaveLength(1);
+    expect(failed.match(/Verified the/g)).toHaveLength(3);
+    if (id === "cli177") {
+      expect(failed).toContain("Failed to verify the published CLI 1.7.7 tables.");
+      expect(failed).not.toContain("Verified the published CLI");
+    }
+  });
+
+  it("treats a verifier that cannot start as a failure and ignores arbitrary report text", () => {
+    const { status, results } = verifyReports(() => null);
+    expect(status).toBe(1);
+    const failed = releaseSummary(scenarios, undefined, true, "passed", { ...results, fake: "<details>" });
+    expect(failed.match(/Failed to verify the/g)).toHaveLength(4);
+    expect(failed).not.toContain("<details>");
+    expect(failed).not.toContain("Verified the");
   });
 
   it("appends to the step summary and ignores a file write failure", () => {

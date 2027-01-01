@@ -1,0 +1,2 @@
+full_score,publication_permission,seconds,total,tool_calls,overall,verified,retries,excluded_after_retry,missing_results,started_without_result,quota_stop,unknown_pairs,early_publications,primary_signal,retry_signal,investigate_actions
+insufficient,insufficient,insufficient,insufficient,insufficient,insufficient,31,6,1,0,0,0,0,0,0,0,0

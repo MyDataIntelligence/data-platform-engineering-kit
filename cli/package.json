@@ -18,6 +18,7 @@
     "build": "tsc -p tsconfig.json --noEmit && node scripts/bundle.mjs && node scripts/copy-pack.mjs",
     "prepack": "npm run build",
     "bench": "node scripts/bench-offline/run.mjs",
+    "bench:reports": "node scripts/bench-reports.mjs",
     "bench:agents": "python3 -B scripts/bench-agents/run.py",
     "bench:repeat": "python3 -B scripts/bench-agents/repeat.py",
     "bench:summary": "python3 -B scripts/bench-agents/summarize.py",

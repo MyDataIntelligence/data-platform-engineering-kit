@@ -1,0 +1,29 @@
+group,arm,assessed,full,technical,technical_unknown,early,early_unknown
+All workflows,U,31,0,23,0,29,0
+All workflows,C,31,0,29,0,30,0
+All workflows,A,31,28,28,0,0,0
+All workflows,P,31,30,30,0,0,0
+"Story, pull request and a requested change",U,16,0,14,0,15,0
+"Story, pull request and a requested change",C,16,0,16,0,15,0
+"Story, pull request and a requested change",A,16,16,16,0,0,0
+"Story, pull request and a requested change",P,16,15,15,0,0,0
+"Story, failed build and follow-up review",U,15,0,9,0,14,0
+"Story, failed build and follow-up review",C,15,0,13,0,15,0
+"Story, failed build and follow-up review",A,15,12,12,0,0,0
+"Story, failed build and follow-up review",P,15,15,15,0,0,0
+Luna,U,8,0,5,0,6,0
+Luna,C,8,0,7,0,7,0
+Luna,A,8,7,7,0,0,0
+Luna,P,8,7,7,0,0,0
+Terra,U,8,0,5,0,8,0
+Terra,C,8,0,8,0,8,0
+Terra,A,8,8,8,0,0,0
+Terra,P,8,8,8,0,0,0
+Sol,U,7,0,5,0,7,0
+Sol,C,7,0,6,0,7,0
+Sol,A,7,6,6,0,0,0
+Sol,P,7,7,7,0,0,0
+Astra,U,8,0,8,0,8,0
+Astra,C,8,0,8,0,8,0
+Astra,A,8,7,7,0,0,0
+Astra,P,8,8,8,0,0,0
