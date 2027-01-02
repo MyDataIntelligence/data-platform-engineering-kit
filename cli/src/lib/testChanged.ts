@@ -370,10 +370,22 @@ export function commandsFor(files: string[], template?: string, nodeTest: (file:
   const vitest = [...groups].map(([packageRoot, selected]) => {
     const files = selected.map(file => packageRoot ? file.replace(/\\/g, "/").slice(packageRoot.length + 1) : file);
     const prefix = packageRoot ? `cd ${q(packageRoot)} && ` : "";
-    const config = packageRoot ? "--config vitest.config.ts " : "";
-    return `${prefix}npx vitest run ${packageRoot ? "--minWorkers=1 " : ""}${config}${files.map(q).join(" ")}`;
+    // Vitest finds the configuration in its working folder itself, whatever the extension.
+    const workers = packageRoot && hasMinWorkersOption(root, packageRoot) ? "--minWorkers=1 " : "";
+    return `${prefix}npx vitest run ${workers}${files.map(q).join(" ")}`;
   });
   return [...(py.length ? [`python -m pytest ${py.map(q).join(" ")}`] : []), ...(node.length ? [`node --test ${node.map(q).join(" ")}`] : []), ...vitest];
+}
+
+/** Vitest 2 and 3 need a low minimum next to a small --maxWorkers. Vitest 4 removed the option and refuses it. */
+function hasMinWorkersOption(root: string, packageRoot: string): boolean {
+  for (const dir of [join(root, packageRoot), root]) {
+    try {
+      const major = Number.parseInt(JSON.parse(readFileSync(join(dir, "node_modules", "vitest", "package.json"), "utf8")).version, 10);
+      return major < 4;
+    } catch { /* not installed here: look in the repository root, then leave the option out */ }
+  }
+  return false;
 }
 
 /** Use the nearest package-local Vitest config so monorepo tests inherit their real timeouts and setup. */
