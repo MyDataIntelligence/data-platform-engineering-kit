@@ -10,6 +10,31 @@ import { consumer, fixture, localRun, pipeline } from "./deploy-fixtures.js";
 import { ctxFor, fakeFetch, write } from "./helpers.js";
 
 describe("Azure repository branch discovery and reviewed YAML edits", () => {
+  it("uses the same file for refs and advice, binding write approval to that exact repository path", async () => {
+    const { ctx, dir, lines, api } = fixture();
+    const nested = { ...ctx, cwd: join(dir, "service") };
+    const root = consumer.replace("ref: helpers", "ref: release");
+    write(dir, "ci.yml", root);
+    write(dir, "service/ci.yml", consumer);
+    for (const [input, file, selected] of [["ci.yml", "ci.yml", "release"], ["./ci.yml", "service/ci.yml", "helpers"]]) {
+      await run(["advise", "--file", input, "--json"], nested);
+      expect(JSON.parse(lines.pop()!).files[0].file).toBe(file);
+      await run(["refs", "--file", input, "--json"], nested);
+      const report = JSON.parse(lines.pop()!);
+      expect({ file: report.file, selected: report.refs[1].selected }).toEqual({ file, selected });
+    }
+    // Even identical YAML, commits and selections cannot transfer approval between the two files.
+    write(dir, "service/ci.yml", root);
+    const options = { noFetch: true, set: ["support=helpers"] };
+    const proposal = await pipelineRefs(nested, "ci.yml", options);
+    const edit = { ...options, write: true, expect: proposal.fingerprint };
+    await expect(pipelineRefs(nested, "./ci.yml", edit)).rejects.toThrow(/changed/);
+    await expect(pipelineRefs(nested, "./../ci.yml", edit)).rejects.toThrow(/relative/);
+    expect(readFileSync(join(dir, "ci.yml"), "utf8")).toBe(root);
+    expect(readFileSync(join(dir, "service/ci.yml"), "utf8")).toBe(root);
+    expect(api.calls).toEqual([]);
+  });
+
   it("suggests the complete active branch first only when available and never silently replaces the declared ref", async () => {
     const { ctx, dir, git, t, rev, shared } = fixture();
     const args = { set: ["support=@current"], noFetch: true };
@@ -106,6 +131,23 @@ describe("Azure repository branch discovery and reviewed YAML edits", () => {
       expect(r.refs[1].issue).toBeTruthy();
       await expect(pipelineRefs(ctx, entry, { noFetch: true, set: ["support=helpers"] })).rejects.toThrow();
     }
+  });
+
+  it("shows a literal external ref without resolving it, guessing a default or allowing overrides", async () => {
+    const { dir, ctx, api } = fixture();
+    const ref = "refs/heads/helpers";
+    for (const value of [ref, "", "$(branch)"]) {
+      const source = consumer.replace("ref: helpers", "endpoint: shared-connection" + (value ? "\n      ref: " + value : ""));
+      write(dir, entry, source);
+      const report = await pipelineRefs(ctx, entry);
+      const shown = value === ref ? ref : "";
+      expect(report.refs[1]).toMatchObject({ alias: "support", ref: shown, selected: shown, editable: false, branches: [] });
+      expect(report.refs[1].commit).toBeUndefined();
+      expect(report.refs[1].issue).toMatch(/External/);
+      await expect(pipelineRefs(ctx, entry, { noFetch: true, set: ["support=helpers"] })).rejects.toThrow(/External/);
+      expect(readFileSync(join(dir, entry), "utf8")).toBe(source);
+    }
+    expect(api.calls).toEqual([]);
   });
 
   it("rejects duplicate aliases, traversal, tags and git revision syntax", () => {

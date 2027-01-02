@@ -41,6 +41,12 @@ export function readPipeline(root: string, file: string) {
   return readPipelineText(file, readFileSync(path, "utf8"));
 }
 
+/** Catalog entries and definition paths are repository-relative. An explicit ./ selects the current directory. */
+export function pipelineFile(root: string, cwd: string, input: string) {
+  const path = /^\.[\\/]/.test(input) ? resolve(cwd, yamlPath(input.slice(2).replace(/\\/g, "/"))) : resolve(root, input);
+  return yamlPath(relative(root, path).replace(/\\/g, "/"));
+}
+
 function readPipelineText(file: string, text: string) {
   if (text.length > 2_000_000) fail("Pipeline YAML exceeds the inspection limit.");
   const counter = new LineCounter();
@@ -169,12 +175,14 @@ function analyse(file: string, { data: doc, line, kind }: ReturnType<typeof read
       !tasks.some(t => /^Cache@/.test(String(t.task))))
       add([...path, "steps"], "dependency-cache", "The job restores packages without an explicit Cache task.", "Compare a package cache keyed by OS, tool version and lockfile against a cold restore.", "Time restore plus save. Never cache credentials. Pass required build output as an artifact.", "release/caching");
     for (const [k, child] of Object.entries(item)) {
-      if (["variables", "parameters", "env", "inputs", "resources"].includes(k)) continue;
+      if (["variables", "parameters", "env", "inputs", "resources", "matrix"].includes(k)) continue;
       if (child && typeof child === "object") walk(child, [...path, k], depth + 1);
     }
   };
   walk(doc, [], 0);
-  if (!has(doc, "steps", "jobs", "stages", "extends")) add([], "no-steps", "No runnable steps, jobs, stages or extends were found.", "Check the intended entry point and include its actual template.", "Use server validation before queueing anything.", "process/templates");
+  const sections = ["steps", "jobs", "stages"].filter(k => has(doc, k));
+  if (!has(doc, "extends") && (!sections.length || kind !== "template" && sections.every(k => Array.isArray(doc[k]) && doc[k].length === 0)))
+    add(sections.slice(0, 1), "no-steps", "No runnable steps, jobs, stages or extends were found.", "Check the intended entry point and include its actual template.", "Use server validation before queueing anything.", "process/templates");
   findings.sort((a, b) => rank(a) - rank(b));
   return { file, kind, stages, jobs, steps, templates: [...templates], findings };
 }
@@ -182,7 +190,7 @@ function analyse(file: string, { data: doc, line, kind }: ReturnType<typeof read
 export function advise(cwd: string, file?: string, all?: boolean) {
   if (!!file === !!all) fail("Choose either --file <pipeline.yml> or --all.");
   const root = gitFolders(cwd)?.root ?? cwd;
-  const files = file ? [yamlPath(relative(root, resolve(cwd, file)).replace(/\\/g, "/"))] : Object.keys(pipelineFiles(root)).sort();
+  const files = file ? [pipelineFile(root, cwd, file)] : Object.keys(pipelineFiles(root)).sort();
   const reports = new Map<string, ReturnType<typeof adviceFor>>();
   const unavailable: string[] = [];
   const visit = (path: string) => {
