@@ -2,6 +2,16 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.8.2
+
+- `dpek comments reply` can record test evidence and answer a review in one call when the user requests both. Use `--tested-commit` with the revision you tested. If the second step stops, check what the first step saved before resuming.
+- Starting a story reads linked pull requests once when their projects are clear. Ambiguous links keep the broader search.
+- Failed build diagnostics can show the run link, step and source lines from a log the CLI already read. The bundled agents use a supplied log or an adequate result from `wait` before asking for the same information again.
+- After a push, `wait` can show a short complete review discussion with its reply reference in text mode. Longer discussions keep the follow-up command.
+- The shared cache skips incomplete responses so a partial list cannot replace the complete one.
+- Short commands load the multi-repository handler only when needed. A smaller execution bundle also reduces startup time. The combined change saved 11 ms on average across six commands with a previously populated compile cache.
+- `team show --json` explains when to open a repository. `insights improve --json` can list suggestions in an empty read-only profile. Applying a change or saving a completed measurement still requires write access.
+
 ## 1.8.1
 
 - `dpek pr tests add` now shares the local PR lock with `dpek pr update` even without a separate comment. Commands with the same configuration keep both contributions. Edits made elsewhere can still race with a local write.
