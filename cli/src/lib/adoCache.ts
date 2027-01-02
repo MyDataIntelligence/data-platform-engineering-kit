@@ -23,7 +23,7 @@ import { isRestWrite } from "./trace.js";
  *   the live state; the cache only saves the repeat between processes.
  * - A command that writes reads pull requests, work items and runs live (setAdoCacheMode); so does one that waits for them
  *   to change (readLiveState).
- * - `--fresh` (any command) or `DPEK_ADO_CACHE=0` skips the cache. No credential is kept: the request's Authorization header is
+ * - `--fresh` (any command), `DPEK_ADO_CACHE=0` or `cache: "no-store"` on one request skips the cache. The Authorization header is
  *   never stored, and an answer that looks like it holds a token or a secret is not stored at all.
  */
 
@@ -231,7 +231,8 @@ function store(env: NodeJS.ProcessEnv, file: string, e: Entry, now: number): voi
 /** A fetch that serves and keeps the repeated Azure DevOps reads; writes drop what they change. */
 export function cachedFetch(base: typeof fetch, env: NodeJS.ProcessEnv, now: () => number = Date.now): typeof fetch {
   activeEnv = env;
-  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+  // Node-only fetch declarations can omit the cache field that AdoClient sets on a single request.
+  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1] & { cache?: string }) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
     const method = (init?.method ?? "GET").toUpperCase();
     const at = apiPathOf(url);
@@ -245,7 +246,7 @@ export function cachedFetch(base: typeof fetch, env: NodeJS.ProcessEnv, now: () 
       return res;
     }
     const kind = kindOfPath(at.apiPath);
-    if (!kind || !on(env)) return base(input, init);
+    if (!kind || init?.cache === "no-store" || !on(env)) return base(input, init);
     const file = fileOf(dirOf(env), kind, url);
     const t = now();
     const state = decision.getStore();
