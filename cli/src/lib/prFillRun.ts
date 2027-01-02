@@ -249,7 +249,7 @@ export async function prFill(ctx: Ctx, o: FillOpts): Promise<string> {
   }
   const lang = prLanguage(loadTeam(root));
   // the TL;DR on top follows every write of the description (prTldr.ts)
-  if (writeDescription) description = tl.withFreshTldr(description, await tl.descriptionFacts(ctx.env, client, loadTeam(root), { ...pr, title: title?.changed ? title.title : pr.title }, { files: facts.files, template: tpl.content }));
+  if (writeDescription) description = tl.withFreshTldr(description, await tl.descriptionFacts(ctx.env, client, loadTeam(root), { ...pr, description, title: title?.changed ? title.title : pr.title }, { files: facts.files, template: tpl.content }));
   const fit = writeDescription ? splitOverflow(description, lang) : { description, overflow: undefined };
   description = ps.withoutBrokenCriteria(fit.description);
   // the overflow comment first, then the PR: a comment that fails leaves the description as it was

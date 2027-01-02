@@ -261,27 +261,36 @@ async function preferenceNotice(ctx: Ctx, name: string, args: string[]): Promise
   }
 }
 
+/** These PR operations inspect the caller's checkout, even with global flags before the command. */
+function checkoutPrOption(argv: string[]): string | undefined {
+  if (!argv.includes("pr")) return;
+  const [name, sub] = argv.filter(a => !LEADING_GLOBALS.includes(a));
+  if (name !== "pr") return;
+  if (sub === "changes" && argv.includes("--tests")) return "--tests";
+  if (sub === "update") return argv.find(a => a === "--verify-head" || a === "--tested-commit" || a.startsWith("--tested-commit="))?.split("=")[0];
+}
+
 /** Returns the process exit code. */
 export async function main(argv0: string[], ctx: Ctx, registry: Record<string, CommandFn> = commands): Promise<number> {
   // Git Bash turned "/Team/Home" into a path under its own folder: every command gets what the user typed (lib/msysPath.ts)
   const argv = ctx.env.MSYSTEM ? (await import("./lib/msysPath.js")).undoMsysArgs(argv0, ctx.env) : argv0;
-  const prTests = argv.includes("--tests") && argv.filter(a => !LEADING_GLOBALS.includes(a)).slice(0, 2).join(" ") === "pr changes";
+  const localPr = checkoutPrOption(argv);
   // Like a poll, a local test selection must not record failures or consume a preferences notice.
-  if (prTests) ctx = { ...ctx, poll: true };
+  if (localPr === "--tests") ctx = { ...ctx, poll: true };
   // a worktree whose link to its clone is gone ("not a git repository"): linked again first, files untouched, one line
   if (argv[0] !== "worktree" && argv[0] !== "--version" && argv[0] !== "-v") {
     const { brokenWorktree, healHere } = await import("./lib/worktreeHeal.js");
-    if (prTests && brokenWorktree(ctx.cwd)) {
-      ctx.err("dpek: --tests needs a working checkout. The worktree link is broken.");
+    if (localPr && brokenWorktree(ctx.cwd)) {
+      ctx.err(`dpek: ${localPr} needs a working checkout. The worktree link is broken.`);
       return 1;
     }
-    const healed = prTests ? undefined : healHere(ctx.cwd);
+    const healed = localPr ? undefined : healHere(ctx.cwd);
     if (healed) ctx.err(`dpek: ${healed.line}`);
   }
   // one answer per git read while the command runs (gitMemo.ts): the parts of a command asked git the same things again
   const endMemo = (await import("./lib/gitMemo.js")).beginGitMemo();
   try {
-    return await runCommand(argv, ctx, registry, prTests);
+    return await runCommand(argv, ctx, registry, localPr);
   } finally {
     endMemo();
   }
@@ -290,7 +299,8 @@ export async function main(argv0: string[], ctx: Ctx, registry: Record<string, C
 /** Flags of every command that git, gh and az users write before it: `dpek --json status` runs as `dpek status --json`. */
 const LEADING_GLOBALS = ["--json", "--verbose", "--dry-run", "--fresh"];
 
-async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, CommandFn>, prTests: boolean): Promise<number> {
+async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, CommandFn>, localPr?: string): Promise<number> {
+  const prTests = localPr === "--tests";
   let argv = argv0;
   const lead = argv.findIndex((a) => !a.startsWith("-"));
   if (argv[0]?.startsWith("--") && !["--help", "--version"].includes(argv[0])) {
@@ -334,8 +344,12 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
   // `--repos "Name With Spaces",other`: the quoted name stays one name (lib/repoArgs.ts); only looked at when a value has a space
   const reposAt = rest.findIndex((a) => a === "--repos" || a === "--repo");
   if (reposAt >= 0 && /\S\s+\S/.test(rest[reposAt + 1] ?? "")) rest.splice(0, rest.length, ...(await import("./lib/repoArgs.js")).keepRepoNames(rest, ctx.cwd, ctx.env));
-  // A file selection belongs to this checkout. Never discover, create or fall back to another one.
-  const checkoutOnly = prTests || (name === "commit" && rest.some(a => a === "--only" || a.startsWith("--only=")));
+  // File selections and verified evidence belong to this checkout. Never create or select another one.
+  if (localPr && !prTests && (await import("./lib/repoHere.js")).placeOf(ctx.cwd).kind !== "worktree") {
+    ctx.err(`dpek: run ${localPr} in the checkout you tested and pushed. Nothing written.`);
+    return 1;
+  }
+  const checkoutOnly = !!localPr || (name === "commit" && rest.some(a => a === "--only" || a.startsWith("--only=")));
   if (!checkoutOnly) ctx = setFolderCtx(name, rest, ctx);
   // a bare clone, or a story link outside any repository: dpek finds (or makes) the work tree itself
   if (!checkoutOnly) try {

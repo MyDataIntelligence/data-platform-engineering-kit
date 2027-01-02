@@ -247,12 +247,20 @@ interface DescriptionGuard {
   previousWhole?: string;
 }
 
+interface DescriptionWrite {
+  description: string;
+  overflow?: string;
+  comment?: CommentChoice;
+  /** Check additional PR facts in a partial PATCH receipt or the full readback after an uncertain write. */
+  confirm?: (current: PullRequest | undefined, partial: boolean) => void;
+}
+
 /**
  * Write the overflow first, then the description. If the second response is uncertain, read back its complete effect.
  * Restore the comment only when the PR PATCH was never sent or explicitly rejected, and the original
  * raw description and exact comment still belong to this operation. There is no server-side CAS.
  */
-export async function writeDescription(client: AdoClient, prId: number, fitIn: { description: string; overflow?: string; comment?: CommentChoice }, lang?: string, fields: Record<string, unknown> = {}, guard?: DescriptionGuard): Promise<string | undefined> {
+export async function writeDescription(client: AdoClient, prId: number, fitIn: DescriptionWrite, lang?: string, fields: Record<string, unknown> = {}, guard?: DescriptionGuard): Promise<string | undefined> {
   if (fitIn.overflow) requireYesComment(fitIn.comment);
   // no "written by AI" line under the text (the user's rule; noSignature.ts)
   const fit = { description: stripSignature(fitIn.description), ...(fitIn.overflow ? { overflow: stripSignature(fitIn.overflow) } : {}) };
@@ -307,12 +315,15 @@ export async function writeDescription(client: AdoClient, prId: number, fitIn: {
     Object.entries(patch).every(([key, value]) => value === undefined || isDeepStrictEqual(current[key], value));
   try {
     const receipt = await client.patch<PullRequest & Record<string, unknown>>(path, patch);
+    if (!trace.dryRun && receipt) fitIn.confirm?.(receipt, true);
     if (!trace.dryRun && !matchesPatch(receipt))
       throw new AdoWriteUncertain("The PATCH response did not confirm the requested fields", "PATCH", path);
   } catch (e) {
     const uncertain = e instanceof AdoWriteUncertain;
     const current = uncertain || put ? await read().catch(() => undefined) : undefined;
-    if (uncertain && matchesPatch(current)) {
+    const confirmed = uncertain && matchesPatch(current);
+    if (uncertain) fitIn.confirm?.(confirmed ? current : undefined, false);
+    if (confirmed) {
       if (!put || await put.verify().catch(() => false)) return put?.url;
       throw new DpekError(`PR !${prId}: the requested description was read back, but its overflow comment could not be verified. The comment was left intact. Inspect the PR before retrying.`);
     }
@@ -332,9 +343,9 @@ export async function writeDescription(client: AdoClient, prId: number, fitIn: {
  * One edit of the description of a pull request that exists (a link, an image, a section of facts): `edit` gets the whole
  * text, the result is split again and written with `writeDescription`. Nothing is written when `edit` changes nothing.
  */
-export async function changeDescription(client: AdoClient, prId: number, description: string | undefined, edit: (whole: string) => string, lang?: string, comment?: CommentChoice): Promise<{ written: boolean; overflow?: string }> {
+export async function changeDescription(client: AdoClient, prId: number, description: string | undefined, edit: (whole: string) => string | Promise<string>, lang?: string, comment?: CommentChoice): Promise<{ written: boolean; overflow?: string }> {
   const whole = await fullDescription(client, prId, description);
-  const next = edit(whole);
+  const next = await edit(whole);
   if (next.trim() === whole.trim()) return { written: false };
   return { written: true, overflow: await writeDescription(client, prId, { ...splitOverflow(next, lang), comment }, lang) };
 }

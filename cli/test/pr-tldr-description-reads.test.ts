@@ -24,6 +24,7 @@ function world(mode: "empty" | "rejected" | "unavailable", off = false, descript
   write(dir, ".agents/skills/_shared/references/team.yaml", `language: en\nrepositories:\n  - name: test-repo\n    defaultTarget: main\n${off ? "pullRequest:\n  tldr: false\n" : ""}`);
   const http = fakeFetch([
     { match: /pullrequests\/42\?/i, respond: () => ({ body: { ...pr, description } }) },
+    { match: /\/refs\?/, respond: () => ({ body: { value: [{ name: pr.sourceRefName, objectId: "b".repeat(40) }] } }) },
     { method: "PATCH", match: /pullrequests\/42\?/i, respond: c => ({ body: { pullRequestId: 42, ...c.body } }) },
     { match: /policy\/evaluations/, respond: () => mode === "unavailable" ? { status: 403, body: { message: "no access" } }
       : { body: { value: mode === "rejected" ? [policy] : [] } } },
@@ -51,6 +52,24 @@ describe("description-only TL;DR reads", () => {
     expect(result.written).toBe(true);
     expect(http.calls.map(c => c.method)).toEqual(["PATCH"]);
     expect(http.calls[0].body).toEqual({ description: expected });
+  });
+
+  it("checks a passing row introduced by an edit and skips the source read on a no-op", async () => {
+    const row = `| Inventory | pass | [Report](https://example.invalid/stock)<!-- dpek:at ${sha.slice(0, 10)} --> |`;
+    const rows = "| Test | Result | Evidence |\n|---|---|---|\n";
+    const original = body.replace("Not run yet.", rows + row.replace("pass", "fail"));
+    const { ctx, http } = world("empty", false, original);
+    const client = repoClient(ctx).client;
+    const updated = await changeWithTldr(ctx.env, client, team, { ...pr, description: original }, text => text.replace("| fail |", "| pass |"));
+    expect(updated.written).toBe(true);
+    expect(http.calls.map(c => c.method)).toEqual(["GET", "PATCH"]);
+    expect(http.calls[0].url).toContain("/refs?");
+    const saved = http.calls[1].body.description;
+    expect(saved).toContain("⏳ integration test not run on the newest commit");
+    expect(saved).toContain(row);
+    http.calls.length = 0;
+    expect(await changeWithTldr(ctx.env, client, team, { ...pr, description: saved }, text => text)).toEqual({ written: false });
+    expect(http.calls).toEqual([]);
   });
 
   it("does not read or write for an unchanged edit and preserves the disabled setting", async () => {
