@@ -3,7 +3,7 @@ import { FabricIdentity, RESOURCES, tokenClaims } from "../fabric-auth.js";
 import { branchWorkspace } from "../fabric-diag.js";
 import { FabricClient, fabricWorkspaces } from "../fabric.js";
 import { refuseNeverTouch } from "../never-touch.js";
-import { connections, endpoints, items } from "./bindings.js";
+import { connections, endpoints, isAbsentOptionalLakehouse, items } from "./bindings.js";
 import { fail, guardTarget, hash, uuid, type Target } from "./model.js";
 import type { Action } from "./operations.js";
 import { valueOf, type Vars } from "./pipeline.js";
@@ -165,8 +165,9 @@ export class Workspace {
       if (!this.required.has(key) && !vars[key]) continue;
       const type = key.endsWith("_FOLDER_ID") ? "Folder" : key.startsWith("PL_") ? "DataPipeline" : "Lakehouse";
       const all = type === "Folder" ? folders : visible.filter(x => x.type === type);
-      const legacy = type === "Lakehouse" && key.startsWith("LAKEHOUSE_") ? "Lakehouse_" + name[0].toUpperCase() + name.slice(1) : name;
+      const legacy = type === "Lakehouse" && key !== "LH_ORCHESTRATION_ID" ? "Lakehouse_" + name[0].toUpperCase() + name.slice(1) : name;
       const actual = all.some(x => x.displayName === name) ? name : legacy;
+      if (isAbsentOptionalLakehouse(key, vars[key]) && !all.some(x => x.displayName === actual)) continue;
       if (vars[key] !== unique(all, actual, type)) fail(`Missing or inconsistent ${key}. Check workspace visibility and pagination.`);
     }
   }

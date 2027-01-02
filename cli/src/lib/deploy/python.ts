@@ -3,7 +3,7 @@ import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { runCommand } from "../preflight/exec.js";
 import { masker, readLine, type StepLog } from "../preflight/vso.js";
 import { artifactDir, bind, checkSize, outputs } from "./bindings.js";
-import { clean, fail, inside, type Step } from "./model.js";
+import { clean, fail, inside, uuid, type Step } from "./model.js";
 import type { Action } from "./operations.js";
 import type { Job, Vars } from "./pipeline.js";
 import { systemEnv } from "./runtime.js";
@@ -17,6 +17,9 @@ import http.client, os, re, runpy, sys, urllib.parse
 _, shared, level, op, workspace, script, *args = sys.argv
 sys.argv = [script, *args]
 onelake_hosts = {"onelake.dfs.fabric.microsoft.com", "onelake.blob.fabric.microsoft.com"}
+table_host = "onelake.table.fabric.microsoft.com"
+if op == "create_ddl_pipeline_artifacts.py" and level == "read":
+    onelake_hosts.add(table_host)
 def is_workspace_host(host):
     return host == "api.fabric.microsoft.com" or (op == "publish_all_items.py" and (
         host == "api.powerbi.com" or re.fullmatch(r"wabi-[a-z0-9-]+-redirect\.analysis\.windows\.net", host)))
@@ -39,6 +42,8 @@ def send(self, method, url, *args, **kwargs):
     path = urllib.parse.unquote(urllib.parse.urlsplit(url).path)
     if ".." in path.split("/") or "\\" in path:
         deny_request("Invalid request path")
+    if host == table_host and (method != "GET" or not workspace or not path.startswith("/delta/" + workspace + "/")):
+        deny_request("OneLake table metadata reads require the verified feature workspace")
     if method.upper() not in ("GET", "HEAD", "OPTIONS"):
         prefix = ("/" if host in onelake_hosts else "/v1/workspaces/") + workspace + "/"
         if level != "apply" or not workspace or not path.startswith(prefix) or path[len(prefix):].lower().startswith(("git/", "roleassignments", "assign", "unassign")):
@@ -113,7 +118,7 @@ export function verifyArtifacts(job: Job, vars: Vars) {
     let payload;
     try { payload = JSON.parse(readFileSync(file, "utf8")); } catch { fail(`Malformed DDL payload ${name}`); }
     const ids = Object.entries(vars).filter(([k]) => /^(?:LAKEHOUSE_(?:SOURCE|RAW|TRANSFORM|OUTPUT)|LH_ORCHESTRATION)_ID$/.test(k)).map(([, v]) => v);
-    if (!ids.includes(payload.lakehouseId) || targets.has(payload.lakehouseId) || !Array.isArray(payload.ddlOperations)) fail(`Unverified DDL target ${name}`);
+    if (!uuid.test(payload.lakehouseId) || !ids.includes(payload.lakehouseId) || targets.has(payload.lakehouseId) || !Array.isArray(payload.ddlOperations)) fail(`Unverified DDL target ${name}`);
     for (const op of payload.ddlOperations) {
       if (!["create", "alter", "delete"].includes(op.operationType) || !Array.isArray(op.statements) || !op.statements.length ||
         op.statements.some((s: unknown) => typeof s !== "string" || !s.trim())) fail("Unsupported DDL operation");

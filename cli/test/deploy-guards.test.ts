@@ -26,7 +26,7 @@ function basic() {
   const seen: string[] = [];
   const events = { save: () => {}, signal: new AbortController().signal, log: (msg: string) => seen.push(msg) };
   const run = (code: string) => checkedPython(job, step, events, process.execPath, ["-e", code], dir, systemEnv(process.env, dir));
-  return { dir, job, vars, step, seen, run };
+  return { dir, job, vars, step, seen, run, events };
 }
 
 describe("validator outputs and per-job isolation", () => {
@@ -97,6 +97,73 @@ describe("validator outputs and per-job isolation", () => {
 });
 
 describe("verified helper imports and connection bindings", () => {
+  it("reads OneLake Delta metadata only in the verified DDL workspace", async () => {
+    const { job, vars, events } = basic();
+    job.sources = job.dir;
+    job.central = { dir: job.dir } as Job["central"];
+    const script = join(job.dir, "ddl.py");
+    write(job.dir, "ddl.py", `import http.client, os, sys
+host = 'onelake.table.fabric.microsoft.com'
+root = '/delta/' + os.environ['WORKSPACE_ID'] + '/lake/api/2.1/unity-catalog/'
+sys.audit('socket.getaddrinfo', host, 443)
+for resource in ['schemas?catalog_name=lake', 'tables', 'tables/example']:
+    http.client.HTTPSConnection(host).putrequest('GET', root + resource)
+for method, path in [('POST', root+'tables'), ('GET', '/delta/other/lake'), ('GET', root+'%2e%2e/tables')]:
+    try:
+        http.client.HTTPSConnection(host).putrequest(method, path)
+    except PermissionError:
+        continue
+    raise AssertionError('unexpected table API access')
+`);
+    const ddl = { op: "create_ddl_pipeline_artifacts.py", script, step: { name: "DDL", level: "read" },
+      source: { env: { WORKSPACE_ID: "$(WORKSPACE_ID)" } }, args: ["build-artifacts", "--artifact-dir", artifactDir(job)] } as unknown as Action;
+    await executePython(process.env, "python", job, ddl, events as any, { id: vars.WORKSPACE_ID, getConnectionBindings: () => ({}) } as any);
+  });
+  it.each(["source", "raw", "transform", "output"])("verifies both aliases of %s against the same physical ID", async name => {
+    const { job } = basic();
+    const key = `LH_${name.toUpperCase()}_ID`;
+    const alias = `LAKEHOUSE_${name.toUpperCase()}_ID`;
+    const lookup = action("get_fabric_ids.py");
+    const id = randomUUID();
+    const workspaceId = randomUUID();
+    const ws = Object.assign(Object.create(Workspace.prototype), { id: workspaceId, required: new Set([key, alias]), connectionIds: {},
+      client: { list: async () => [{ displayName: name, type: "Lakehouse", id }] } });
+    for (const keys of [[key], [alias], [alias, key]]) {
+      const vars: Vars = { WORKSPACE_ID: workspaceId };
+      outputs(job, lookup, keys.map(k => variable(k, id)), vars, {});
+      expect(vars).toMatchObject({ [key]: id, [alias]: id });
+      await ws.verifyIds(vars);
+      await expect(ws.verifyIds({ ...vars, [alias]: randomUUID() })).rejects.toThrow(/inconsistent/);
+    }
+    expect(() => outputs(job, lookup, [variable(alias, randomUUID()), variable(key, id)], {}, {})).toThrow(/Conflicting/);
+    expect(() => outputs(job, lookup, [variable(alias, "")], {}, {})).toThrow(/Invalid ID/);
+  });
+  it("allows an explicitly empty orchestration ID only for an absent Lakehouse and optional consumers", async () => {
+    const { job, vars } = basic();
+    job.sources = job.dir;
+    const key = "LH_ORCHESTRATION_ID";
+    const lookup = action("get_fabric_ids.py");
+    const visible: { displayName: string; type: string; id: string }[] = [];
+    const workspace = Object.assign(Object.create(Workspace.prototype), {
+      id: vars.WORKSPACE_ID, required: new Set([key]), connectionIds: {},
+      client: { list: async () => visible },
+    });
+    await expect(workspace.verifyIds(vars)).rejects.toThrow(/Lakehouse/);
+    expect(() => outputs(job, lookup, [variable(key, "bad-id")], vars, {})).toThrow(/Invalid ID/);
+    expect(() => outputs(job, lookup, [variable("LH_SOURCE_ID", "")], vars, {})).toThrow(/Invalid ID/);
+    outputs(job, lookup, [variable(key, "")], vars, {});
+    await workspace.verifyIds(vars);
+    const ddl = { ...action("create_ddl_pipeline_artifacts.py"), source: { env: { [key]: `$(${key})` } },
+      args: ["build-artifacts", "--artifact-dir", artifactDir(job)] } as Action;
+    expect(bind(job, ddl, vars).env).not.toHaveProperty(key);
+    expect(() => bind(job, { ...ddl, op: "create_update_ddl.py" }, vars)).toThrow(/absent Lakehouse/);
+    const id = randomUUID();
+    visible.push({ displayName: "lh_orchestration", type: "Lakehouse", id });
+    await expect(workspace.verifyIds(vars)).rejects.toThrow(/LH_ORCHESTRATION_ID/);
+    outputs(job, lookup, [variable(key, id)], vars, {});
+    await workspace.verifyIds(vars);
+    expect(bind(job, ddl, vars).env[key]).toBe(id);
+  });
   it("passes one exact skipped Lakehouse exclusion to the central publisher", async () => {
     const { job } = basic();
     const central = join(job.dir, "central");
@@ -185,6 +252,7 @@ fabric_cicd.publish_all_items(Workspace(), item_name_exclude_regex="^generated$"
     const vars: Vars = { WORKSPACE_ID: workspaceId };
     outputs(job, action("get_fabric_ids.py"), [variable("LH_TRANSFORM_ID", randomUUID()), variable("SQL_LH_CONNECTION_TRANSFORM_ID", randomUUID())], vars, {});
     expect(vars).not.toHaveProperty("LH_TRANSFORM_ID");
+    expect(vars).not.toHaveProperty("LAKEHOUSE_TRANSFORM_ID");
     expect(vars).not.toHaveProperty("SQL_LH_CONNECTION_TRANSFORM_ID");
 
     job.sources = job.dir;
@@ -354,6 +422,9 @@ describe("DDL payload and Livy receipts", () => {
     expect(() => verifyArtifacts(job, vars)).toThrow(/target/);
     vars.LAKEHOUSE_OUTPUT_ID = payload.lakehouseId;
     expect(verifyArtifacts(job, vars)).toBe(2);
+    vars.LH_ORCHESTRATION_ID = payload.lakehouseId = "";
+    make("ddl_empty.json");
+    expect(() => verifyArtifacts(job, vars)).toThrow(/target/);
   });
   it("matches the completion to the submitted batch and lakehouse, checking every success exactly once", () => {
     const submitted = "Submitted DDL batch: lakehouse=example batch_id=17 state=starting";

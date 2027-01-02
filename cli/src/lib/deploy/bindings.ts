@@ -30,6 +30,9 @@ export const items: Vars = {
   PIPELINES_FOLDER_ID: "pipelines", UTILS_FOLDER_ID: "utils", NOTEBOOKS_FOLDER_ID: "notebooks",
 };
 export const idKeys = [...Object.keys(items), ...Object.keys(connections), ...Object.keys(endpoints)];
+export function isAbsentOptionalLakehouse(key: string, value: string | undefined) {
+  return key === "LH_ORCHESTRATION_ID" && value === "";
+}
 export const skippedLakehouseVariable = (job: Job, key: string) => (job.skipLakehouses ?? []).some(name => key.toLowerCase().split("_").includes(name));
 export const artifactDir = (job: Job) => inside(job.dir, "ddl-payloads", featureStage);
 const eventParam = /^(FABRIC_ORCHESTRATION_EVENTHUB_CLIENT_(ID|SECRET)|TENANT_ID)$/i;
@@ -96,9 +99,9 @@ export function bind(job: Job, action: Action, actual: Vars) {
       audiences.push(key === "ACCESS_TOKEN" ? "fabric" : "storage");
       continue;
     }
-    if (skippedLakehouseVariable(job, key)) {
+    if (skippedLakehouseVariable(job, key) || (raw === `$(${key})` && isAbsentOptionalLakehouse(key, vars[key]))) {
       if (op === "create_ddl_pipeline_artifacts.py" || op === "create") continue;
-      fail(`${step.name} depends on explicitly skipped Lakehouse variable ${key}`);
+      fail(`${step.name} depends on ${skippedLakehouseVariable(job, key) ? "explicitly skipped" : "absent"} Lakehouse variable ${key}`);
     }
     if (/secret|credential|password|token|access_?key|^pat$/i.test(key) || /\$\([^)]*(token|secret|password)/i.test(raw)) fail(`Credential binding ${key} is not allowed`);
     const v = fill(raw);
@@ -211,9 +214,19 @@ export function outputs(job: Job, a: Action, variables: SetVariable[], vars: Var
       vars["detect.configListPath"] = file;
     } else if (a.op === "get_fabric_ids.py" && idKeys.includes(k)) {
       if (skippedLakehouseVariable(job, k)) continue;
-      if (!uuid.test(item.value)) fail(`Invalid ID in ${k}`);
+      if (!uuid.test(item.value) && !isAbsentOptionalLakehouse(k, item.value)) fail(`Invalid ID in ${k}`);
       vars[k] = item.value;
     } // Other, unconsumed service messages (counts, SQL hosts) never enter the process environment.
+  }
+  // Discovery emits LH_*; the wheel publisher and older templates also consume LAKEHOUSE_*.
+  // Resolve only actual lookup outputs, before verifyIds checks them against live items.
+  if (a.op === "get_fabric_ids.py") for (const name of lakehouses) {
+    const key = `LH_${name.toUpperCase()}_ID`;
+    const alias = `LAKEHOUSE_${name.toUpperCase()}_ID`;
+    if (skippedLakehouseVariable(job, key) || (!seen.has(key) && !seen.has(alias))) continue;
+    const id = seen.has(key) ? vars[key] : vars[alias];
+    if ([key, alias].some(k => vars[k] !== undefined && vars[k] !== id)) fail(`Conflicting ${key} and ${alias}`);
+    vars[key] = vars[alias] = id;
   }
   if (a.op === "detect" && !seen.has("CONFIGLISTPATH")) vars["detect.configListPath"] = "";
   if (a.op === "manage_initial_deployment_marker.py") {
