@@ -206,6 +206,77 @@ describe("worktree set: --all-repos", () => {
     expect(JSON.parse(partial.out).notes.join()).toContain("Missing 1");
   });
 
+  it("reads story details for JSON and individual status but not for the text table", async () => {
+    const s = makeSet();
+    const check = async (...args: string[]) => {
+      const http = fakeFetch([
+        ...storyRoutes(5, { title: "Export orders", state: "Doing" }),
+        { match: /pullrequests\?/, respond: () => ({ body: { value: [] } }) },
+        { match: /build\/builds\?/, respond: () => ({ body: { value: [] } }) },
+      ]);
+      const { ctx, lines, errs } = ctxFor(s.a, http.fn);
+      ctx.env.DPEK_ADO_CACHE = "0";
+      const code = await main(["status", ...args], ctx, commands);
+      expect(code, errs.join("\n")).toBe(0);
+      expect(http.calls.every(c => c.method === "GET")).toBe(true);
+      const urls = http.calls.map(c => c.url);
+      const storyReads = urls.filter(url => url.includes("/wit/workitems/5?")).length;
+      return { text: lines.join("\n"), storyReads, other: urls.filter(url => !url.includes("/wit/workitems/")).sort() };
+    };
+    const text = await check("--all-repos");
+    expect(text.storyReads).toBe(0);
+    expect(text.text).toContain("implement the story");
+    expect(text.text).not.toContain("Export orders");
+    expect(text.other.filter(url => url.includes("searchCriteria.status=all"))).toHaveLength(2);
+    const json = await check("--all-repos", "--json");
+    expect(json.storyReads).toBe(2);
+    expect(json.other).toEqual(text.other);
+    for (const row of JSON.parse(json.text).repos) {
+      expect(row.status.story).toEqual({ id: 5, title: "Export orders", state: "Doing" });
+      expect(row.status.next).toContain("implement the story");
+    }
+    const single = await check();
+    expect(single.storyReads).toBe(1);
+    expect(single.text).toContain("Export orders");
+  });
+
+  it("keeps a denied PR list unknown after a successful JSON read and does not suggest creating a PR", async () => {
+    const s = makeSet();
+    let denied = false;
+    const http = fakeFetch([
+      ...storyRoutes(5, { title: "Export orders", state: "Doing" }),
+      { match: /pullrequests\?/, respond: () => denied ? { status: 403, body: { message: "no read access" } } : { body: { value: [] } } },
+      { match: /build\/builds\?/, respond: () => ({ body: { value: [] } }) },
+    ]);
+    const { ctx, lines, errs } = ctxFor(s.a, http.fn);
+    ctx.env.DPEK_ADO_CACHE = "0";
+    const read = async (...flags: string[]) => {
+      lines.length = errs.length = 0;
+      const code = await main(["status", ...flags], ctx, commands);
+      expect(code, errs.join("\n")).toBe(0);
+      return lines.join("\n");
+    };
+    expect(JSON.parse(await read("--all-repos", "--json")).repos[0].status.next).toContain("dpek pr create");
+    denied = true;
+    const start = http.calls.length;
+    const text = await read("--all-repos");
+    expect(text).not.toMatch(/dpek pr create|Export orders/);
+    for (const repo of ["repo-a", "repo-b"])
+      expect(text.split("\n").find(line => line.startsWith(repo + " "))).toContain("PR list could not be read");
+    expect(http.calls.slice(start).filter(c => c.url.includes("/pullrequests?"))).toHaveLength(2);
+    expect(http.calls.slice(start).some(c => c.url.includes("/wit/workitems/"))).toBe(false);
+    const single = await read();
+    expect(single).toContain("PR: unknown");
+    expect(single).not.toMatch(/PR: none|dpek pr create/);
+    const json = JSON.parse(await read("--all-repos", "--json"));
+    for (const row of json.repos) {
+      expect(row.pr).toBe("?");
+      expect(row.status.next).toContain("PR list could not be read");
+      expect(row.status.story.title).toBe("Export orders");
+    }
+    expect(http.calls.every(c => c.method === "GET")).toBe(true);
+  });
+
   it("returns one JSON document for set status and preserves the text table by default", async () => {
     const s = makeSet();
     const json = await run(s.a, ["status", "--all-repos", "--json"]);
