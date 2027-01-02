@@ -5,6 +5,7 @@ import type { Ctx } from "../context.js";
 import { DpekError } from "../errors.js";
 import { freshBranchRef, freshRefSha, git, gitRaw, originSha } from "../git.js";
 import { gitFolders, headBranch } from "../gitFiles.js";
+import type { parsePrArgs } from "../prArgs.js";
 import { bindOrigin, checkPrPushTarget, type PrPushTarget } from "../prPushTarget.js";
 import { trace } from "../trace.js";
 import { active, entry, fail, guardTarget, inside, iso, localTarget, problem, type Pipeline, type Run, type Target } from "./model.js";
@@ -29,6 +30,17 @@ export interface PushOptions {
 export const pushFlags = {
   deploy: { type: "string" }, definition: { type: "string" }, "confirm-workspace": { type: "string" }, "marker-commit": { type: "boolean" },
 } as const;
+
+/** A later deployment choice must never replace a cancellation or redirect the push. */
+export function singlePushOptions(tokens: ReturnType<typeof parsePrArgs>["tokens"]): void {
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    if (token.kind !== "option" || !Object.hasOwn(pushFlags, token.name)) continue;
+    if (seen.has(token.name)) throw new DpekError(`pass --${token.name} only once for a deployment push`);
+    seen.add(token.name);
+  }
+}
+
 export const skip = /\[(?:skip\s+(?:ci|azp|azpipelines|azurepipelines)|(?:ci|azp|azpipelines|azurepipelines)\s+skip)\]|skip-checks:\s*true|\*\*\*NO_CI\*\*\*/gi;
 export const hasSkip = (message: string) => !!message.match(skip)?.length;
 

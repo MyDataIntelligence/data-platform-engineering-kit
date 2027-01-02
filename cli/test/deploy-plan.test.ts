@@ -5,7 +5,7 @@ import { run as command } from "../src/commands/deploy.js";
 import { write } from "./helpers.js";
 import { consumer, fixture, jobs, steps } from "./deploy-fixtures.js";
 import { guardTarget, inside, localTarget, safeName, yamlPath } from "../src/lib/deploy/model.js";
-import { assertReady, inspectSources, newPlan, preview } from "../src/lib/deploy/plan.js";
+import { assertReady, inspectSources, newPlan, preview, review } from "../src/lib/deploy/plan.js";
 import { consumerAt, resource, revision, temp } from "../src/lib/deploy/sources.js";
 import { checkConnection } from "../src/lib/deploy/workspace.js";
 
@@ -14,7 +14,9 @@ describe("feature job contract", () => {
     const { ctx, dir, t, rev, lines: out, api } = fixture();
     const p = await preview(ctx, t, rev, { noFetch: true });
     expect(p.reviewRequired).toBe(true);
-    const args = ["accept", "--no-fetch", "--json", "--expect-snapshot", p.snapshot, "--fingerprint", p.fingerprint!];
+    const args = ["accept", "--no-fetch", "--fingerprint", p.fingerprint!, "--expect-snapshot", p.snapshot];
+    expect(p.issues[0]).toContain(`dpek deploy ${args.join(" ")}`);
+    args.push("--json");
     write(dir, "pending.txt", "later change");
     await expect(command(args, ctx)).rejects.toThrow(/snapshot changed/);
     expect((await preview(ctx, t, rev, { noFetch: true })).reviewRequired).toBe(true);
@@ -26,6 +28,18 @@ describe("feature job contract", () => {
     expect(approved.snapshot).toBe(p.snapshot);
     expect(approved.fingerprint).toBe(p.fingerprint);
     expect(api.calls).toHaveLength(0);
+  });
+
+  it("preserves the validation task's fetch choice and CI selections in the review command", () => {
+    const { ctx, t, rev, api } = fixture();
+    for (const noFetch of [false, true]) {
+      const plan = { ...newPlan(t, rev, "ci/ci.yml"), noFetch, fingerprint: "a".repeat(64),
+        targetBranch: "main", overrides: { shared: "feature/example" } };
+      review(ctx, t, plan);
+      expect(plan.issues[0]).toContain('dpek deploy accept --yaml "ci/ci.yml" --target-branch "main" --repo-ref shared=feature/example' +
+        `${noFetch ? " --no-fetch" : ""} --fingerprint ${plan.fingerprint} --expect-snapshot ${plan.snapshot}`);
+    }
+    expect(api.calls).toEqual([]);
   });
 
   it("pins nested templates, separates checks from writes and requires a review without running commands or contacting a service", async () => {

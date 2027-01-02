@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseCommitArgs } from "../src/commands/commit.js";
+import { parseCreateArgs } from "../src/commands/pr.js";
 import { main } from "../src/router.js";
 import { commitChanges } from "../src/lib/commit.js";
 import type { Push } from "../src/lib/deploy/push.js";
@@ -9,6 +11,29 @@ import { fixture } from "./deploy-fixtures.js";
 import { sh, write } from "./helpers.js";
 
 describe("feature push decision", () => {
+  it.each(["commit --push", "commit --pr", "pr create"])("refuses repeated push choices on %s", route => {
+    const parse = (args: string[]) => route === "pr create" ? parseCreateArgs(args) :
+      parseCommitArgs([route === "commit --pr" ? "--pr" : "--push", ...args]);
+    for (const args of [
+      ["--deploy=cancel", "--deploy", "online"], ["--deploy", "local", "--deploy=online"],
+      ["--deploy", "cancel", "--deploy", "local"], ["--deploy=online", "--deploy=online"],
+    ]) expect(() => parse(args)).toThrow(/--deploy only once/);
+    expect(() => parse(["--deploy=local", "--confirm-workspace=A", "--confirm-workspace", "B"]))
+      .toThrow(/--confirm-workspace only once/);
+    expect(() => parse(["--deploy", "online", "--definition", "12", "--definition=13"]))
+      .toThrow(/--definition only once/);
+    expect(() => parse(["--deploy=local", "--marker-commit", "--marker-commit"])).toThrow(/--marker-commit only once/);
+  });
+
+  it("keeps a single choice, repeated files and literal option text in a subject or PR title", () => {
+    expect(parseCommitArgs(["--push", "--deploy=online", "--definition", "12", "--only", "a", "--only=b", "--subject=--deploy=local"]).values)
+      .toMatchObject({ deploy: "online", definition: "12", only: ["a", "b"], subject: "--deploy=local" });
+    expect(parseCommitArgs(["--pr", "--deploy", "cancel", "--", "--deploy=online"]).values)
+      .toMatchObject({ deploy: "cancel", subject: "--deploy=online" });
+    expect(parseCreateArgs(["--draft", "--deploy=local", "--confirm-workspace", "Fabric orders topic", "--marker-commit", "--title=--deploy=cancel"]))
+      .toMatchObject({ draft: true, deploy: "local", "confirm-workspace": "Fabric orders topic", "marker-commit": true, title: "--deploy=cancel" });
+  });
+
   it("tracks the remote branch after publishing a pinned SHA for the first time", async () => {
     const { ctx, t, git, api, bare } = fixture();
     const deployment = { target: t, mode: "online", guard: () => {}, check: async () => {}, marker: () => false,

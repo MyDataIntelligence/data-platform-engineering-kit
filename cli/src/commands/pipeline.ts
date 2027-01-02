@@ -10,6 +10,34 @@ import { ensureProtocol } from "../lib/open.js";
 import { startWatch } from "../lib/watch.js";
 import { pipelineList, pipelineLog, pipelinePoll, pipelineRunAgain, pipelineShow, pipelineVerify } from "../lib/pipelineView.js";
 
+// These actions share a parser with read-only commands. Never discard an option before queueing work.
+const queueOptions: Record<string, string[]> = {
+  run: ["name", "branch", "params-file", "repo-ref", "expect-refs"],
+  rerun: ["run"],
+  retry: ["run", "repo-dir", "org", "project", "stage"],
+  "run-again": ["run", "repo-dir", "org", "project", "plan", "commit", "set", "changes-file"],
+};
+
+function checkQueueOptions(sub: string, args: string[], values: Record<string, unknown>) {
+  if (!Object.hasOwn(queueOptions, sub)) return;
+  for (const key of Object.keys(values)) {
+    if (key === "json") continue;
+    if (values.plan && sub === "run-again" && ["commit", "set", "changes-file", "allow-apply"].includes(key))
+      throw new DpekError(`--${key} does not apply to --plan. Inspect the original run first.`);
+    if (key === "allow-apply" || queueOptions[sub].includes(key)) continue;
+    const hint = key === "plan" ? " Inspect an existing run with dpek pipeline run-again --run <id> --plan."
+      : key === "set" && sub === "run" ? " Use --repo-ref and --expect-refs for reviewed branches."
+      : sub === "rerun" ? " Run it in the repository and branch for the pushed fix." : "";
+    throw new DpekError(`--${key} does not apply to dpek pipeline ${sub}.${hint}`);
+  }
+  for (const key of ["branch", "params-file", "expect-refs", "stage", "commit", "changes-file"]) {
+    if (values[key] === undefined) continue;
+    if (args.filter(a => a === `--${key}` || a.startsWith(`--${key}=`)).length > 1)
+      throw new DpekError(`give --${key} only once`);
+    if (!String(values[key]).trim()) throw new DpekError(`give --${key} a value`);
+  }
+}
+
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
   if (sub === "refs") {
@@ -79,6 +107,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     set: { type: "string", multiple: true },
     "allow-apply": { type: "boolean" },
   }).values;
+  checkQueueOptions(sub, rest, v);
   if ((v["repo-ref"] || v["expect-refs"] !== undefined) && (sub !== "run" || v.name?.length !== 1 ||
       Object.keys(v).some(k => !["name", "branch", "repo-ref", "expect-refs", "json"].includes(k))))
     throw new DpekError("Use --repo-ref or --expect-refs for one pipeline run with --name and --branch, without parameters or other selectors.");
@@ -102,9 +131,6 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   // after a pushed fix: the new run of the failed pipeline (started by the push, or queued now), followed in the background
   if (sub === "rerun") {
-    if (v.project !== undefined || v.org !== undefined || v["repo-dir"] !== undefined ||
-        v.pr !== undefined || v.branch !== undefined || v.definition !== undefined)
-      throw new DpekError("pipeline rerun uses its current checkout. Run it in the repository and branch for the pushed fix.");
     const r = await pipelineRerun(ctx, { run: v.run, allowApply: v["allow-apply"] });
     const watch = startWatch(ctx, { run: String(r.id), notify: true }, undefined, undefined, () => ensureProtocol());
     return void ctx.out(v.json ? JSON.stringify({ ...r, watch }) : `run ${r.id} of ${r.pipeline} on ${r.branch} ${r.queued ? "queued" : "started by the push"}; ${watch}`);
