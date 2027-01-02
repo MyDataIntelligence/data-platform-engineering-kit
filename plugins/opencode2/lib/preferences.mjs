@@ -176,8 +176,13 @@ export function feedback(message, scope, quoted = () => false, review = false) {
   const found = [];
   for (const s of message.split(/(?<=[.!?])\s+|\r?\n/)) {
     const t = s.trim();
-    if (t.length < 4 || t.length > 200 || operational.test(t) || quoted(t)) continue;
-    if (!privateText.test(t)) found.push(...detect(t, scope, false, review));
+    if (t.length < 4 || t.length > 200 || quoted(t)) continue;
+    if (operational.test(t)) {
+      // Only a fixed presentation preference scoped to the command may survive.
+      // Never remember an instruction to deploy or a choice of deployment mode.
+      if (!privateText.test(t) && !operational.test(t.replace(/\bdpek deploy\b/gi, "")))
+        found.push(...detect(t, scope, false).filter((x) => x.scope === "deploy" && x.field));
+    } else if (!privateText.test(t)) found.push(...detect(t, scope, false, review));
     // "dpek token" can be the command name. Only a fixed style may survive in this case, never the input text.
     else if (!privateText.test(t.replace(/\bdpek token\b/gi, ""))) {
       found.push(...detect(t, scope, false).filter((x) => x.scope === "token" && x.field));

@@ -14,7 +14,7 @@ export function registerAttention(ctx:vscode.ExtensionContext, bar:{runnerNow():
   ctx.subscriptions.push(item);
   item.show();
   for (const action of ["inbox","recall","remember","improve"]) {
-    ctx.subscriptions.push(vscode.commands.registerCommand("dpek."+action,async()=>{
+    ctx.subscriptions.push(vscode.commands.registerCommand("dpek."+action,async(options?:{kind?:string})=>{
       try {
         const cwd=bar.cwdNow()||vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         if(!cwd) return void vscode.window.showInformationMessage("Open a workspace first.");
@@ -41,7 +41,7 @@ export function registerAttention(ctx:vscode.ExtensionContext, bar:{runnerNow():
           return;
         }
         const kinds=["Alles","Oplossingen en privénotities","Fouten","Werkgeschiedenis","Voorgestelde richtlijnen","Verbetervoorstellen"];
-        const selected=await vscode.window.showQuickPick(kinds,{title:"Mijn kennis · lokaal op deze pc",placeHolder:"Kies een overzicht"});
+        const selected=action==="recall" && options?.kind==="error" ? "Fouten" : await vscode.window.showQuickPick(kinds,{title:"Mijn kennis · lokaal op deze pc",placeHolder:"Kies een overzicht"});
         if(!selected)return;
         if(selected==="Verbetervoorstellen") return await improvements(run,cwd,bar);
         const kind=["","private","error","history","suggestion"][kinds.indexOf(selected)];

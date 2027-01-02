@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { tmpdir } from "node:os";
 import { spawn, spawnSync } from "../proc.js";
 import type { PipelineStep } from "./pipelineYaml.js";
@@ -241,8 +242,9 @@ export interface RunResult {
 }
 
 /** Runs one command; every output line goes to `onLine` as it arrives. The output kept is capped at 4 MB (the tail). */
-export function runCommand(cmd: Command, o: { cwd: string; env: NodeJS.ProcessEnv; onLine: (line: string) => void; timeoutMs?: number; now?: () => number }): Promise<RunResult> {
+export function runCommand(cmd: Command, o: { cwd: string; env: NodeJS.ProcessEnv; onLine: (line: string) => void; timeoutMs?: number; now?: () => number; signal?: AbortSignal }): Promise<RunResult> {
   const now = o.now ?? Date.now;
+  if (o.signal?.aborted) return Promise.resolve({ code: 1, output: "", error: "cancelled", seconds: 0 });
   const t0 = now();
   if (cmd.script) {
     mkdirSync(resolve(cmd.script.path, ".."), { recursive: true });
@@ -261,10 +263,16 @@ export function runCommand(cmd: Command, o: { cwd: string; env: NodeJS.ProcessEn
       if (out.length > 4_000_000) out = out.slice(-3_000_000);
     };
     let partial = { o: "", e: "" };
+    const decoders = { o: new StringDecoder("utf8"), e: new StringDecoder("utf8") };
     const feed = (which: "o" | "e", chunk: Buffer) => {
-      const text = partial[which] + chunk.toString("utf8");
+      const text = partial[which] + decoders[which].write(chunk);
       const lines = text.split("\n");
       partial = { ...partial, [which]: lines.pop() ?? "" };
+      if (partial[which].length > 4_000_000) {
+        partial[which] = "";
+        stop("step output exceeds the single line limit");
+        return;
+      }
       for (const l of lines) {
         keep(`${l}\n`);
         o.onLine(l.replace(/\r$/, ""));
@@ -272,23 +280,37 @@ export function runCommand(cmd: Command, o: { cwd: string; env: NodeJS.ProcessEn
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(cmd.file, cmd.args, { cwd: o.cwd, env: o.env, windowsVerbatimArguments: cmd.verbatim, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(cmd.file, cmd.args, { cwd: o.cwd, env: o.env, detached: !!o.signal && process.platform !== "win32", windowsVerbatimArguments: cmd.verbatim, stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) {
       return done({ code: 1, output: "", seconds: (now() - t0) / 1000, error: (e as Error).message });
     }
-    const timer = setTimeout(() => child.kill(), o.timeoutMs ?? 60 * 60_000);
     let error: string | undefined;
+    const stop = (why: string) => {
+      error = why;
+      if (!child.pid) return;
+      try {
+        if (!o.signal) child.kill();
+        else if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+        else process.kill(-child.pid, "SIGKILL");
+      } catch { child.kill("SIGKILL"); }
+    };
+    const cancel = () => stop("cancelled");
+    o.signal?.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(() => stop("step timed out"), o.timeoutMs ?? 60 * 60_000);
     child.stdout?.on("data", (c: Buffer) => feed("o", c));
     child.stderr?.on("data", (c: Buffer) => feed("e", c));
     child.on("error", (e) => (error = (e as NodeJS.ErrnoException).code === "ENOENT" ? `${cmd.file} is not installed or not on PATH` : e.message));
     child.on("close", (code) => {
       clearTimeout(timer);
-      for (const w of ["o", "e"] as const)
+      o.signal?.removeEventListener("abort", cancel);
+      for (const w of ["o", "e"] as const) {
+        partial[w] += decoders[w].end();
         if (partial[w]) {
           keep(partial[w]);
           o.onLine(partial[w].replace(/\r$/, ""));
         }
-      done({ code: code ?? 1, output: out, seconds: Math.round((now() - t0) / 100) / 10, error });
+      }
+      done({ code: error ? code || 1 : code ?? 1, output: out, seconds: Math.round((now() - t0) / 100) / 10, error });
     });
   });
 }

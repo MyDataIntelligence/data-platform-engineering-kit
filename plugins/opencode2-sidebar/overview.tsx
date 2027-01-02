@@ -72,10 +72,10 @@ export function overviewControls(context: Plugin.Context, color: (t: Tone) => Pl
       )}</Show>
     </box>
   )
-  const Composer = (p: { info: Overview; columns: number; exit: () => void; inspect: () => void; open: () => void; start: (transfer: boolean) => void }) => {
+  const Composer = (p: { info: Overview; columns: number; exit: () => void; inspect: () => void; open: () => void; start: (transfer: boolean) => void; deploy: () => void; button: { label: string; tone: Tone } }) => {
     const [width, setWidth] = createSignal(0)
     const available = () => width() || p.columns - 4
-    const parts = createMemo(() => composerParts(p.info, available() - (available() >= 48 ? 7 : 0)))
+    const parts = createMemo(() => composerParts(p.info, available(), p.button.label))
     return (
       <Show when={p.info.issue?.kind !== "waiting"}>
         <box flexDirection="row" alignItems="center" width="100%" gap={1} height={1}
@@ -93,7 +93,8 @@ export function overviewControls(context: Plugin.Context, color: (t: Tone) => Pl
           <box flexShrink={0} onMouseUp={p.open}><text fg={link}>{parts().menu}</text></box>
           <box flexShrink={0} onMouseUp={() => p.start(false)}><text fg={link}>{parts().fresh}</text></box>
           <box flexShrink={0} onMouseUp={() => p.start(true)}><text fg={link}>{parts().transfer}</text></box>
-          <Show when={available() >= 48}><box flexShrink={0} onMouseUp={p.exit}><text fg={color("warning")}>[Stop]</text></box></Show>
+          <box flexShrink={0} onMouseUp={p.deploy}><text fg={color(p.button.tone)}>{parts().deploy}</text></box>
+          <Show when={parts().stop}><box flexShrink={0} onMouseUp={p.exit}><text fg={color("warning")}>{parts().stop}</text></box></Show>
         </box>
       </Show>
     )

@@ -5,6 +5,8 @@ import { clientReadsFor } from "./prTarget.js";
 
 /** Everything a command needs from its environment; injectable for tests. */
 export interface Ctx {
+  /** One explicit choice for this publication, never persisted as a default. */
+  deployment?: import("./deploy/push.js").Push;
   cwd: string;
   env: NodeJS.ProcessEnv;
   /** A budget command from a specific OpenCode tab, even before its first turn. */

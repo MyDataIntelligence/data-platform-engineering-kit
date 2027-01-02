@@ -148,5 +148,6 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     /* an unreadable guidance file: no row */
   }
   const out = { repo: true, branch: r.branch, story: r.story ?? null, next: r.next, dirty: r.dirty, unpushed: r.unpushed, goal: goal ?? null, jobs, pr: id ? { id, url } : null, ...(checks ? { checks } : {}), ...(threads ? { threads } : {}), ...(set ? { set } : {}), files, ...(base ? { base } : {}), ...(fabric ? { fabric } : {}), ...(rules ? { rules } : {}) };
-  ctx.out(JSON.stringify({ ...out, storyTitle, storyUrl, jobCounts, uncommitted, fileCount, preferences }));
+  const deploy = (await import("../lib/deploy/store.js")).barDeployment(root);
+  ctx.out(JSON.stringify({ ...out, deploy, storyTitle, storyUrl, jobCounts, uncommitted, fileCount, preferences }));
 }

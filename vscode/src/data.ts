@@ -1,5 +1,6 @@
 import { CliError, readJson, type Runner } from "./cli";
 import { TtlCache } from "./cache";
+import { deployStatus, type DeployStatus } from "./deployModel";
 import { buildModel, toFabric, unwrap, type BarEvent, type BarModel, type FabricModel, type PrChecksJson, type StatusJson } from "./model";
 
 export interface LoadOptions {
@@ -25,6 +26,7 @@ export function fabricStickyError(message: string): boolean {
 }
 
 interface BarJson {
+  deploy?: unknown;
   preferences?: BarModel["preferences"];
   status: StatusJson & { error?: string };
   checks: (PrChecksJson & { error?: string }) | null;
@@ -51,6 +53,7 @@ const toEvents = (rows: EventRow[]): BarEvent[] => (Array.isArray(rows) ? rows :
 /** Reads the whole bar. Each call is one dpek JSON read; the Fabric ones are cached longer. */
 export class BarLoader {
   private cache: TtlCache<unknown>;
+  deploy?: DeployStatus;
   /** A local preference can still be managed when git or Azure DevOps is unavailable. */
   preferences?: BarModel["preferences"];
   private combined: boolean | "auto";
@@ -69,6 +72,7 @@ export class BarLoader {
   }
 
   async load(): Promise<BarModel> {
+    this.deploy = undefined;
     if (this.combined !== false) {
       try {
         return await this.loadCombined();
@@ -86,6 +90,13 @@ export class BarLoader {
     const wantFabric = typeof this.opts.fabric === "function" ? this.opts.fabric() : this.opts.fabric;
     const askFabric = wantFabric && known === undefined;
     const bar = await readJson<BarJson>(this.run, ["bar", ...(askFabric ? ["--fabric"] : [])], cwd);
+    if (bar.deploy) {
+      try {
+        const answer = bar.deploy as DeployStatus;
+        const status = deployStatus(answer.issue && !answer.run && !answer.repo ? { ...answer, repo: bar.status?.repo ?? "" } : answer);
+        if ((status.supported || status.run) && (!bar.status?.branch || status.branch === bar.status.branch)) this.deploy = status;
+      } catch { /* a bad deployment answer must not take the story or the pull request down */ }
+    }
     this.preferences = bar.preferences;
     if (bar.status?.error) throw new CliError("failed", bar.status.error);
     const status = bar.status;

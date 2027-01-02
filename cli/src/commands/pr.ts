@@ -5,6 +5,8 @@ import { DpekError } from "../lib/errors.js";
 import { setHint } from "../lib/allRepos.js";
 import { createPr, prSummaryAfterWrite, updatePr } from "../lib/pr.js";
 import { parsePrRef } from "../lib/prRef.js";
+import { begin, pushFlags, withRun } from "../lib/deploy/push.js";
+import { freshRefSha, freshBranchRef, originSha } from "../lib/git.js";
 import { run as runChanges } from "./pr-changes.js";
 
 function parse(argv: string[], options: Record<string, { type: "string" | "boolean"; multiple?: boolean }>) {
@@ -37,7 +39,7 @@ function num(v: unknown, flag: string): number | undefined {
 }
 
 export const PR_USAGE = [
-  "dpek pr create [--summary-text \"<1-2 sentences>\"] [--body-file f.md] [--title t] [--target b] [--draft | --anyway] [--work-item n] [--dry-run] [--as-is] [--overwrite-sections] [--tldr \"<one sentence>\"] [--yes-comment]",
+  "dpek pr create [--summary-text \"<1-2 sentences>\"] [--body-file f.md] [--title t] [--target b] [--draft | --anyway] [--work-item n] [--dry-run] [--as-is] [--overwrite-sections] [--tldr \"<one sentence>\"] [--yes-comment] [--deploy local|online|cancel] [--confirm-workspace name] [--definition id]",
   "    Over 4000 characters, shorten the description. An agent uses --yes-comment only when the user explicitly approved posting the rest as a separate PR comment.",
   "    For an already committed set use --all-repos --body-dir <folder> with a separate <repository>.md per ahead branch. Keep these files outside Git.",
   "    One call: pushes the branch, fills the team template (story link, commits, empty sections) and opens the PR.",
@@ -82,6 +84,7 @@ export const PR_USAGE = [
 
 export function parseCreateArgs(rest: string[]) {
   const { values: v, positionals } = parse(rest, {
+    ...pushFlags,
     title: { type: "string" },
     "summary-text": { type: "string" },
     "body-file": { type: "string" },
@@ -201,6 +204,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   }
   if (sub === "create") {
     const v = parseCreateArgs(rest);
+    // The dedicated PR preview never pushes. Do not start a deployment check or replace the PR preview.
+    const branch = v["dry-run"] ? undefined : freshBranchRef(ctx.cwd)?.slice(11);
+    if (v.deploy === "cancel" || (branch?.startsWith("feature/") && originSha(ctx.cwd, branch) !== freshRefSha(ctx.cwd, "HEAD"))) {
+      const chosen = await begin(ctx, v, true);
+      if (!chosen) return;
+      ctx = chosen;
+    }
     const notes: string[] = [];
     const created = await createPr(withCommentChoice(ctx, v), {
         notes,
@@ -219,7 +229,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         overwriteSections: v["overwrite-sections"] as boolean | undefined,
         json: v.json as boolean | undefined,
       });
-    ctx.out(created);
+    ctx.out(withRun(ctx, created, !!v.json));
     for (const n of notes) ctx.out(n);
     const hint = v.json || v["dry-run"] ? "" : setHint(ctx, "pr create");
     if (hint) ctx.out(hint);

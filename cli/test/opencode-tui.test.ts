@@ -224,7 +224,7 @@ describe("dpek in opencode's TUI: calm, each fact once, colour only on the mark"
   it("Werk offers tests and Meer opens the PR and story (Azure DevOps links only)", () => {
     const url = "https://dev.azure.com/ferron-test/test-project/_git/repo/pullrequest/42";
     const werk = actions({ ...base, pr: { id: 42, url }, files: [{ path: "a.tf", add: 3, del: 0, uncommitted: false }] }).filter((a) => a.group === "werk");
-    expect(werk.map((a) => `${a.key} ${a.label}`)).toEqual(["1 PR bijwerken", "2 Testen", "z Browse"]);
+    expect(werk.map((a) => `${a.key} ${a.label}`)).toEqual(["1 PR bijwerken", "2 Testen", "z Browse", "q Pipelineadvies", "= Pipelinebranches"]);
     const links = actions({ ...base, pr: { id: 42, url } }).filter((a) => a.command === "open-url");
     expect(links.map((a) => `${a.key} ${a.label}`)).toEqual(["p PR openen", "i Story openen"]);
     expect(links[1]).toMatchObject({ group: "openen", text: "https://dev.azure.com/ferron-test/test-project/_workitems/edit/123", local: true });

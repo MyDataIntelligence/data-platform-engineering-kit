@@ -586,7 +586,7 @@ export async function runPreflight(ctx: Ctx, o: PreflightOpts, deps: PreflightDe
       env: { ...baseEnv, ...vars.environment(), ...env },
       now,
       onLine: (line) => {
-        readLine(line, log);
+        readLine(line, log, vars.secrets);
         for (const v of log.variables) if (v.secret) vars.secrets.add(v.value);
         if (trace.verbose) ctx.err(`  | ${mask(maskCommandLine(line))}`);
       },

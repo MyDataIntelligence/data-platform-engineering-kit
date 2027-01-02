@@ -62,7 +62,7 @@ export const COMMANDS: CommandSpec[] = [
     name: "fast",
     agent: "dpek",
     run:
-      "Fast path from a task to a PR; start at once. No plan, to-do list, worktree, guidelines step, research, subagent, doctor or status; no question unless a real choice cannot be derived. " +
+      "Fast path from a task to a PR; start at once. No plan, to-do list, worktree, guidelines step, research, subagent, doctor or status; no question unless a real choice cannot be derived. If dpek requests a deployment choice, use an explicit choice or ask local (push with [skip ci] then Fabric), online (push and follow) or cancel. " +
       "1) Search the code for the task, read the files around it before the first edit, make the smallest fix. " +
       "2) One call: `dpek commit --pr --type <fix|feat|...> --subject \"<what changed>\" --summary-text \"<what changes for the user, 1-2 sentences, in English (the PR language)>\"` (repositories the input names together, or a worktree set: add `--all-repos`, the PRs get linked). It makes the feature branch, runs Ruff and only the tests of the changed files, pushes, and creates or updates the PR with the team template filled (release metadata, level in the title). A failing test or Ruff line: fix the code, the same call again. A `diff:` part naming whitespace-only lines: put those lines back as they were, the same call again. `template still empty` in its last line: `dpek pr fill` once, before you give the link. " +
       "3) Another repository needs a change too but the input did not name it: leave it; one line at the end: 'ook nodig in <repo>, doen?'. " +
@@ -73,7 +73,7 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: "commit",
-    run: "Run ONE command, nothing before it: `dpek commit --type <feat|fix|docs|test|chore|refactor> --subject \"<what changed, in the team language>\"`; add `--push` only when the input asks to push, `--all-repos` in a worktree set or for 'in alle repos'. No questions. A hook or another error stops it: load the `code` skill.",
+    run: "Run ONE command, nothing before it: `dpek commit --type <feat|fix|docs|test|chore|refactor> --subject \"<what changed, in the team language>\"`; add `--push` only when the input asks to push, `--all-repos` in a worktree set or for 'in alle repos'. If dpek requires a deployment choice, use an explicit choice or ask local (push with [skip ci] then Fabric), online (push and follow) or cancel. A hook or another error stops it: load the `code` skill.",
     description: "Commit the working changes",
     hint: "optional type and remarks",
   },
@@ -165,7 +165,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: "sprint-review", skill: "sprint-review", description: "The sprint review for users: finished stories as a PowerPoint, without technology", hint: "story ids or sprint" },
   {
     name: "vrij",
-    run: "A free task: do what the input asks now, with your own tools. No questions, no intake (`dpek goal suggest`), no form, no goal, no worktree, story or report. Read what you touch first, then do what was asked and no more (no refactoring, clean-up or extra tests nobody asked for). Commit, push or a pull request only when the input asks for it (`dpek commit --type <type> --subject \"<what changed>\" [--push]`; `dpek pr create`). End with one or two lines on what you did. Empty input: ask in one line what to do.",
+    run: "A free task: do what the input asks now, with your own tools. If dpek requires a deployment choice, use an explicit choice or ask local (push with [skip ci] then Fabric), online (push and follow) or cancel. Otherwise no questions, no intake (`dpek goal suggest`), no form, no goal, no worktree, story or report. Read what you touch first, then do what was asked and no more (no refactoring, clean-up or extra tests nobody asked for). Commit, push or a pull request only when the input asks for it (`dpek commit --type <type> --subject \"<what changed>\" [--push]`; `dpek pr create`). End with one or two lines on what you did. Empty input: ask in one line what to do.",
     description: "Just do it: a free task at once, no questions, no goal",
     hint: "what to do",
   },

@@ -1275,10 +1275,14 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   const sinceGreen = await sinceGreenPart(ctx, client, build, steps);
   const cause = errors.length ? `error (quote it as is): ${errors.join(" | ")}` : "";
   const top = [head, cause, ...known, note, ...warnings.map((w) => `warning: ${w}`), sinceGreen.text].filter(Boolean);
+  const { runTips } = await import("./pipelineHints.js");
+  const { adviceSection, adviceField } = await import("./pipelineAdvice.js");
+  const tips = runTips(failedRun, steps.filter(s => /failed/i.test(s.result)));
+  if (tips.length) top.push(adviceSection(tips).trim());
   if (sinceGreen.warning) warnings.push(sinceGreen.warning);
   // --out: the facts and every line of the failed steps (or the last --tail N) go to the file
   const whole = o.out ? writeWhole(o.out, [...top, ...(none ? [none] : tailLogs(steps, o.tail ?? Infinity))]) : undefined;
-  if (o.json) return JSON.stringify({ run: build.id, branch, protected: isProt, red: rounds, note: note || undefined, ...(warnings.length ? { warnings } : {}), errors, ...(known.length ? { known } : {}), ...(sinceGreen.data ? { sinceGreen: sinceGreen.data } : {}), logs, ...(whole ? { out: { file: whole.file, lines: whole.lines, bytes: whole.bytes } } : {}) });
+  if (o.json) return JSON.stringify({ run: build.id, branch, protected: isProt, red: rounds, note: note || undefined, ...(warnings.length ? { warnings } : {}), errors, ...(known.length ? { known } : {}), ...(sinceGreen.data ? { sinceGreen: sinceGreen.data } : {}), logs, ...adviceField(tips), ...(whole ? { out: { file: whole.file, lines: whole.lines, bytes: whole.bytes } } : {}) });
   if (whole) return [...top, whole.line].join("\n");
   // the facts are always whole; the step logs get the rest of the budget, at least a quarter of it
   const fits = none || o.budget === undefined || o.tail !== undefined;
@@ -1394,13 +1398,20 @@ export async function pipelineRerun(ctx: Ctx, o: { run?: string; allowApply?: bo
   return { id: b.id, pipeline, branch, queued: true };
 }
 
-export async function pipelineRun(ctx: Ctx, o: { name?: string; branch?: string; paramsFile?: string; json?: boolean; allowApply?: boolean }): Promise<string> {
+export async function pipelineRun(ctx: Ctx, o: { name?: string; branch?: string; paramsFile?: string; json?: boolean; allowApply?: boolean; refs?: string[]; expectedRefs?: string }): Promise<string> {
   if (!o.name) throw new DpekError("dpek pipeline run needs --name <pipeline>");
   const { root, client } = repoClient(ctx);
   refuseNeverTouchPipelineAt(ctx.cwd, "starts", o.name);
   const id = await definitionId(client, o.name);
   refuseNeverTouchPipelineAt(ctx.cwd, "starts", id);
   const branch = o.branch ?? currentBranch(root);
+  if (o.refs || o.expectedRefs !== undefined) {
+    if (o.paramsFile || o.allowApply) throw new DpekError("Use a separate run for pipeline parameters.");
+    await (await import("./tfGuard.js")).guardTfPipeline(ctx, client, root, { id, name: o.name }, { what: "gestart", params: true });
+    const { runWithRefs } = await import("./pipelineRefs.js");
+    const r = await runWithRefs(ctx, client, id, branch, o.refs ?? [], o.expectedRefs ?? "");
+    return o.json ? JSON.stringify(r) : `queued ${o.name} on ${branch} · verify with dpek pipeline refs --run ${r.id}`;
+  }
   let templateParameters: Record<string, string> | undefined;
   if (o.paramsFile) {
     const p = parse(readUtf8(o.paramsFile)) as Record<string, unknown> | null;

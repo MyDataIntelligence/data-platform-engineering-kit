@@ -9,6 +9,8 @@ produces: A fix, pushed, followed until green.
 Make the pipeline of story #{{story.id}} ({{branch}}) green.
 
 ## Do
+Azure Pipelines story? Use the `pipeline` skill. Inspect calling YAML, templates, triggers and refs with `dpek pipeline refs --file <yaml>` and `dpek pipeline advise --file <yaml>`. Explain each relevant benefit, trade-off and check. Validate requested changes. Keep other suggestions separate. If dpek requires a deployment choice, use my explicit choice or ask once for local (push with [skip ci] and then publish to Fabric), online (push and follow) or cancel.
+
 1. `dpek pipeline status` and `dpek pipeline logs --failed`: read the first real error.
    Then `dpek pipeline since-green --run <id>`: what changed since the last green run (same branch, else staging), per
    repository; start with the changes the error names. Fix every error of the run in one go.

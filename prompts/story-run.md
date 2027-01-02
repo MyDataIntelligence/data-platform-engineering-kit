@@ -48,7 +48,8 @@ Klaar is pas klaar als alles hieronder waar is. Is iets niet waar, zeg dat; maak
    Een fout in een run: controleer een eerder gevonden oplossing voordat je die gebruikt; raadpleeg ook `dpek errors search "<foutregel>"`.
 3. Alleen de gerichte tests (de bestanden en modellen die je raakt), nooit de hele suite.
 4. Richtlijnen: één keer vooraf, met `dpek guidelines show --paths <bestanden>`; geen `guidelines check` na elke stap: `dpek commit` controleert ze op de eigen regels. Stopt hij op een overtreding, los die op en commit opnieuw. Blijft er een overtreding over, noem die in de PR als open punt, in één gewone zin.
-   Commits maak je met dpek, klein, met het storynummer in het bericht; push is push, zonder vraag.
+   Maak kleine commits met dpek en het storynummer. Volg de gevraagde pushroute. Vraagt dpek om een deploykeuze? Gebruik mijn expliciete keuze of vraag één keer lokaal (push met [skip ci] en daarna naar Fabric), online (push en volgen) of annuleren.
+   Gaat de story over Azure Pipelines? Gebruik de skill `pipeline`. Controleer aanroepende YAML, templates, triggers en refs met `dpek pipeline refs --file <yaml>` en `dpek pipeline advise --file <yaml>`. Leg per relevant voordeel de keerzijde en de verificatie uit. Valideer de gevraagde wijziging. Houd overige adviezen apart.
 5. Leg per criterium de uitkomst vast: `dpek criteria record --id {{story.id}} --criterion <n> --result pass|fail --evidence <link> --reason "<waarom>"`.
    Een criterium dat niet draaide blijft "nog niet uitgevoerd". Verzin nooit een uitkomst.
 6. Een pull request naar {{target}} volgens het teamtemplate, in het {{pr.language}}, functioneel beschreven en zonder technische ruis.

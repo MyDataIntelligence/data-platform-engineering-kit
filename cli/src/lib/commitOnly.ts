@@ -238,6 +238,7 @@ export async function commitOnly(ctx: Ctx, o: CommitOpts, files: string[], makeC
     const start = Date.now();
     if (target) {
       summary.pushHooks = activeHooks(dir, PUSH_HOOKS);
+      await ctx.deployment?.check(head);
       try { await publish(source, dir, head, target); }
       catch (e) { throw new DpekError(`Committed ${head} locally on ${branch}. ${(e as Error).message}`); }
       try {
@@ -247,6 +248,7 @@ export async function commitOnly(ctx: Ctx, o: CommitOpts, files: string[], makeC
       } catch {
         throw new DpekError(`Pushed ${head} on ${branch}. The checkout or destination changed during the push. Review the current state and do not repeat the commit or push.`);
       }
+      await ctx.deployment?.confirm(head, true);
     }
     return o.json ? JSON.stringify({ ...summary, sha: head, tested, pushed: !!target, pushMs: target ? Date.now() - start : 0 })
       : `committed ${head.slice(0, 10)} on ${branch}${target ? " and pushed" : ""}: ${summary.message}\nonly: ${paths.join(", ")}\ntested: ${tested}`;

@@ -52,4 +52,6 @@ The CLI fills branch, base, links, PR template, target, pipeline state, threads:
 A sign-in problem (`dpek doctor`) or a conflict you cannot resolve safely: stop, show the exact error and the state reached.
 Never invent ids, links or test results.
 
-No questions, destructive git, merges or pipeline changes. Report in at most 5 lines. Done is done: never end with a question (gokje excepted).
+For requested Azure Pipelines work, use the pipeline skill during analysis, implementation and review. Inspect the active entry YAML, callers, resource refs and actual run revisions. Run `dpek pipeline advise --file ci/ci.yml` before editing and after the change. Give evidence, trade-offs and a verification step. Validate the matching pipeline and preserve quality gates, approvals and permissions. Keep other improvements optional.
+If the CLI requires a deployment choice, use the user's explicit selection or ask once before the push. Local also pushes and can skip normal CI. Never infer a choice from "end to end".
+No destructive git, merges or unrelated pipeline changes. Report in at most 5 lines. Done is done: never end with a question (gokje excepted).

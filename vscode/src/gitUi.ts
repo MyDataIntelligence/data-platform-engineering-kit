@@ -3,6 +3,8 @@ import * as vscode from "vscode";
 import { branchChangedFiles, checkConflicts, commitsAhead, currentBranch, defaultTarget, filesDifferingFrom, pushedAlready, recentSubjects, refChoices, refExists, resetPathsToRef, revertToMergeBase, squashCommits, switchBranch, switchChoices, type ChangedFile } from "./gitActions";
 import { createGit, type Git } from "./worktrees/git";
 import { showFailure } from "./bar/failureUi";
+import { cli } from "./bar/runner";
+import { pushTarget } from "./deployPush";
 
 /**
  * The Branch menu of the old extension: Reset to Branch or Commit, Check for Merge Conflicts, Clean Up Unrelated
@@ -132,6 +134,9 @@ export function registerGitCommands(ctx: vscode.ExtensionContext, log: (line: st
     const message = await vscode.window.showInputBox({ prompt: "Commit message of the squashed commit", value: subjects[subjects.length - 1] ?? "", ignoreFocusOut: true });
     if (!message) return;
     const wasPushed = await pushedAlready(git, cwd, REMOTE);
+    if (wasPushed && await pushTarget(cli, cwd, (await currentBranch(git, cwd)) ?? "")) {
+      return void vscode.window.showWarningMessage("This deployment branch is already pushed. Add a new commit to keep the deployment history intact.");
+    }
     const yes = await vscode.window.showWarningMessage(`Squash the newest ${count} commits into one?${wasPushed ? "\n\nThe branch was pushed before, so you must push again with --force-with-lease." : ""}\n\n${list(subjects)}`, { modal: true }, "Squash");
     if (yes !== "Squash") return;
     const r = await squashCommits(git, cwd, t, message, count);

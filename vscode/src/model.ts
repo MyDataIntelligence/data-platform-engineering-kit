@@ -266,7 +266,7 @@ export function ago(at: number, now: number): string {
 }
 
 export interface StatusItem {
-  id: "story" | "signin" | "pr" | "pipeline" | "threads" | "fabric" | "events";
+  id: "story" | "signin" | "pr" | "pipeline" | "threads" | "fabric" | "events" | "deploy";
   text: string;
   tooltip: string;
   tone: Tone;
@@ -274,7 +274,7 @@ export interface StatusItem {
 }
 
 /** Items that belong to the branch the last read was made on: its pull request, pipeline, review threads and Fabric workspace. */
-const BRANCH_ITEMS: ReadonlySet<StatusItem["id"]> = new Set(["pr", "pipeline", "threads", "fabric"]);
+const BRANCH_ITEMS: ReadonlySet<StatusItem["id"]> = new Set(["pr", "pipeline", "threads", "fabric", "deploy"]);
 
 /**
  * The items to show while the checked-out branch (`head`, from .git/HEAD: a file, no process) is not the branch of the last read.

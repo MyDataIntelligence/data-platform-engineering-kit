@@ -200,12 +200,9 @@ export function createExplorer(context: Plugin.Context, state: () => Sidebar | u
       if (here(k)) void draw({ selection, lens: p.lens, option: 0, origin: p.origin, focus: p.focus })
     }
 
-    const asDraft = async (content?: Answer | Picture) => {
-      if (!content || ("selection" in content && (pending() || content.error || !content.facts))) return
+    const editDraft = async (subject: string, text: string) => {
       const k = key()
-      const option = "selection" in content && content.diagram?.options[content.option]
-      const subject = "selection" in content ? (option ? `${String.fromCharCode(65 + content.option)} · ${option.label}` : caption(content)) : content.question
-      const value = await ui.dialog.prompt({ title: "Concept voor de hoofdchat", description: `${cut(subject, 92)}\nEnter voegt het concept toe aan je invoer. Je kunt het daar bewerken en zelf versturen.`, value: draft(content) })
+      const value = await ui.dialog.prompt({ title: "Concept voor de hoofdchat", description: `${cut(subject, 92)}\nEnter voegt het concept toe aan je invoer. Je kunt het daar bewerken en zelf versturen.`, value: plain(text) })
       if (!value?.trim() || !here(k)) return
       ui.panel.close()
       // The host gives focus back to the editor after closing the dialog and panel. Only append to a normal chat prompt.
@@ -222,8 +219,14 @@ export function createExplorer(context: Plugin.Context, state: () => Sidebar | u
         void ui.dialog.alert({ title: "Geen vrije chatinvoer · kopieer je concept", message: plain(value) })
       })
     }
+    const asDraft = async (content?: Answer | Picture) => {
+      if (!content || ("selection" in content && (pending() || content.error || !content.facts))) return
+      const option = "selection" in content && content.diagram?.options[content.option]
+      const subject = "selection" in content ? (option ? `${String.fromCharCode(65 + content.option)} · ${option.label}` : caption(content)) : content.question
+      await editDraft(subject, draft(content))
+    }
     return {
-      panel, page, picture, answer, ask, visual, scope, lens, focus, fromAnswer, asDraft, choose,
+      panel, page, picture, answer, ask, visual, scope, lens, focus, fromAnswer, asDraft, editDraft, choose,
       cancel: () => update({ pending: undefined }),
       reset: () => update({ history: [], index: -1, pending: undefined, error: undefined, picture: newPicture(), back: [] }),
       history: (step: number) => update({ index: Math.max(0, Math.min(panel().history.length - 1, panel().index + step)) }),

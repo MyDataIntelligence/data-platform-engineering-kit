@@ -114,6 +114,7 @@ export const commands: Record<string, CommandFn> = {
   policy: lazy(() => import("./commands/policy.js")),
   library: lazy(() => import("./commands/library.js")),
   test: lazy(() => import("./commands/test.js")),
+  deploy: lazy(() => import("./commands/deploy.js")),
   preflight: lazy(() => import("./commands/preflight.js")),
   legacy: lazy(() => import("./commands/legacy.js")),
   fix: lazy(() => import("./commands/fix.js")),
@@ -360,7 +361,7 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
   }
   // global flags: --verbose logs the real git/REST calls; --dry-run prints the writes it would do and skips them
   // `chats close-idle --dry-run` ends no process itself: the global dry run only skips REST and git writes
-  const ownDryRun = name === "fabric" || name === "dbt" || name === "preflight" || name === "legacy" || name === "doctor" || name === "speed" || name === "chats" || (name === "pr" && rest[0] === "create") || (name === "story" && (await import("./commands/story-flow.js")).STORY_FLOW_SUBS.includes(rest[0]));
+  const ownDryRun = name === "deploy" || name === "fabric" || name === "dbt" || name === "preflight" || name === "legacy" || name === "doctor" || name === "speed" || name === "chats" || (name === "pr" && rest[0] === "create") || (name === "story" && (await import("./commands/story-flow.js")).STORY_FLOW_SUBS.includes(rest[0]));
   const verbose = rest.includes("--verbose");
   const dryRun = rest.includes("--dry-run");
   // --fresh: read Azure DevOps live, skip the short cache of repeated reads (adoCache.ts)
@@ -384,8 +385,9 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
   const simulated = (l: string) => l.split("\n").map((x) => (x.trim() ? `  (simulated) ${x}` : x)).join("\n");
   const base: Ctx = dryRun && !ownDryRun && !json ? { ...ctx, out: (l) => ctx.out(simulated(l)) } : ctx;
   const run: Ctx = { ...base, out: (l) => (outLines.push(l), base.out(l)) };
-  const journal = !ctx.poll && isJournaled(name, args) && !wantsAllRepos(name, args);
-  setAdoCacheMode(prTests || rest.includes("--fresh") ? "off" : isJournaled(name, args) ? "stable" : "all");
+  const journal = name !== "deploy" && !ctx.poll && isJournaled(name, args) && !wantsAllRepos(name, args);
+  const exactRefs = name === "pipeline" && (args[0] === "refs" || args[0] === "run" && args.some(a => /^--(?:expect-refs|repo-ref)(?:=|$)/.test(a)));
+  setAdoCacheMode(name === "deploy" || exactRefs || args.some(a => /^--deploy(?:=|$)/.test(a)) || prTests || rest.includes("--fresh") ? "off" : isJournaled(name, args) ? "stable" : "all");
   // --fresh also asks az again when it gave no token a moment ago (that answer is otherwise remembered for 10 minutes)
   if (rest.includes("--fresh")) (await import("./lib/auth.js")).forgetAzFailures();
   const keep = (ok: boolean, err = "") => {
@@ -410,7 +412,7 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
     const off = dryRun ? undefined : (await import("./lib/chatMode.js")).offNote(ctx, name, args);
     if (off) ctx.err(off);
     if (!dryRun && !off) await preferenceNotice(ctx, name, args);
-    if (dryRun && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "speed" && name !== "preflight" && name !== "chats") dryNote(`dry-run: ${planned} planned write(s), nothing was changed`);
+    if (dryRun && name !== "deploy" && name !== "fabric" && name !== "dbt" && name !== "doctor" && name !== "speed" && name !== "preflight" && name !== "chats") dryNote(`dry-run: ${planned} planned write(s), nothing was changed`);
     return 0;
   } catch (e) {
     if (dryRun && planned > 0) {

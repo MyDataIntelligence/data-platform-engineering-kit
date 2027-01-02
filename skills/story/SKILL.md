@@ -10,12 +10,12 @@ Preparing a story for development uses Start. “Begin aan”, “start” or �
 
 ## Steps
 ### Create ("maak een story", /story)
-1. `dpek story template --draft-file`. Keep the headings; title and prose in the team language. Built-in: say the team has none. Check the source.
-2. Write the draft there (file tool, no heredoc). Keep headings and order. Fill every section from the request. Use the template sentence, active verbs, 2+ testable bullets and the team's word for empty fields.
+1. `dpek story template --draft-file`. Check source. Use team language. Built-in? Say so.
+2. Draft there (file tool, no heredoc). Keep ordered headings. Fill every section from the request. Use the template sentence, active verbs, 2+ testable bullets and the team's word for empty fields.
 3. `dpek story create --title "<short title>" --body-file <draft file>`. Another project: `--project <p>` (unsure: `dpek devops projects`, ask). A bug or task: `dpek workitem create --type Bug --title "..." --body-file bug.md [--parent 123]`. Report id and link. Continue only if asked.
 
 ### Refine ("verfijn 123", /refine)
-Comment only? `dpek workitem comment --id 123 --text-file c.md`. Return link. Leave fields alone.
+Comment only? `dpek workitem comment --id 123 --text-file c.md`. Link only.
 
 `dpek story show --id 123 --draft-file`. Create the new draft at that exact path. Keep each `## ` heading. Turn known facts into verifiable criteria as bullets. Keep the scope from the title and description. List missing details as open points. Never invent requirements. "direct", "zet het er meteen in": apply at once; "vragen", "met vragen", "interactief": [vragen](references/vragen.md); else [preview](references/details.md) with `--dry-run`. Show all sections and destinations for one approval. `dpek story refine --id 123 --body-file <file> [--rev N]`; one line: link, changed sections; stop. Template "nu-straks build-up": [nu-straks](references/nu-straks.md).
 
@@ -26,7 +26,7 @@ Start alone sets branch, link and state. Use `dpek story start --id 123` (`--rep
 Not merged: `dpek pr checks --pr 42`; merge on request: `dpek pr complete --pr 42 --auto --squash` (`--keep-branch` if asked). Then `dpek story finish --id 123 --dry-run`, then without it (`--repos a,b`). Report removals, kept branches, reasons and state per repo. Never force, delete by hand or discard changes.
 
 ### Run end to end ("pak story 123 op")
-[Intake](references/run.md). Follow `dpek prompt render story-run --id 123`. Resume: `dpek status`; id only: `dpek story recall --id N`. No destructive git, merges, completing PRs or changing pipelines.
+[Intake](references/run.md). Follow `dpek prompt render story-run --id 123`. Resume: `dpek status`; id only: `dpek story recall --id N`. No destructive git or PR completion. Requested pipeline work? Use `pipeline` for advice, refs and validation.
 
 ### Transcripts, notes
 [voice-notes](references/voice-notes.md)
@@ -37,4 +37,4 @@ Fields, templates, branch, links and state follow [team settings](references/det
 ## If it fails
 `dpek doctor`, quote error, see [details](references/details.md). Never invent ids or links.
 
-End with results, no question.
+Results only.

@@ -73,6 +73,8 @@ All 8 infrastructure failures across the three releases remain in the attempt co
 
 ## What changed for users?
 
+**CLI and OpenCode 1.8.0, VS Code 1.2.0.** [Preview a feature deployment](docs/deploy.md), choose local or online delivery before pushing, and reopen the same run in either editor. Local CI lists what it checked and what still needs Azure. [Inspect or change the pipeline branches](docs/deploy.md#check-the-branches) and get improvement suggestions for a YAML file, a story or a PR. See the [release notes](docs/releases/1.8.0.md).
+
 **CLI 1.7.7.** Use `dpek pr changes --pr 42 --tests` to see the changed files and suggested tests in one step. You still run the tests yourself. The combined command took [309 ms instead of 437 ms](docs/benchmarks/pr-tests/README.md) on average. With 25 ms per simulated request, [loading feedback](docs/benchmarks/pr-reads/README.md) took 14–33% less time. The CLI also stopped before contacting the service in [all ten cases with ambiguous PR options](docs/benchmarks/pr-choices/README.md).
 
 Across [14 broader workflows](docs/benchmarks/1.7.7/README.md), the average changed little from 1.7.6 (+0.2% time) and was 2.8% slower than 1.4.0. These measurements cover the CLI with simulated services. The agent comparison above measures a separate experiment.
@@ -89,9 +91,11 @@ After `dpek skills install --client opencode`, restart OpenCode. Click the statu
 to review the work. The sidebar links to the story, PR and pipeline run. Click a criterion to see its evidence.
 Click **Chatbudget** or use `/dpek-budget` to change a limit without losing the first reading. Use `/dpek-nieuw`
 for an empty tab and `/dpek-verder` to continue with a summary.
-[Stop, resume or transfer a conversation](docs/releases/1.7.7.md#het-overzicht-in-opencode-2).
+[Stop, resume or transfer a conversation](docs/releases/1.8.0.md#het-overzicht-in-opencode-2).
 
 ## Check scope and delivery
+
+Start with `dpek deploy --dry-run` on your feature branch. Check the YAML route, pinned revisions, scripts, target and write steps. `dpek deploy pipelines` lists alternative entry points. `dpek pipeline advise --all` also works outside a deployment. See [CI, deployment and branch selection](docs/deploy.md).
 
 Use `dpek impact --scope --no-new` to check a file limit and `dpek impact --references` to find YAML paths left
 after a removal. Plan the requested evidence with `dpek criteria plan --id 123`. Verify an actual pipeline step with
@@ -101,7 +105,7 @@ and the post-merge list in `dpek pr show --pr 42 --after-merge`.
 Set a personal monthly reference with `dpek budget monthly 100`. Check the percentage with `dpek budget convert 5`.
 Only `dpek budget set --usd 5` sets a chat limit in this example. [How usage is measured](docs/how-it-works.md).
 
-See the [release notes](docs/releases/1.7.7.md) for examples.
+See the [release notes](docs/releases/1.8.0.md) for examples.
 
 ## Install
 

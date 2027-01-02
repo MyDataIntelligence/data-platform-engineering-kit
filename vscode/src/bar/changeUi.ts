@@ -8,6 +8,7 @@ import { configHome } from "../../../cli/src/lib/configHome";
 import { browseErrorOf, type BrowseError } from "./browse";
 import { addPending, agentConfigText, externalTerminal, helpTakesAgentFlag, opencodeLine, parseChangeStart, progressLines, removeStoppedCopy, startArgs, takePending, verifyArgs, workingCopyTask, type ChangeStartArg, type ChangeWhere } from "./change";
 import { cli, jsonOf } from "./runner";
+import { requireLocalPush } from "../deployPush";
 import { streamCli as streamCliOf, type Streamed } from "./searchAll";
 import { BAR_COMMANDS } from "./types";
 import { openPath } from "./window";
@@ -162,6 +163,7 @@ interface DiffJson {
   repo: string;
   branch: string;
   base: { branch: string; commit: string };
+  files?: { path: string }[];
 }
 
 export function registerChangeCommands(h: { reg: (id: string, f: (...a: any[]) => unknown) => void; log: (l: string) => void; changed: () => void }): void {
@@ -259,6 +261,8 @@ export function registerChangeCommands(h: { reg: (id: string, f: (...a: any[]) =
         cwdOf(),
       );
     try {
+      const d = await json<DiffJson>(["browse", "change", "diff", "--id", a.id], cwdOf());
+      await requireLocalPush(cli, cwdOf(), { project: d.project, repo: d.repo, branch: a.branch ?? d.branch, baseCommit: d.base.commit }, d.files?.map(f => f.path) ?? []);
       const out = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Pushing the change..." }, () => (a.message?.trim() ? withFile("message.txt", a.message, run) : run()) as Promise<unknown>);
       h.changed();
       return out;

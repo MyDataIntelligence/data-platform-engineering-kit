@@ -15,9 +15,8 @@ Record input and commit. Omit sensitive data. Keep short, safe output intact wit
 
 ### Preflight
 1. Offline: `dpek preflight`. Fix and rerun.
-2. Preview CD in the feature workspace (read only): `dpek preflight --plan`.
-3. Only on request: `dpek preflight --apply`, then test in the feature workspace. One step: `--step "<name>"`. Preview: `--dry-run`.
-Report failed steps with `|` lines. Log: `log:`.
+2. Feature CD? `dpek deploy --dry-run`, `dpek deploy validate`. CI? `dpek deploy ci --dry-run`. Report remaining server checks.
+3. Apply only on request. [Deploy](references/preflight.md). Verify target and result.
 
 ### Fabric
 After deploy, parallel only for independent items.

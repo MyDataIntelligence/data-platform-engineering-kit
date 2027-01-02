@@ -14,6 +14,7 @@ interface Step {
   with?: Record<string, unknown>;
 }
 interface Job {
+  defaults?: { run?: { "working-directory"?: string } };
   if?: string;
   needs?: string;
   permissions?: Record<string, string>;
@@ -99,14 +100,18 @@ describe("the ci workflow (.github/workflows/ci.yml)", () => {
     expect(windows.if).toBe("github.event_name == 'workflow_dispatch'");
     expect(runs(windows)).toContain("npm test -- --shard=${{ matrix.shard }}/3");
     expect(windows.strategy?.matrix.shard).toEqual([1, 2, 3]);
-    // the nightly run is the Windows suite only
+    const extension = ci.jobs["vscode-windows"];
+    expect(extension["runs-on"]).toBe("windows-latest");
+    expect(extension.if).toBe("github.event_name == 'workflow_dispatch'");
+    expect(extension.defaults?.run?.["working-directory"]).toBe("vscode");
+    expect(runs(extension)).toContain("npm run test:unit");
     for (const name of ["test", "tarball", "vscode"]) expect(ci.jobs[name].if).toBe("github.event_name != 'schedule'");
   });
 
   it("installs what the lock file says (npm ci), so a lock file out of step fails the pull request, not the release", () => {
     const installs = [...Object.values(ci.jobs), ...Object.values(tarball.jobs)].flatMap((job) => (job.steps ?? []).map((s) => s.run ?? "").filter((run) => /^npm (ci|install|i)\b/.test(run)));
-    // the CLI (test, windows, pack) without install scripts: none of its packages needs one; the extension (vscode) as before
-    expect(installs).toEqual(["npm ci --ignore-scripts", "npm ci --ignore-scripts", "npm ci", "npm ci --ignore-scripts"]);
+    // Both extension jobs install with the same lock file. The CLI needs no install scripts.
+    expect(installs).toEqual(["npm ci --ignore-scripts", "npm ci --ignore-scripts", "npm ci", "npm ci", "npm ci --ignore-scripts"]);
   });
 
   it("stops the run of an older push to the same pull request or branch", () => {

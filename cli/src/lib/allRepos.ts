@@ -220,6 +220,25 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
   }
   const json = rest.includes("--json");
   const commitPr = name === "commit" && rest.includes("--pr");
+  if ((creating || (name === "commit" && (commitPr || rest.includes("--push")))) && !trace.dryRun) {
+    const { pushCandidate, required, targetInfo } = await import("./deploy/push.js");
+    const options = creating ? (await import("../commands/pr.js")).parseCreateArgs(rest.slice(1)) :
+      (await import("../commands/commit.js")).parseCommitArgs(rest).values;
+    const targets = [];
+    for (const d of dirs) {
+      if (inputs ? !inputs.bodies.has(d.dir) : creating ? aheadOfTarget(d.dir, ctx, target) === 0 : changedFiles(d.dir) === 0) continue;
+      const planned = commitPr ? await (await import("./commit.js")).plannedFeature(d.dir, options.subject as string | undefined) : undefined;
+      const t = pushCandidate(d.dir, planned);
+      if (t) targets.push(targetInfo(t));
+    }
+    if (options.deploy === "cancel") {
+      ctx.out(json ? JSON.stringify({ cancelled: true, pushed: false, targets }) : "Cancelled. No repositories changed.");
+      return;
+    }
+    if (targets.length && (!["online", "local"].includes(String(options.deploy)) ||
+        (options.deploy === "local" && targets.some(t => options["confirm-workspace"] !== t.workspace))))
+      required(ctx, json, targets);
+  }
   // pipeline follow prints its verdict last; the router reads its lines from the end too
   const said = (lines: string[]) => (name === "pipeline" && sub === "follow" ? [...lines].reverse() : lines);
   // the repositories at the same time (at most parallelRepos; worktrees of one clone one after the other); the table keeps their order

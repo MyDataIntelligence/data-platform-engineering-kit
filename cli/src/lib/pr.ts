@@ -444,7 +444,9 @@ export async function createPr(ctx: Ctx, o: CreateOpts, reuse?: PrCreateReuse): 
   if (fit.overflow) requireYesComment(ctx);
   const scan = head && await sonarBeforePublish(ctx, { root, team, branch, head, target, previous: reuse?.sonar });
   if (head) checkPrSource(root, branch, head, reuse?.pushed);
+  if (!reuse?.source && head && ctx.deployment) await ctx.deployment.check(head);
   const pushed = reuse?.source ? reuse.pushed : await pushIfNeededAsync(root, branch, false, head, pushTarget);
+  if (!reuse?.source && pushed && head) await ctx.deployment?.confirm(head, true);
   checkPrSource(root, branch, expectedHead ?? "", pushed);
   // A standalone PR can run a long push hook between its first scan and the POST.
   if (head && scan && freshRefSha(root, scan.base) !== scan.targetSha) {

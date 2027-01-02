@@ -1,8 +1,10 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
 import { parse } from "yaml";
 import { DpekError } from "../errors.js";
 import { readUtf8 } from "../team.js";
+import { Conditional, compileMapping } from "./compile.js";
+import { expand, type ConditionState } from "./expr.js";
 
 /**
  * The steps of a pipeline YAML in the order the agent runs them: `steps:` at the top, under `jobs[]`, under a
@@ -48,6 +50,9 @@ export interface PipelineStep {
   cannot?: string;
   /** a `${{ if }}` / `${{ each }}` block: what it inserts is not known */
   expression?: boolean;
+  /** Apply needs the original task options and its own job's variables. */
+  raw?: Record<string, unknown>;
+  variables?: Record<string, string>;
 }
 
 export interface JobDoc {
@@ -68,12 +73,19 @@ function declared(doc: unknown): Record<string, unknown> {
   return {};
 }
 
-export function loadJob(sourceRoot: string, jobPath: string): JobDoc {
+export function loadJob(sourceRoot: string, jobPath: string, compile?: { parameters: Record<string, string>; variables: Record<string, string>; alias?: string }): JobDoc {
   const full = resolve(sourceRoot, jobPath);
   if (!existsSync(full)) throw new DpekError(`the pipeline YAML ${jobPath} is not in the source repository (${posix.basename(sourceRoot.replace(/\\/g, "/"))}); fix preflight.job in team.yaml (the job file may have moved)`);
   const out: JobDoc = { steps: [], variables: {}, notes: [] };
-  const seen: string[] = [];
+  const seen: string[] = [full];
+  const include = (abs: string, walk: (doc: unknown) => void) => {
+    if (seen.includes(abs) || seen.length >= 50) throw new DpekError(`template ${rel(abs)} includes itself or is too deeply nested`);
+    seen.push(abs);
+    try { walk(readDoc(abs)); } finally { seen.pop(); }
+  };
   const readDoc = (abs: string): unknown => {
+    const r = relative(realpathSync(sourceRoot), realpathSync(abs));
+    if (r.startsWith("..") || isAbsolute(r)) throw new DpekError(`pipeline YAML outside the source repository: ${rel(abs)}`);
     try {
       return parse(readUtf8(abs));
     } catch (e) {
@@ -82,11 +94,26 @@ export function loadJob(sourceRoot: string, jobPath: string): JobDoc {
   };
   const rel = (abs: string) => relative(sourceRoot, abs).replace(/\\/g, "/");
 
+  let vars: Record<string, string> = {};
+  const scoped = (fn: () => void) => {
+    const before = vars;
+    vars = { ...vars };
+    try { fn(); } finally { vars = before; }
+  };
+  const stateOf = (scope: ParamScope): ConditionState => {
+    const variable = (k: string) => ci(compile?.variables, k) ?? ci(vars, k);
+    const parameter = (k: string): string | undefined => paramIn(scope, k, (n) => ci(compile?.parameters, n), (text, parent) => {
+      const e = expand(text, { variable, parameter: stateOf(parent).parameter! });
+      return e.missing.length || e.cannot.length ? undefined : e.text;
+    });
+    return { succeeded: true, variable, parameter };
+  };
   const addVars = (v: unknown, file: string) => {
     const put = (k: string, val: unknown) => {
       const s = asStr(val);
       if (s === undefined || /^\s*\$\[/.test(s)) return; // a runtime expression ($[ dependencies... ]) is not known before the run
       out.variables[k] = s;
+      vars[k] = s;
     };
     if (isMap(v)) for (const [k, val] of Object.entries(v)) put(k, val);
     else if (Array.isArray(v))
@@ -103,7 +130,7 @@ export function loadJob(sourceRoot: string, jobPath: string): JobDoc {
     let p = t.trim();
     const at = p.lastIndexOf("@");
     if (at > 0) {
-      if (p.slice(at + 1).toLowerCase() !== "self") return { reason: `template from another repository (${p.slice(at + 1)})` };
+      if (p.slice(at + 1).toLowerCase() !== (compile?.alias ?? "self").toLowerCase()) return { reason: `template from another repository (${p.slice(at + 1)})` };
       p = p.slice(0, at);
       if (!p.startsWith("/")) p = `/${p}`;
     }
@@ -119,27 +146,50 @@ export function loadJob(sourceRoot: string, jobPath: string): JobDoc {
 
   const walkSteps = (steps: unknown, abs: string, scope: ParamScope) => {
     if (!Array.isArray(steps)) return;
+    const branch = compile && new Conditional(stateOf(scope), rel(abs));
     for (const s of steps) {
+      if (compile && !isMap(s)) throw new DpekError(`${rel(abs)}: expected a step mapping`);
       if (!isMap(s)) continue;
       const file = rel(abs);
       const keys = Object.keys(s);
       if (keys.length && keys.every((k) => k.trim().startsWith("${{"))) {
+        if (branch) {
+          for (const key of keys) {
+            if (!branch.include(key)) continue;
+            if (!Array.isArray(s[key])) throw new DpekError(`${file}: expected steps under ${key}`);
+            walkSteps(s[key], abs, scope);
+          }
+          continue;
+        }
         pushOther(keys[0].trim(), file, scope, "template expression cannot be evaluated", { expression: true });
         continue;
       }
+      branch?.end();
       if (typeof s.template === "string") {
         const t = templatePath(s.template, abs);
         if (!t.abs) {
           pushOther(`template ${s.template}`, file, scope, t.reason!, { expression: true });
           continue;
         }
-        if (seen.filter((x) => x === t.abs).length > 20) throw new DpekError(`template ${s.template} includes itself`);
-        seen.push(t.abs);
-        const doc = readDoc(t.abs);
-        walkSteps(isMap(doc) ? doc.steps : undefined, t.abs, { file: rel(t.abs), passed: isMap(s.parameters) ? s.parameters : {}, defaults: declared(doc), parent: scope });
+        const passed = isMap(s.parameters) ? s.parameters : {};
+        include(t.abs, (doc) => {
+          if (compile && (!isMap(doc) || !Array.isArray(doc.steps))) throw new DpekError(`${s.template}: expected a steps template`);
+          walkSteps(isMap(doc) ? doc.steps : undefined, t.abs!, { file: rel(t.abs!), passed: compile ? compileMapping(passed, stateOf(scope), file) : passed, defaults: declared(doc), parent: scope });
+        });
         continue;
       }
-      out.steps.push(stepOf(s, out.steps.length + 1, file, scope));
+      const step = stepOf(s, out.steps.length + 1, file, scope);
+      if (compile) {
+        step.raw = s;
+        step.variables = { ...vars };
+        if (step.checkout) {
+          const value = expand(step.checkout, { variable: stateOf(scope).variable, parameter: stateOf(scope).parameter! });
+          if (value.missing.length || value.cannot.length) throw new DpekError(`${file}: unresolved checkout ${step.checkout}`);
+          step.checkout = value.text;
+          if (!step.displayName) step.name = `Checkout ${value.text}`;
+        }
+      }
+      out.steps.push(step);
     }
   };
 
@@ -148,8 +198,7 @@ export function loadJob(sourceRoot: string, jobPath: string): JobDoc {
     if (typeof j.template === "string") {
       const t = templatePath(j.template, abs);
       if (!t.abs) return void out.notes.push(`${rel(abs)}: job ${j.template} not read (${t.reason})`);
-      const doc = readDoc(t.abs);
-      return walkContainer(doc, t.abs, { file: rel(t.abs), passed: isMap(j.parameters) ? j.parameters : {}, defaults: declared(doc), parent: scope });
+      return include(t.abs, (doc) => walkContainer(doc, t.abs!, { file: rel(t.abs!), passed: isMap(j.parameters) ? j.parameters : {}, defaults: declared(doc), parent: scope }));
     }
     addVars(j.variables, rel(abs));
     walkSteps(j.steps, abs, scope);
@@ -173,15 +222,16 @@ export function loadJob(sourceRoot: string, jobPath: string): JobDoc {
             out.notes.push(`${rel(abs)}: stage ${st.template} not read (${t.reason})`);
             continue;
           }
-          const d = readDoc(t.abs);
-          walkContainer(d, t.abs, { file: rel(t.abs), passed: isMap(st.parameters) ? st.parameters : {}, defaults: declared(d), parent: scope });
+          include(t.abs, (d) => scoped(() => walkContainer(d, t.abs!, { file: rel(t.abs!), passed: isMap(st.parameters) ? st.parameters : {}, defaults: declared(d), parent: scope })));
           continue;
         }
         if (!isMap(st)) continue;
-        addVars(st.variables, rel(abs));
-        if (Array.isArray(st.jobs)) for (const j of st.jobs) walkJob(j, abs, scope);
+        scoped(() => {
+          addVars(st.variables, rel(abs));
+          if (Array.isArray(st.jobs)) for (const j of st.jobs) scoped(() => walkJob(j, abs, scope));
+        });
       }
-    if (Array.isArray(doc.jobs)) for (const j of doc.jobs) walkJob(j, abs, scope);
+    if (Array.isArray(doc.jobs)) for (const j of doc.jobs) scoped(() => walkJob(j, abs, scope));
     walkSteps(doc.steps, abs, scope);
   };
 

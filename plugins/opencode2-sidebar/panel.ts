@@ -1,8 +1,8 @@
 // In-memory side questions and pictures. The only model call is session.generate, never a tool or a main-chat message.
 import { cut, fence, firstJson, type Action, type Sidebar } from "./view.ts"
 
-export type Page = "werk" | "btw" | "visual" | "meer"
-export const pages: Record<Page, string> = { werk: "Werk", btw: "Tussendoor", visual: "Visualiseer", meer: "Meer" }
+export type Page = "werk" | "btw" | "visual" | "meer" | "deploy"
+export const pages: Record<Page, string> = { werk: "Werk", btw: "Tussendoor", visual: "Visualiseer", meer: "Meer", deploy: "Deploy" }
 export const scopes = { solution: "Oplossing", item: "Onderdeel", repo: "Hele repo", chain: "Meerdere repo’s" }
 export const views = { overview: "Overzicht", delta: "Voor en na", options: "Opties vergelijken" }
 export type Lens = keyof typeof views

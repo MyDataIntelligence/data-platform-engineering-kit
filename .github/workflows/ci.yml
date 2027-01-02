@@ -49,6 +49,22 @@ jobs:
       - run: npm run build
       - run: npm test -- --shard=${{ matrix.shard }}/3 --reporter=github-actions
 
+  # Include the extension's native Windows shell, cancellation and path tests
+  # when someone explicitly requests the full Windows suite.
+  vscode-windows:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults: { run: { working-directory: vscode, shell: cmd } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run test:unit
+
   vscode:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest

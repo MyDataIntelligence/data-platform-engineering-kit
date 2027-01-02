@@ -9,6 +9,8 @@ produces: A proposal per part; the user picks what is applied.
 Refine {{story.type}} #{{story.id}} {{story.title}}. Write nothing to Azure DevOps.
 
 ## Do
+Azure Pipelines story? Use the `pipeline` skill. Inspect calling YAML, templates, triggers and refs with `dpek pipeline refs --file <yaml>` and `dpek pipeline advise --file <yaml>`. Explain each relevant benefit, trade-off and check.
+
 1. `dpek stories refine-ask --id {{story.id}}`: the answer has `proposalFile`, the gaps and the current sections. Do not
    read the story again.
 2. Write a `## <heading>` from the team template per part you would change, and `## Tasks` with one `- <task>` line per

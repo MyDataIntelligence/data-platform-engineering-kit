@@ -1,5 +1,6 @@
 import { actionsFor, primaryActionId } from "./actions";
 import { setChip } from "./repoSetModel";
+import type { DeployBadge } from "./deployModel";
 import { checksIcon, checksTone, fabricLabel, fabricTone, short, UNREACHED, type BarError, type BarModel, type Tone } from "./model";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -29,7 +30,12 @@ const chip = (o: ChipOpts) =>
 
 const sep = `<span class="bar-separator"></span>`;
 
-/** The first chip: a local action, so it is there even when the status cannot be read (no Azure DevOps remote, not a repository). */
+const deployChip = (badge?: DeployBadge) => badge ? chip({ ...badge, id: "deploy" }) : "";
+const deployDetail = (badge?: DeployBadge) => badge
+  ? `<div class="deploy-detail ${style[badge.tone]}" role="status" aria-live="polite">${(badge.details ?? badge.title.split("\n")).map(line => `<div>${esc(line)}</div>`).join("")}</div>`
+  : "";
+
+/** A local action, also available when Azure DevOps is unavailable or the folder is outside Git. */
 const reposetChip = () =>
   chip({ tone: "run", icon: "repo-forked", label: "Worktree Sets", title: "New or open a worktree set (optionally for a story), or a recent one", id: "reposet" }) +
   `<span class="bar-zone" tabindex="0" role="button" data-act="chip" data-id="reposet" title="Open repositories on a branch"><i class="codicon codicon-chevron-down"></i></span>`;
@@ -66,6 +72,14 @@ html, body { margin:0; padding:0; background:var(--vscode-panel-background); }
   font-size:9px; line-height:13px; text-align:center; font-weight:700; box-sizing:border-box; }
 .grow { flex:1 1 auto; min-width:4px; }
 .bar-msg { color:var(--gold-fg); overflow:hidden; text-overflow:ellipsis; margin:0 6px; }
+.bar-row:has([data-id="deploy"]) { overflow-x:auto; scrollbar-width:thin; }
+[data-id="deploy"] { --run-fg:#7ba8ff; --bad-fg:#ff7681; --ok-fg:#78c680; --bar-hover:rgba(255,255,255,.03); }
+body.vscode-light [data-id="deploy"] { --run-fg:#1b5bcd; --ok-fg:#147132; --bad-fg:#b62036; --bar-hover:rgba(0,0,0,.03); }
+.deploy-detail { font-size:var(--vscode-font-size); color:var(--vscode-descriptionForeground); padding:4px 8px; overflow-wrap:anywhere; line-height:1.55; }
+.deploy-detail > :first-child { color:var(--vscode-foreground); font-weight:600; }
+.deploy-detail.failure > :nth-child(2) { color:var(--vscode-errorForeground); margin-bottom:4px; }
+body.vscode-light .deploy-detail.failure > :nth-child(2) { color:#b62036; }
+@media (max-height:48px) { .deploy-detail { display:none; } }
 `;
 
 const SCRIPT = `
@@ -86,19 +100,20 @@ function preferencesChip(p: BarModel["preferences"]): string {
     title: ["Persoonlijke voorkeuren", label, p && p.active.length + " actief", p?.mode === "off" ? "leren uit" : ""].filter(Boolean).join(" · ") });
 }
 
-export function renderError(err: BarError, preferences?: BarModel["preferences"]): string {
+export function renderError(err: BarError, preferences?: BarModel["preferences"], badge?: DeployBadge): string {
   const fix = err.kind === "missing" || err.kind === "old";
   // not a repository is nothing to warn about
   const calm = err.kind === "no-repo";
-  return `<div class="bar-row">${reposetChip()}${sep}${fix ? "" : preferencesChip(preferences)}<span class="bar-chip style-${calm ? "neutral wide" : "gold"}" title="${esc(err.message)}"><i class="codicon codicon-${calm ? "info" : "warning"}"></i><span class="lbl">${esc(short(err.message, 90))}</span></span>${fix ? chip({ tone: "run", icon: "copy", label: "Install command", title: "Copy: npm i -g data-platform-engineering-kit", id: "installHelp" }) : ""}${tail}</div>`;
+  return `<div class="bar-row">${deployChip(badge)}${reposetChip()}${sep}${fix ? "" : preferencesChip(preferences)}<span class="bar-chip style-${calm ? "neutral wide" : "gold"}" title="${esc(err.message)}"><i class="codicon codicon-${calm ? "info" : "warning"}"></i><span class="lbl">${esc(short(err.message, 90))}</span></span>${fix ? chip({ tone: "run", icon: "copy", label: "Install command", title: "Copy: npm i -g data-platform-engineering-kit", id: "installHelp" }) : ""}${tail}</div>${deployDetail(badge)}`;
 }
 
 /** The whole strip. */
-export function renderBody(m: BarModel, _now: number = Date.now()): string {
+export function renderBody(m: BarModel, _now: number = Date.now(), badge?: DeployBadge): string {
   const primary = primaryActionId(m);
   const main = primary ? actionsFor(m)[0] : undefined;
   const out: string[] = [];
-  // the first chip: several repositories on one branch at once (a local action, not a chat action)
+  // Keep the first action reachable in a narrow panel. Tab follows the same order as the chips.
+  out.push(deployChip(badge));
   out.push(reposetChip());
   out.push(sep);
   // no chat action is next (Azure DevOps was not reached): the main button reads again
@@ -127,11 +142,20 @@ export function renderBody(m: BarModel, _now: number = Date.now()): string {
   if (m.preferences) out.push(preferencesChip(m.preferences));
   if (m.events.length) out.push(chip({ tone: "muted", icon: "bell", badge: m.events.length, title: m.events.slice(0, 3).map((e) => e.message).join("\n"), id: "events", square: true }));
   if (m.warnings.length) out.push(chip({ tone: "warn", icon: "warning", title: m.warnings.join("\n"), id: "warnings", square: true }));
-  return `<div class="bar-row">${out.join("")}${tail}</div>`;
+  return `<div class="bar-row">${out.join("")}${tail}</div>${deployDetail(badge)}`;
 }
 
 export function renderPage(body: string, nonce: string, cspSource: string, codiconCss: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; font-src ${cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${codiconCss}"><style nonce="${nonce}">${CSS}</style></head><body><div id="app">${body}</div><script nonce="${nonce}">${SCRIPT}
-window.addEventListener('message', (e) => { if (e.data && e.data.type === 'render') document.getElementById('app').innerHTML = e.data.html; });
+window.addEventListener('message', (e) => {
+  if (e.data && e.data.type === 'render') {
+    const active = document.activeElement?.dataset.id;
+    const scroll = document.querySelector('.bar-row')?.scrollLeft;
+    document.getElementById('app').innerHTML = e.data.html;
+    const row = document.querySelector('.bar-row');
+    if (row && scroll) row.scrollLeft = scroll;
+    if (active) Array.from(document.querySelectorAll('[data-id]')).find(el => el.dataset.id === active)?.focus();
+  }
+});
 </script></body></html>`;
 }
