@@ -1,0 +1,42 @@
+--- a/cli/src/router.ts
++++ b/cli/src/router.ts
+@@ -7 +7 @@
+-import { prPositional } from "./lib/cliargs.js";
++import { prPositional, wantsAllRepos } from "./lib/cliargs.js";
+@@ -11 +10,0 @@
+-import { runAllRepos, wantsAllRepos } from "./lib/allRepos.js";
+@@ -404 +403,2 @@
+-  const journal = name !== "deploy" && !ctx.poll && isJournaled(name, args) && !wantsAllRepos(name, args);
++  const allRepos = wantsAllRepos(name, args);
++  const journal = name !== "deploy" && !ctx.poll && isJournaled(name, args) && !allRepos;
+@@ -413 +413 @@
+-    if (wantsAllRepos(name, args)) await runAllRepos(name, args, run, registry);
++    if (allRepos) await (await import("./lib/allRepos.js")).runAllRepos(name, args, run, registry);
+--- a/cli/src/lib/allRepos.ts
++++ b/cli/src/lib/allRepos.ts
+@@ -19,11 +18,0 @@
+-
+-/** `--all-repos` is understood by these commands only (`search --all-repos` means something else). */
+-export function wantsAllRepos(name: string, args: string[]): boolean {
+-  if (!args.includes("--all-repos")) return false;
+-  const sub = args.find((a) => !a.startsWith("--"));
+-  if (name === "commit") return !args.includes("--preview");
+-  if (name === "status") return true;
+-  if (name === "pr") return sub === "create" || sub === "update";
+-  if (name === "pipeline") return sub === "follow";
+-  return false;
+-}
+--- a/cli/src/lib/cliargs.ts
++++ b/cli/src/lib/cliargs.ts
+@@ -11,0 +12,11 @@
++}
++
++/** `--all-repos` is understood by these commands only (`search --all-repos` means something else). */
++export function wantsAllRepos(name: string, args: string[]): boolean {
++  if (!args.includes("--all-repos")) return false;
++  const sub = args.find((a) => !a.startsWith("--"));
++  if (name === "commit") return !args.includes("--preview");
++  if (name === "status") return true;
++  if (name === "pr") return sub === "create" || sub === "update";
++  if (name === "pipeline") return sub === "follow";
++  return false;
