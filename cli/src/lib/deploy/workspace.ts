@@ -3,10 +3,10 @@ import { FabricIdentity, RESOURCES, tokenClaims } from "../fabric-auth.js";
 import { branchWorkspace } from "../fabric-diag.js";
 import { FabricClient, fabricWorkspaces } from "../fabric.js";
 import { refuseNeverTouch } from "../never-touch.js";
-import { connections, items } from "./bindings.js";
+import { connections, endpoints, items } from "./bindings.js";
 import { fail, guardTarget, hash, uuid, type Target } from "./model.js";
 import type { Action } from "./operations.js";
-import type { Vars } from "./pipeline.js";
+import { valueOf, type Vars } from "./pipeline.js";
 
 export function checkConnection(t: Target, data: any) {
   const g = data?.gitProviderDetails;
@@ -27,20 +27,59 @@ function unique(list: Named[], name: string, label: string) {
   return matches[0].id;
 }
 
+function normalizeConnectionKey(key: string) {
+  const role = connections[key];
+  if (role === "notebook" || role?.startsWith("sql_")) return key;
+  if (role === "pipeline") return "PIPELINE_CONN_ID";
+  if (role === "copyjob") return "COPY_JOB_CONNECTION_ID";
+  if (role === "dbt") return "DBT_CONN_ID";
+  fail(`Unsupported connection binding ${key}`);
+}
+
+export function resolveConnectionNames(key: string, repo: string, branch?: string) {
+  const role = connections[key];
+  if (role === "notebook") return [`notebook_connection_${repo}_test`, `notebook_conn_${repo}_test`];
+  if (role?.startsWith("sql_")) {
+    const suffix = branch?.split("/").at(-1)?.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "");
+    if (!suffix || !branch?.startsWith("feature/")) fail("Missing feature branch for SQL connection");
+    return [`sql_lh_conn_${repo}_${suffix}_${role.slice(4)}`];
+  }
+  if (role === "pipeline") return [`pipeline_conn_${repo}_test`, `pipeline_connection_${repo}_test`];
+  if (role === "copyjob") return [`copyjob_conn_${repo}_test`];
+  if (role === "dbt") return [`dbt_conn_${repo}_test`, `dbt_connection_${repo}_test`];
+  fail(`Unsupported connection binding ${key}`);
+}
+
+function selectConnectionId(list: Named[], names: string[], label: string) {
+  for (const name of names) {
+    const matches = list.filter(item => item.displayName === name);
+    if (matches.length > 1 || (matches.length === 1 && !uuid.test(matches[0].id)))
+      fail(`Expected one visible ${label} named ${name}. Found ${matches.length}. Check access and duplicate names before deploying.`);
+    if (matches.length === 1) return matches[0].id;
+  }
+  fail(`Expected one visible ${label} named ${names[0]}. Found 0. Check access and duplicate names before deploying.`);
+}
+
 /** Never provision, reconnect or initialise Git from a local run. Resolve and compare again before each write. */
 export class Workspace {
   private readonly auth: FabricIdentity;
   private readonly client: FabricClient;
   private readonly required: Set<string>;
   private readonly connectionIds: Vars = {};
+  private readonly skipLakehouses: Set<string>;
   user?: string;
   id?: string;
-  constructor(private readonly ctx: Ctx, private readonly t: Target, actions: Action[]) {
-    this.required = new Set(actions.flatMap(a => Object.keys(a.source.env)));
+  constructor(private readonly ctx: Ctx, private readonly t: Target, actions: Action[], skipLakehouses: string[] = []) {
+    this.skipLakehouses = new Set(skipLakehouses.map(name => name.toLowerCase()));
+    this.required = new Set(actions.flatMap(a => Object.keys(a.source.env)).map(key => key.toUpperCase()).filter(key => !this.isSkippedLakehouseVariable(key)));
     this.auth = new FabricIdentity({ env: ctx.env, fetch: ctx.fetch, exec: ctx.exec, now: ctx.now, tokenCache: ctx.tokenCache });
     if (this.auth.resolve().kind !== "user" || ctx.env.DPEK_ONELAKE_TOKEN) fail("Use a personal Azure CLI login for local deployment. Clear service principal and token overrides.");
     const get = Object.assign(async () => "Bearer " + await this.token("fabric"), { invalidate: () => this.auth.provider("fabric").invalidate?.() });
     this.client = new FabricClient(get, ctx.fetch);
+  }
+
+  private isSkippedLakehouseVariable(key: string) {
+    return [...(this.skipLakehouses ?? [])].some(name => key.toLowerCase().split("_").includes(name));
   }
 
   async token(aud: "fabric" | "storage"): Promise<string> {
@@ -63,7 +102,7 @@ export class Workspace {
     const t = this.t;
     guardTarget(t);
     const list = await this.client.workspaces();
-    const own = branchWorkspace(list, t.branch, ["Fabric " + t.repo], w => w.displayName);
+    const own = branchWorkspace(list, t.branch, [t.repo], w => w.displayName);
     if (!own || own.displayName !== t.workspace || !uuid.test(own.id) || own.type !== "Workspace")
       fail(`No unique, visible feature workspace named ${t.workspace}. Check access or use authorised online provisioning. Nothing was created.`);
     refuseNeverTouch(own.id);
@@ -76,12 +115,12 @@ export class Workspace {
     checkConnection(t, info.data);
     this.id = own.id;
     if (this.required.has("ONELAKE_STORAGE_TOKEN")) await this.token("storage");
-    const keys = Object.keys(connections).filter(k => this.required.has(k));
+    const keys = Object.keys(connections).filter(k => this.required.has(k.toUpperCase()));
     if (keys.length) {
       const visible = await this.client.list<Named>("/connections");
-      for (const key of keys) {
-        const name = `${connections[key]}_connection_${t.repo}_test`;
-        const id = unique(visible, name, connections[key] + " connection");
+      const roles = new Set(keys.filter(key => !this.isSkippedLakehouseVariable(key)).map(key => normalizeConnectionKey(key)));
+      for (const key of roles) {
+        const id = selectConnectionId(visible, resolveConnectionNames(key, t.repo, t.branch), connections[key] + " connection");
         if (this.connectionIds[key] && this.connectionIds[key] !== id) fail(`${key} changed during deployment`);
         this.connectionIds[key] = id;
       }
@@ -89,13 +128,40 @@ export class Workspace {
     return own.id;
   }
 
+  getConnectionBindings(): Vars {
+    if (!this.id) fail("Verify the selected workspace before using its connection bindings");
+    const bindings: Vars = {};
+    for (const [key] of Object.entries(connections)) {
+      if (this.isSkippedLakehouseVariable(key)) continue;
+      const id = this.connectionIds[normalizeConnectionKey(key)];
+      if (id) bindings[key] = id;
+    }
+    return { ...bindings };
+  }
+
   async verifyIds(vars: Vars) {
-    if (!this.id || vars.WORKSPACE_ID !== this.id) fail("Missing verified workspace ID");
-    for (const [k, id] of Object.entries(this.connectionIds)) if (vars[k] !== id) fail(`${k} does not match the selected connection`);
+    if (!this.id || valueOf(vars, "WORKSPACE_ID") !== this.id) fail("Missing verified workspace ID");
+    for (const [key, id] of Object.entries(this.getConnectionBindings())) {
+      const actual = valueOf(vars, key);
+      // Require the canonical output and reject any conflicting alias supplied by the pipeline.
+      if ((key === normalizeConnectionKey(key) || actual !== undefined) && actual !== id)
+        fail(`${key} does not match the selected connection`);
+    }
     const root = `/workspaces/${this.id}`;
     const visible = await this.client.list<Named>(root + "/items");
     const folders = await this.client.list<Named>(root + "/folders");
+    const needed = Object.entries(endpoints).filter(([key]) => !this.isSkippedLakehouseVariable(key) && (this.required.has(key) || vars[key]));
+    if (needed.length) {
+      const lakes = await this.client.list<Named & { properties?: { sqlEndpointProperties?: { id?: string } } }>(root + "/lakehouses");
+      for (const [key, name] of needed) {
+        const lakeId = unique(lakes, name, "Lakehouse");
+        const endpoint = lakes.find(lake => lake.id === lakeId)?.properties?.sqlEndpointProperties?.id;
+        if (lakeId !== vars[`LH_${name.toUpperCase()}_ID`] || !endpoint || !uuid.test(endpoint) || endpoint !== vars[key])
+          fail(`Missing or inconsistent ${key} in the selected workspace`);
+      }
+    }
     for (const [key, name] of Object.entries(items)) {
+      if (this.isSkippedLakehouseVariable(key)) continue;
       if (!this.required.has(key) && !vars[key]) continue;
       const type = key.endsWith("_FOLDER_ID") ? "Folder" : key.startsWith("PL_") ? "DataPipeline" : "Lakehouse";
       const all = type === "Folder" ? folders : visible.filter(x => x.type === type);

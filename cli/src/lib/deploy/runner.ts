@@ -35,6 +35,7 @@ export interface Start {
   previous?: Run;
   acknowledged?: boolean;
   confirm?: string;
+  skipLakehouses?: string[];
 }
 
 export function checkPartial(t: Target, acknowledged?: boolean, env?: NodeJS.ProcessEnv) {
@@ -55,8 +56,10 @@ export async function launch(ctx: Ctx, t: Target, rev: Revision, o: Start): Prom
   const old = o.previous;
   const id = randomUUID();
   const dir = runDir(t.root, id);
+  const skipLakehouses = o.skipLakehouses ?? old?.skipLakehouses;
   const run: Run = { ...newPlan(t, rev, o.yaml ?? old?.yaml), id, key: t.key, mode: o.mode, source: o.source, head: rev.head, tree: rev.tree,
     overrides: o.overrides ?? old?.overrides, expectedRefs: o.expectedRefs ?? old?.expectedRefs,
+    skipLakehouses: skipLakehouses?.length ? [...new Set(skipLakehouses.map(name => name.trim().toLowerCase()))].sort() : undefined,
     expectedScope: o.expectedScope ?? old?.expectedScope,
     state: "queued", started: iso(), user: hash(ctx.env.USER ?? ctx.env.USERNAME ?? "local"), log: inside(dir, "output.log"),
     definition: o.definition ?? old?.pipeline?.definition ?? old?.definition, retryOf: old?.id, pushed: o.pushed, targetBranch: o.targetBranch ?? old?.targetBranch,
@@ -135,6 +138,21 @@ function unchanged(prepared: Prepared) {
 async function adapter(action: Action, prepared: Prepared, live: Live | undefined, events: Events) {
   const { job } = prepared;
   switch (action.op) {
+    case "manualPublication":
+      events.log("Manual feature publication after read-only initial deployment check.");
+      break;
+    case "wheel":
+      if (!job.wheel) fail("Missing snapshot wheel");
+      events.log(`Pinned snapshot wheel ${job.wheel.file}: ${job.wheel.sha256}`);
+      break;
+    case "localArtifact": {
+      const profiles = (action.source.raw?.inputs as Record<string, unknown>)?.artifact === "dbt-local-profiles-$(Build.BuildId)";
+      const path = profiles ? inside(job.dir, "tmp", "local-artifacts", "dbt-local-profiles") : inside(job.consumer.dir, "parameter.yml");
+      const stat = lstatSync(path);
+      if (profiles ? !stat.isDirectory() : !stat.isFile() || !stat.size) fail("Missing local artifact");
+      events.log("Verified private output for this run; not uploaded to Azure DevOps.");
+      break;
+    }
     case "environment":
       job.vars.FABRIC_ENVIRONMENT_NAME = environmentName(job.consumer.dir);
       break;
@@ -177,6 +195,23 @@ export async function execute(ctx: Ctx, t: Target, prepared: Prepared, run: Run,
       step.status = "skipped";
       step.reason = "Validation only";
       continue;
+    }
+    if (op === "sync_template_utils.py" && job.vars.PUBLISH_FABRIC_ITEMS === "TRUE") {
+      if (!live) {
+        step.status = "skipped";
+        step.reason = "Offline validation uses the consumer utils; fork ownership is checked before publication";
+        continue;
+      }
+      const client = live.api.client;
+      const repo = await client.get(client.repoPath());
+      if (!repo?.id || repo.id !== run.pipeline?.repositoryId || repo.name !== t.repo) fail("Cannot verify utility ownership for this repository");
+      if (!repo.parentRepository && repo.isFork !== true) {
+        step.status = "skipped";
+        step.reason = "Not a fork: keep repository-owned utilities";
+        continue;
+      }
+      if (!job.parent || repo.parentRepository?.name !== job.parent.name || repo.parentRepository?.project?.name !== job.parent.project)
+        fail("The verified fork parent differs from the utility template checkout");
     }
     run.current = step.index;
     step.status = "running";

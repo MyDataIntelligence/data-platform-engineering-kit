@@ -8,6 +8,7 @@ import type { Action } from "./operations.js";
 import type { Job, Vars } from "./pipeline.js";
 import { systemEnv } from "./runtime.js";
 import type { Workspace } from "./workspace.js";
+import { verifySnapshotWheel } from "./wheel.js";
 
 /** Defence in depth for reviewed scripts, not a sandbox. Only the shared checkout and
  * the declared helper path are import roots. No inherited job token or Azure client credentials. */
@@ -54,6 +55,23 @@ if op == "create_update_ddl.py":
             raise RuntimeError("The Livy response belongs to a different batch. Check the submitted job before retrying.")
         return result
     livy_batch.get_livy_batch = checked_get
+if op == "publish_all_items.py" and os.environ.get("DPEK_LOCAL_SKIP_LAKEHOUSES"):
+    import fabric_cicd, re
+    skipped = [name.strip().lower() for name in os.environ["DPEK_LOCAL_SKIP_LAKEHOUSES"].split(",") if name.strip()]
+    original_publish = fabric_cicd.publish_all_items
+    def publish_excluding_lakehouses(workspace, *args, **kwargs):
+        scoped = workspace.repository_items
+        for name in skipped:
+            matches = [(kind.lower(), item.lower().removesuffix(".lakehouse")) for kind, entries in scoped.items() for item in entries
+                       if item.lower().removesuffix(".lakehouse") == name]
+            if matches != [("lakehouse", name)]:
+                raise PermissionError("Skipped Lakehouse item is ambiguous or missing from the pinned repository")
+        patterns = [kwargs.get("item_name_exclude_regex"), *("(?i:^" + re.escape(name) + r"(?:\.Lakehouse)?$)" for name in skipped)]
+        patterns = [pattern for pattern in patterns if pattern]
+        kwargs["item_name_exclude_regex"] = "(?:" + ")|(?:".join(patterns) + ")"
+        print("DPEK: preserving skipped Lakehouse item(s): " + ", ".join(skipped))
+        return original_publish(workspace, *args, **kwargs)
+    fabric_cicd.publish_all_items = publish_excluding_lakehouses
 runpy.run_path(script, run_name="__main__")
 `;
 
@@ -153,7 +171,15 @@ export async function checkedPython(job: Job, step: Step, events: Events, file: 
 export async function executePython(env: NodeJS.ProcessEnv, python: string, job: Job, action: Action, events: Events, workspace?: Workspace) {
   const { step, op, script } = action;
   if (!script) fail("Missing reviewed script");
-  const b = bind(job, action, job.vars);
+  if (op === "configure_fabric_environment_libraries.py" || op === "publish_environment_package_to_onelake.py") {
+    verifySnapshotWheel(job);
+    if (op === "publish_environment_package_to_onelake.py") {
+      if (!workspace) fail("No verified source workspace for package upload");
+      await workspace.verifyIds(job.vars);
+    }
+  }
+  const actual = { ...job.vars, ...(workspace?.getConnectionBindings() ?? {}) };
+  const b = bind(job, action, actual);
   const local = systemEnv(env, inside(job.dir, "tmp"));
   local.PATH = dirname(python) + delimiter + local.PATH;
   for (const [k, v] of Object.entries(job.vars)) {

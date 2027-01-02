@@ -3,7 +3,7 @@ import { basename, join, resolve } from "node:path";
 import type { SetVariable } from "../preflight/vso.js";
 import { fail, inside, problem, uuid, type Plan } from "./model.js";
 import { environmentName, interpolator, type Action, type Op } from "./operations.js";
-import { featureStage, type Job, type Vars } from "./pipeline.js";
+import { featureStage, valueOf, type Job, type Vars } from "./pipeline.js";
 
 const maps: Partial<Record<Op, string>> = {
   "create_guid_map_environments.py": "GUID_MAP_ENVIRONMENTS",
@@ -14,13 +14,23 @@ const maps: Partial<Record<Op, string>> = {
   "create_guid_map_udfs.py": "GUID_MAP_UDFS",
   "merge_guid_maps.py": "GUID_MAP",
 };
-export const connections: Vars = { PIPELINE_CONNECTION_ID: "pipeline", COPY_JOB_CONNECTION_ID: "copyjob", DBT_CONNECTION_ID: "dbt" };
+const lakehouses = ["source", "raw", "transform", "output"];
+export const endpoints: Vars = Object.fromEntries(lakehouses.map(name => [`LH_${name.toUpperCase()}_SQL_ENDPOINT_ID`, name]));
+export const connections: Vars = {
+  NOTEBOOK_CONNECTION_ID: "notebook",
+  ...Object.fromEntries(lakehouses.map(name => [`SQL_LH_CONNECTION_${name.toUpperCase()}_ID`, `sql_${name}`])),
+  PIPELINE_CONN_ID: "pipeline", PIPELINE_CONNECTION_ID: "pipeline", COPY_JOB_CONNECTION_ID: "copyjob",
+  DBT_CONN_ID: "dbt", DBT_CONNECTION_ID: "dbt",
+};
 export const items: Vars = {
+  PL_API_INGEST_ID: "pl_api_ingest",
+  LH_SOURCE_ID: "source", LH_RAW_ID: "raw", LH_TRANSFORM_ID: "transform", LH_OUTPUT_ID: "output",
   LAKEHOUSE_SOURCE_ID: "source", LAKEHOUSE_RAW_ID: "raw", LAKEHOUSE_TRANSFORM_ID: "transform", LAKEHOUSE_OUTPUT_ID: "output",
   LH_ORCHESTRATION_ID: "lh_orchestration", PL_FILE_INGEST_ID: "pl_file_ingest", PL_PUB_LOAD_ID: "pl_pub_load", PL_SHORTCUT_INGEST_ID: "pl_shortcut_ingest",
   PIPELINES_FOLDER_ID: "pipelines", UTILS_FOLDER_ID: "utils", NOTEBOOKS_FOLDER_ID: "notebooks",
 };
-export const idKeys = [...Object.keys(items), ...Object.keys(connections)];
+export const idKeys = [...Object.keys(items), ...Object.keys(connections), ...Object.keys(endpoints)];
+export const skippedLakehouseVariable = (job: Job, key: string) => (job.skipLakehouses ?? []).some(name => key.toLowerCase().split("_").includes(name));
 export const artifactDir = (job: Job) => inside(job.dir, "ddl-payloads", featureStage);
 const eventParam = /^(FABRIC_ORCHESTRATION_EVENTHUB_CLIENT_(ID|SECRET)|TENANT_ID)$/i;
 
@@ -71,7 +81,7 @@ export function bind(job: Job, action: Action, actual: Vars) {
   const audiences: ("fabric" | "storage")[] = [];
   if (step.level === "adapter") return { cwd, args, env, audiences };
   for (const [key, raw] of Object.entries(s.env)) {
-    if (!/^[A-Z][A-Z_0-9]*$/.test(key) || /^(?:PATH|HOME|GIT_.*|AZURE_.*|PYTHON(?!PATH).*|LD_.*|NODE_.*|PIP_.*|HTTP.*PROXY|REQUESTS_.*|SSL_.*|BASH_ENV|COMSPEC)$/.test(key))
+    if ((!/^[A-Z][A-Z_0-9]*$/.test(key) && !["PIPELINE_conn_ID", "DBT_conn_ID"].includes(key)) || /^(?:PATH|HOME|GIT_.*|AZURE_.*|PYTHON(?!PATH).*|LD_.*|NODE_.*|PIP_.*|HTTP.*PROXY|REQUESTS_.*|SSL_.*|BASH_ENV|COMSPEC)$/.test(key))
       fail(`Unsupported process variable ${key}`);
     if (key === "SYSTEM_ACCESSTOKEN" && op === "detect" && raw === "$(System.AccessToken)") continue;
     if (op === "create" && eventParam.test(key)) {
@@ -86,22 +96,51 @@ export function bind(job: Job, action: Action, actual: Vars) {
       audiences.push(key === "ACCESS_TOKEN" ? "fabric" : "storage");
       continue;
     }
+    if (skippedLakehouseVariable(job, key)) {
+      if (op === "create_ddl_pipeline_artifacts.py" || op === "create") continue;
+      fail(`${step.name} depends on explicitly skipped Lakehouse variable ${key}`);
+    }
     if (/secret|credential|password|token|access_?key|^pat$/i.test(key) || /\$\([^)]*(token|secret|password)/i.test(raw)) fail(`Credential binding ${key} is not allowed`);
     const v = fill(raw);
     if (!v && !["FABRIC_ITEM_TYPES_IN_SCOPE"].includes(key)) fail(`Empty required input ${key}`);
-    if (["WORKSPACE", "WORKSPACE_ID", "PUSH_NEW_OBJECT_ID", "PUSH_OLD_OBJECT_ID", "NEW_FBW", "ENVIRONMENT", "ADO_REPO_NAME"].includes(key) && v !== vars[key])
+    if (["WORKSPACE", "WORKSPACE_ID", "PUSH_NEW_OBJECT_ID", "PUSH_OLD_OBJECT_ID", "NEW_FBW", "ENVIRONMENT", "ADO_REPO_NAME"].includes(key) && v !== valueOf(vars, key))
       fail(`${key} differs from the verified deployment target`);
     if (key === "FABRIC_CICD_ENVIRONMENT" && v !== "dev") fail("Only dev is supported locally");
     if (key === "FABRIC_REPOSITORY_DIRECTORY" && resolve(v) !== job.consumer.dir) fail("Publishing must use the consumer snapshot");
     if (key === "FABRIC_PARAMETER_FILE" && inside(job.consumer.dir, v) !== join(job.consumer.dir, "parameter.yml")) fail("Invalid parameter file");
-    if (key === "PYTHONPATH" && (inside(job.sources, v) === job.consumer.dir || !statSync(v).isDirectory() || !Object.values(job.dependencies ?? {}).includes(v))) fail("Invalid helper import path");
-    if (idKeys.includes(key) && v !== vars[key]) fail(`Unverified ${key}`);
+    if (key === "PYTHONPATH" && op === "create_guid_map_dbt_jobs.py" && resolve(v) === job.consumer.dir) continue; // Never import consumer code. The launcher supplies the shared root.
+    if (key === "PYTHONPATH") {
+      const path = inside(job.sources, v);
+      const canonicalize = (value: string) => {
+        const normalized = resolve(value);
+        return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+      };
+      const approved = [job.central.dir, ...Object.values(job.dependencies ?? {})].some(root => canonicalize(root) === canonicalize(path));
+      if (canonicalize(path) === canonicalize(job.consumer.dir) || !statSync(path).isDirectory() || !approved)
+        fail("Invalid helper import path");
+    }
+    const idKey = idKeys.find(name => name.toLowerCase() === key.toLowerCase());
+    if (idKey && v !== valueOf(vars, idKey)) fail(`Unverified ${key}`);
     if (key.startsWith("GUID_MAP")) parseMap(v, key);
-    env[key] = v;
+    env[key] = key === "PYTHONPATH" ? resolve(v) : v;
   }
-  if (step.level === "apply" && (env.WORKSPACE_ID !== vars.WORKSPACE_ID || !audiences.includes("fabric"))) fail("The apply step needs a verified workspace ID and Fabric identity");
+  const upload = op === "publish_environment_package_to_onelake.py";
+  if (op === "sync_dbt_package.py" && (args.length !== 1 || resolve(args[0]) !== job.consumer.dir)) fail("Invalid dbt sync target");
+  if (op === "generate_local_profiles.py" && (args.length !== 3 || resolve(args[0]) !== job.consumer.dir || args[1] !== "--output-directory" ||
+    resolve(args[2]) !== inside(job.dir, "tmp", "local-artifacts", "dbt-local-profiles") || env.BUILD_ARTIFACTSTAGINGDIRECTORY !== inside(job.dir, "tmp", "local-artifacts"))) fail("Invalid local profiles directory");
+  if (op === "manage_initial_deployment_marker.py" && (args.length !== 1 || args[0] !== "prepare" || !env.WORKSPACE || !audiences.includes("fabric") || !audiences.includes("storage"))) fail("Expected a read-only marker check");
+  if (op === "apply_workspace_tags.py" && (args[2] !== job.parameters.workspaceTag || env.BUILD_SOURCEBRANCH !== vars["Build.SourceBranch"])) fail("Invalid feature tag input");
+  if (upload || op === "configure_fabric_environment_libraries.py") {
+    const dir = upload ? env.PACKAGE_DOWNLOAD_DIRECTORY : env.FABRIC_ENVIRONMENT_WHEEL_DIRECTORY;
+    if (!job.wheel || !dir || resolve(dir) !== job.wheel.dir || env.FABRIC_ENVIRONMENT_PACKAGE_VERSION !== job.wheel.version ||
+      (!upload && (env.FABRIC_ENVIRONMENT_REQUIRE_PROVENANCE !== "true" || !env.FABRIC_REPOSITORY_DIRECTORY))) fail("Wheel inputs differ from the pinned package");
+    if (upload && (!vars.LH_SOURCE_ID || env.LH_SOURCE_ID !== vars.LH_SOURCE_ID || env.LAKEHOUSE_SOURCE_ID !== env.LH_SOURCE_ID || audiences.length !== 1)) fail("Unverified source lakehouse or audience for wheel publication");
+  }
+  if (step.level === "apply" && (!vars.WORKSPACE_ID || env.WORKSPACE_ID !== vars.WORKSPACE_ID || !audiences.includes(upload ? "storage" : "fabric"))) fail("The apply step needs a verified workspace ID and Fabric identity");
   if (op === "merge_guid_maps.py") mergeCheck(env);
-  if (op === "sync_template_utils.py" && (!job.parent || JSON.stringify(args) !== JSON.stringify(["sync", "--template-utils", join(job.parent.dir, "utils"), "--repository-utils", join(job.consumer.dir, "utils")])))
+  if (op === "sync_template_utils.py" && (!job.parent || args.length !== 5 || args[0] !== "sync" || args[1] !== "--template-utils" ||
+    args[3] !== "--repository-utils" || inside(job.parent.dir, args[2]) !== join(job.parent.dir, "utils") ||
+    inside(job.consumer.dir, args[4]) !== join(job.consumer.dir, "utils")))
     fail("Utility sync must stay between the parent and consumer snapshots");
   if (op === "detect" && (args.length !== 3 || args[1] !== "--workspace" || resolve(args[2]) !== job.dir)) fail("Invalid detection directory");
   if (op === "create" && (args[1] !== "--config-list" || args[2] !== vars["detect.configListPath"] || args[3] !== "--eventhub-namespace" || args[4] !== "disabled.invalid" || args[5] !== "--eventhub-name" || args[6] !== "disabled.invalid" || args.length !== 7)) fail("Unverified event generator arguments");
@@ -110,6 +149,7 @@ export function bind(job: Job, action: Action, actual: Vars) {
     const required = op === "create_update_ddl.py" ? ["deploy", "--artifact-dir", args[2], "--pipeline-run-id", vars["Build.BuildId"]] : ["build-artifacts", "--artifact-dir", args[2]];
     if (JSON.stringify(required) !== JSON.stringify(args)) fail("Unsupported DDL command");
   }
+  if (op === "publish_all_items.py" && job.skipLakehouses?.length) env.DPEK_LOCAL_SKIP_LAKEHOUSES = job.skipLakehouses.join(",");
   checkSize(env);
   return { cwd, env, args, audiences };
 }
@@ -117,11 +157,16 @@ export function bind(job: Job, action: Action, actual: Vars) {
 export function checkBindings(job: Job, plan: Plan, actions: Action[]) {
   // Predictions stay here. Actual execution has an independent scope populated only by the verified producers.
   const vars: Vars = { ...job.vars, "Build.Repository.ID": "provided by DevOps", WORKSPACE_ID: "verified at runtime", PUSH_OLD_OBJECT_ID: "baseline" };
+  // Workspace.verify resolves connection inputs before the discovery script runs.
+  for (const key of Object.keys(connections)) {
+    if (!skippedLakehouseVariable(job, key) && actions.some(a => Object.keys(a.source.env).some(name => name.toUpperCase() === key)))
+      vars[key] = `verified at runtime: ${key}`;
+  }
   const names = new Set<string>();
   for (const a of actions) {
     try {
       bind(job, a, vars);
-      if (a.op === "get_fabric_ids.py") for (const key of idKeys) vars[key] = "checked at runtime";
+      if (a.op === "get_fabric_ids.py") for (const key of idKeys) if (!skippedLakehouseVariable(job, key)) vars[key] = "checked at runtime";
       if (a.op === "detect") {
         if (a.source.ref !== "detect") fail("Expected the named output detect.configListPath");
         vars["detect.configListPath"] = "";
@@ -165,11 +210,16 @@ export function outputs(job: Job, a: Action, variables: SetVariable[], vars: Var
         if (!line.startsWith("jobs/") || !existsSync(inside(job.consumer.dir, line))) fail("Invalid job in detector output");
       vars["detect.configListPath"] = file;
     } else if (a.op === "get_fabric_ids.py" && idKeys.includes(k)) {
+      if (skippedLakehouseVariable(job, k)) continue;
       if (!uuid.test(item.value)) fail(`Invalid ID in ${k}`);
       vars[k] = item.value;
     } // Other, unconsumed service messages (counts, SQL hosts) never enter the process environment.
   }
   if (a.op === "detect" && !seen.has("CONFIGLISTPATH")) vars["detect.configListPath"] = "";
+  if (a.op === "manage_initial_deployment_marker.py") {
+    const done = variables.find(v => v.name.toUpperCase() === "INITIAL_DEPLOYMENT_DONE");
+    if (!done?.output || done.value !== "TRUE") fail("Initial deployment incomplete or unknown. Finish the initial deployment online before local publication.");
+  }
   if (expected && !seen.has(expected)) fail(`Missing required output ${expected}`);
   if (expected && !vars[expected]) fail(`Incorrect output scope for ${expected}`);
   if (a.op === "generate_parameter_yml.py" && !existsSync(inside(job.consumer.dir, "parameter.yml"))) fail("The parameter file was not generated");

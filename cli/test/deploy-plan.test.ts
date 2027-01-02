@@ -8,8 +8,96 @@ import { guardTarget, inside, localTarget, safeName, yamlPath } from "../src/lib
 import { assertReady, inspectSources, newPlan, preview, review } from "../src/lib/deploy/plan.js";
 import { consumerAt, resource, revision, temp } from "../src/lib/deploy/sources.js";
 import { checkConnection } from "../src/lib/deploy/workspace.js";
+import { verifyGeneratorGuard } from "../src/lib/deploy/operations.js";
 
 describe("feature job contract", () => {
+  it("pins and reports a requested Lakehouse exclusion in the local plan", () => {
+    const { dir, t, git, ctx, api } = fixture();
+    write(dir, "lakehouses/transform.Lakehouse/.platform", "logicalId: transform\n");
+    git("add", "lakehouses/transform.Lakehouse/.platform");
+    git("commit", "-qm", "add transform fixture");
+    const updatedTarget = localTarget(dir);
+    const rev = revision(updatedTarget);
+    const plan = newPlan(updatedTarget, rev);
+    plan.skipLakehouses = ["transform"];
+    const previewDir = temp(updatedTarget.root);
+    try {
+      const prepared = inspectSources(ctx, updatedTarget, rev, previewDir, plan, false, "skip-transform");
+      expect(prepared.job.skipLakehouses).toEqual(["transform"]);
+      expect(plan.notes.join(" ")).toContain("Local publish explicitly excludes Lakehouse transform");
+    expect(plan.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(plan.issues).toEqual([]);
+    expect(api.calls).toEqual([]);
+    const plainDir = temp(updatedTarget.root);
+    try {
+      const plain = newPlan(updatedTarget, rev);
+      inspectSources(ctx, updatedTarget, rev, plainDir, plain, false, "include-transform");
+      expect(plain.fingerprint).not.toBe(plan.fingerprint);
+    } finally { rmSync(plainDir, { recursive: true, force: true }); }
+    } finally { rmSync(previewDir, { recursive: true, force: true }); }
+  });
+  it.each([["[]", "false"], ["[tst, FeAtUrE]", "true"], ["[feature-extra]", "false"], ["feature", undefined]])(
+    "evaluates containsValue on the stage parameter %s", (environments, expected) => {
+      const stages = `parameters: {scheduleEnvironments: ${environments}}
+stages:
+  - stage: DeployFeatureBranchEnvironment
+    variables: {ENVIRONMENT: dev}
+    jobs:
+      - template: tasks.yml
+        parameters:
+          workspaceName: $(Build.Repository.Name) $(Build.SourceBranchName)
+          preserveSchedules: \${{ containsValue(parameters.scheduleEnvironments, 'feature') }}
+`;
+      const tasks = jobs.replace("jobs:", "  - name: preserveSchedules\n    type: boolean\njobs:");
+      const { ctx, t, rev, api } = fixture({ stages, tasks });
+      const dir = temp(t.root);
+      try {
+        const plan = newPlan(t, rev);
+        const inspect = () => inspectSources(ctx, t, rev, dir, plan, false, "example");
+        if (expected === undefined) {
+          expect(inspect).toThrow(/requires a declared string list/);
+        } else {
+          expect(inspect().job.parameters.preserveSchedules).toBe(expected);
+          expect(plan.issues).toEqual([]);
+        }
+        expect(api.calls).toEqual([]);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    },
+  );
+
+  it.each([["auto", ""], ["none", "none"]])("passes workspaceTag default %s through the stage template", (tag, expected) => {
+    const root = `parameters:
+  - name: workspaceTag
+    type: string
+    default: ${tag}
+${consumer}    parameters:
+      \${{ if eq(parameters.workspaceTag, 'auto') }}:
+        workspaceTag: ''
+      \${{ else }}:
+        workspaceTag: \${{ parameters.workspaceTag }}
+`;
+    const stages = `parameters: {workspaceTag: ''}
+stages:
+  - stage: DeployFeatureBranchEnvironment
+    variables: {ENVIRONMENT: dev}
+    jobs:
+      - template: tasks.yml
+        parameters:
+          workspaceName: $(Build.Repository.Name) $(Build.SourceBranchName)
+          workspaceTag: \${{ parameters.workspaceTag }}
+`;
+    const tasks = jobs.replace("jobs:", "  - name: workspaceTag\n    type: string\njobs:");
+    const { ctx, t, rev, api } = fixture({ consumer: root, stages, tasks });
+    const dir = temp(t.root);
+    try {
+      const plan = newPlan(t, rev);
+      const prepared = inspectSources(ctx, t, rev, dir, plan, false, "example");
+      expect(plan.issues).toEqual([]);
+      expect(prepared.job.parameters.workspaceTag).toBe(expected);
+      expect(api.calls).toEqual([]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("allows explicit review of the proposed snapshot, never a later save or a different plan", async () => {
     const { ctx, dir, t, rev, lines: out, api } = fixture();
     const p = await preview(ctx, t, rev, { noFetch: true });
@@ -78,6 +166,39 @@ describe("feature job contract", () => {
     expect(api.calls).toHaveLength(0);
   });
 
+  it.each([
+    ["current-run artifact download", `  - task: DownloadPipelineArtifact@2\n    displayName: Wheel artifact\n    inputs: {artifact: fabric-environment-package, path: $(Pipeline.Workspace)/fabric-environment-package}\n`, /current-run pipeline artifact/i],
+    ["Environment wheel staging", `  - task: PythonScript@0\n    displayName: Stage selected wheel\n    inputs:\n      scriptSource: filePath\n      scriptPath: $(Build.SourcesDirectory)/support/scripts/configure_fabric_environment_libraries.py\n`, /exact selected wheel and deployment provenance/i],
+    ["OneLake wheel publication", `  - task: PythonScript@0\n    displayName: Publish selected wheel\n    inputs:\n      scriptSource: filePath\n      scriptPath: $(Build.SourcesDirectory)/support/scripts/publish_environment_package_to_onelake.py\n`, /remote write.*online-only/i],
+    ["workspace tag write", `  - task: PythonScript@0\n    displayName: Apply workspace tag\n    inputs:\n      scriptSource: filePath\n      scriptPath: $(Build.SourcesDirectory)/support/scripts/apply_workspace_tags.py\n`, /tag resolution and writes require verified Fabric state/i],
+    ["initial marker operation", `  - task: PythonScript@0\n    displayName: Clear initial marker\n    inputs:\n      scriptSource: filePath\n      scriptPath: $(Build.SourcesDirectory)/support/scripts/manage_initial_deployment_marker.py\n`, /marker reads and writes require the verified OneLake boundary/i],
+  ])("keeps %s explicitly blocked without running or contacting a service", async (_label, extra, reason) => {
+    const { ctx, t, rev, api } = fixture({ steps: steps + extra });
+    const plan = await preview(ctx, t, rev, { noFetch: true });
+    const blocked = plan.steps.at(-1)!;
+    expect(blocked.status).toBe("blocked");
+    expect(blocked.reason).toMatch(reason);
+    expect(plan.issues.join(" ")).toContain(blocked.reason);
+    expect(api.calls).toEqual([]);
+  });
+
+  it("keeps unknown publication conditions blocked and skips a known-false unsupported task", async () => {
+    const unknown = `  - task: DownloadPipelineArtifact@2\n    displayName: Unknown publication gate\n    condition: eq(variables['PUBLISH_FABRIC_ITEMS'], 'TRUE')\n`;
+    const knownFalse = `  - task: DownloadPipelineArtifact@2\n    displayName: False publication gate\n    condition: eq('FALSE', 'TRUE')\n`;
+    const { ctx, t, rev, api } = fixture({ steps: steps + unknown + knownFalse });
+    const plan = await preview(ctx, t, rev, { noFetch: true });
+    expect(plan.steps.at(-2)).toMatchObject({ status: "blocked", reason: expect.stringContaining("PUBLISH_FABRIC_ITEMS") });
+    expect(plan.steps.at(-1)).toMatchObject({ status: "skipped", reason: "Feature condition is false" });
+    expect(api.calls).toEqual([]);
+  });
+
+  it("recognizes only the pinned central generator event-gate predicate", () => {
+    const source = `def _should_publish_dependencies():\n    workspace_name = str(os.environ.get("WORKSPACE") or "").strip().lower()\n    return workspace_name.endswith((" test", " acc", " prd"))\n`;
+    expect(() => verifyGeneratorGuard(source)).not.toThrow();
+    expect(() => verifyGeneratorGuard(source.replace('" prd"', '" test-cd"'))).toThrow(/Unrecognised event publishing guard/);
+    expect(() => verifyGeneratorGuard(source.replace("def _should_publish_dependencies()", "def changed_guard()"))).toThrow(/Unrecognised event publishing guard/);
+  });
+
   it("checks the declared ref, including the project, with no silent fallback", async () => {
     for (const [from,to,why] of [["helpers","unset","origin/unset"],["test-project","other","another organisation"],["support\n","unknown\n","no resource"]]) {
       const { ctx, t, rev } = fixture({ consumer: consumer.replace(from,to) });
@@ -128,10 +249,12 @@ describe("branch and isolated source safety", () => {
     for (const [k,v] of Object.entries(g)) expect(() => check({ [k]: "other-" + v })).toThrow(k);
     expect(() => check({ branchName: "feature/a/sample" })).toThrow("branchName");
     expect(() => check({}, "Connected")).toThrow("initialized");
+    expect(t.workspace).toBe("test-repo sample");
     guardTarget(t);
     for (const tag of ["acc", "prd", "test-cd", "staging", "tst", "dev", "main", "shared"])
-      expect(() => guardTarget({ ...t, branch: "feature/" + tag, workspace: "Fabric test-repo " + tag })).toThrow();
-    expect(() => guardTarget({ ...t, workspace: "Fabric other sample" })).toThrow();
+      expect(() => guardTarget({ ...t, branch: "feature/" + tag, workspace: "test-repo " + tag })).toThrow();
+    for (const workspace of ["Fabric test-repo sample", "other sample", "test-repo sample-other"])
+      expect(() => guardTarget({ ...t, workspace })).toThrow();
     git("switch", "-q", "main");
     expect(() => localTarget(dir)).toThrow(/feature branch/);
     git("switch", "--detach", "-q");

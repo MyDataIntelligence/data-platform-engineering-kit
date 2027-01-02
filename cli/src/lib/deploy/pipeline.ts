@@ -12,14 +12,17 @@ import { consumerAt, dependencyAt, resource, type Resource, type Revision } from
 
 export type Vars = Record<string, string>;
 type Mapping = Record<string, any>;
+type TemplateParameters = { scalars: Vars; lists: Record<string, string[]> };
 export const featureStage = "DeployFeatureBranchEnvironment";
-export const valueOf = (v: Vars, k: string) => v[Object.keys(v).find(n => n.toLowerCase() === k.toLowerCase()) ?? ""] as string | undefined;
+export const valueOf = <T>(v: Record<string, T>, k: string): T | undefined => v[Object.keys(v).find(n => n.toLowerCase() === k.toLowerCase()) ?? ""];
 export interface Job {
+  wheel?: ReturnType<typeof import("./wheel.js").stageSnapshotWheel>;
+  skipLakehouses?: string[];
   dir: string;
   sources: string;
   consumer: Checkout;
   central: Checkout;
-  parent?: Checkout;
+  parent?: Checkout & { project?: string };
   dependencies: Vars;
   parameters: Vars;
   vars: Vars;
@@ -49,22 +52,36 @@ function template(t: unknown, from: string, alias?: string) {
   return { alias: name, file: path.startsWith("/") ? path.slice(1) : posix.join(posix.dirname(from), path) };
 }
 
-function argumentsOf(doc: Mapping, passed: unknown, vars: Vars, outer: Vars, file: string) {
+function resolveArguments(doc: Mapping, passed: unknown, vars: Vars, outer: TemplateParameters | undefined, file: string): TemplateParameters {
   const defaults = Array.isArray(doc.parameters)
     ? Object.fromEntries(list(doc.parameters, file).map(p => [p.name, p.default]))
     : doc.parameters ?? {};
   if (!mapping(defaults) || !mapping(passed ?? {})) fail(`${file}: expected a parameter mapping`);
   const variable = (name: string) => valueOf(vars, name);
-  const parameter = (name: string) => valueOf(outer, name);
+  const parameter = (name: string) => outer && valueOf(outer.scalars, name);
   const params = compileMapping((passed ?? {}) as Mapping, { succeeded: true, parameter, variable }, file);
-  const values: Vars = Object.create(null);
+  const scalars: Vars = Object.create(null);
+  const lists: Record<string, string[]> = Object.create(null);
   for (const [k, raw] of Object.entries({ ...defaults, ...params })) {
+    if (Array.isArray(raw) && raw.every(v => typeof v === "string" && !/\$\[|\$\{\{|\$\(/.test(v))) {
+      lists[k] = raw;
+      continue;
+    }
     if (raw === undefined || raw === null || typeof raw === "object") fail(`${file}: missing or complex parameter ${k}`);
+    // Only support containsValue over a declared string list and a literal needle.
+    const membership = /^\$\{\{\s*containsValue\(\s*parameters\.([\w-]+)\s*,\s*'((?:[^']|'')*)'\s*\)\s*\}\}$/i.exec(String(raw).trim());
+    if (membership) {
+      const values = outer && valueOf(outer.lists, membership[1]);
+      if (!values) fail(`${file}: containsValue for ${k} requires a declared string list (${membership[1]})`);
+      const needle = membership[2].replace(/''/g, "'").toLowerCase();
+      scalars[k] = String(values.some(value => value.toLowerCase() === needle));
+      continue;
+    }
     const v = expand(String(raw), { variable, parameter });
     if (v.cannot.length || v.missing.length || /\$\[|\$\{\{|\$\(/.test(v.text)) fail(`${file}: unresolved parameter ${k} (${v.missing.join(", ")})`);
-    values[k] = v.text;
+    scalars[k] = v.text;
   }
-  return values;
+  return { scalars, lists };
 }
 
 /** One-way utility sync. Existing platform identities belong to the consumer. */
@@ -149,7 +166,8 @@ export function pipeline(ctx: Ctx, t: Target, rev: Revision, dir: string, plan: 
   addStatic(vars, orchestration.variables, spec.file);
   addStatic(vars, stage.variables, spec.file);
   if (vars.ENVIRONMENT !== "dev") fail(`${spec.file}: the feature stage must explicitly target dev`);
-  const outer = argumentsOf(orchestration, stages[0].parameters, vars, {}, spec.file);
+  const rootParameters = resolveArguments(root, undefined, vars, undefined, entry);
+  const outer = resolveArguments(orchestration, stages[0].parameters, vars, rootParameters, spec.file);
   const jobs = list(stage.jobs, spec.file);
   const deploy = jobs.filter(j => j.parameters?.workspaceName && !/\/?update_governance\.ya?ml(?:@|$)/i.test(j.template));
   if (deploy.length !== 1 || jobs.some(j => j !== deploy[0] && !/\/?update_governance\.ya?ml(?:@|$)/i.test(j.template)))
@@ -162,7 +180,9 @@ export function pipeline(ctx: Ctx, t: Target, rev: Revision, dir: string, plan: 
     if (j.condition || j.template || (j.strategy && (!j.strategy.runOnce?.deploy?.steps || Object.keys(j.strategy).length !== 1 ||
       Object.keys(j.strategy.runOnce).length !== 1))) fail(`${file}: unsupported job, lifecycle hook or job condition`);
   }
-  const parameters = argumentsOf(definition, call.parameters, vars, outer, file);
+  const jobParameters = resolveArguments(definition, call.parameters, vars, outer, file);
+  if (Object.keys(jobParameters.lists).length) fail(`${file}: job parameters must be scalar`);
+  const parameters = jobParameters.scalars;
   if (parameters.workspaceName !== t.workspace) fail(`${file}: workspaceName differs from the selected feature workspace`);
   const parentAlias = parameters.parentRepositoryAlias ?? "";
   Object.assign(vars, {
@@ -173,7 +193,7 @@ export function pipeline(ctx: Ctx, t: Target, rev: Revision, dir: string, plan: 
   if (doc.notes.length) plan.issues.push(...doc.notes);
   const seen = new Set<string>();
   const extra: unknown[] = [];
-  let parent: Checkout | undefined;
+  let parent: Job["parent"];
   for (const s of doc.steps) {
     if (!s.checkout) continue;
     const alias = s.checkout;
@@ -200,7 +220,7 @@ export function pipeline(ctx: Ctx, t: Target, rev: Revision, dir: string, plan: 
       dependencies[r.alias] = c.dir;
       extra.push([r, name, git(c.dir, ["rev-parse", "HEAD^{tree}"])]);
       if (alias === parentAlias) {
-        parent = c;
+        parent = { ...c, project: r.project };
         const changes = utilities(parent, consumer);
         vars.PARENT_UTILS_CHANGED = changes.length ? "TRUE" : "FALSE";
         vars.PARENT_REPOSITORY_URL = `${t.remote.orgUrl}/${encodeURIComponent(r.project)}/_git/${encodeURIComponent(r.name)}`;
@@ -212,6 +232,7 @@ export function pipeline(ctx: Ctx, t: Target, rev: Revision, dir: string, plan: 
   if (!seen.has("self") || !seen.has(shared.alias.toLowerCase())) plan.issues.push(`${file}: both self and ${shared.alias} must be checked out`);
   if (parentAlias && !parent) plan.issues.push(`${file}: parent ${parentAlias} is not available`);
   const templates = new Set([spec.file, file, ...doc.steps.map(s => s.file)]);
-  const digest = hash(JSON.stringify([semantics(root), shared, content(central, templates), extra]));
-  return { dir, sources, consumer, central, parent, dependencies, parameters, vars, steps: doc.steps, digest };
+  const digest = hash(JSON.stringify([semantics(root), shared, content(central, templates), extra, plan.skipLakehouses ?? []]));
+  return { dir, sources, consumer, central, parent, dependencies, parameters, vars, steps: doc.steps, digest,
+    skipLakehouses: [...(plan.skipLakehouses ?? [])] };
 }

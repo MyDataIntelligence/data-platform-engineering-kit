@@ -25,7 +25,7 @@ const stages = `stages:
     jobs:
       - template: tasks.yml
         parameters:
-          workspaceName: Fabric $(Build.Repository.Name) $(Build.SourceBranchName)
+          workspaceName: $(Build.Repository.Name) $(Build.SourceBranchName)
 `;
 export const steps = `steps:
   - checkout: self
@@ -70,6 +70,9 @@ export function fixture(opts: { steps?: string; tasks?: string; stages?: string;
   write(dir, "shared/sub/steps.yaml", opts.steps ?? steps);
   write(dir, "scripts/validate_configs.py", "print('validated')\n");
   write(dir, "scripts/publish_all_items.py", "raise RuntimeError('test never publishes')\n");
+  for (const name of ["configure_fabric_environment_libraries.py", "publish_environment_package_to_onelake.py",
+    "apply_workspace_tags.py", "manage_initial_deployment_marker.py", "generate_local_profiles.py", "sync_dbt_package.py"])
+    write(dir, `scripts/${name}`, "raise RuntimeError('online-only fixture must not run')\n");
   git("add", ".");
   git("commit", "-qm", "helpers");
   const shared = git("rev-parse", "HEAD");

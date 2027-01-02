@@ -18,12 +18,12 @@ import { parseRefs, selections, showRefs } from "../lib/pipelineRefs.js";
 export const DEPLOY_USAGE =
   "dpek deploy inspect [--yaml path] [--json]   inspect the committed entry point offline\n" +
   "dpek deploy pipelines [--json]   choose another pipeline for a single test\n" +
-  "dpek deploy doctor [--definition id] [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--json]   check local CI prerequisites or the feature deployment target\n" +
-  "dpek deploy --dry-run [--no-fetch] [--yaml file] [--target-branch ref] [--repo-ref key=ref] [--remote] [--definition id] [--json]   preview steps, targets, refs and changes\n" +
-  "dpek deploy accept --fingerprint sha256 [--expect-snapshot sha] [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--no-fetch] [--json]   after reviewing code and dependencies, trust this plan on this PC\n" +
+  "dpek deploy doctor [--definition id] [--skip-lakehouse name] [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--json]   check local CI prerequisites or the feature deployment target\n" +
+  "dpek deploy --dry-run [--skip-lakehouse name] [--no-fetch] [--yaml file] [--target-branch ref] [--repo-ref key=ref] [--remote] [--definition id] [--json]   preview steps, targets, refs and changes\n" +
+  "dpek deploy accept --fingerprint sha256 [--skip-lakehouse name] [--expect-snapshot sha] [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--no-fetch] [--json]   after reviewing code and dependencies, trust this plan on this PC\n" +
   "dpek deploy validate [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--expect-refs hash] [--no-fetch] [--expect-snapshot sha] [--json]   run the reviewed validators only\n" +
   "dpek deploy ci [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--expect-refs hash] [--no-fetch] [--dry-run] [--expect-snapshot sha] [--json]   select and check a CI pipeline locally\n" +
-  "dpek deploy --confirm-workspace name [--expect-snapshot sha] [--expect-scope hash] [--definition id] [--acknowledge-partial] [--json]   deploy the saved worktree snapshot to your existing feature workspace\n" +
+  "dpek deploy --confirm-workspace name [--expect-snapshot sha] [--expect-scope hash] [--skip-lakehouse name] [--definition id] [--acknowledge-partial] [--json]   deploy the saved worktree snapshot to your existing feature workspace\n" +
   "dpek deploy --remote [--definition id] [--yaml file] [--id run] [--expect-snapshot sha] [--repo-ref key=ref] [--expect-refs hash] [--build id] [--json]   queue one published commit, or follow a specific existing build with --build\n" +
   "dpek deploy status [--id run] [--tail n] [--json]   read local progress\n" +
   "dpek deploy history [--json]   recent runs on this branch\n" +
@@ -93,6 +93,7 @@ const flags = {
   "repo-ref": { type: "string", multiple: true }, "expect-refs": { type: "string" },
   step: { type: "string" }, fix: { type: "boolean" }, "target-branch": { type: "string" },
   json: { type: "boolean" }, id: { type: "string" }, tail: { type: "string" }, remote: { type: "boolean" },
+  "skip-lakehouse": { type: "string", multiple: true },
   definition: { type: "string" }, build: { type: "string" }, yaml: { type: "string" }, fingerprint: { type: "string" },
   "dry-run": { type: "boolean" }, "no-fetch": { type: "boolean" }, "expect-snapshot": { type: "string" },
   "confirm-workspace": { type: "string" }, "acknowledge-partial": { type: "boolean" }, "expect-scope": { type: "string" },
@@ -100,11 +101,11 @@ const flags = {
 
 const allowed: Record<string, string[]> = {
   inspect: ["yaml"], status: ["id", "tail"], history: [], pipelines: [], logs: ["id", "step", "tail"], investigate: ["id", "fix"], cancel: ["id", "remote"],
-  doctor: ["yaml", "definition", "target-branch", "repo-ref"], validate: ["yaml", "no-fetch", "expect-snapshot", "target-branch", "repo-ref", "expect-refs"],
-  accept: ["yaml", "fingerprint", "expect-snapshot", "no-fetch", "target-branch", "repo-ref"],
+  doctor: ["yaml", "definition", "target-branch", "repo-ref", "skip-lakehouse"], validate: ["yaml", "no-fetch", "expect-snapshot", "target-branch", "repo-ref", "expect-refs"],
+  accept: ["yaml", "fingerprint", "expect-snapshot", "no-fetch", "target-branch", "repo-ref", "skip-lakehouse"],
   ci: ["yaml", "no-fetch", "expect-snapshot", "target-branch", "dry-run", "repo-ref", "expect-refs"],
   retry: ["id", "confirm-workspace", "acknowledge-partial"], _run: ["id"],
-  start: ["id", "confirm-workspace", "definition", "remote", "dry-run", "expect-snapshot", "expect-scope", "acknowledge-partial", "no-fetch", "yaml", "build", "target-branch", "repo-ref", "expect-refs"],
+  start: ["id", "confirm-workspace", "definition", "remote", "dry-run", "expect-snapshot", "expect-scope", "acknowledge-partial", "no-fetch", "yaml", "build", "target-branch", "repo-ref", "expect-refs", "skip-lakehouse"],
 };
 
 async function command(argv: string[], ctx: Ctx) {
@@ -124,6 +125,7 @@ async function command(argv: string[], ctx: Ctx) {
   const overrides = v["repo-ref"] ? selections(v["repo-ref"], false, localTarget(ctx.cwd).branch) : undefined;
   const expectedRefs = v["expect-refs"];
   const expectedScope = v["expect-scope"];
+  if (v.remote && v["skip-lakehouse"]?.length) fail("--skip-lakehouse applies only to a reviewed local feature deployment.");
   if (expectedScope !== undefined && (v.remote || v["dry-run"] || !/^[a-f0-9]{64}$/.test(expectedScope)))
     fail("Use --expect-scope with the full verified hash from dpek deploy doctor for local publication only.");
   if (expectedRefs !== undefined && !/^[a-f0-9]{64}$/.test(expectedRefs)) fail("Use the full --expect-refs hash from the preview.");
@@ -217,7 +219,7 @@ async function command(argv: string[], ctx: Ctx) {
   const rev = revision(t, { commit: v.remote ? previous?.snapshot ?? t.head : undefined });
   if (v["expect-snapshot"] !== undefined && rev.commit !== v["expect-snapshot"]) fail("The selected snapshot changed. Preview the changes again.");
   if (sub === "doctor" || sub === "accept" || v["dry-run"]) {
-    const plan = await preview(ctx, t, rev, { doctor: sub === "doctor", noFetch: v["no-fetch"], definition, accept: v.fingerprint, remote: v.remote, yaml, targetBranch, overrides });
+    const plan = await preview(ctx, t, rev, { doctor: sub === "doctor", noFetch: v["no-fetch"], definition, accept: v.fingerprint, remote: v.remote, yaml, targetBranch, overrides, skipLakehouses: v["skip-lakehouse"] });
     if (sub === "accept" && plan.issues.length) fail(plan.issues.join(" · "));
     return out(plan, summary(plan));
   }
@@ -225,6 +227,7 @@ async function command(argv: string[], ctx: Ctx) {
   if (sub === "start" && !v.remote && v["confirm-workspace"] !== t.workspace) fail(`Preview the changes with dpek deploy --dry-run. Confirm --confirm-workspace "${t.workspace}" for this run.`);
   const run = await launch(ctx, t, rev, { mode: v.remote ? "online" : sub === "validate" || sub === "ci" ? "validate" : "local", targetBranch, overrides, expectedRefs, expectedScope,
     source: v.remote ? "commit" : "worktree", definition: definition ?? previous?.pipeline?.definition, yaml, monitor: !!buildId, buildId,
+    skipLakehouses: v["skip-lakehouse"] ?? previous?.skipLakehouses,
     noFetch: v["no-fetch"], confirm: v["confirm-workspace"], acknowledged: v["acknowledge-partial"] });
   return out(envelope(t, run), summary(run, run));
 }

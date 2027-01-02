@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { stageSnapshotWheel, verifySnapshotWheel } from "../src/lib/deploy/wheel.js";
+import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tmp, write } from "./helpers.js";
-import { artifactDir, checkSize, mergeCheck, outputs, parseMap } from "../src/lib/deploy/bindings.js";
+import { artifactDir, bind, checkBindings, checkSize, mergeCheck, outputs, parseMap } from "../src/lib/deploy/bindings.js";
 import { inside, type Step } from "../src/lib/deploy/model.js";
 import { environmentName, type Action, type Op } from "../src/lib/deploy/operations.js";
 import { type Job, type Vars } from "../src/lib/deploy/pipeline.js";
-import { Batches, checkedPython, verifyArtifacts } from "../src/lib/deploy/python.js";
+import { Batches, checkedPython, executePython, verifyArtifacts } from "../src/lib/deploy/python.js";
+import { resolveConnectionNames, Workspace } from "../src/lib/deploy/workspace.js";
 import { cacheKey, runtime, systemEnv } from "../src/lib/deploy/runtime.js";
 import { maskCommandLine, readLog } from "../src/lib/preflight/vso.js";
 
@@ -90,6 +93,164 @@ describe("validator outputs and per-job isolation", () => {
     expect(new Set([cacheKey(r, "v1", true), cacheKey(r, "v2", true), cacheKey(r, "v1", false),
       cacheKey({ ...r, version: "3.12.1" }, "v1", true)])).toHaveLength(4);
     expect(() => inside(dir, "..", "outside")).toThrow();
+  });
+});
+
+describe("verified helper imports and connection bindings", () => {
+  it("passes one exact skipped Lakehouse exclusion to the central publisher", async () => {
+    const { job } = basic();
+    const central = join(job.dir, "central");
+    mkdirSync(central, { recursive: true });
+    job.central = { dir: central } as any;
+    job.sources = join(job.dir, "s");
+    job.consumer.dir = join(job.sources, "test-repo");
+    mkdirSync(job.consumer.dir, { recursive: true });
+    job.skipLakehouses = ["transform"];
+    job.vars = { ...job.vars, "Build.Repository.Name": "test-repo", "Build.SourcesDirectory": job.sources };
+    write(job.dir, "central/fabric_cicd.py", `def publish_all_items(workspace, **kwargs):
+    print(kwargs["item_name_exclude_regex"])
+`);
+    const script = join(central, "publish_all_items.py");
+    write(job.dir, "central/publish_all_items.py", `import fabric_cicd
+class Workspace:
+    repository_items = {"Lakehouse": ["transform"], "Notebook": ["orders"]}
+fabric_cicd.publish_all_items(Workspace(), item_name_exclude_regex="^generated$")
+`);
+    const events = { signal: new AbortController().signal, log: (message: string) => seen.push(message), save: () => {} };
+    const seen: string[] = [];
+    const action = { op: "publish_all_items.py", step: { name: "Publish", level: "apply" }, source: { env: {
+      WORKSPACE_ID: "$(WORKSPACE_ID)", ACCESS_TOKEN: "$(ACCESS_TOKEN)", FABRIC_CICD_ENVIRONMENT: "dev",
+      FABRIC_REPOSITORY_DIRECTORY: "$(Build.SourcesDirectory)/$(Build.Repository.Name)",
+    } }, script, args: [] } as unknown as Action;
+    await executePython(process.env, "python", job, action, events as any, { getConnectionBindings: () => ({}), token: async () => "test-token" } as any);
+    expect(seen.join("\n")).toContain("^generated$");
+    expect(seen.join("\n")).toMatch(/transform/);
+    expect(seen.join("\n")).toMatch(/DPEK: preserving skipped Lakehouse item/);
+  });
+  it("keeps an explicitly skipped Lakehouse out of ID requirements and publication bindings", async () => {
+    const { job } = basic();
+    const workspaceId = randomUUID();
+    const calls: string[] = [];
+    const workspace = Object.assign(Object.create(Workspace.prototype), {
+      id: workspaceId, skipLakehouses: new Set(["transform"]), required: new Set(["SQL_LH_CONNECTION_TRANSFORM_ID", "LH_TRANSFORM_SQL_ENDPOINT_ID"]),
+      connectionIds: { SQL_LH_CONNECTION_TRANSFORM_ID: "must-not-bind" },
+      client: { list: async (path: string) => { calls.push(path); return []; } },
+    });
+    await workspace.verifyIds({ WORKSPACE_ID: workspaceId });
+    expect(calls).toEqual([`/workspaces/${workspaceId}/items`, `/workspaces/${workspaceId}/folders`]);
+    expect(workspace.getConnectionBindings()).toEqual({});
+
+    job.skipLakehouses = ["transform"];
+    const vars: Vars = { WORKSPACE_ID: workspaceId };
+    outputs(job, action("get_fabric_ids.py"), [variable("LH_TRANSFORM_ID", randomUUID()), variable("SQL_LH_CONNECTION_TRANSFORM_ID", randomUUID())], vars, {});
+    expect(vars).not.toHaveProperty("LH_TRANSFORM_ID");
+    expect(vars).not.toHaveProperty("SQL_LH_CONNECTION_TRANSFORM_ID");
+
+    job.sources = job.dir;
+    job.consumer.dir = join(job.sources, "test-repo");
+    mkdirSync(job.consumer.dir, { recursive: true });
+    job.vars = { ...job.vars, "Build.Repository.Name": "test-repo", "Build.SourcesDirectory": job.sources, WORKSPACE_ID: workspaceId };
+    const publishAction = { op: "publish_all_items.py", args: [], step: { name: "Publish", level: "apply" }, source: { env: {
+      WORKSPACE_ID: "$(WORKSPACE_ID)", ACCESS_TOKEN: "$(ACCESS_TOKEN)", FABRIC_CICD_ENVIRONMENT: "dev",
+      FABRIC_REPOSITORY_DIRECTORY: "$(Build.SourcesDirectory)/$(Build.Repository.Name)",
+    } } } as unknown as Action;
+    const bound = bind(job, publishAction, job.vars);
+    expect(bound.env.DPEK_LOCAL_SKIP_LAKEHOUSES).toBe("transform");
+  });
+  it("pins one snapshot wheel and rejects wrong package, changed bytes and changed provenance", () => {
+    const { job } = basic();
+    const libs = join(job.consumer.dir, "utils", "example.Environment", "Libraries", "CustomLibraries");
+    mkdirSync(libs, { recursive: true });
+    expect(() => stageSnapshotWheel(job, "example", "example-lib")).toThrow(/found 0/);
+    const filename = "example_lib-1.2.3-py3-none-any.whl";
+    execFileSync("python", ["-I", "-S", "-c", `import sys,zipfile
+with zipfile.ZipFile(sys.argv[1],'w') as z:
+    z.writestr('example_lib-1.2.3.dist-info/METADATA','Name: example-lib\\nVersion: 1.2.3\\n')`, join(libs, filename)]);
+    expect(() => stageSnapshotWheel(job, "example", "other")).toThrow(/pure Python/);
+    const wheel = job.wheel = stageSnapshotWheel(job, "example", "example-lib");
+    expect(verifySnapshotWheel(job).version).toBe("1.2.3");
+    write(wheel.dir, "deployment-provenance.json", "{}");
+    expect(() => verifySnapshotWheel(job)).toThrow(/changed/);
+    write(wheel.dir, "deployment-provenance.json", wheel.provenance);
+    write(wheel.dir, filename, "not the same bytes");
+    expect(() => verifySnapshotWheel(job)).toThrow(/changed/);
+  });
+
+  it("refuses initial publication for absent or unfinished marker output", () => {
+    const { job, vars } = basic();
+    const check = action("manage_initial_deployment_marker.py");
+    expect(() => outputs(job, check, [], vars, {})).toThrow(/incomplete/);
+    expect(() => outputs(job, check, [variable("INITIAL_DEPLOYMENT_DONE", "FALSE", true)], vars, {})).toThrow(/incomplete/);
+    expect(() => outputs(job, check, [variable("INITIAL_DEPLOYMENT_DONE", "TRUE", true)], vars, {})).not.toThrow();
+  });
+  it("binds SQL connections to the exact feature and verifies endpoint ownership", async () => {
+    expect(resolveConnectionNames("SQL_LH_CONNECTION_RAW_ID", "repo", "feature/one.two")).toEqual(["sql_lh_conn_repo_one-two_raw"]);
+    expect(resolveConnectionNames("NOTEBOOK_CONNECTION_ID", "repo")).toEqual(["notebook_connection_repo_test", "notebook_conn_repo_test"]);
+    const id = randomUUID(), lh = randomUUID(), endpoint = randomUUID();
+    const ws = Object.assign(Object.create(Workspace.prototype), { id, required: new Set(["LH_RAW_SQL_ENDPOINT_ID"]), connectionIds: {},
+      client: { list: async (path: string) => path.endsWith("/lakehouses")
+        ? [{ displayName: "raw", id: lh, properties: { sqlEndpointProperties: { id: endpoint } } }]
+        : [{ displayName: "raw", type: "Lakehouse", id: lh }] } });
+    const vars = { WORKSPACE_ID: id, LH_RAW_ID: lh, LH_RAW_SQL_ENDPOINT_ID: endpoint };
+    await ws.verifyIds(vars);
+    await expect(ws.verifyIds({ ...vars, LH_RAW_SQL_ENDPOINT_ID: randomUUID() })).rejects.toThrow(/LH_RAW_SQL_ENDPOINT_ID/);
+  });
+  it("plans the verified Copy Job input before discovery and requires the source lakehouse output afterwards", async () => {
+    const job = { sources: tmp(), vars: {} } as Job;
+    const lookup = { ...action("get_fabric_ids.py"), args: [], source: { env: { COPY_JOB_CONNECTION_ID: "$(COPY_JOB_CONNECTION_ID)" } } } as Action;
+    const ddl = { ...action("create_guid_map_connections.py"), args: [], source: { env: { LH_SOURCE_ID: "$(LH_SOURCE_ID)" } } } as Action;
+    const plan = { issues: [] } as any;
+    checkBindings(job, plan, [lookup, ddl]);
+    expect(plan.issues).toEqual([]);
+    expect(job.vars).toEqual({});
+    expect(() => bind(job, lookup, {})).toThrow(/COPY_JOB_CONNECTION_ID/);
+    const id = randomUUID();
+    const vars: Vars = { WORKSPACE_ID: randomUUID() };
+    outputs(job, lookup, [variable("LH_SOURCE_ID", id)], vars, {});
+    const ws = Object.assign(Object.create(Workspace.prototype), { id: vars.WORKSPACE_ID, required: new Set(["LH_SOURCE_ID"]), connectionIds: {},
+      client: { list: async () => [{ displayName: "source", type: "Lakehouse", id }] } });
+    await ws.verifyIds(vars);
+    await expect(ws.verifyIds({ ...vars, LH_SOURCE_ID: randomUUID() })).rejects.toThrow(/LH_SOURCE_ID/);
+  });
+
+  it("allows only canonical central or pinned dependency import roots", () => {
+    const dir = tmp();
+    const sources = join(dir, "s");
+    const central = join(sources, "central");
+    const dependency = join(sources, "dependency");
+    const consumer = join(sources, "repo");
+    mkdirSync(central, { recursive: true });
+    mkdirSync(dependency, { recursive: true });
+    mkdirSync(consumer, { recursive: true });
+    const job = { dir, sources, central: { dir: central }, dependencies: { helper: dependency }, consumer: { dir: consumer }, vars: {} } as Job;
+    const run = (path: string) => bind(job, { op: "get_fabric_ids.py", step: { name: "IDs", level: "read" },
+      source: { env: { PYTHONPATH: path } } as any, args: [] } as Action, {});
+    expect(run(central).env.PYTHONPATH).toBe(central);
+    expect(run(dependency.replaceAll("\\", "/")).env.PYTHONPATH).toBe(dependency);
+    expect(() => run(consumer)).toThrow(/Invalid helper import path/);
+    expect(() => run(central + (process.platform === "win32" ? ";" : ":") + dependency)).toThrow();
+    expect(() => run(join(sources, "missing"))).toThrow();
+    const linked = join(sources, "linked");
+    symlinkSync(dependency, linked, process.platform === "win32" ? "junction" : "dir");
+    expect(() => run(linked)).toThrow(/symbolic link/i);
+  });
+
+  it("matches the pinned central connection names and supplies only verified workspace IDs", () => {
+    expect(resolveConnectionNames("PIPELINE_CONN_ID", "test-repo")).toEqual([
+      "pipeline_conn_test-repo_test", "pipeline_connection_test-repo_test",
+    ]);
+    expect(resolveConnectionNames("COPY_JOB_CONNECTION_ID", "test-repo")).toEqual(["copyjob_conn_test-repo_test"]);
+    expect(resolveConnectionNames("DBT_CONN_ID", "test-repo")).toEqual(["dbt_conn_test-repo_test", "dbt_connection_test-repo_test"]);
+
+    const workspace = Object.create(Workspace.prototype) as any;
+    workspace.connectionIds = { PIPELINE_CONN_ID: "pipeline-id", COPY_JOB_CONNECTION_ID: "copy-id", DBT_CONN_ID: "dbt-id" };
+    expect(() => workspace.getConnectionBindings()).toThrow(/Verify the selected workspace/);
+    workspace.id = randomUUID();
+    expect(workspace.getConnectionBindings()).toEqual({
+      PIPELINE_CONN_ID: "pipeline-id", PIPELINE_CONNECTION_ID: "pipeline-id", COPY_JOB_CONNECTION_ID: "copy-id",
+      DBT_CONN_ID: "dbt-id", DBT_CONNECTION_ID: "dbt-id",
+    });
+    expect(workspace.getConnectionBindings()).not.toBe(workspace.getConnectionBindings());
   });
 });
 
