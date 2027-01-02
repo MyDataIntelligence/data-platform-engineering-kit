@@ -6,7 +6,8 @@ import { DpekError } from "./errors.js";
 import { FUNCTIONAL, functionalHeader, editSection, evidenceMarkup, headingsMatch, isEmptyText, overflowTitle, parseSections, splitOverflow, tableStarts } from "./templates.js";
 import { atCommit, canPromoteResult, columnRole, evidenceName, evidenceRun, evidenceSource, rowEvidence, testSectionOf, UNIT_OR_LINT, type Outcome, type Role } from "./prTestRows.js";
 import { resolvePr, resolvePrForWrite } from "./pr.js";
-import { isBranchPr, samePrRepositoryIds } from "./prRef.js";
+import { isBranchPr, prIdIn, readPrPair, samePrRepositoryIds } from "./prRef.js";
+import { parallelOf } from "./pool.js";
 import { withPrWriteLock } from "./prWriteLock.js";
 import { withLiveReads } from "./adoCache.js";
 import { commentPosition, samePosition } from "./prCommentPosition.js";
@@ -100,7 +101,7 @@ async function postDetail(client: AdoClient, id: number, content: string, status
     return thread.id;
   } catch (e) {
     if (e instanceof AdoWriteUncertain)
-      e.message = `PR !${id}: the comment may already be posted (${e.message}). Inspect the PR before retrying. No link was written.`;
+      e.message = `PR !${id}: the comment may already be posted (${e.message}). Inspect the PR before retrying with --pr "${client.prUrl(id)}". No link was written.`;
     throw e;
   }
 }
@@ -395,28 +396,44 @@ export function addTestRow(description: string, ev: Evidence, lang: string | und
   const nl = lang === "nl";
   const sec = testSectionOf(parseSections(description).sections);
   const heading = sec?.heading ?? "Tests";
-  const result = `${w[ev.result]}${ev.detail ? ` (${ev.detail})` : ""}`;
   const body = sec?.body ?? "";
   const lines = body.split("\n");
   const old = resultTable(lines, true);
   const linkText = linked(cell(ev.name), ev);
+  const separateLink = old?.roles.includes("name") && old.roles.includes("link");
+  // Without an evidence column the linked name identifies the test. Keep
+  // detail links inside the result's parentheses so the verdict stays readable.
+  const result = (prior = "") => {
+    const links = new Set<string>();
+    while (!separateLink && prior.includes("[details](")) {
+      const source = evidenceSource(prior);
+      if (!source || source.ambiguous) break;
+      if (prior.slice(0, source.start).endsWith("[details") && source.link !== ev.link) links.add(`[details](${source.link})`);
+      prior = prior.slice(source.end);
+    }
+    if (!separateLink && ev.details && ev.details !== ev.link) links.add(`[details](${ev.details})`);
+    const note = [ev.detail, ...links].filter(Boolean).join(" · ");
+    return cell(`${w[ev.result]}${note ? ` (${note})` : ""}`);
+  };
   if (!old) {
     const kept = withoutNotRun(lines).join("\n").trimEnd();
-    const table = [`| Test | ${nl ? "Resultaat" : "Result"} | ${nl ? "Duur" : "Duration"} |`, "|---|---|---|", `| ${linkText} | ${cell(result)} | ${duration(ev.durationMs)} |`];
+    const table = [`| Test | ${nl ? "Resultaat" : "Result"} | ${nl ? "Duur" : "Duration"} |`, "|---|---|---|", `| ${linkText} | ${result()} | ${duration(ev.durationMs)} |`];
     return { description: editSection(description, heading, { replace: [...(kept ? [kept, ""] : []), ...table].join("\n") }), heading, replaced: false };
   }
   const { first, last, roles } = old;
-  const hasLinkCol = roles.includes("link");
   const make = (prior: string[] = []): string => {
     const cells = roles.map((r, i) => {
       if (roles.indexOf(r) !== i) return prior[i] ?? "-";
-      if (r === "name") return hasLinkCol ? cell(ev.name) : linkText;
-      if (r === "result") return cell(result);
-      if (r === "link") return evidenceCell({ ...ev, durationMs: undefined, details: undefined }, prior[i]);
+      if (r === "name") return separateLink ? cell(ev.name) : linkText;
+      if (r === "result") return result(prior[i]);
+      if (r === "link") {
+        const source = { ...ev, durationMs: undefined, details: separateLink ? ev.details : undefined };
+        return evidenceCell(source, prior[i] ?? (!separateLink && ev.details ? linkText : ""));
+      }
       if (r === "duration" && ev.durationMs !== undefined) return duration(ev.durationMs);
       return prior[i] ?? "-";
     });
-    if (!roles.includes("name")) cells[0] = linkText;
+    if (!roles.includes("name") && !ev.details) cells[0] = linkText;
     return rowText(cells);
   };
   const body2 = lines.slice(first + 2, last + 1);
@@ -436,9 +453,19 @@ export function addTestRow(description: string, ev: Evidence, lang: string | und
 
 // ---- evidence sources --------------------------------------------------------------------------------------------------------
 
-export async function evidenceFromBuild(client: AdoClient, id: number, label: string, pr?: PullRequest): Promise<Evidence> {
+/** Only this GET is independent of the PR. Validate the returned address against the selected PR before reading counts. */
+async function readEvidenceBuild(client: AdoClient, id: number) {
   const b = await client.get<Build & { startTime?: string; project?: { id?: string; name?: string }; _links?: { web?: { href?: string } } }>(`build/builds/${id}`);
   if (b?.id !== id) throw new DpekError(`Azure DevOps did not return run ${id}: nothing recorded`);
+  return b;
+}
+
+export async function evidenceFromBuild(client: AdoClient, id: number, label: string, pr?: PullRequest): Promise<Evidence> {
+  return buildEvidence(client, await readEvidenceBuild(client, id), label, pr);
+}
+
+async function buildEvidence(client: AdoClient, b: Awaited<ReturnType<typeof readEvidenceBuild>>, label: string, pr?: PullRequest): Promise<Evidence> {
+  const id = b.id;
   if (b.status !== "completed") throw new DpekError(`run ${id} is still ${b.status ?? "unknown"}: only a finished run can be recorded as a test result (dpek pipeline follow --run ${id})`);
   const result: Outcome = b.result === "succeeded" ? "pass" : b.result === "partiallySucceeded" ? "partial" : "fail";
   const url = b._links?.web?.href ?? `${client.remote.orgUrl}/${encodeURIComponent(client.remote.project)}/_build/results?buildId=${id}`;
@@ -566,19 +593,27 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
   o = { ...o, ...Object.fromEntries((["checked", "expected", "actual"] as const).filter((k) => o[k]).map((k) => [k, shellSafeText(o[k]!, "updated", o.asIs)])) };
   const { root, client } = repoClient(ctx);
   const team = loadTeam(root);
-  const pr = await withLiveReads(() => resolvePrForWrite(ctx, client, root, o.pr));
-  const samePr = (current: PullRequest, partial = false) => {
+  const samePr = (pr: PullRequest, current: PullRequest, partial = false) => {
     const detail = partial ? { ...pr, ...current } : current;
     return detail?.pullRequestId === pr.pullRequestId && typeof pr.sourceRefName === "string" && /^refs\/heads\/.+/.test(pr.sourceRefName) &&
       isBranchPr(client, detail, pr.sourceRefName) && detail.targetRefName === pr.targetRefName && samePrRepositoryIds(pr, current, partial);
   };
-  const verify = (current: PullRequest) => {
-    if (!samePr(current) || (details && current.lastMergeSourceCommit?.commitId !== pr.lastMergeSourceCommit?.commitId))
+  const verify = (current: PullRequest, pr = current) => {
+    if (!samePr(pr, current) || (details && current.lastMergeSourceCommit?.commitId !== pr.lastMergeSourceCommit?.commitId))
       throw new DpekError(`PR !${pr.pullRequestId}: cannot verify the same active PR, source, target and repository. Test row not written.`);
     return current;
   };
-  verify(pr);
-  const refresh = async () => verify(await withLiveReads(() => getPr(client, pr.pullRequestId)));
+  const ref = (o.fromRun ?? o.fromRobot ?? "").trim();
+  const id = Number(ref);
+  const validRun = /^\d+$/.test(ref) && Number.isSafeInteger(id) && id > 0;
+  // Keep the entire PR selection in the first read so its errors win even when the build fails first.
+  const [pr, build] = await withLiveReads(async () => {
+    const select = async (c: AdoClient) => verify(await resolvePrForWrite(ctx, c, root, o.pr));
+    if (!o.pr || !validRun || o.link || o.fromFabricJob || ctx.batch || ctx.allRepos) return [await select(client), undefined] as const;
+    prIdIn(client, o.pr);
+    return readPrPair(client, parallelOf(ctx.env.DPEK_PARALLEL), select, c => readEvidenceBuild(c, id));
+  });
+  const refresh = async () => verify(await withLiveReads(() => getPr(client, pr.pullRequestId)), pr);
   let ev: Evidence;
   if (o.link) {
     const r = (o.result ?? "pass").toLowerCase();
@@ -586,10 +621,10 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
     ev = { name: o.name!.trim(), result: r as Outcome, link: o.link.trim() };
   } else if (o.fromFabricJob) ev = await evidenceFromFabricJob(ctx, o.fromFabricJob);
   else {
-    const ref = (o.fromRun ?? o.fromRobot)!.trim();
-    const id = Number(ref);
-    if (!/^\d+$/.test(ref) || !Number.isSafeInteger(id) || id <= 0) throw new DpekError("the run id must be a number (see dpek pipeline runs)");
-    ev = await evidenceFromBuild(client, id, o.fromRobot ? "Robot" : "", pr);
+    if (!validRun) throw new DpekError("the run id must be a number (see dpek pipeline runs)");
+    const label = o.fromRobot ? "Robot" : "";
+    // Both the test counts and a build read after PR selection must reflect the current run.
+    ev = await withLiveReads(() => build ? buildEvidence(client, build, label, pr) : evidenceFromBuild(client, id, label, pr));
   }
   if (o.name) ev.name = o.name;
   else ev.autoName = true;
@@ -618,8 +653,11 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
     try {
       return await writeRow(posted ? await refresh() : before);
     } catch (e) {
-      if (ev.details && e instanceof Error)
-        e.message = `PR !${pr.pullRequestId}: details already posted at ${ev.details}. Check the row before retrying without --details-file. ${e.message}`;
+      if (ev.details && e instanceof Error) {
+        const retry = e instanceof CommentNeedsYes ? "" :
+          " Retry with the same input including --details-file only if the comment is unchanged, the row is missing and approval still applies.";
+        e.message = `PR !${pr.pullRequestId}: details already posted at ${ev.details}. Inspect the comment and test row. Use --pr "${client.prUrl(pr.pullRequestId)}".${retry} ${e.message}`;
+      }
       throw e;
     }
   };
@@ -640,7 +678,7 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
       const sameRevision = received === undefined ? partial || !now.lastMergeSourceCommit :
         typeof received?.commitId === "string" && !!received.commitId &&
         (expected == null || (typeof expected === "string" && received.commitId.toLowerCase() === expected.toLowerCase()));
-      if (!current || !samePr(current, partial) || !sameRevision)
+      if (!current || !samePr(pr, current, partial) || !sameRevision)
         throw new DpekError(`PR !${pr.pullRequestId}: could not confirm the same PR and revision. The test row may already be saved. Inspect the source commit and test section before retrying.`);
     };
     const overflow = details && fit.description === now.description ? undefined : await writeDescription(client, pr.pullRequestId, { ...fit, comment, confirm }, lang);
