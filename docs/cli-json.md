@@ -216,6 +216,32 @@ Use `dpek pr tldr --pr 42` to refresh it. Section replacements without `--keep-r
 from the updated rows before writing.
 If someone removes a submitted row during verification, the update stops. Markers count toward the 4000-character limit.
 
+When the user requests both evidence and review replies after a push, run
+`dpek comments reply --pr 42 --evidence-file proof.md --verify-head --replies-file replies.yaml --json`
+from the tested checkout. The evidence options above apply, including `--evidence-for` and `--tested-commit`.
+Use separate files for evidence and replies, with one reviewed `replyRef` per thread as the YAML `threadId` or in each `--reply`.
+In YAML, `resolve: true` means `status: fixed`. With `resolve: false`, the status stays unchanged unless you explicitly
+request `status: active`. Conflicting instructions stop the command before any request.
+The combined command takes one explicit PR and excludes batch execution and `--return-threads`.
+For either action alone, use the separate command.
+
+The CLI checks every discussion before saving evidence and reads the discussions again before replying.
+Before changing the status after a reviewed reply, the CLI checks the discussion again. When a reply receipt
+lacks an ID, the CLI looks up the caller first so this check includes feedback received during that lookup.
+The combined command rechecks the local branch and HEAD immediately before each reply and status change.
+Standalone replies using a `replyRef` and combined commands share one PR lock through the last status update
+when they use the same local DPEK configuration. Numeric thread IDs alone do not use this lock.
+Other clients can still change the PR or push a commit between requests.
+Success returns the usual `comments reply` fields plus `evidence` containing the verified PR update result.
+With `--dry-run`, the result has `dryRun: true` and both steps are previews.
+These writes are independent. If the evidence step stops, no reply was sent. Check the PR for a possible saved edit.
+If the reply step stops, the evidence was confirmed. Inspect the PR and latest discussions before resuming.
+Use fresh references for unfinished replies. If an answer was saved and only its status is missing,
+send only the requested status for that reviewed thread, for example `--reply "7@<version>:fixed:"`.
+The `replied` array retains all requested thread IDs. The optional `statusOnly` array lists changes such as
+`"7=fixed"` made without posting a new answer. A retry of the combined command checks the source again
+and keeps evidence that is already present.
+
 `dpek pipeline follow --all-repos` and `dpek status --all-repos` check each repository separately. They do not accept a single
 `--pr` or `--run`. The same number can identify different resources in different organizations.
 

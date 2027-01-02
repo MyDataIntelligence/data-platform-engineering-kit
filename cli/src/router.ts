@@ -264,8 +264,10 @@ async function preferenceNotice(ctx: Ctx, name: string, args: string[]): Promise
 
 /** These PR operations inspect the caller's checkout, even with global flags before the command. */
 function checkoutPrOption(argv: string[]): string | undefined {
-  if (!argv.includes("pr")) return;
+  if (!argv.includes("pr") && !argv.includes("comments")) return;
   const [name, sub] = argv.filter(a => !LEADING_GLOBALS.includes(a));
+  if (name === "comments" && sub === "reply")
+    return argv.find(a => /^--(?:evidence-file|evidence-for|verify-head|tested-commit)(?:=|$)/.test(a))?.split("=")[0];
   if (name !== "pr") return;
   if (sub === "changes" && argv.includes("--tests")) return "--tests";
   if (sub === "update") return argv.find(a => a === "--verify-head" || a === "--tested-commit" || a.startsWith("--tested-commit="))?.split("=")[0];

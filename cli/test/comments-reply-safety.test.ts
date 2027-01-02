@@ -24,6 +24,7 @@ function world(options: {
   continuation?: "repeat" | "bad-page" | "duplicate" | "complete";
   newestReviewer?: boolean;
   editedReviewer?: boolean;
+  feedbackDuringLookup?: "answer" | "edit";
   feedbackAtStatus?: boolean;
   feedbackDuringOtherWrite?: boolean;
   statusResponse?: "different" | "other-thread" | "deleted";
@@ -45,7 +46,11 @@ function world(options: {
       }
       return { body: { value: [thread, sibling] } };
     } },
-    { match: /_apis\/connectionData\?/, respond: () => ({ body: { authenticatedUser: me } }) },
+    { match: /_apis\/connectionData\?/, respond: () => {
+      if (options.feedbackDuringLookup === "answer") thread.comments.push({ ...root, id: 3, content: "Check the header too." });
+      if (options.feedbackDuringLookup === "edit") thread.comments[0] = { ...root, content: "Check both rows." };
+      return { body: { authenticatedUser: me } };
+    } },
     { method: "POST", match: new RegExp(ORG + "/threads/9/comments\\?"), respond: c => {
       if (options.feedbackDuringOtherWrite) thread.comments.push({ ...root, id: 2, content: "The scope changed." });
       return { body: { id: 2, content: c.body.content } };
@@ -105,6 +110,15 @@ describe("a reply tied to the reviewed discussion", () => {
     expect(() => parseReplies(`- threadId: "${ref}"\n  thread: 7\n  status: fixed`)).toThrow(/disagree/);
   });
 
+  it("accepts consistent resolve aliases without reopening a thread for resolve: false", () => {
+    const parse = (fields: string) => parseReplies(`- thread: 7\n  text: Answer\n  resolve: ${fields}`)[0].status;
+    expect(parse("true")).toBe("fixed");
+    expect(parse('"true"\n  status: fixed')).toBe("fixed");
+    expect(parse("false")).toBeUndefined();
+    expect(parse("false\n  status:")).toBeUndefined();
+    expect(parse('"false"\n  status: active')).toBe("active");
+  });
+
   it.each(["new reply", "edit", "author", "status", "other thread"] as const)("checks all targets before writing if a %s changed the discussion", async change => {
     const w = world();
     const ref = await w.read();
@@ -130,6 +144,15 @@ describe("a reply tied to the reviewed discussion", () => {
     expect(w.writes()).toEqual(["POST"]);
   });
 
+  it.each(["answer", "edit"] as const)("keeps the thread open if feedback arrives during the author lookup after a blank receipt (%s)", async feedbackDuringLookup => {
+    const w = world({ receipt: "empty", feedbackDuringLookup });
+    expect(await w.guarded(await w.read())).toBe(1);
+    expect(w.calls.slice(-3).map(c => new URL(c.url).pathname.split("/").at(-1))).toEqual(["comments", "connectionData", "threads"]);
+    expect(w.writes()).toEqual(["POST"]);
+    expect(w.thread.status).toBe("active");
+    expect(w.errs.join(" ")).toMatch(/inspect/i);
+  });
+
   it("rechecks the original text as well as the latest comment ID", async () => {
     const w = world({ editedReviewer: true });
     expect(await w.guarded(await w.read())).toBe(1);
@@ -144,6 +167,7 @@ describe("a reply tied to the reviewed discussion", () => {
     expect(await w.guarded(ref)).toBe(0);
     const calls = w.calls.slice(start);
     expect(calls.filter(c => c.method === "GET" && c.url.includes("/threads?"))).toHaveLength(2);
+    expect(calls.filter(c => c.url.includes("/connectionData?"))).toHaveLength(receipt === "empty" ? 1 : 0);
     expect(w.writes()).toEqual(["POST", "PATCH"]);
     expect(w.thread.status).toBe("fixed");
     expect(w.thread.comments).toHaveLength(2);

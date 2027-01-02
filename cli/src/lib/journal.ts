@@ -130,15 +130,18 @@ export function appendJournal(cwd: string, name: string, args: string[], ok: boo
   try {
     const folders = gitFolders(cwd);
     const root = folders?.root ?? git(cwd, ["rev-parse", "--show-toplevel"]).trim();
-    const said = ok ? tellingLine(name, outLines) : err; // pipeline follow passes its lines reversed: the verdict is the last line
+    // The verified evidence has its own entry. Keep the reply outcome here without storing the answers.
+    const combined = name === "comments" && args[0] === "reply" && args.some(a => /^--evidence-file(?:=|$)/.test(a));
+    const said = ok ? tellingLine(name, combined ? outLines.flatMap(l => l.split("\n")).reverse() : outLines) : err;
     const result = clip(oneLine(said), 160);
-    const command = clip(oneLine(`dpek ${name} ${args.join(" ")}`), 200);
+    const command = combined ? "dpek comments reply (with PR evidence)" : clip(oneLine(`dpek ${name} ${args.join(" ")}`), 200);
     const at = new Date(nowMs).toISOString().replace(/\.\d+Z$/, "Z");
     const branch = oneLine((folders && headBranch(folders.gitDir)) ?? git(root, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true })) || "-";
     const f = journalFile(root);
     ensureDir(dirname(f));
     // the hint reads the whole error: what it asks for can stand after the 160 characters the journal keeps
-    appendFileSync(f, `- ${at} | ${branch} | ${command} | ${ok ? "ok" : "failed"} | ${result || "(no output)"} | next: ${nextHint(name, args, ok, ok ? result : said)}\n`, "utf8");
+    const next = combined && !ok ? "inspect the evidence and latest discussions before resuming unfinished replies" : nextHint(name, args, ok, ok ? result : said);
+    appendFileSync(f, `- ${at} | ${branch} | ${command} | ${ok ? "ok" : "failed"} | ${result || "(no output)"} | next: ${next}\n`, "utf8");
   } catch {
     /* not in a repository, or the folder is read-only: the journal is a convenience, never a failure */
   }
