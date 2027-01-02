@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { write } from "./helpers.js";
+import { sh, write } from "./helpers.js";
 import { fixture, localRun, pipeline } from "./deploy-fixtures.js";
 import { advance, checkUnchanged, saved, selectRange } from "../src/lib/deploy/baseline.js";
 import { hash, localTarget, type Run, type Step } from "../src/lib/deploy/model.js";
@@ -161,6 +161,26 @@ describe("shared background state", () => {
     await expect(command(["--remote", "--id", id, "--expect-snapshot", "0".repeat(40), "--json"], ctx)).rejects.toThrow(/Invalid deployment run ID/);
     expect(api.calls).toEqual([]);
     expect(history(t)).toEqual([]);
+  });
+  it("reports a completed skip-ci push separately when the local worker fails and never queues a fallback", async () => {
+    const { ctx, dir, git, bare, api } = fixture();
+    write(dir, "sample.txt", "change\n");
+    git("add", "sample.txt");
+    git("commit", "-qm", "Deliver [skip ci]");
+    const t = localTarget(dir);
+    git("push", bare, "HEAD:refs/heads/" + t.branch);
+    const run = localRun(t, { source: "commit", state: "queued", pushed: true, tree: "0".repeat(40) });
+    expect(lease(t, ctx.env, run, "claim")).toBeUndefined();
+    save(dir, run);
+    atomic(lastFile(t), run.id);
+    const key = randomUUID();
+    write(runDir(dir, run.id), "handoff", hash(key));
+    await worker({ ...ctx, env: { ...ctx.env, DPEK_DEPLOY_CHILD: key } }, t, run.id);
+    expect(readRun(t)).toMatchObject({ state: "failed", pushed: true, error: expect.stringMatching(/Push succeeded\..*snapshot/) });
+    expect(sh(bare, ["rev-parse", "refs/heads/" + t.branch])).toBe(run.snapshot);
+    expect(sh(bare, ["log", "-1", "--format=%B", run.snapshot])).toContain("[skip ci]");
+    expect(history(t)).toHaveLength(1);
+    expect(api.calls).toEqual([]);
   });
   it("binds a delayed worker to the original branch, while the panel follows the current one", () => {
     const { dir, t, git } = fixture();

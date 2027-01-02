@@ -84,14 +84,24 @@ describe("personal Fabric connection and identity checks", () => {
     expect(() => checkConnection(f.t, { ...f.connected, gitConnectionState: "Connected" })).toThrow(/initialized/);
   });
 
-  it.each(["absent", "similar", "duplicate", "other type", "connection absent", "connection duplicate"])("stops on %s without writing", async what => {
+  it.each(["absent", "similar", "duplicate", "other type"])("stops on %s without writing", async what => {
     const f = setup(["PIPELINE_CONNECTION_ID"]);
     if (what === "absent") f.visible.splice(0);
     if (what === "similar") f.row.displayName = "Shared " + f.row.displayName;
     if (what === "duplicate") f.visible.push({ ...f.row, id: randomUUID() });
     if (what === "other type") f.row.type = "Personal";
-    if (what === "connection absent") f.services.shift();
-    if (what === "connection duplicate") f.services.push({ ...f.services[0], id: randomUUID() });
+    await expect(f.create().verify()).rejects.toThrow(/visible/);
+    expect(f.api.calls.every(c => c.method === "GET")).toBe(true);
+  });
+
+  it.each(Object.keys(connections))("requires exactly one matching %s across all pages", async key => {
+    const f = setup([key]);
+    const index = f.services.findIndex(s => s.key === key);
+    const [wanted] = f.services.splice(index, 1);
+    await expect(f.create().verify()).rejects.toThrow(/visible/);
+    f.services.push(wanted);
+    expect(await f.create().verify()).toBe(f.row.id);
+    f.services.unshift({ ...wanted, id: randomUUID() });
     await expect(f.create().verify()).rejects.toThrow(/visible/);
     expect(f.api.calls.every(c => c.method === "GET")).toBe(true);
   });
