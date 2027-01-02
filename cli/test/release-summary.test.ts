@@ -51,6 +51,8 @@ describe("offline release job summary", () => {
     expect(calls).toEqual([
       ["python3", "-IB", "../docs/benchmarks/round-15/verify.py", "--quiet"],
       ["python3", "-IB", "../docs/benchmarks/1.7.7/verify.py"],
+      ["python3", "-IB", "../docs/benchmarks/1.8.1/verify.py", "--check-project"],
+      ["python3", "-IB", "../docs/benchmarks/cli-pairs/summary.py"],
       ["python3", "-IB", "../docs/benchmarks/cli-checks/summary.py", "--check"],
       ["python3", "-IB", "../docs/benchmarks/pr-evidence/results.py", "--check"],
       ["python3", "-IB", "../docs/benchmarks/round-16/readme.py", "--quiet"],
@@ -59,7 +61,9 @@ describe("offline release job summary", () => {
     expect(checked.status).toBe(0);
     const passed = releaseSummary(scenarios, undefined, true, "passed", checked.results);
     expect(passed).toContain("Verified the stored round 15 tables and chart labels.");
-    expect(passed).toContain("Verified the published CLI 1.7.7 tables");
+    expect(passed).toContain("Verified the published CLI 1.7.7 tables.");
+    expect(passed).toContain("Verified the published CLI 1.8.1 tables.");
+    expect(passed).toContain("Verified the four paired CLI workflow checks.");
     expect(passed).toContain("Verified the two runs of 24 command comparisons and their timing table.");
     expect(passed).toContain("Verified the three ways to record PR evidence.");
     expect(passed).toContain("Verified the round 16 agent comparison and six average charts.");
@@ -68,9 +72,9 @@ describe("offline release job summary", () => {
       expect(releaseSummary(scenarios, undefined, true, state, checked.results)).not.toContain("Published benchmarks");
   });
 
-  it.each(["round15", "cli177", "cliChecks", "prEvidence", "round16", "skills177"])("fails the release for a broken %s report", id => {
+  it.each(["round15", "cli177", "cli181", "cliPairs", "cliChecks", "prEvidence", "round16", "skills177"])("fails the release for a broken %s report", id => {
     let n = 0;
-    const ids = ["round15", "cli177", "cliChecks", "prEvidence", "round16", "skills177"];
+    const ids = ["round15", "cli177", "cli181", "cliPairs", "cliChecks", "prEvidence", "round16", "skills177"];
     const { status, results } = verifyReports(() => ids[n++] === id ? 2 : 0);
     expect(n).toBe(ids.length);
     expect(status).toBe(2);
@@ -79,9 +83,16 @@ describe("offline release job summary", () => {
     expect(failed).toContain("The agent assessment tests passed.");
     expect(failed.match(/Failed to verify the/g)).toHaveLength(1);
     expect(failed.match(/Verified the/g)).toHaveLength(ids.length - 1);
-    if (id === "cli177") {
-      expect(failed).toContain("Failed to verify the published CLI 1.7.7 tables.");
-      expect(failed).not.toContain("Verified the published CLI");
+    if (id === "cliPairs") {
+      expect(failed).toContain("Failed to verify the four paired CLI workflow checks.");
+      expect(failed).not.toContain("Verified the four paired CLI workflow checks.");
+    }
+    if (id === "cli177" || id === "cli181") {
+      const version = id === "cli177" ? "1.7.7" : "1.8.1";
+      const other = id === "cli177" ? "1.8.1" : "1.7.7";
+      expect(failed).toContain(`Failed to verify the published CLI ${version} tables.`);
+      expect(failed).not.toContain(`Verified the published CLI ${version} tables.`);
+      expect(failed).toContain(`Verified the published CLI ${other} tables.`);
     }
   });
 
@@ -89,7 +100,7 @@ describe("offline release job summary", () => {
     const { status, results } = verifyReports(() => null);
     expect(status).toBe(1);
     const failed = releaseSummary(scenarios, undefined, true, "passed", { ...results, fake: "<details>" });
-    expect(failed.match(/Failed to verify the/g)).toHaveLength(6);
+    expect(failed.match(/Failed to verify the/g)).toHaveLength(8);
     expect(failed).not.toContain("<details>");
     expect(failed).not.toContain("Verified the");
   });
