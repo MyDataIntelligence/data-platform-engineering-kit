@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parse } from "yaml";
 import type { Ctx } from "./context.js";
+import { DpekError } from "./errors.js";
 import { git, repoRoot } from "./git.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
 import { findSet } from "./setInfo.js";
@@ -274,7 +275,7 @@ export async function teamShow(ctx: Ctx, o: ShowOpts = {}): Promise<TeamShow> {
     here = undefined;
   }
   const repoList = set?.repos.length ? set.repos : here ? [{ name: basename(here), path: here, branch: git(here, ["branch", "--show-current"], { allowFail: true }) }] : [];
-  if (!repoList.length) throw new Error("not inside a repository or a worktree set: open a repository first");
+  if (!repoList.length) throw new DpekError("not inside a repository or a worktree set: open a repository first");
   const byName = (n?: string) => (n ? repoList.find((r) => r.name.toLowerCase() === n.toLowerCase()) : undefined);
   const current = byName(o.repo)?.name ?? repoList.find((r) => here && r.path.toLowerCase() === here.toLowerCase())?.name ?? repoList[0].name;
   const title = set ? (readSetFile(set.folder)?.top as { storyTitle?: string } | undefined)?.storyTitle : undefined;

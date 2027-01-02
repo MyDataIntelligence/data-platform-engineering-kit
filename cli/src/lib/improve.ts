@@ -115,9 +115,10 @@ export function improve(env:NodeJS.ProcessEnv,now:number,action:Action={}) {
   const items=proposals(env,now,data);
   const ids=[action.ignore,action.restore,action.applied].filter(id=>id!==undefined);
   if(ids.length>1) throw new DpekError("Choose only one improvement action");
-  mkdirSync(dir,{recursive:true,mode:0o700});
-  return withFileLock(file+".lock","improvements.json",()=>{
-    const saved=read<Decisions>(file,{});
+  const load=()=>read<Decisions>(file,{});
+  const measurable=(d:Decision)=>loggingOn(env) && now-d.at<=90*DAY;
+  const due=(d:Decision)=>d.state==="applied" && d.after===undefined && now>=d.at+WINDOW && measurable(d);
+  const result=(saved:Decisions)=>{
     let dirty=false;
     if(ids.length){
       const id=ids[0]!;
@@ -144,9 +145,9 @@ export function improve(env:NodeJS.ProcessEnv,now:number,action:Action={}) {
       if(d.state!=="applied") continue;
       const end=d.at+WINDOW;
       const complete=now>=end;
-      const after=d.after ?? (!loggingOn(env) || now-d.at>90*DAY ? null :
+      const after=d.after ?? (!measurable(d) ? null :
         (data.get(id)?.events ?? []).filter(e=>e.at>d.at && e.at<=end).length);
-      if(complete && after!==null && d.after===undefined){ d.after=after; dirty=true; }
+      if(due(d) && after!==null){ d.after=after; dirty=true; }
       item.measurement={at:new Date(d.at).toISOString(),before:d.before,after,complete};
       item.summary=after===null ? "Meetgegevens niet beschikbaar" :
         "14 dagen vóór: "+d.before+" · "+(complete?"14 dagen na: ":"na invoering tot nu toe: ")+after;
@@ -158,5 +159,19 @@ export function improve(env:NodeJS.ProcessEnv,now:number,action:Action={}) {
     }
     items.sort((a,b)=>b.stories.length-a.stories.length || b.count-a.count || a.id.localeCompare(b.id));
     return {items,open:items.filter(i=>i.state==="open").length};
-  });
+  };
+  // Only an action or the first completed measurement needs a lock. Writers re-read under it.
+  if(!ids.length){
+    const saved=load();
+    if(!Object.values(saved).some(due)) return result(saved);
+  }
+  try {
+    mkdirSync(dir,{recursive:true,mode:0o700});
+    return withFileLock(file+".lock","improvements.json",()=>result(load()));
+  } catch (e) {
+    const code=(e as NodeJS.ErrnoException)?.code;
+    if(code && ["EACCES","EPERM","EROFS","EEXIST","ENOTDIR","ENOENT","ENOSPC"].includes(code))
+      throw new DpekError("Cannot save local improvement data ("+code+"). Check the folder and write access to "+dir);
+    throw e;
+  }
 }

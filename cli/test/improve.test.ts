@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { recordErrors, errorsDir, fingerprint } from "../src/lib/workErrors.js";
@@ -17,6 +17,34 @@ function setup(){
   return {env,add,cwd};
 }
 describe("improve",()=>{
+  it("lists proposals without creating an insights folder and reports a failed write",async()=>{
+    const {cwd,env,add}=setup();
+    const output:string[]=[];
+    const ctx={cwd,env,now:()=>now,out:(s:string)=>output.push(s)} as unknown as Ctx;
+    await run(["improve","--json"],ctx);
+    expect(JSON.parse(output[0])).toEqual({items:[],open:0});
+    expect(existsSync(insightsDir(env))).toBe(false);
+    // Block directory creation even on platforms where chmod cannot simulate a read-only home.
+    writeFileSync(insightsDir(env),"occupied");
+    add(-2,"run 1");add(-1,"run 2",32);
+    await run(["improve","--json"],ctx);
+    expect(JSON.parse(output[1])).toMatchObject({items:[{id}],open:1});
+    await expect(run(["improve","--ignore",id,"--json"],ctx)).rejects.toThrow(/Cannot save local improvement data .*write access/);
+    expect(output).toHaveLength(2);
+  });
+  it("leaves a stale writer lock untouched until the measurement needs saving",()=>{
+    const {env,add}=setup();
+    add(-2,"run 1");add(-1,"run 2",32);
+    improve(env,now,{applied:id});
+    const lock=join(insightsDir(env),"improvements.json.lock");
+    writeFileSync(lock,"0 0 stale");
+    expect(improve(env,now+day).items[0].state).toBe("applied");
+    expect(improve({...env,DPEK_ERROR_LOG:"off"},now+14*day).items[0].measurement?.after).toBeNull();
+    expect(existsSync(lock)).toBe(true);
+    expect(improve(env,now+14*day).items[0].measurement?.after).toBe(0);
+    expect(existsSync(lock)).toBe(false);
+    expect(improve(env,now+120*day).items[0].measurement?.after).toBe(0);
+  });
   it("counts independent runs across monthly files and uses a verified local check",()=>{
     const {env,add}=setup();
     add(-31,"old",99); add(-6,"run 1"); add(-4,"run 2"); add(-3,"run 1");
