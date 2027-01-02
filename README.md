@@ -73,7 +73,9 @@ All 8 infrastructure failures across the three releases remain in the attempt co
 
 ## What changed for users?
 
-**CLI 1.8.1.** A pipeline start now rejects a preview flag before anything is queued. Local PR updates keep both contributions when commands share one configuration. [Review the changes and examples](docs/releases/1.8.1.md).
+**CLI 1.8.2.** Record test evidence and answer a review in one call when both actions are requested. For a first reply with a full receipt, the combined command took [380 ms instead of 536–589 ms](docs/benchmarks/cli-pairs/README.md) at 25 ms per simulated request. A retry took one more read. See [examples and recovery steps](docs/releases/1.8.2.md).
+
+**CLI 1.8.1.** A pipeline start now rejects a preview flag before anything is queued. Local PR updates keep both contributions when commands share one configuration.
 
 Across [14 simulated workflows](docs/benchmarks/1.8.1/README.md), CLI 1.8.1 took 0.5% more time than 1.8.0 on average (126 pairs). On the 13 comparable workflows with 1.4.0, it took 5.4% more time than 1.4.0 (117 pairs). In nine other pairs, the same pipeline diagnosis used a different order for two JSON fields.
 
@@ -97,7 +99,7 @@ After `dpek skills install --client opencode`, restart OpenCode. Click the statu
 to review the work. The sidebar links to the story, PR and pipeline run. Click a criterion to see its evidence.
 Click **Chatbudget** or use `/dpek-budget` to change a limit without losing the first reading. Use `/dpek-nieuw`
 for an empty tab and `/dpek-verder` to continue with a summary.
-[Stop, resume or transfer a conversation](docs/releases/1.8.1.md#het-overzicht-in-opencode-2).
+[Stop, resume or transfer a conversation](docs/releases/1.8.2.md#het-overzicht-in-opencode-2).
 
 ## Check scope and delivery
 
@@ -111,7 +113,7 @@ and the post-merge list in `dpek pr show --pr 42 --after-merge`.
 Set a personal monthly reference with `dpek budget monthly 100`. Check the percentage with `dpek budget convert 5`.
 Only `dpek budget set --usd 5` sets a chat limit in this example. [How usage is measured](docs/how-it-works.md).
 
-See the [release notes](docs/releases/1.8.1.md) for examples.
+See the [release notes](docs/releases/1.8.2.md) for examples.
 
 ## Install
 
