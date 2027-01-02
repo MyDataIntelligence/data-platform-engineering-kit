@@ -95,11 +95,19 @@ describe("planTests heuristics", () => {
   it("runs monorepo Vitest selections from the nearest package config", () => {
     const { dir } = makeRepo();
     write(dir, "cli/vitest.config.ts", "export default {}\n");
-    write(dir, "vscode/vitest.config.ts", "export default {}\n");
-    expect(commandsFor(["cli/test/deploy.test.ts", "vscode/test/model.test.ts"], undefined, () => false, dir)).toEqual([
-      "cd cli && npx vitest run --minWorkers=1 --config vitest.config.ts test/deploy.test.ts",
-      "cd vscode && npx vitest run --minWorkers=1 --config vitest.config.ts test/model.test.ts",
+    write(dir, "cli/node_modules/vitest/package.json", '{"version":"2.1.8"}');
+    write(dir, "vscode/vitest.config.mjs", "export default {}\n");
+    write(dir, "vscode/node_modules/vitest/package.json", '{"version":"4.0.0"}');
+    write(dir, "web/vitest.config.js", "export default {}\n");
+    const files = ["cli/test/deploy.test.ts", "vscode/test/model.test.ts", "web/test/page.test.js"];
+    expect(commandsFor(files, undefined, () => false, dir)).toEqual([
+      "cd cli && npx vitest run --minWorkers=1 test/deploy.test.ts",
+      "cd vscode && npx vitest run test/model.test.ts",
+      "cd web && npx vitest run test/page.test.js",
     ]);
+    // a package without its own Vitest uses the one of the repository root
+    write(dir, "node_modules/vitest/package.json", '{"version":"3.2.7"}');
+    expect(commandsFor(["web/test/page.test.js"], undefined, () => false, dir)).toEqual(["cd web && npx vitest run --minWorkers=1 test/page.test.js"]);
   });
 
   it("does not mistake a fixture string for a node:test import", () => {
