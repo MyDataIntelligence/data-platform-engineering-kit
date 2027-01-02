@@ -321,6 +321,8 @@ interface Checks {
   evaluations: object[];
   /** finished runs by id (build/builds/<id>) */
   builds: Record<number, object>;
+  /** Source ref independent of the PR's last merge. Null simulates a denied read. */
+  sourceHead?: string | null;
 }
 
 /** The world of prWorld plus what a pipeline needs: build policies, their evaluations and runs. */
@@ -342,6 +344,12 @@ function world(o: { team?: string; template?: string | null; branch?: string; la
   const fn = (async (input: any, init: any = {}) => {
     const p = decodeURIComponent(new URL(String(input)).pathname);
     const build = /_apis\/build\/builds\/(\d+)$/.exec(p);
+    if (checks.sourceHead !== undefined && /\/git\/repositories\/test-repo\/refs$/.test(p)) {
+      w.calls.push({ method: "GET", url: String(input), body: undefined, headers: {} });
+      if (checks.sourceHead === null) return Response.json({}, { status: 403 });
+      const name = "refs/heads/feature/1234-fabric-url";
+      return json({ value: [{ name: name + "-archive", objectId: SOURCE_SHA }, { name, objectId: checks.sourceHead }] });
+    }
     // a requeue: the build is queued again
     if (/_apis\/policy\/evaluations\/./.test(p) && init.method === "PATCH") return ((checks.evaluations = [evaluation("queued")]), json({}));
     if (/_apis\/policy\/configurations/.test(p)) return (w.calls.push({ method: "GET", url: String(input), body: undefined, headers: {} }), json({ value: checks.policies }));
@@ -386,7 +394,12 @@ const file = (text: string): string => {
 };
 const C1 = "Every caller reads the base URL from config/fabric.py";
 const C2 = "The notebooks run as before";
-const finished = (o: object = {}) => ({ id: 8841, buildNumber: "8841", status: "completed", result: "succeeded", startTime: "2026-12-18T10:00:00Z", finishTime: "2026-12-18T10:03:12Z", definition: { name: "robot" }, _links: { web: { href: RUN } }, ...o });
+const SOURCE_SHA = "1111111111aaaaaaaaaabbbbbbbbbbcccccccccc";
+const finished = (o: object = {}) => ({
+  id: 8841, buildNumber: "8841", status: "completed", result: "succeeded",
+  sourceBranch: "refs/heads/feature/1234-fabric-url", repository: { id: "repo-guid", name: "test-repo" }, sourceVersion: SOURCE_SHA,
+  startTime: "2026-12-18T10:00:00Z", finishTime: "2026-12-18T10:03:12Z", definition: { name: "robot" }, _links: { web: { href: RUN } }, ...o,
+});
 const ADD = ["pr", "tests", "add", "--from-robot", "8841", "--checked", "the orders flow in the feature workspace", "--expected", "1,204 rows", "--actual", "1,204 rows"];
 
 describe("dpek pr create writes the block on top", () => {
@@ -575,6 +588,7 @@ describe("the block does not go stale: every place that writes the description m
 
   it("after a recorded integration test run (pr tests add) the block names the run; a pipeline that ends (pr checks) writes nothing", async () => {
     const t = await made();
+    t.checks.sourceHead = SOURCE_SHA;
     t.checks.builds[8841] = finished();
     const add = await t.run(ADD);
     expect(add.code, add.err).toBe(0);
@@ -960,6 +974,7 @@ describe("a description over 4000 characters: the block stays on top, one block,
     whole();
     expect(head(t.pr().description)).toContain("> ⏳ 0 of 2 criteria proven");
     expect(head(t.pr().description)).not.toMatch(/merge|pipeline/i);
+    t.checks.sourceHead = SOURCE_SHA;
     t.checks.builds[8841] = finished();
     t.checks.evaluations = [evaluation("approved")];
     expect((await t.run(ADD)).code).toBe(0);
@@ -1025,12 +1040,93 @@ describe("green needs a row that says it passed, on the commit the pull request 
     for (const lang of ["en", "nl"]) expect(noisyLines(tldrOf(d, facts({ lang, pipeline: "green", head: "ffffffffff" }))!.text)).toEqual([]);
   });
 
+  it("keeps a handwritten failure linked from a notes column alongside a linked test name", () => {
+    const body = description(["## Tests", "", "| Test | Result | Notes |", "|---|---|---|",
+      "| Orders | failed | [log](https://example.invalid/log) |",
+      `| [Export](${RUN}) | pass | - |`]);
+    expect(recordedTests(body)).toEqual([
+      { name: "Orders", result: "fail", link: "https://example.invalid/log", unit: false },
+      { name: "Export", result: "pass", link: RUN, run: 8841, unit: false },
+    ]);
+    expect(integrationCheck(body, false)?.state).toBe("failed");
+  });
+
+  it("takes the run, link and commit from one source with emphasis and surrounding links", () => {
+    const prior = `[report](${RUN.replace("8841", "8800")})`;
+    const row = (links: string) => description([tests([ROW_PASS.replace(`[run](${RUN})`, links)])]);
+    for (const sha of [null, "b".repeat(40), SOURCE_SHA]) {
+      const body = row(`${prior},**[run](${RUN})**${atCommit(sha)} · [log](${RUN}&view=logs)`);
+      expect(recordedTests(body)).toMatchObject([{ link: RUN, run: 8841, commit: sha?.slice(0, 10) ?? null }]);
+      const check = integrationCheck(body, false, "en", SOURCE_SHA);
+      expect(check?.state).toBe(sha === SOURCE_SHA ? "green" : "waiting");
+      expect(check?.text).toBe(sha === SOURCE_SHA ? "integration test (run 8841)" :
+        sha ? "integration test not run on the newest commit" : "integration test commit unknown");
+    }
+    const ambiguous = row(`${prior}${atCommit(SOURCE_SHA)} · [run](${RUN})${atCommit(null)}`);
+    expect(integrationCheck(ambiguous, false, "en", SOURCE_SHA)?.state).toBe("waiting");
+    expect(recordedTests(ambiguous)[0]).not.toHaveProperty("run");
+    const report = row(`[report](https://example.invalid/report)${atCommit(null)} · [log](${RUN})`);
+    expect(recordedTests(report)[0]).not.toHaveProperty("run");
+    const nested = RUN.replace("?", "?returnUrl=https://example.invalid/?buildId=20&");
+    expect(recordedTests(row(`[run](${nested})${atCommit(SOURCE_SHA)}`))[0].run).toBe(8841);
+    const promoted = row(prior).replace("Robot ci #8841", `[Robot ci #8841](${RUN})${atCommit(null)}`);
+    expect(recordedTests(promoted)).toMatchObject([{ link: RUN, run: 8841, commit: null }]);
+    expect(integrationCheck(promoted, false, "en", SOURCE_SHA)?.state).toBe("waiting");
+  });
+
+  it.each([
+    [SOURCE_SHA, "✅ integration test (run 8841)"],
+    ["b".repeat(40), "⏳ integration test not run on the newest commit"],
+    [null, "⏳ integration test not verified against the newest commit"],
+  ] as const)("checks the replacement test row against the live branch (%s)", async (live, expected) => {
+    const t = world();
+    expect((await t.run(["pr", "create", "--summary-text", SUMMARY])).code).toBe(0);
+    t.pr().lastMergeSourceCommit = { commitId: SOURCE_SHA };
+    t.checks.sourceHead = live;
+    const mark = (row: string) => row.replace(/\[run\]\([^)]+\)/, link => link + atCommit(SOURCE_SHA));
+    t.pr().description = description([tests([mark(ROW_FAIL)])]);
+    const replacement = tests([mark(ROW_PASS)]).replace(/^## Tests\s+/, "");
+    const start = t.w.calls.length;
+    const r = await t.run(["pr", "update", "--pr", String(t.id()), "--section", "Tests", "--replace-file", file(replacement)]);
+    expect(r.code, r.err).toBe(0);
+    expect(head(t.pr().description)).toContain(expected);
+    expect(t.w.calls.slice(start).filter(c => /\/refs\?/.test(c.url))).toHaveLength(1);
+    expect(t.pr().description).toContain(mark(ROW_PASS));
+  });
+
+  it("the live source can be newer than the last PR merge and a denied ref read does not discard the tested commit", async () => {
+    const t = world();
+    expect((await t.run(["pr", "create", "--summary-text", SUMMARY])).code).toBe(0);
+    t.pr().lastMergeSourceCommit = { commitId: SOURCE_SHA };
+    t.checks.builds[8841] = finished();
+    t.checks.evaluations = [evaluation("approved")];
+    t.checks.sourceHead = "b".repeat(40);
+    const start = t.w.calls.length;
+    const add = await t.run([...ADD, "--json"]);
+    expect(add.code, add.err).toBe(0);
+    expect(JSON.parse(add.out).evidence.commit).toBe(SOURCE_SHA);
+    expect(head(t.pr().description)).toContain("⏳ integration test not run on the newest commit");
+    const reads = t.w.calls.slice(start).filter(c => /\/refs\?/.test(c.url));
+    expect(reads.map(c => new URL(c.url).searchParams.get("filter"))).toEqual(["heads/feature/1234-fabric-url"]);
+    const rest = withoutTldr(t.pr().description);
+    const checks = ["pr", "checks", "--pr", String(t.id())];
+    t.checks.sourceHead = null;
+    expect((await t.run(checks)).code).toBe(0);
+    expect(head(t.pr().description)).toContain("⏳ integration test not verified against the newest commit");
+    expect(withoutTldr(t.pr().description)).toBe(rest);
+    t.checks.sourceHead = SOURCE_SHA;
+    expect((await t.run(checks)).code).toBe(0);
+    expect(head(t.pr().description)).toContain("✅ integration test (run 8841)");
+    expect(withoutTldr(t.pr().description)).toBe(rest);
+  });
+
   it("dpek pr tests add ties the row to the commit; after a push the block says the test did not run on the newest commit", async () => {
     const t = world({ team: "robot:\n  pipeline: robot\n" });
     t.checks.policies = [BUILD_POLICY];
     t.prove([C1, C2]);
     expect((await t.run(["pr", "create", "--summary-text", SUMMARY])).code).toBe(0);
-    t.pr().lastMergeSourceCommit = { commitId: "1111111111aaaaaaaaaabbbbbbbbbbcccccccccc" };
+    t.pr().lastMergeSourceCommit = { commitId: SOURCE_SHA };
+    t.checks.sourceHead = SOURCE_SHA;
     t.checks.evaluations = [evaluation("approved")];
     t.checks.builds[8841] = finished();
     const add = await t.run(ADD);
@@ -1039,13 +1135,56 @@ describe("green needs a row that says it passed, on the commit the pull request 
     expect(head(t.pr().description)).toContain("> ✅ integration test (run 8841) · ✅ 2 of 2 criteria proven");
     // a push: the pipeline ran again and is green, the Robot run is of the commit before: this the block does follow
     t.pr().lastMergeSourceCommit = { commitId: "2222222222aaaaaaaaaabbbbbbbbbbcccccccccc" };
+    t.checks.sourceHead = t.pr().lastMergeSourceCommit.commitId;
+    const before = t.w.calls.length;
     expect((await t.run(["pr", "checks", "--pr", String(t.id())])).code).toBe(0);
     expect(head(t.pr().description)).toContain("> ⏳ integration test not run on the newest commit · ✅ 2 of 2 criteria proven");
-    // the same row recorded again (the run is of this commit now): green again, one row
+    // Recording the same run again after a push must keep the original commit, even if the PR is now green.
+    const stale = t.pr().description;
+    const again = await t.run([...ADD, "--json"]);
+    expect(again.code, again.err).toBe(0);
+    expect(JSON.parse(again.out)).toMatchObject({ replaced: true, evidence: { commit: SOURCE_SHA } });
+    expect(t.pr().description).toBe(stale);
+    expect(t.w.calls.slice(before).filter(c => /\/refs\?/.test(c.url))).toEqual([]);
+    // Only a run reporting the current source version can refresh this row to green.
+    t.checks.builds[8841] = finished({ sourceVersion: t.pr().lastMergeSourceCommit.commitId });
     expect((await t.run(ADD)).code).toBe(0);
     expect(t.pr().description.split("dpek:at")).toHaveLength(2);
     expect(head(t.pr().description)).toContain("> ✅ integration test (run 8841)");
     expect(head(t.pr().description)).not.toMatch(/merge|pipeline/i);
+  });
+
+  it("keeps the run and its outcome without crediting a different or unverifiable source to the PR", async () => {
+    const t = world();
+    expect((await t.run(["pr", "create", "--summary-text", SUMMARY])).code).toBe(0);
+    t.pr().lastMergeSourceCommit = { commitId: SOURCE_SHA };
+    t.checks.sourceHead = SOURCE_SHA;
+    t.checks.builds[8841] = finished();
+    expect((await t.run(ADD)).code).toBe(0);
+    expect(head(t.pr().description)).toContain("✅ integration test (run 8841)");
+    for (const other of [
+      { sourceBranch: "refs/heads/other" }, { sourceBranch: undefined },
+      { repository: { id: "different-id", name: "test-repo" } }, { repository: undefined },
+      { sourceVersion: undefined }, { sourceVersion: SOURCE_SHA.slice(0, 7) }, { sourceVersion: "0".repeat(40) },
+    ]) {
+      t.checks.builds[8841] = finished(other);
+      const start = t.w.calls.length;
+      const result = await t.run([...ADD, "--json"]);
+      expect(result.code, result.err).toBe(0);
+      const { replaced, evidence } = JSON.parse(result.out);
+      expect(replaced).toBe(true);
+      expect(evidence).toMatchObject({ result: "pass", link: RUN, actual: "1,204 rows" });
+      expect(evidence).not.toHaveProperty("commit");
+      expect(recordedTests(t.pr().description)).toMatchObject([{ commit: null, result: "pass", run: 8841 }]);
+      expect(t.pr().description.match(/<!-- dpek:at .*? -->/g)).toEqual([atCommit(null)]);
+      expect(head(t.pr().description)).toContain("⏳ integration test commit unknown");
+      expect(t.w.calls.slice(start).filter(c => c.method !== "GET").map(c => c.method)).toEqual(["PATCH"]);
+      expect(t.w.calls.slice(start).filter(c => /\/refs\?/.test(c.url))).toEqual([]);
+    }
+    t.checks.builds[8841] = finished({ repository: { id: "repo-guid" } });
+    expect((await t.run(ADD)).code).toBe(0);
+    expect(t.pr().description.match(/<!-- dpek:at .*? -->/g)).toEqual([atCommit(SOURCE_SHA)]);
+    expect(head(t.pr().description)).toContain("✅ integration test (run 8841)");
   });
 });
 
@@ -1247,6 +1386,12 @@ it("keeps functional PR evidence together from creation through subsequent table
   for (let i = 0; i < 2; i++) {
     const updated = await t.run(args);
     expect(updated.code, updated.err).toBe(0);
-    expect(t.pr().description).toBe(original.replace(first, first + "\n" + second));
+    // This command is limited to the evidence section. Keep the existing block byte for byte and say so.
+    const added = second.replace(") |", ")<!-- dpek:at unknown --> |");
+    expect(t.pr().description).toBe(original.replace(first, first + "\n" + added));
+    expect(updated.out).toContain(`dpek pr tldr --pr ${t.id()}`);
   }
+  const refreshed = await t.run(["pr", "tldr", "--pr", String(t.id())]);
+  expect(refreshed.code, refreshed.err).toBe(0);
+  expect(head(t.pr().description)).toContain("⏳ integration test commit unknown");
 });

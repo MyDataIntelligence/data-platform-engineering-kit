@@ -72,6 +72,8 @@ const W = {
     test: "integration test",
     testNotRun: "integration test not run",
     testOld: "integration test not run on the newest commit",
+    testCommitUnknown: "integration test commit unknown",
+    testHeadUnknown: "integration test not verified against the newest commit",
     testUnknown: "integration test result unknown",
     testFailed: "integration test failed",
     testPartial: "integration test partly passed",
@@ -86,6 +88,8 @@ const W = {
     test: "integratietest",
     testNotRun: "integratietest niet gedraaid",
     testOld: "integratietest niet gedraaid op de nieuwste commit",
+    testCommitUnknown: "integratietest op onbekende commit",
+    testHeadUnknown: "integratietest niet geverifieerd voor de nieuwste commit",
     testUnknown: "integratietest uitslag onbekend",
     testFailed: "integratietest mislukt",
     testPartial: "integratietest deels geslaagd",
@@ -324,29 +328,38 @@ export function titleSentence(title: string | undefined): string | undefined {
 
 // ---- the checks -----------------------------------------------------------------------------------------------------------
 
+function latestTests(description: string): RecordedTest[] {
+  // "Robot nightly #20261218.3" and "#20261218.7" are the same test: the row below is the newer one
+  const newest = new Map<string, RecordedTest>();
+  for (const r of recordedTests(description).filter((r) => !r.unit)) newest.set(r.name.replace(/\s*#\S+\s*$/, "").trim().toLowerCase() || r.link, r);
+  return [...newest.values()];
+}
+
+function olderTest(r: RecordedTest, head?: string | null): boolean {
+  const at = head?.toLowerCase();
+  return !!at && !!r.commit && !at.startsWith(r.commit) && !r.commit.startsWith(at);
+}
+
 /**
  * The integration test: the runs recorded in the test table (a pipeline or Robot run, a Fabric job, a check with its
  * evidence link), never a unit-test or lint row. Nothing recorded: "not run" only when the team has such a test for this
  * branch (`expected`), else no item at all. Of a test that ran more than once only the newest row counts (a rerun that
- * passed takes the place of the run that failed). Green needs a row that says it passed; a row recorded at an older commit
- * than `head` (the commit the pull request is at) is a test that did not run on what is merged.
+ * passed takes the place of the run that failed). New evidence without a verified commit cannot make the check green.
+ * Older and handwritten rows without a marker keep their recorded result.
  */
-export function integrationCheck(description: string, expected: boolean, lang?: string, head?: string): TldrCheck | undefined {
+export function integrationCheck(description: string, expected: boolean, lang?: string, head?: string | null): TldrCheck | undefined {
   const L = wordsOf(lang);
-  // "Robot nightly #20261218.3" and "#20261218.7" are the same test: the row below is the newer one
-  const newest = new Map<string, RecordedTest>();
-  for (const r of recordedTests(description).filter((r) => !r.unit)) newest.set(r.name.replace(/\s*#\S+\s*$/, "").trim().toLowerCase() || r.link, r);
-  const rows = [...newest.values()];
+  const rows = latestTests(description);
   if (!rows.length) return expected ? { kind: "integration", state: "waiting", text: L.testNotRun } : undefined;
-  const at = head?.toLowerCase();
-  const old = (r: RecordedTest) => !!at && !!r.commit && !at.startsWith(r.commit) && !r.commit.startsWith(at);
-  const current = rows.filter((r) => !old(r));
+  const current = rows.filter((r) => !olderTest(r, head));
   const bad = current.filter((r) => r.result === "fail" || r.result === "partial");
   const shown = bad.length ? bad : rows;
   const ids = [...new Set(shown.map((r) => r.run).filter((n): n is number => n !== undefined))];
   const of = ids.length === 1 ? ` (${L.run} ${ids[0]})` : ids.length > 1 && ids.length <= 3 ? ` (${L.runs} ${ids.join(", ")})` : ids.length > 3 ? ` (${ids.length} ${L.runs})` : "";
   if (bad.length) return { kind: "integration", state: "failed", text: `${bad.some((r) => r.result === "fail") ? L.testFailed : L.testPartial}${of}` };
   if (current.length < rows.length) return { kind: "integration", state: "waiting", text: L.testOld };
+  if (rows.some((r) => r.commit === null)) return { kind: "integration", state: "waiting", text: L.testCommitUnknown };
+  if (head === null && rows.some(r => r.commit)) return { kind: "integration", state: "waiting", text: L.testHeadUnknown };
   if (rows.some((r) => r.result !== "pass")) return { kind: "integration", state: "waiting", text: L.testUnknown };
   return { kind: "integration", state: "green", text: `${L.test}${of}` };
 }
@@ -479,8 +492,8 @@ export interface TldrFacts {
   pipeline?: PipelineState | "unknown";
   integrationExpected?: boolean;
   emptyText?: string;
-  /** the commit the pull request is at: a test recorded at an older one did not run on what is merged */
-  head?: string;
+  /** The source revision for recorded tests. Null when the current commit could not be verified. */
+  head?: string | null;
   /** the team template of the target: its own text above the sections is not the author's summary */
   template?: string;
   /** the block the pull request had, when the description was built anew without it (pr create on a branch that has one) */
@@ -536,14 +549,6 @@ export function withFreshTldr(description: string, f: TldrFacts): string {
   return rest ? `${t.text}\n\n${rest}` : `${t.text}\n`;
 }
 
-/** `edit` and then the fresh block; a description `edit` leaves as it is stays as it is (nothing is written for the block alone). */
-export const thenTldr =
-  (edit: (whole: string) => string, f: TldrFacts) =>
-  (whole: string): string => {
-    const next = edit(whole);
-    return next.trim() === whole.trim() ? whole : withFreshTldr(next, f);
-  };
-
 /**
  * The verdict for the author, in the answer of a command and never in the block (the block is for the reader): "ready to
  * merge", or "not ready to merge yet" with what is open (the pipeline included). "" without a check to go by.
@@ -592,6 +597,21 @@ async function templateAt(root: string | undefined, target: string, team: TeamCo
   }
 }
 
+/** The last PR merge may lag a push. Verify only a passing, commit-bound result that could still turn green.
+ * A shortened description can have its test rows in the overflow comment. */
+async function integrationHead(client: AdoClient, pr: PullRequest): Promise<string | null> {
+  const text = pr.description ?? "";
+  const overflow = hasOverflowPointer(text) && readTldr(text).block?.checks.some(c => c.kind === "integration");
+  if (!overflow && !/<!-- (?:dpek|aihub):at [a-f0-9]/i.test(text)) return null;
+  const snapshot = pr.lastMergeSourceCommit?.commitId;
+  const head = typeof snapshot === "string" ? snapshot : null;
+  const rows = latestTests(text);
+  if (!overflow && (!rows.some(r => r.commit) || rows.some(r => r.result !== "pass" || r.commit === null || olderTest(r, head)))) return head;
+  if (typeof pr.sourceRefName !== "string" || !pr.sourceRefName.startsWith("refs/heads/") || ("forkSource" in pr && pr.forkSource != null)) return null;
+  const { headCommit } = await import("./pipeline.js");
+  return await headCommit(client, { source: pr.sourceRefName, pr }) ?? null;
+}
+
 /** The facts for the block of a pull request that exists: one read of its build policies (none when the block is off or the PR is closed). */
 export async function tldrFacts(env: NodeJS.ProcessEnv, client: AdoClient, team: TeamConfig, pr: PullRequest, o: FactsOpts = {}): Promise<TldrFacts> {
   const lang = prLanguage(team);
@@ -600,13 +620,13 @@ export async function tldrFacts(env: NodeJS.ProcessEnv, client: AdoClient, team:
   // the template only matters for text above the sections (a template without sections): looked up then, not on every look
   const loose = !!summaryOf(`${parseSections(readTldr(pr.description ?? "").rest).preamble}\n`, emptyFor(team));
   const template = o.template ?? (loose ? await templateAt(o.root, shortBranch(pr.targetRefName ?? ""), team) : undefined);
-  const head = pr.lastMergeSourceCommit?.commitId;
+  const head = await integrationHead(client, pr);
   return {
     on: true,
     lang,
     title: pr.title,
     emptyText: emptyFor(team),
-    ...(head ? { head } : {}),
+    head,
     ...(template ? { template } : {}),
     ...(o.old ? { old: o.old } : {}),
     ...(o.sentence !== undefined ? { sentence: o.sentence } : {}),
@@ -630,7 +650,7 @@ export async function newPrFacts(
   const build = o.build !== undefined ? o.build : await startsBuildQuietly(client, o.target);
   // "onRequest": a required build that starts only when someone asks for it has not run
   const pipeline: TldrFacts["pipeline"] = build === null ? "unknown" : build === "onRequest" ? "notRun" : build ? (o.draft ? "notRun" : "running") : undefined;
-  return { on: true, lang, title: o.title, emptyText: emptyFor(team), ...(o.template ? { template: o.template } : {}), ...(o.sentence !== undefined ? { sentence: o.sentence } : {}), pipeline, integrationExpected: integrationExpected(team, { files: o.files, branch: o.branch }) };
+  return { on: true, lang, title: o.title, head: null, emptyText: emptyFor(team), ...(o.template ? { template: o.template } : {}), ...(o.sentence !== undefined ? { sentence: o.sentence } : {}), pipeline, integrationExpected: integrationExpected(team, { files: o.files, branch: o.branch }) };
 }
 
 /** Facts for persisted description text only. The reader's block excludes the pipeline and author verdict.
@@ -641,8 +661,13 @@ export function descriptionFacts(env: NodeJS.ProcessEnv, client: AdoClient, team
 
 /** `changeDescription` (prWrite.ts) with the block made fresh after the edit: one edit of a pull request that exists. */
 export async function changeWithTldr(env: NodeJS.ProcessEnv, client: AdoClient, team: TeamConfig, pr: PullRequest, edit: (whole: string) => string, root?: string, yesComment?: boolean): Promise<{ written: boolean; overflow?: string }> {
-  const facts = await descriptionFacts(env, client, team, pr, { root }).catch((): TldrFacts => ({ on: true, lang: prLanguage(team), frozen: true }));
-  return changeDescription(client, pr.pullRequestId, pr.description, thenTldr(edit, facts), prLanguage(team), { env, yesComment });
+  return changeDescription(client, pr.pullRequestId, pr.description, async whole => {
+    const next = edit(whole);
+    if (next.trim() === whole.trim()) return whole;
+    // The edit itself can introduce a passing row. Verify the source for the rows we are about to write.
+    const facts = await descriptionFacts(env, client, team, { ...pr, description: next }, { root });
+    return withFreshTldr(next, facts);
+  }, prLanguage(team), { env, yesComment });
 }
 
 /**
