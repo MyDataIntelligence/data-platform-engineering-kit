@@ -28,6 +28,36 @@ function prepare(rows: string[], x = fixture()) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("isolated CI jobs", () => {
+  it("only schedules the enabled instance of a template and keeps unknown choices online", () => {
+    const x = fixture();
+    write(x.dir, "verify.yml", [
+      "parameters:", "- { name: active, type: boolean, default: false }", "- { name: label, type: string }",
+      "steps:", config, "    enabled: ${{ parameters.active }}", "    displayName: ${{ parameters.label }}",
+    ].join("\n"));
+    const { ci, plan } = prepare(["trigger: none", "steps:",
+      "- template: verify.yml", "  parameters: { label: First, active: true }",
+      "- template: verify.yml", "  parameters: { label: Optional, active: false }",
+      "- template: verify.yml", "  parameters: { label: Default }",
+      "- script: python -m pip install .", "  enabled: 'false'",
+      "- script: python -m pip install .", "  enabled: $(includeTools)",
+      "- script: python scripts/validate_configs.py", "  condition: ${{ parameters.unknown }}",
+    ], x);
+    expect(plan.issues).toEqual([]);
+    expect(ci.checks.map(c => c.step.name)).toEqual(["First"]);
+    expect(ci.project).toBeUndefined();
+    expect(plan.steps.slice(1, 4).map(s => s.reason)).toEqual(Array(3).fill("Disabled in YAML"));
+    expect(plan.remaining).toEqual([expect.stringContaining("enabled"), expect.stringContaining("runtime condition")]);
+  });
+
+  it.each(["false", "$(includeCheckout)"])("keeps a job online for an uncertain checkout layout (%s)", value => {
+    const x = fixture();
+    write(x.dir, "layout.yml", "parameters:\n  active: " + value + "\nsteps:\n  - checkout: self\n    enabled: ${{ parameters.active }}\n");
+    const { ci, plan } = prepare(["trigger: none", "steps:", config, "  - template: layout.yml"], x);
+    expect(ci.checks).toEqual([]);
+    expect(plan.steps[0].reason).toMatch(/checkout layout/);
+    expect(plan.steps[1].status).toBe("skipped");
+  });
+
   it("binds a project installation to its own checkout, independently of a validator in another job", () => {
     const x = fixture();
     x.git("switch", "-q", "helpers");

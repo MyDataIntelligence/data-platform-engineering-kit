@@ -85,6 +85,22 @@ describe("feature job contract", () => {
     }
   });
 
+  it("keeps a pinned ref and marks estimated changes when the stage template is missing", async () => {
+    const { ctx, dir, t, shared, lines, api } = fixture({ consumer: consumer.replace("/shared/stages.yml", "/shared/missing.yml") });
+    write(dir, "pending.yml", "name: example\n");
+    const plan = await preview(ctx, t, revision(t), { noFetch: true, overrides: { support: "helpers" } });
+    expect(plan.issues).toEqual([expect.stringContaining("shared/missing.yml")]);
+    expect(plan.refs?.find(r => r.alias === "support")?.commit).toBe(shared);
+    expect(plan.changes).toContain("A pending.yml");
+    expect(plan.scopeStatus).toBe("estimate");
+    expect(plan.refFingerprint).toBeUndefined();
+    expect(plan.scopeFingerprint).toBeUndefined();
+    expect(plan.reviewRequired).toBeUndefined();
+    await command(["--dry-run", "--no-fetch"], ctx);
+    expect(lines.at(-1)).toContain("Estimated changes only");
+    expect(api.calls).toEqual([]);
+  });
+
   it("accepts a simple job with a root-relative steps template and keeps a prepared checkout immutable when a ref moves", () => {
     const { t, ctx, rev, git, shared } = fixture({ tasks: jobs.slice(0, jobs.indexOf("jobs:")) + "jobs:\n  - job: Normal\n    steps:\n      - template: /shared/sub/steps.yaml\n" });
     const dir = temp(t.root);

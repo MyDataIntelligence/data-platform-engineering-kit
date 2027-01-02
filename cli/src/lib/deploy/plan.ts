@@ -50,7 +50,14 @@ export function inspectSources(ctx: Ctx, t: Target, rev: Revision, dir: string, 
   const local = saved(t);
   if (local) plan.baseline = local.snapshot;
   plan.changes = previewChanges(t, rev, local?.snapshot);
-  const job = pipeline(ctx, t, rev, dir, plan, fetch, id, snap);
+  let job: Job;
+  try { job = pipeline(ctx, t, rev, dir, plan, fetch, id, snap); }
+  catch (e) {
+    // Keep known revisions and label the range, without confirming a partial selection.
+    bindRefs(plan, false);
+    markEstimate(plan);
+    throw e;
+  }
   bindRefs(plan);
   plan.kind = "cd";
   const ops = actions(plan, job);
@@ -65,6 +72,13 @@ export function inspectSources(ctx: Ctx, t: Target, rev: Revision, dir: string, 
 }
 
 const estimate = "Estimated changes only. Run dpek deploy doctor to include committed changes since the last deployment and review deletion requests.";
+
+function markEstimate(plan: Plan) {
+  plan.scopeStatus = "estimate";
+  delete plan.scopeFingerprint;
+  plan.notes.push(estimate);
+  if (plan.changes.some(c => c.startsWith("D "))) plan.notes.push("File removals and renames require review. Local apply refuses unverified deletions.");
+}
 
 /** Inspect resolved YAML values (including aliases) without following cycles.
  * If the document is malformed or exceeds the alias limit, err on the side of review. */
@@ -101,25 +115,19 @@ export function updateScope(plan: Plan, job: Job, lastOnline?: number) {
       plan.notes.push(`Deletion requested by ${change.slice(2)}. Check DDL and shortcut impact before confirming.`);
     }
   }
-  if (lastOnline === undefined) {
-    plan.scopeStatus = "estimate";
-    delete plan.scopeFingerprint;
-    plan.notes.push(estimate);
-    if (plan.changes.some(c => c.startsWith("D "))) plan.notes.push("File removals and renames require review. Local apply refuses unverified deletions.");
-    return;
-  }
+  if (lastOnline === undefined) return markEstimate(plan);
   plan.scopeStatus = "verified";
   plan.scopeFingerprint = hash(JSON.stringify(["scope-v1", plan.repo, plan.branch, plan.workspaceId, plan.snapshot,
     plan.fingerprint, plan.dependencies, plan.pipeline, lastOnline, plan.baseline, plan.changes, plan.removals]));
 }
 
-function bindRefs(plan: Plan) {
+function bindRefs(plan: Plan, complete = true) {
   for (const ref of plan.refs ?? []) {
     if (ref.alias === "self") continue;
     if (Object.hasOwn(plan.dependencies, ref.alias)) ref.commit = plan.dependencies[ref.alias];
-    else if (plan.overrides && Object.hasOwn(plan.overrides, ref.alias)) plan.issues.push(`${ref.alias} is not used by this local plan. Select the calling pipeline or use an Azure preview.`);
+    else if (complete && plan.overrides && Object.hasOwn(plan.overrides, ref.alias)) plan.issues.push(`${ref.alias} is not used by this local plan. Select the calling pipeline or use an Azure preview.`);
   }
-  plan.refFingerprint = fingerprintRefs(plan.refs ?? []);
+  if (complete) plan.refFingerprint = fingerprintRefs(plan.refs ?? []);
 }
 
 export async function publishedRefs(t: Target, plan: Plan, api: Online) {
