@@ -239,7 +239,7 @@ describe("dpek <command> [<sub>] --help", () => {
   it("a parse error shows the one usage line of its subcommand", async () => {
     const a = await run("pr", "update", "--sectoin", "x");
     expect(a.code).toBe(1);
-    expect(a.err).toBe("dpek: Unknown option '--sectoin'\nusage: dpek pr update [--pr <url|N>] --section \"<heading>\" (--append-text \"<text>\" | --append-file f | --replace-text \"<text>\" | --replace-file f) [--keep-rest]");
+    expect(a.err).toBe("dpek: Unknown option '--sectoin'\nusage: dpek pr update [--pr <url|N>] --section h (--append-text t | --append-file f | --replace-text t | --replace-file f) [--keep-rest]");
   });
   it("uses a recognised commit mode when a different flag fails to parse", async () => {
     const preview = await run("commit", "--preview", "--fiel");
@@ -345,6 +345,7 @@ describe("help never drops a flag", () => {
     expect(out).toContain("Input/result");
     expect(out).toContain("no heading");
     expect(out).toContain("--verify-head");
+    expect(out).toContain("--tested-commit <sha>");
     expect(out).toContain("--all-repos: shared edits, no PR ref.");
     expect(out).toContain("Avoid concurrent edits.");
   });
@@ -356,6 +357,7 @@ describe("help never drops a flag", () => {
     const full = await run("pr", "update", "--help", "--full");
     expect(full.out).toContain("Changes ONE section and keeps the rest.");
     expect(full.out).toContain("does not lock the description");
+    expect(full.out).toContain("--tested-commit implies --verify-head");
     expect(full.out).toContain("--evidence-for \"AC-12\"");
     expect((await run("errors", "learn", "--help")).out).toContain("--error");
     const change = await run("browse", "change", "--help");

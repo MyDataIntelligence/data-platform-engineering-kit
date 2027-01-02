@@ -184,15 +184,37 @@ retrying or adding more text. The local lock cannot cancel an outstanding reques
 
 After a review fix, `dpek pr update --pr 42 --evidence-file proof.md --verify-head --json` also verifies that the
 active PR in this repository has the current local branch as its source and that the live source ref points to HEAD.
-Run it from the checkout you tested and pushed. This adds a source-ref lookup and a fresh PR read. It refuses forks,
-missing or conflicting source data, a changed target and locally changed commits during verification. A general
-observation goes into the latest text so an unrelated author edit made during the lookup survives. A changed
-heading, a removed observation or any description change with `--evidence-for` stops the update for review.
-A successful response includes the full
-`verifiedHead`, including when the same observation is already present. If the service is still catching up, check
-the PR and retry only the evidence update. This is a point-in-time comparison. Another edit between the last read
+Run it from the checkout you tested and pushed. Both verification options require an existing working checkout.
+DPEK will not create, repair or choose one for you. It looks up the source ref and reads the PR again.
+It refuses forks, missing or conflicting source data, changed project or repository IDs, a changed target
+and local commits made during verification. A general observation goes into the latest text so an unrelated
+author edit made during the lookup survives. A changed heading, a removed observation or any description
+change with `--evidence-for` stops the update for review.
+A successful response includes the full `verifiedHead`, including when the same observation is already present.
+If the write response contradicts the verified PR or a lost response cannot be confirmed by reading the PR back,
+the command reports a failure. The evidence may already be saved. Inspect the source commit and test section before retrying.
+If the service is still catching up, check the PR and retry only the evidence update.
+This is a point-in-time comparison. Another edit between the last read
 and the write can still conflict. The check cannot lock the branch, establish which version was actually tested
 or replace the final CI check.
+
+If the checkout and the PR can both advance after testing, record the full commit SHA when you test.
+Use that value in `dpek pr update --pr 42 --evidence-file proof.md --tested-commit <sha> --json`.
+This implies `--verify-head` and stops before contacting Azure DevOps if HEAD differs from the recorded commit.
+The SHA must be a nonzero 40- or 64-digit hexadecimal value. A match verifies the revision only.
+It cannot establish that the test ran or that the working tree was clean.
+
+For new linked test rows in `--evidence-file`, DPEK stores a hidden revision marker behind the evidence link.
+With `--tested-commit`, a manual observation with a single discussion link on this PR can carry the tested revision.
+The link must use the PR discussion URL that DPEK prints. The CLI does not fetch the discussion or verify its contents.
+Build links, external links, multiple links and supplied revision markers leave the revision unknown.
+Use `pr tests add --from-run` or `--from-robot` for evidence from a build. A passing row with an unknown revision
+keeps the integration check waiting when the summary is next calculated. Existing rows retain their original
+meaning, including on a retry. This scoped edit leaves the rest of the description intact. If the PR already has
+a DPEK summary, the response includes a reminder in `notes` that the old status may still be visible.
+Use `dpek pr tldr --pr 42` to refresh it. Section replacements without `--keep-rest` recalculate the summary
+from the updated rows before writing.
+If someone removes a submitted row during verification, the update stops. Markers count toward the 4000-character limit.
 
 `dpek pipeline follow --all-repos` and `dpek status --all-repos` check each repository separately. They do not accept a single
 `--pr` or `--run`. The same number can identify different resources in different organizations.
@@ -774,7 +796,10 @@ Text for the agent by default; `--json` for the bar (a failure then is `{"error"
 - To answer a request shown earlier, pass its exact ID with `story answer --id N --request-id ID --choice 1 --json`. A changed request, wrong session, ambiguous answer target or closed wait stops the operation. For older plugins with no ID, check the current question in the session. Use `--text-file FILE` for a plan or explicit text response. After an interrupted reply, inspect progress and the chat before sending another one.
 - `story yolo --on|--off [--folder <set>]`: `opencode.json` in the set folder allows edits, commands and writing in dpek's own `stories/` folder (plans, proposals), except the limits (push or merge to main/staging, force push, completing a PR, ACC/PRD and deployments).
 - `pr create`: with a story that has criteria, the section Acceptatiecriteria (criterion, how tested, outcome, link or "Nog niet uitgevoerd") and "N/M bewezen" on top (one neutral count, never a warning); the answer names the criteria that are not proven. Only with team.yaml `pullRequest.draftUntilCriteriaProven: true`: not all proven is exit 5, nothing written, unless `--draft` or `--anyway`.
-- Every description dpek writes starts with a TL;DR block: the marker `<!-- dpek:tldr -->` (`<!-- dpek:tldr own -->` when the author gave the sentence) and the quote lines right below it: `> **TL;DR** <one sentence>`, then `> ✅ integration test (run N) · ❌ 1 of 3 criteria proven`: whether it was tested, only where there is a fact for it (the rows of `pr tests add`, the criteria table), never unit tests or lint. The block is for the reader of the pull request: it holds no verdict and nothing of the pipeline (a block of an older dpek that does loses both with the next write). Green needs a row that says it passed; `pr tests add` writes the commit of the pull request hidden behind the row's link (`<!-- dpek:at <commit> -->`), and a row of an older commit shows as `⏳ integration test not run on the newest commit`. Rewritten in place by every write of the description, and by `pr checks`, `wait` and `pipeline follow` when the pull request got a new commit since the integration test ran; a pipeline that changes state alone writes nothing. The verdict and the pipeline go to the author in the answer of `pr create` (`tldr: ready to merge`, `tldr: not ready to merge yet (...)`) and of `pr tldr`. `pr tldr [--pr N] [--text "<one sentence>"] --json` -> `{ pr, url, changed, sentence, own, verdict: "ready"|"notReady"|null, checks:[{kind: integration|pipeline|criteria, state: green|waiting|failed, text}] }` (`verdict` and the `pipeline` check are for the author: they are not in the block). Off: team.yaml or settings.json `pullRequest.tldr: false`.
+- Every description dpek writes starts with a TL;DR block: the marker `<!-- dpek:tldr -->` (`<!-- dpek:tldr own -->` when the author gave the sentence) and the quote lines right below it: `> **TL;DR** <one sentence>`, then `> ✅ integration test (run N) · ❌ 1 of 3 criteria proven`: whether it was tested, only where there is a fact for it (the rows of `pr tests add`, the criteria table), never unit tests or lint. The block is for the reader of the pull request: it holds no verdict and nothing of the pipeline (a block of an older dpek that does loses both with the next write). Rewritten in place by every write of the description, and by `pr checks`, `wait` and `pipeline follow` when the pull request got a new commit since the integration test ran; a pipeline that changes state alone writes nothing. The verdict and the pipeline go to the author in the answer of `pr create` (`tldr: ready to merge`, `tldr: not ready to merge yet (...)`) and of `pr tldr`. `pr tldr [--pr N] [--text "<one sentence>"] --json` -> `{ pr, url, changed, sentence, own, verdict: "ready"|"notReady"|null, checks:[{kind: integration|pipeline|criteria, state: green|waiting|failed, text}] }` (`verdict` and the `pipeline` check are for the author: they are not in the block). Off: team.yaml or settings.json `pullRequest.tldr: false`.
+- `pr tests add --json` returns `{ pr, section, replaced, evidence, overflow? }`. For `--from-run` and `--from-robot`, a conflicting build ID, organization or project stops the write. When the build identifies the PR source branch, repository and revision, `evidence.commit` contains the tested SHA. The table stores a short SHA behind the evidence link as `<!-- dpek:at <commit> -->`. Otherwise the JSON omits `commit` and the table stores `<!-- dpek:at unknown -->`. The observed result stays visible.
+- With `--details-file`, `pr tests add` checks the active PR, repository, source and target immediately before and after posting. A retry reuses a single identical closed comment. If any of those checks fails after a confirmed post, the error includes the comment URL and the CLI leaves the row alone. Approval for the detail does not cover an additional overflow comment.
+- A passing row with a commit can turn green only after the CLI checks the current source branch. An older revision shows `⏳ integration test not run on the newest commit`. An unreadable branch or an unverified test commit keeps the check waiting. Legacy and handwritten rows without a marker keep their recorded meaning. The TL;DR ignores example tables in code blocks and comments. If a cell contains several links, the marker identifies which one supplies the run number.
 
 ## Fabric since green: `dpek fabric deployed`, `dpek fabric failures --since-green`
 

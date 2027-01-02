@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { addTestRow, duration, threadUrl, type Evidence } from "../src/lib/prGold.js";
+import { atCommit, recordedTests } from "../src/lib/prTestRows.js";
+import { integrationCheck } from "../src/lib/prTldr.js";
 import { ctxFor, fakeFetch, makeRepo, tmp, write, type Route } from "./helpers.js";
 
 const PR_BASE = "/ferron-org/test-project/_apis/git/repositories/test-repo/pullrequests/7";
@@ -10,7 +12,7 @@ const PR_URL = "https://dev.azure.com/ferron-org/test-project/_git/test-repo/pul
 
 const EV: Evidence = { name: "ci #20261118.4", result: "pass", link: "https://dev.azure.com/ferron-org/test-project/_build/results?buildId=55", durationMs: 192_000, detail: "12/12 tests" };
 
-function world(description: string, team = "language: en\n", extra: Route[] = []) {
+function world(description: string, team = "language: en\n", extra: Route[] = [], head?: string) {
   const { dir } = makeRepo();
   write(dir, ".agents/skills/_shared/references/team.yaml", team);
   const patches: any[] = [];
@@ -19,10 +21,11 @@ function world(description: string, team = "language: en\n", extra: Route[] = []
     ...extra,
     { method: "PATCH", match: new RegExp(PR_BASE + "\\?"), respond: (c) => (patches.push(c.body), { body: { pullRequestId: 7, ...c.body } }) },
     { method: "POST", match: new RegExp(PR_BASE + "/threads\\?"), respond: (c) => (posts.push(c.body), { body: { id: 31 } }) },
-    { match: new RegExp(PR_BASE + "\\?"), respond: () => ({ body: { pullRequestId: 7, status: "active", description, sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main" } }) },
+    { match: new RegExp(PR_BASE + "\\?"), respond: () => ({ body: { pullRequestId: 7, status: "active", description, sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main", lastMergeSourceCommit: head && { commitId: head } } }) },
   ];
-  const { ctx, lines, errs } = ctxFor(dir, fakeFetch(routes).fn);
-  return { ctx, lines, errs, patches, posts, dir };
+  const http = fakeFetch(routes);
+  const { ctx, lines, errs } = ctxFor(dir, http.fn);
+  return { ctx, lines, errs, patches, posts, dir, calls: http.calls };
 }
 
 describe("duration", () => {
@@ -112,6 +115,63 @@ describe("addTestRow", () => {
     const r = addTestRow("## Tests\n\nNot run yet.\n", { ...EV, name: "a|b" }, "en");
     expect(r.description).toContain("[a\\|b](");
   });
+
+  it("refreshes a compact result with balanced URL parentheses without changing the displayed name", () => {
+    const ev = { ...EV, link: "https://example.invalid/reports/Orders_(daily)", commit: null };
+    const first = addTestRow("## Tests\n\nNot run yet.\n", ev, "en");
+    const again = addTestRow(first.description, ev, "en");
+    expect(again.replaced).toBe(true);
+    expect(again.description).toBe(first.description);
+    expect(recordedTests(again.description)).toEqual([{ name: ev.name, result: "pass", link: ev.link, unit: false, commit: null }]);
+  });
+
+  it("refreshes the marked URL in place while preserving a report before it and the author note after it", () => {
+    const note = "[report](https://example.invalid/reports/Orders_(daily))";
+    const prior = `${note} · **[run](${EV.link})**${atCommit(null)} · reviewer note`;
+    const text = `## Tests\n\n| Test | Result | Evidence |\n|---|---|---|\n| ${EV.name} | pass | ${prior} |`;
+    const sha = "a".repeat(40);
+    const updated = addTestRow(text, { ...EV, commit: sha }, "en");
+    expect(updated.replaced).toBe(true);
+    expect(updated.description).toContain(prior.replace(atCommit(null), atCommit(sha)));
+    expect(recordedTests(updated.description)).toMatchObject([{ run: 55, link: EV.link, commit: sha.slice(0, 10) }]);
+  });
+
+  it.each([["red", "failed"], ["⚠️ incomplete", "failed"], ["see the log", "waiting"]])(
+    "keeps the meaning of the handwritten result '%s' when adding observation columns", (status, state) => {
+      const old = `## Tests\n\n| Test | Result | Evidence |\n|---|---|---|\n| Manual | ${status} | [report](https://example.invalid/a) |`;
+      const ev = { ...EV, checked: "Export", actual: "2 rows", commit: "a".repeat(40) };
+      const updated = addTestRow(old, ev, "en");
+      expect(updated.description).toContain(status);
+      expect(recordedTests(updated.description)[0]).toEqual(recordedTests(old)[0]);
+      expect(integrationCheck(updated.description, false, "en", ev.commit)?.state).toBe(state);
+      expect(addTestRow(updated.description, ev, "en").description).toBe(updated.description);
+    },
+  );
+
+  it.each([true, false])("preserves the marked source in the test name when adding its secondary link (compact %s)", compact => {
+    const name = `[Export](https://example.invalid/a)${atCommit(null)}`;
+    const old = `## Tests\n\n| Test | Result | Evidence |\n|---|---|---|\n| ${name} | pass | [report](${EV.link}) |`;
+    const ev = { ...EV, name: "Export", commit: "a".repeat(40), ...(compact ? {} : { checked: "Export", actual: "2 rows" }) };
+    const updated = addTestRow(old, ev, "en");
+    expect(updated.replaced).toBe(false);
+    expect(updated.description).toContain(name);
+    expect(updated.description).toContain(`[report](${EV.link})`);
+    expect(recordedTests(updated.description)).toMatchObject([
+      { link: "https://example.invalid/a", commit: null }, { link: EV.link, commit: "a".repeat(10) },
+    ]);
+    expect(addTestRow(updated.description, ev, "en").description).toBe(updated.description);
+  });
+
+  it("refreshes a functional test whose title also contains a link, leaving the title intact", () => {
+    const checked = "Open [report](https://example.invalid/a)";
+    const ev = { ...EV, checked, actual: "2 rows", autoName: true, commit: "a".repeat(40) };
+    const first = addTestRow("## Tests\n\nNot run yet.", ev, "en");
+    const again = addTestRow(first.description, ev, "en");
+    expect(again.replaced).toBe(true);
+    expect(again.description).toBe(first.description);
+    expect(again.description).toContain(checked);
+    expect(recordedTests(again.description)).toMatchObject([{ link: EV.link, commit: "a".repeat(10) }]);
+  });
 });
 
 describe("dpek pr tests add", () => {
@@ -132,10 +192,179 @@ describe("dpek pr tests add", () => {
   ];
   const D = "## Summary\n\nWhy.\n\n## Tests\n\nNot run yet.\n";
 
+  function withDetails(change: (read: number) => object = () => ({}), pages?: Route["respond"], extra: Route[] = []) {
+    let reads = 0;
+    const threads: object[] = [];
+    const pr = {
+      pullRequestId: 7, status: "active", description: D, sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main",
+      repository: { id: "repo-a", name: "test-repo", project: { id: "project-a", name: "test-project" } },
+      lastMergeSourceCommit: { commitId: "a".repeat(40) },
+    };
+    const w = world(D, "language: en\n", [
+      ...extra,
+      ...buildRoutes(build()),
+      { match: /pullrequests\/7\?/, respond: () => ({ body: { ...pr, ...change(++reads) } }) },
+      { match: /pullrequests\/7\/threads\?/, respond: pages ?? (() => ({ body: { value: threads } })) },
+    ]);
+    const file = join(w.dir, "proof.md");
+    writeFileSync(file, "Order 42.");
+    const row = ["pr", "tests", "add", "--pr", "7", "--from-run", "55", "--checked", "Export orders", "--actual", "2 rows"];
+    const run = (details = true) => main(details ? [...row, "--details-file", file, "--yes-comment"] : row, w.ctx);
+    return { ...w, threads, run };
+  }
+
+  it("refuses a closed PR before retrieving evidence and keeps the ordinary row at two PR reads", async () => {
+    const closed = withDetails(() => ({ status: "completed" }));
+    expect(await closed.run()).toBe(1);
+    expect(closed.calls.map(c => c.method)).toEqual(["GET"]);
+    const ordinary = withDetails();
+    expect(await ordinary.run(false)).toBe(0);
+    expect(ordinary.calls.map(c => c.method)).toEqual(["GET", "GET", "GET", "GET", "PATCH"]);
+    expect(ordinary.calls.some(c => c.url.includes("/threads"))).toBe(false);
+  });
+
+  it.each([
+    { status: "active" }, { comments: [{ content: "Someone else's observation" }] }, { comments: [] },
+    { isDeleted: true }, { threadContext: { filePath: "/other.py" } },
+  ])("leaves a contradictory detail receipt unlinked after one POST (%j)", async change => {
+    const w = withDetails(undefined, undefined, [{
+      method: "POST", match: /pullrequests\/7\/threads\?/, respond: c => ({ body: { id: 31, ...c.body, ...change } }),
+    }]);
+    expect(await w.run()).toBe(1);
+    expect(w.calls.filter(c => c.method !== "GET").map(c => c.method)).toEqual(["POST"]);
+    expect(w.errs.join("\n")).toMatch(/comment may already be posted.*Inspect the PR.*No link was written/);
+    expect(w.lines).toEqual([]);
+  });
+
+  it.each([
+    { status: "completed" }, { pullRequestId: 8 }, { sourceRefName: "refs/heads/another" }, { targetRefName: "refs/heads/another" },
+    { forkSource: {} }, { repository: { id: "repo-b", name: "test-repo" } }, { repository: { id: "repo-a", project: { id: "project-b" } } },
+    { lastMergeSourceCommit: { commitId: "b".repeat(40) } },
+    null,
+  ])("checks the PR after a single test row write, including a lost response (%j)", async change => {
+    const source = "refs/heads/f", head = "a".repeat(40);
+    for (const lost of [false, true]) {
+      let description = "";
+      const w = withDetails(n => n === 3 ? { description, ...change } : {}, undefined, [
+        ...buildRoutes(build({ sourceBranch: source, sourceVersion: head, repository: { id: "repo-a", name: "test-repo" } })),
+        { match: /\/refs\?/, respond: () => ({ body: { value: [{ name: source, objectId: head }] } }) },
+        { method: "PATCH", match: /pullrequests\/7\?/, respond: c => {
+          description = c.body.description;
+          if (lost) throw new TypeError("fetch failed");
+          return { body: { pullRequestId: 7, description, ...change } };
+        } },
+      ]);
+      expect(await w.run(false), w.errs.join("\n")).toBe(change ? 1 : 0);
+      expect(description).toContain("✅ integration test (run 55)");
+      expect(w.calls.map(c => c.method)).toEqual(["GET", "GET", "GET", "GET", "GET", "PATCH", ...(lost ? ["GET"] : [])]);
+      if (change) {
+        expect(w.lines).toEqual([]);
+        expect(w.errs.join("\n")).toContain("test row may already be saved");
+        expect(w.errs.join("\n")).not.toMatch(/nothing written|test row not written/i);
+      }
+    }
+  });
+
+  it.each([
+    { status: "abandoned" }, { pullRequestId: 9 }, { targetRefName: "refs/heads/other" }, { sourceRefName: "refs/heads/other" },
+    { repository: { id: "repo-b", name: "test-repo", project: { id: "project-a" } } },
+    { repository: { id: "repo-a", project: { id: "project-b" } } }, { lastMergeSourceCommit: { commitId: "b".repeat(40) } },
+  ])("stops a redirected detail before the POST or before linking it (%j)", async change => {
+    for (const at of [2, 3]) {
+      const w = withDetails(n => n === at ? change : {});
+      expect(await w.run()).toBe(1);
+      expect(w.calls.filter(c => c.method !== "GET").map(c => c.method)).toEqual(at === 2 ? [] : ["POST"]);
+      expect(w.errs.join("\n")).toContain("Test row not written");
+      if (at === 3) expect(w.errs.join("\n")).toContain(threadUrl(PR_URL, 31));
+    }
+  });
+
+  it("reuses the one confirmed detail after an interrupted update and preserves edits from the latest read", async () => {
+    const w = withDetails(n => n === 3 ? { status: "completed" } : n >= 5 ? { description: D + "\n## Notes\n\nKeep this." } : {});
+    expect(await w.run()).toBe(1);
+    expect(w.posts).toHaveLength(1);
+    w.threads.push({ id: 31, ...w.posts[0] });
+    expect(await w.run()).toBe(0);
+    expect(w.posts).toHaveLength(1);
+    expect(w.patches).toHaveLength(1);
+    expect(w.patches[0].description).toContain(threadUrl(PR_URL, 31));
+    expect(w.patches[0].description).toContain("Keep this.");
+    expect(w.calls.filter(c => /pullrequests\/7\?/.test(c.url) && c.method === "GET")).toHaveLength(5);
+  });
+
+  it("uses the description returned after posting and skips both writes when the same evidence is already linked", async () => {
+    let description = D + "\n## Notes\n\nAdded during the POST.";
+    const w = withDetails(n => n >= 3 ? { description } : {});
+    expect(await w.run()).toBe(0);
+    expect(w.calls.map(c => c.method)).toEqual(["GET", "GET", "GET", "GET", "GET", "POST", "GET", "PATCH"]);
+    expect(w.patches[0].description).toContain("Added during the POST.");
+    description = w.patches[0].description;
+    w.threads.push({ id: 31, ...w.posts[0] });
+    expect(await w.run()).toBe(0);
+    expect(w.posts).toHaveLength(1);
+    expect(w.patches).toHaveLength(1);
+  });
+
+  it("checks all pages for a prior detail and refuses an ambiguous match", async () => {
+    const prior = { id: 21, status: "closed", comments: [{ content: `**Test: ${EV.name}**\n\nOrder 42.` }] };
+    const w = withDetails(undefined, c => new URL(c.url).searchParams.get("continuationToken") === "next"
+      ? { body: { value: [prior] } }
+      : { body: { value: [] }, headers: { "x-ms-continuationtoken": "next" } });
+    expect(await w.run()).toBe(0);
+    expect(w.posts).toEqual([]);
+    expect(w.patches[0].description).toContain(threadUrl(PR_URL, 21));
+    const ambiguous = withDetails();
+    ambiguous.threads.push(prior, { ...prior, id: 22 });
+    expect(await ambiguous.run()).toBe(1);
+    expect(ambiguous.calls.every(c => c.method === "GET")).toBe(true);
+  });
+
+  it("does not turn approval of the detail into an automatic overflow publication", async () => {
+    const w = withDetails(() => ({ description: D + "\n## Notes\n\n" + "x".repeat(3900) }));
+    expect(await w.run()).not.toBe(0);
+    expect(w.errs.join("\n")).toContain("--yes-comment");
+    expect(w.calls.filter(c => c.method !== "GET").map(c => c.method)).toEqual(["POST"]);
+  });
+
+  it.each([
+    { id: 56 }, { id: undefined },
+    ...[EV.link.replace("55", "56"), EV.link + "&BUILDID=56", EV.link.replace("test-project", "other-project"),
+      EV.link.replace("ferron-org", "other-org"), EV.link.replace("dev.azure.com", "example.invalid")].map(href => ({ _links: { web: { href } } })),
+  ])("rejects a contradictory build identity before reading test counts or writing evidence (%j)", async over => {
+    const w = world(D, "language: en\n", buildRoutes(build(over)));
+    const details = join(w.dir, "proof.md");
+    writeFileSync(details, "Order 42.");
+    expect(await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-run", "55", "--details-file", details, "--yes-comment"], w.ctx)).toBe(1);
+    expect(w.calls.some(c => /\/build\/builds\/55\?/.test(c.url))).toBe(true);
+    expect(w.calls.some(c => /\/test\/runs\?/.test(c.url))).toBe(false);
+    expect(w.calls.every(c => c.method === "GET")).toBe(true);
+  });
+
+  it("accepts the project UUID from the addressed PR and refuses a different build project UUID", async () => {
+    const project = { id: "22222222-2222-2222-2222-222222222222", name: "test-project" };
+    const pr: Route = { match: new RegExp(PR_BASE + "\\?"), respond: () => ({ body: {
+      pullRequestId: 7, status: "active", description: D, sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main",
+      repository: { name: "test-repo", project },
+    } }) };
+    const href = EV.link.replace("test-project", project.id);
+    for (const id of [project.id, "33333333-3333-3333-3333-333333333333"]) {
+      const w = world(D, "language: en\n", [pr, ...buildRoutes(build({ project: { id }, _links: { web: { href } } }))]);
+      const code = await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-robot", "55"], w.ctx);
+      if (id === project.id) {
+        expect(code, w.errs.join("\n")).toBe(0);
+        expect(recordedTests(w.patches[0].description)).toMatchObject([{ link: href, run: 55 }]);
+      } else {
+        expect(code).toBe(1);
+        expect(w.patches).toEqual([]);
+      }
+    }
+  });
+
   it("--from-run: the real result, link, duration and test counts become one row", async () => {
     const w = world(D, "language: en\n", buildRoutes(build()));
     expect(await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-run", "55"], w.ctx)).toBe(0);
-    expect(w.patches[0].description).toContain(`| [ci #20261118.4](${EV.link}) | pass (12/12 tests) | 3m 12s |`);
+    expect(w.patches[0].description).toContain(`| [ci #20261118.4](${EV.link})<!-- dpek:at unknown --> | pass (12/12 tests) | 3m 12s |`);
+    expect(w.patches[0].description).toContain("⏳ integration test commit unknown");
     expect(w.lines.join("\n")).toContain("test row added in 'Tests': ci #20261118.4: pass (12/12 tests), 3m 12s");
   });
 
@@ -186,11 +415,13 @@ describe("dpek pr tests add", () => {
       { match: /api\.fabric\.microsoft\.com\/v1\/workspaces\/ws-1\/items$/, respond: () => ({ body: { value: [{ id: "it-1", displayName: "nb_ok", type: "Notebook" }] } }) },
       { match: /jobs\/instances\/job-123456789$/, respond: () => ({ body: { id: "job-123456789", status, startTimeUtc: "2026-11-18T10:00:00", endTimeUtc: "2026-11-18T10:00:12", ...extra } }) },
     ];
-    const ok = world(D, "language: en\n", fabric("Completed"));
+    const ok = world(D, "language: en\n", fabric("Completed"), "a".repeat(40));
     ok.ctx.env.DPEK_FABRIC_TOKEN = "t";
     expect(await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-fabric-job", "dpek-test-dev-x/nb_ok/job-123456789"], ok.ctx)).toBe(0);
     expect(ok.patches[0].description).toContain("Fabric Notebook nb_ok");
     expect(ok.patches[0].description).toContain("pass (dpek-test-dev-x, job job-1234) | 12s |");
+    expect(ok.patches[0].description).toContain("⏳ integration test commit unknown");
+    expect(recordedTests(ok.patches[0].description)).toMatchObject([{ commit: null, result: "pass" }]);
     const bad = world(D, "language: en\n", fabric("Failed", { failureReason: { errorCode: "SparkJobFailed" } }));
     bad.ctx.env.DPEK_FABRIC_TOKEN = "t";
     await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-fabric-job", "dpek-test-dev-x/nb_ok/job-123456789"], bad.ctx);
@@ -199,6 +430,36 @@ describe("dpek pr tests add", () => {
     running.ctx.env.DPEK_FABRIC_TOKEN = "t";
     expect(await main(["pr", "tests", "add", "--pr", "7", "--as-is", "--from-fabric-job", "dpek-test-dev-x/nb_ok/job-123456789"], running.ctx)).toBe(1);
     expect(running.errs.join("\n")).toContain("still InProgress");
+  });
+
+  it("keeps a manual observation and link without borrowing the PR commit, even if the observation quotes a marker", async () => {
+    const head = "b".repeat(40);
+    const link = "https://example.invalid/reports/orders";
+    const w = world(D, "pullRequest:\n  language: nl\n", [], head);
+    const args = ["pr", "tests", "add", "--pr", "7", "--link", link, "--name", "Orderrapport", "--checked", "Open rapport", "--actual", `2 rijen ${atCommit(head)}`, "--json"];
+    expect(await main(args, w.ctx)).toBe(0);
+    expect(JSON.parse(w.lines.join("\n")).evidence).not.toHaveProperty("commit");
+    expect(w.patches[0].description).toContain("✅ 2 rijen");
+    expect(w.patches[0].description).toContain("⏳ integratietest op onbekende commit");
+    expect(recordedTests(w.patches[0].description)).toMatchObject([{ result: "pass", link, commit: null }]);
+    expect(w.posts).toEqual([]);
+  });
+
+  it("records a partial run without a verified commit and keeps the warning", async () => {
+    const w = world(D, "language: en\n", buildRoutes(build({ result: "partiallySucceeded" })), "a".repeat(40));
+    expect(await main(["pr", "tests", "add", "--pr", "7", "--from-run", "55", "--checked", "Export orders", "--actual", "2 of 3 rows exported"], w.ctx)).toBe(0);
+    expect(w.patches[0].description).toContain("⚠️ 2 of 3 rows exported");
+    expect(w.patches[0].description).toContain("❌ integration test partly passed (run 55)");
+    expect(recordedTests(w.patches[0].description)).toMatchObject([{ result: "partial", run: 55, commit: null }]);
+  });
+
+  it("does not accept commit markers supplied through the label or URL of a manual source", async () => {
+    const w = world(D);
+    for (const [name, link] of [[`Report ${atCommit("a".repeat(40))}`, EV.link], ["Report", `${EV.link})${atCommit("a".repeat(40))}`]]) {
+      expect(await main(["pr", "tests", "add", "--pr", "7", "--link", link, "--name", name, "--as-is"], w.ctx)).toBe(1);
+    }
+    expect(w.patches).toEqual([]);
+    expect(w.posts).toEqual([]);
   });
 
   it("exactly one source is required", async () => {

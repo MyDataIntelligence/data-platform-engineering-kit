@@ -46,13 +46,14 @@ export const PR_USAGE = [
   "    A vague section for the reader's actions (user actions, migration, ...) is refused: name files, fields old -> new, how to check. --as-is skips that check.",
   "    The story's acceptance criteria become the section Acceptatiecriteria with \"N/M bewezen\" on top (a neutral count; the answer names the open ones). Only when team.yaml says pullRequest.draftUntilCriteriaProven: true: not all proven is exit 5 with the choices (test first, --draft, --anyway).",
   "    On top comes the TL;DR: the first sentence of the summary (else the title; --tldr gives your own) for the reader of the pull request, and below it whether it was tested, as far as dpek has a fact for that: the integration test recorded with pr tests add and the story's criteria. Never unit tests or lint, never the pipeline or \"ready to merge\": the pull request's own checks show those, and the answer of this command says them to you. Off: pullRequest.tldr: false in team.yaml or settings.json.",
-  "dpek pr update [--pr <url|N>] --section \"<heading>\" (--append-text \"<text>\" | --append-file f | --replace-text \"<text>\" | --replace-file f) [--keep-rest]",
+  "dpek pr update [--pr <url|N>] --section h (--append-text t | --append-file f | --replace-text t | --replace-file f) [--keep-rest]",
   "    Avoid concurrent edits.",
   "    --keep-rest keeps the title, other sections and TL;DR verbatim, without automatic notes or overflow. Pass only the section content.",
   "    Changes ONE section and keeps the rest. Use a file for long text. --replace-text \"\" uses the team's empty-section text.",
-  "dpek pr update [--pr <url|N>] --evidence-file f.md [--evidence-for <label>] [--verify-head] [--json]  (label e.g. AC-12)",
+  "dpek pr update [--pr <url|N>] --evidence-file f.md [--evidence-for <label>] [--verify-head] [--tested-commit <sha>] [--json]  (label e.g. AC-12)",
   "    Input/result, no heading. --all-repos: shared edits, no PR ref.",
   "    --verify-head requires --pr. After a push it checks the live source branch and commit against this checkout and rereads the PR.",
+  "    --tested-commit implies --verify-head and requires HEAD to match the full commit SHA recorded at test time.",
   "    This does not lock the description. An edit between the last read and save can be overwritten.",
   "    Append one observation to the sole test section of one PR. No other update options. Shared --all-repos updates cannot use --pr or --evidence-file.",
   "    --evidence-for \"AC-12\" appends one line of evidence to the line with a unique label (e.g. - AC-12: check order total). A full criterion must match the existing line exactly.",
@@ -122,6 +123,7 @@ function parseUpdateArgs(argv: string[]) {
     "evidence-file": { type: "string" },
     "evidence-for": { type: "string", multiple: true },
     "verify-head": { type: "boolean" },
+    "tested-commit": { type: "string" },
     "append-file": { type: "string" },
     "append-text": { type: "string" },
     "replace-file": { type: "string" },
@@ -133,9 +135,9 @@ function parseUpdateArgs(argv: string[]) {
     "as-is": { type: "boolean" },
     json: { type: "boolean" },
   });
-  if (parsed.values["evidence-file"] !== undefined || parsed.values["verify-head"]) {
+  if (parsed.values["evidence-file"] !== undefined || parsed.values["verify-head"] || parsed.values["tested-commit"] !== undefined) {
     // parseArgs normally keeps the last value. Proof must not be silently redirected.
-    for (const name of ["pr", "evidence-file"]) {
+    for (const name of ["pr", "evidence-file", "tested-commit"]) {
       if (parsed.tokens.filter(t => t.kind === "option" && t.name === name).length > 1)
         throw new DpekError(`pass --${name} just once for a PR evidence update: nothing written`);
     }
@@ -149,8 +151,8 @@ export function validateSetPrUpdate(argv: string[]): void {
   const { values, positionals } = parseUpdateArgs(argv);
   if (values.pr !== undefined || positionals.length)
     throw new DpekError("pr update --all-repos does not accept --pr or a positional PR reference. Run the update in the intended repository without --all-repos.");
-  if (values["evidence-file"] !== undefined || values["evidence-for"] !== undefined || values["verify-head"])
-    throw new DpekError("pr update --all-repos does not accept --evidence-file, --evidence-for or --verify-head. Update each PR in its own repository with its own evidence.");
+  if (values["evidence-file"] !== undefined || values["evidence-for"] !== undefined || values["verify-head"] || values["tested-commit"] !== undefined)
+    throw new DpekError("pr update --all-repos does not accept --evidence-file, --evidence-for, --verify-head or --tested-commit. Update each PR in its own repository with its own evidence.");
 }
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
@@ -248,6 +250,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
         evidenceFile: v["evidence-file"] as string | undefined,
         evidenceFor: evidenceFor?.[0],
         verifyHead: v["verify-head"] as boolean | undefined,
+        testedCommit: v["tested-commit"] as string | undefined,
         appendFile: v["append-file"] as string | undefined,
         appendText: v["append-text"] as string | undefined,
         replaceFile: v["replace-file"] as string | undefined,

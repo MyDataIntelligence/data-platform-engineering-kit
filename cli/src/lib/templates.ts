@@ -79,13 +79,11 @@ const isItem = (line: string | undefined): boolean => !!line && /^\s*([-*+]|\d+[
 export { isRow as isTableRow };
 /** A markdown table starts here: a row with a separator row ("| --- | --- |") below it. */
 export const tableStarts = (line: string | undefined, next: string | undefined): boolean => isRow(line) && isRule(next) && next!.includes("|");
+/** Keep spacing and escaped pipes when editing one cell in place. */
+export const tableFields = (line: string): string[] => line.split(/(?<!\\)\|/);
 /** The cells of a markdown table row: "| a | b \| c |" gives "a" and "b | c". */
 export const tableCells = (line: string): string[] =>
-  line
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/(?<!\\)\|$/, "")
-    .split(/(?<!\\)\|/)
+  tableFields(line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, ""))
     .map((c) => c.trim().replace(/\\\|/g, "|"));
 const isFence = (line: string | undefined): boolean => !!line && /^\s*(```|~~~)/.test(line);
 /**
@@ -774,7 +772,8 @@ export function functionalHeader(cells: string[]): boolean {
 
 /** A local observation is deliberately a raw, one-section addition. It preserves
  * named pending tests, author prose, the title and generated sections. */
-export function appendEvidenceInPlace(description: string, input: string, genericPendingLines: readonly string[], label?: string): { description: string; heading: string } {
+export function appendEvidenceInPlace(description: string, input: string, genericPendingLines: readonly string[], label?: string,
+  proofRows?: (lines: string[]) => Map<number, { key: string; text: string }>): { description: string; heading: string; present?: string[] } {
   const help = 'use --section "<heading>" --keep-rest --append-file for an explicit section';
   if (/\r(?!\n)/.test(description)) throw new DpekError("--evidence-file needs unambiguous PR line endings: nothing written");
   const lines = description.split("\n");
@@ -810,10 +809,19 @@ export function appendEvidenceInPlace(description: string, input: string, generi
     if (result.length > MAX_DESCRIPTION || hasOverflowPointer(result)) throw new DpekError("--evidence-file cannot move evidence into a PR comment: shorten the new text or use an explicit update");
     return { description: result, heading };
   }
+  // Only the added rows receive markers. A retry must also match the same handwritten row without a marker.
+  const submitted = proofRows?.(addedLines);
+  const existing = submitted?.size ? proofRows?.(clean) : undefined;
+  const added = addedLines.map((line, i) => submitted?.get(i)?.text ?? line);
+  // A file can mix an earlier observation with new rows. Do not silently restore a row withdrawn during verification.
+  const known = new Set([...(existing ?? [])].filter(([i]) => i >= from && i < until).map(([, row]) => row.key.trim()));
+  const present = submitted?.size ? [...submitted.values()].map(row => row.key.trim()).filter(key => known.has(key)) : undefined;
+  const finish = (description: string) => ({ description, heading, ...(present ? { present } : {}) });
   // An exact submitted block (including its own fences/comments) counts once. Text inside a pre-existing
   // protected block is not an earlier visible observation, even when its bytes happen to match.
   for (let i = from; i + addedLines.length <= until; i++) {
-    if (!markup.insideLines.has(i) && addedLines.every((line, j) => clean[i + j] === line)) return { description, heading };
+    if (!markup.insideLines.has(i) && addedLines.every((line, j) => clean[i + j] === line ||
+        (submitted?.has(j) && submitted.get(j)!.key === existing?.get(i + j)?.key))) return finish(description);
   }
   // Evidence files from the PR skill carry a whole table. Append only new rows when the layout already exists.
   if (addedLines.length > 2 && tableStarts(addedLines[0], addedLines[1]) && functionalHeader(tableCells(addedLines[0]))
@@ -824,14 +832,19 @@ export function appendEvidenceInPlace(description: string, input: string, generi
     if (tables.length === 1) {
       const first = tables[0] + 2;
       let end = first;
-      while (end < until && isRow(clean[end]) && !markup.protectedLines.has(end) && !tableStarts(clean[end], clean[end + 1])) end++;
-      const seen = new Set(clean.slice(first, end).map(line => line.trim()));
-      const extra = [...new Set(addedLines.slice(2).map(line => line.trim()))].filter(line => !seen.has(line));
-      if (!extra.length) return { description, heading };
+      while (end < until && isRow(clean[end]) && !markup.insideLines.has(end) && !markup.insideLines.has(end + 1) && !tableStarts(clean[end], clean[end + 1])) end++;
+      const seen = new Set(clean.slice(first, end).map((line, i) => (existing?.get(first + i)?.key ?? line).trim()));
+      const extra: string[] = [];
+      for (let i = 2; i < added.length; i++) {
+        const row = (submitted?.get(i)?.key ?? addedLines[i]).trim();
+        if (!seen.has(row)) extra.push(added[i].trim());
+        seen.add(row);
+      }
+      if (!extra.length) return finish(description);
       const eol = lines[first - 1].endsWith("\r") ? "\r\n" : "\n";
       const result = [...lines.slice(0, end - 1), clean[end - 1] + eol + extra.join(eol) + (lines[end - 1].endsWith("\r") ? "\r" : ""), ...lines.slice(end)].join("\n");
       if (result.length > MAX_DESCRIPTION || hasOverflowPointer(result)) throw new DpekError("--evidence-file cannot move evidence into a PR comment: shorten the new text or use an explicit update");
-      return { description: result, heading };
+      return finish(result);
     }
   }
   const pending = clean.flatMap((line, i) => i >= from && i < until && !markup.protectedLines.has(i) && genericPendingLines.includes(line)
@@ -845,7 +858,7 @@ export function appendEvidenceInPlace(description: string, input: string, generi
   let last = body.length - 1;
   while (last >= 0 && !body[last].trim()) last--;
   const cr = lines[from - 1].endsWith("\r") ? "\r" : "";
-  const newLines = addedLines.map((line) => line + cr);
+  const newLines = added.map((line) => line + cr);
   const before = body.slice(0, last + 1);
   const after = body.slice(last + 1);
   const finalSentinel = until === lines.length && description.endsWith("\n") && after.length === 1 && after[0] === "";
@@ -856,11 +869,11 @@ export function appendEvidenceInPlace(description: string, input: string, generi
   if (!after.length) {
     if (until < lines.length) after.push(cr);
     else if (description.endsWith("\n")) after.push("");
-    else newLines[newLines.length - 1] = addedLines[addedLines.length - 1];
+    else newLines[newLines.length - 1] = added[added.length - 1];
   }
   const result = [...lines.slice(0, from), ...before, ...newLines, ...after, ...lines.slice(until)].join("\n");
   if (result.length > MAX_DESCRIPTION || hasOverflowPointer(result)) throw new DpekError("--evidence-file cannot move evidence into a PR comment: shorten the new text or use an explicit update");
-  return { description: result, heading };
+  return finish(result);
 }
 
 /** Replace/append content of one section in an existing description; other sections stay intact. */

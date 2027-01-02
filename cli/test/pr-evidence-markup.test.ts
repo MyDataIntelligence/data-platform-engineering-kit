@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addTestRow, type Evidence } from "../src/lib/prGold.js";
-import { atCommit } from "../src/lib/prTestRows.js";
+import { atCommit, recordedTests } from "../src/lib/prTestRows.js";
+import { integrationCheck } from "../src/lib/prTldr.js";
 import { appendEvidenceInPlace, parseSections } from "../src/lib/templates.js";
 
 const observation = "Order 42: expected 42, observed 42.";
@@ -15,6 +16,22 @@ const html = `<pre><code>\n${exampleTable}\nNot run yet.\n</code></pre>`;
 const visible = (s: string) => s.replace(/<!--[\s\S]*?-->/g, "").replace(/\`\`\`\`[\s\S]*?\`\`\`\`/g, "").replace(/<pre>[\s\S]*?<\/pre>/gi, "");
 
 describe("PR evidence outside examples and comments", () => {
+  it.each([hidden, nested, html])("ignores protected examples when reading the integration result", markup => {
+    const body = `## Tests\n\n${markup}\n`;
+    expect(recordedTests(body)).toEqual([]);
+    expect(integrationCheck(body, false)).toBeUndefined();
+    const visibleRow = addTestRow(body, functional, "en").description;
+    expect(recordedTests(visibleRow)).toMatchObject([{ link: functional.link, commit: "a".repeat(10) }]);
+    expect(integrationCheck(visibleRow, false, "en", "b".repeat(40))?.state).toBe("waiting");
+  });
+
+  it("ignores a link that is only an inline comment or code example", () => {
+    const body = "## Tests\n\n| Test | Result | Evidence |\n|---|---|---|\n" +
+      "| Demo | pass | <!-- [run](https://example.invalid/demo) --> |\n" +
+      "| Example | pass | `[run](https://example.invalid/example)` |";
+    expect(recordedTests(body)).toEqual([]);
+  });
+
   it.each([`<!--\n${observation}\n-->`, `\`\`\`text\n${observation}\n\`\`\``])("does not mistake an example for an already recorded observation", markup => {
     const old = `## Tests\n\n${markup}\n`;
     const result = appendEvidenceInPlace(old, observation, genericPending).description;

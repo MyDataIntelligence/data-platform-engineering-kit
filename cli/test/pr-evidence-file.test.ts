@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { appendEvidenceInPlace, overflowPointer } from "../src/lib/templates.js";
 import { notRunLine } from "../src/lib/prPendingTest.js";
+import { atCommit, recordedTests } from "../src/lib/prTestRows.js";
+import { integrationCheck } from "../src/lib/prTldr.js";
 import { ctxFor, fakeFetch, sh, tmp, write } from "./helpers.js";
 
 const observation = "Order 17: expected order_id=17; observed `order_id=17` on revision 482ffd7.";
@@ -39,6 +41,45 @@ async function world(description: string, text = observation, { status = "active
 }
 
 describe("PR local functional evidence file", () => {
+  const header = "| Functionele test | Waargenomen resultaat | Bewijs |\n|---|---|---|";
+  const log = "[Log](https://example.invalid/order(17))";
+  const row = `| Order 17 | ✅ Waarde a\\|b | **${log}** |`;
+
+  it("appends only new linked rows after handwritten and marked rows, preserving CRLF and retries", async () => {
+    const manual = `| Order 16 | ✅ Waarde 16 | ${log} |`;
+    const prior = `| Order 15 | ✅ Waarde 15 | ${log}${atCommit("a".repeat(40))} |`;
+    const before = [header.replace("\n", "\r\n"), manual, prior].join("\r\n");
+    const w = await world("## Testen\r\n\r\n" + before + "\r\n\r\n" + suffix, [header, manual, row, row].join("\n"));
+    for (let i = 0; i < 2; i++) expect(await w.run(), w.errs.join("\n")).toBe(0);
+    expect(w.pr.description).toBe("## Testen\r\n\r\n" + before + "\r\n" + row.replace(log, log + atCommit(null)) + "\r\n\r\n" + suffix);
+    expect(recordedTests(w.pr.description).map(r => r.commit)).toEqual([undefined, "aaaaaaaaaa", null]);
+    expect(w.calls.map(c => c.method)).toEqual(["GET", "PATCH", "GET"]);
+  });
+
+  it("marks compact rows in a mixed file while keeping example tables, unlinked observations and pending rows literal", async () => {
+    const compact = "| Test | Result |\n|---|---|\n";
+    const link = `| ${log} | pass |`;
+    const sample = "~~~md\n" + compact + link + "\n~~~\n\n<!--\n" + compact + link + "\n-->";
+    const keep = `| Order | pending |\n| Manual | pass |\n| \`${log}\` | pass |`;
+    const w = await world("## Tests", sample + "\n\n" + compact + keep + "\n" + link);
+    expect(await w.run(), w.errs.join("\n")).toBe(0);
+    expect(w.pr.description).toBe("## Tests\n\n" + sample + "\n\n" + compact + keep + "\n" + link.replace(log, log + atCommit(null)));
+    expect(integrationCheck(w.pr.description, false)?.state).toBe("waiting");
+    expect(await w.run()).toBe(0);
+    expect(w.writes()).toHaveLength(1);
+  });
+
+  it("includes the generated marker in the 4000 character limit before any write", async () => {
+    const text = header + "\n" + row;
+    const old = "## Tests\n\n" + "x".repeat(4000 - "## Tests\n\n\n\n".length - text.length);
+    expect(appendEvidenceInPlace(old, text, generic).description).toHaveLength(4000);
+    const w = await world(old, text);
+    expect(await w.run()).toBe(1);
+    expect(w.errs.join("\n")).toContain("cannot move evidence");
+    expect(w.calls.map(c => c.method)).toEqual(["GET"]);
+    expect(w.pr.description).toBe(old);
+  });
+
   it("preserves literally all other text, old evidence and named pending tests, only removing the generic paragraph", async () => {
     const w = await world(document);
     expect(await w.run(), w.errs.join("\n")).toBe(0);

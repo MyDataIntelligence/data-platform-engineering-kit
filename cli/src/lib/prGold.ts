@@ -1,13 +1,16 @@
-import { AdoWriteUncertain, getPr, type AdoClient } from "./ado.js";
+import { AdoWriteUncertain, getPr, validAzureId, type AdoClient, type PullRequest } from "./ado.js";
+import type { Build } from "./pipeline.js";
 import { prLanguage, teamLanguage } from "./language.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
 import { FUNCTIONAL, functionalHeader, editSection, evidenceMarkup, headingsMatch, isEmptyText, overflowTitle, parseSections, splitOverflow, tableStarts } from "./templates.js";
-import { atCommit, columnRole, testSectionOf, UNIT_OR_LINT, type Outcome, type Role } from "./prTestRows.js";
+import { atCommit, canPromoteResult, columnRole, evidenceName, evidenceRun, evidenceSource, rowEvidence, testSectionOf, UNIT_OR_LINT, type Outcome, type Role } from "./prTestRows.js";
 import { resolvePr, resolvePrForWrite } from "./pr.js";
+import { isBranchPr, samePrRepositoryIds } from "./prRef.js";
+import { withPrWriteLock } from "./prWriteLock.js";
 import { withLiveReads } from "./adoCache.js";
 import { commentPosition, samePosition } from "./prCommentPosition.js";
-import { fullDescription, linkNotAdded, postOverflow, requireYesComment, threadUrl, writeDescription } from "./prWrite.js";
+import { CommentNeedsYes, fullDescription, linkNotAdded, postOverflow, requireYesComment, threadUrl, writeDescription } from "./prWrite.js";
 import { getThreads } from "./comments.js";
 import { shellSafeText } from "./prNoise.js";
 import { loadTeam, readUtf8 } from "./team.js";
@@ -37,7 +40,7 @@ export async function prCopy(ctx: Ctx, o: { from: string; to: string; json?: boo
   // as it is, except a TL;DR on top (prTldr.ts): its test evidence must refer to B's commit, never A's verdict
   const tl = await import("./prTldr.js");
   const whole = await fullDescription(client, from.pullRequestId, from.description);
-  const text = tl.hasTldr(whole) ? tl.withFreshTldr(whole, await tl.descriptionFacts(ctx.env, client, loadTeam(root), to, { root })) : whole;
+  const text = tl.hasTldr(whole) ? tl.withFreshTldr(whole, await tl.descriptionFacts(ctx.env, client, loadTeam(root), { ...to, description: whole }, { root })) : whole;
   const overflow = await writeDescription(client, to.pullRequestId, { ...splitOverflow(text, lang), comment: ctx }, lang);
   const path = (id: number) => `${client.repoPath()}/pullrequests/${id}/threads`;
   const have = new Set((await client.list<{ comments?: { content?: string }[] }>(path(to.pullRequestId)).catch(() => [])).map((t) => (t.comments?.[0]?.content ?? "").trim()));
@@ -78,14 +81,20 @@ export interface CommentOpts {
 
 export { postOverflow, threadUrl };
 
+type DetailThread = Parameters<typeof samePosition>[0] & { status?: string };
+
 /** Only link a confirmed thread. A lost response can mean the comment is already there. */
 async function postDetail(client: AdoClient, id: number, content: string, status: "active" | "closed", at?: Awaited<ReturnType<typeof commentPosition>>): Promise<number | undefined> {
   const path = `${client.repoPath()}/pullrequests/${id}/threads`;
   try {
-    const thread = await client.post<Parameters<typeof samePosition>[0]>(path, { comments: [{ parentCommentId: 0, content, commentType: 1 }], status, ...at?.body });
+    const thread = await client.post<DetailThread>(path, { comments: [{ parentCommentId: 0, content, commentType: 1 }], status, ...at?.body });
     if (trace.dryRun) return undefined;
     if (!Number.isSafeInteger(thread?.id) || thread.id <= 0)
       throw new AdoWriteUncertain("Azure DevOps did not return the new thread id", "POST", path);
+    // A short receipt can contain just the ID. Do not link a thread that contradicts the request.
+    if (thread.isDeleted || (thread.status !== undefined && thread.status !== status) || (!at && thread.threadContext?.filePath) ||
+        (thread.comments !== undefined && (!Array.isArray(thread.comments) || thread.comments[0]?.isDeleted || thread.comments[0]?.content !== content)))
+      throw new AdoWriteUncertain(`Azure DevOps returned a different comment or status for thread ${thread.id}`, "POST", path);
     if (at && !samePosition(thread, at.file, at.line))
       throw new AdoWriteUncertain(`Azure DevOps did not confirm the requested location of thread ${thread.id}`, "POST", path);
     return thread.id;
@@ -168,12 +177,12 @@ export interface Evidence {
   criterion?: string;
   /** link to the closed detail comment (query and outcome) */
   details?: string;
-  /** the commit of the pull request this result is of: written hidden behind the link, so the TL;DR on top never calls a run of an older commit green */
-  commit?: string;
+  /** Tested commit. A null marker keeps unverified evidence distinct from a handwritten row. */
+  commit?: string | null;
 }
 
 // the evidence link of a row, with the commit it is of
-const linked = (text: string, ev: Evidence): string => `[${text}](${ev.link})${ev.commit ? atCommit(ev.commit) : ""}`;
+const linked = (text: string, ev: Evidence): string => `[${text}](${ev.link})${ev.commit !== undefined ? atCommit(ev.commit) : ""}`;
 
 const WORDS: Record<string, Record<Outcome, string>> = {
   en: { pass: "pass", fail: "fail", partial: "partial" },
@@ -233,7 +242,6 @@ function resultTable(lines: string[], statusOnly: boolean): ResultTable | undefi
 
 const rowText = (cells: string[]): string => `| ${cells.join(" | ")} |`;
 const normalized = (text: string): string => text.replace(/<!--[^\n]*?-->/g, "").replace(/\\\|/g, "|").replace(/\s+/g, " ").trim().toLowerCase();
-const displayName = (text: string): string => normalized(text.replace(/^\[([^\]]*)\]\([^)]*\)/, "$1"));
 
 function testedScope(text: string): { checked: string; criterion: string } {
   const match = /\s*\((?:criterion|criterium)\s+([^)]*)\)\s*$/i.exec(text);
@@ -244,10 +252,12 @@ function testedScope(text: string): { checked: string; criterion: string } {
 function sameResult(cells: string[], roles: Role[], ev: Evidence): boolean {
   const by = (role: Role): string => cells[roles.indexOf(role)] ?? "";
   const name = by("name");
-  const linkCell = by("link");
-  const source = /\]\(([^)]+)\)/.exec(linkCell)?.[1] ?? /\]\(([^)]+)\)/.exec(name)?.[1];
-  if (source !== ev.link) return false;
-  if (name && !isEmptyText(name) && displayName(name) !== normalized(ev.name)) return false;
+  const source = rowEvidence(cells, roles);
+  const sameName = name === cell(ev.name);
+  // Replacing a linked name and a different evidence cell would discard one of the author's links.
+  if (!source || source.ambiguous || (source.separateLinks && !sameName) || source.link !== ev.link ||
+      !["name", "link"].includes(roles[source.column])) return false;
+  if (name && !sameName && !isEmptyText(name) && normalized(evidenceName(name)) !== normalized(ev.name)) return false;
   const actual = testedScope(by("checked"));
   const criterion = normalized(ev.criterion ?? "");
   if (actual.criterion !== criterion) return false;
@@ -259,13 +269,11 @@ function sameResult(cells: string[], roles: Role[], ev: Evidence): boolean {
 
 /** Refresh the run marker but retain additional evidence links or handwritten notes. */
 function evidenceCell(ev: Evidence, prior = ""): string {
-  const marker = `](${ev.link})`;
-  const end = prior.indexOf(marker);
+  const source = evidenceSource(prior);
   let value = linked("run", ev);
-  if (end >= 0) {
-    const after = end + marker.length;
-    value = ev.commit ? prior.slice(0, after) + atCommit(ev.commit)
-      + prior.slice(after).replace(/^<!-- dpek:at [a-f0-9]{7,40} -->/i, "") : prior;
+  if (source && !source.ambiguous && source.link === ev.link) {
+    const after = source.end;
+    value = ev.commit !== undefined ? prior.slice(0, after) + atCommit(ev.commit, prior.slice(after)) : prior;
   }
   if (ev.details && !value.includes(`](${ev.details})`)) value += ` · [details](${ev.details})`;
   if (ev.durationMs !== undefined) {
@@ -284,7 +292,7 @@ function withoutNotRun(lines: string[]): string[] {
 /** One scenario can pass in a failed build. Keep the observation and the run verdict distinct. */
 function functionalRow(lines: string[], old: ResultTable | undefined, ev: Evidence, lang: "nl" | "en") {
   const nl = lang === "nl";
-  const run = /[?&]buildId=(\d+)\b/i.exec(ev.link)?.[1];
+  const run = evidenceRun(ev.link);
   const check = ev.checked!.trim();
   const title = ev.autoName || normalized(ev.name) === normalized(check) ? check : `${ev.name} · ${check}`;
   const name = cell(title + (ev.criterion ? ` (${nl ? "criterium" : "criterion"} ${ev.criterion})` : ""));
@@ -295,7 +303,10 @@ function functionalRow(lines: string[], old: ResultTable | undefined, ev: Eviden
   const scope = ev.runResult && ev.runResult !== ev.result ? ` · ${nl ? "Hele run" : "Full run"} (${WORDS[lang][ev.runResult]})` : "";
   const match = old ? lines.slice(old.first + 2, old.last + 1).flatMap((line, i) => {
     const cells = rowCells(line);
-    return normalized(cells[0]) === normalized(name) && cells[2].includes(`](${ev.link})`) ? [old.first + 2 + i] : [];
+    const source = rowEvidence(cells, old.roles);
+    if (source?.column !== 2 || source.ambiguous || source.link !== ev.link) return [];
+    const sameName = source.separateLinks ? cells[0] === name : normalized(cells[0]) === normalized(name);
+    return sameName ? [old.first + 2 + i] : [];
   }) : [];
   const index = match.length === 1 ? match[0] : -1;
   const prior = index >= 0 ? rowCells(lines[index])[2] : "";
@@ -327,9 +338,17 @@ export function addResultRow(description: string, ev: Evidence, lang: string | u
   }
   const oldHeader = old?.header ?? [];
   const oldRoles = old?.roles ?? [];
+  const priorRows = old ? lines.slice(old.first + 2, old.last + 1) : [];
+  const priorCells = priorRows.map(rowCells);
+  const matches = priorCells.map((cells) => sameResult(cells, oldRoles, ev));
+  // Preserve ambiguous duplicate identities instead of replacing all with the same new result.
+  const refresh = matches.filter(Boolean).length === 1 ? matches.indexOf(true) : -1;
   const want: Role[] = ["name", "checked", "expected", "actual", "link"];
   const indices = want.map((role) => oldRoles.indexOf(role));
-  const legacyResult = indices[3] < 0 ? oldRoles.indexOf("result") : -1;
+  // Keep the original result column whenever moving a retained status to Actual changes its meaning.
+  const result = oldRoles.indexOf("result");
+  const legacyResult = indices[3] < 0 && result >= 0 &&
+    priorCells.every((cells, i) => i === refresh || isPlaceholderRow(cells) || canPromoteResult(cells[result])) ? result : -1;
   const extras = oldHeader.map((_, i) => i).filter((i) => !indices.includes(i) && i !== legacyResult);
   const header = [...indices.map((i, j) => i >= 0 ? oldHeader[i] : GOLD_HEADER[L][j]), ...extras.map((i) => oldHeader[i])];
   const sameLayout = !!old && indices.every((i, position) => i === position) && extras.every((i, position) => i === want.length + position);
@@ -351,14 +370,9 @@ export function addResultRow(description: string, ev: Evidence, lang: string | u
       }),
     ]);
   };
-  const priorRows = old ? lines.slice(old.first + 2, old.last + 1) : [];
-  const matches = priorRows.map(rowCells).map((cells) => sameResult(cells, oldRoles, ev));
-  // If legacy data already has ambiguous duplicate identities, preserve them
-  // instead of replacing all with the same new result.
-  const refresh = matches.filter(Boolean).length === 1 ? matches.indexOf(true) : -1;
   const rows: string[] = [];
   for (const [i, line] of priorRows.entries()) {
-    const cells = rowCells(line);
+    const cells = priorCells[i];
     if (isPlaceholderRow(cells)) continue;
     if (i === refresh) rows.push(make(cells));
     else if (sameLayout) rows.push(line);
@@ -422,11 +436,23 @@ export function addTestRow(description: string, ev: Evidence, lang: string | und
 
 // ---- evidence sources --------------------------------------------------------------------------------------------------------
 
-export async function evidenceFromBuild(client: AdoClient, id: number, label: string, ofBranch?: string): Promise<Evidence> {
-  const b = await client.get<{ id: number; buildNumber?: string; status?: string; result?: string; startTime?: string; finishTime?: string; sourceBranch?: string; sourceVersion?: string; repository?: { name?: string }; definition?: { name?: string }; _links?: { web?: { href?: string } } }>(`build/builds/${id}`);
+export async function evidenceFromBuild(client: AdoClient, id: number, label: string, pr?: PullRequest): Promise<Evidence> {
+  const b = await client.get<Build & { startTime?: string; project?: { id?: string; name?: string }; _links?: { web?: { href?: string } } }>(`build/builds/${id}`);
+  if (b?.id !== id) throw new DpekError(`Azure DevOps did not return run ${id}: nothing recorded`);
   if (b.status !== "completed") throw new DpekError(`run ${id} is still ${b.status ?? "unknown"}: only a finished run can be recorded as a test result (dpek pipeline follow --run ${id})`);
   const result: Outcome = b.result === "succeeded" ? "pass" : b.result === "partiallySucceeded" ? "partial" : "fail";
   const url = b._links?.web?.href ?? `${client.remote.orgUrl}/${encodeURIComponent(client.remote.project)}/_build/results?buildId=${id}`;
+  // Validate the address before gathering counts or posting details. Azure links may use a project UUID.
+  const { parseRunAddress, repositoryBuilds, validSha } = await import("./pipeline.js");
+  const address = parseRunAddress(url, { org: client.remote.org });
+  const project = pr?.repository?.project;
+  const projectId = project?.id ?? (validAzureId(client.remote.project) ? client.remote.project : undefined);
+  const names = [client.remote.project, project?.name, validAzureId(projectId) ? projectId : undefined];
+  const matches = (name?: string) => names.some(p => typeof p === "string" && p.toLowerCase() === name?.toLowerCase());
+  if (address.run !== id || !matches(address.place.project) ||
+      (projectId && b.project?.id && projectId.toLowerCase() !== b.project.id.toLowerCase()) ||
+      (b.project?.name && !matches(b.project.name)))
+    throw new DpekError(`the build address does not match run ${id} in this project: nothing recorded`);
   const ms = b.startTime && b.finishTime ? Date.parse(b.finishTime) - Date.parse(b.startTime) : undefined;
   let detail: string | undefined;
   try {
@@ -437,9 +463,13 @@ export async function evidenceFromBuild(client: AdoClient, id: number, label: st
   } catch {
     /* no test run data: the build result stands alone */
   }
-  // a run of the pull request's own branch in this repository says itself which commit it tested
-  const own = !!ofBranch && b.sourceBranch === ofBranch && b.repository?.name?.toLowerCase() === client.remote.repo.toLowerCase() && /^[0-9a-f]{7,40}$/i.test(b.sourceVersion ?? "");
-  return { name: `${label ? `${label} ` : ""}${b.definition?.name ?? "pipeline"} #${b.buildNumber ?? id}`.trim(), result, link: url, durationMs: ms, detail, ...(own ? { commit: b.sourceVersion } : {}) };
+  const ev: Evidence = { name: `${label ? `${label} ` : ""}${b.definition?.name ?? "pipeline"} #${b.buildNumber ?? id}`.trim(), result, link: url, durationMs: ms, detail };
+  // Use the pipeline's repository and fork checks, but retain an older source commit so the PR can say it is stale.
+  if (pr?.sourceRefName && b.sourceBranch === pr.sourceRefName && validSha(b.sourceVersion)) {
+    const { builds } = await repositoryBuilds(client, { builds: [b], label: `PR !${pr.pullRequestId}`, pr, prId: pr.pullRequestId });
+    if (builds.length) ev.commit = b.sourceVersion;
+  }
+  return ev;
 }
 
 export async function evidenceFromFabricJob(ctx: Ctx, ref: string): Promise<Evidence> {
@@ -494,6 +524,30 @@ export const NEEDS_FACTS =
 
 export { UNIT_OR_LINT };
 
+/** A retry can follow a successful POST and an unsuccessful row update. Reuse only one exact, closed detail. */
+async function existingTestDetail(client: AdoClient, id: number, content: string): Promise<number | undefined> {
+  const stop = () => new DpekError(`PR !${id}: cannot verify the existing test details. Inspect the comments before retrying. Nothing written.`);
+  const path = `${client.repoPath()}/pullrequests/${id}/threads`;
+  const tokens = new Set<string>();
+  let token: string | undefined;
+  let found: number | undefined;
+  for (let i = 0; i < 100; i++) {
+    const { data, headers } = await client.request<{ value?: DetailThread[] }>("GET", path, { query: token ? { continuationToken: token } : {} });
+    if (!Array.isArray(data?.value)) throw stop();
+    for (const t of data.value) {
+      if (!t || !Number.isSafeInteger(t.id) || t.id < 1 || (!t.isDeleted && !Array.isArray(t.comments))) throw stop();
+      if (t.isDeleted || t.threadContext?.filePath || t.comments?.[0]?.isDeleted || t.comments?.[0]?.content !== content) continue;
+      if (found || t.status !== "closed") throw stop();
+      found = t.id;
+    }
+    token = headers.get("x-ms-continuationtoken") ?? undefined;
+    if (!token) return found;
+    if (tokens.has(token)) break;
+    tokens.add(token);
+  }
+  throw stop();
+}
+
 export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
   const said = [o.name, o.checked].filter(Boolean).join(" ");
   if (!o.unit && UNIT_OR_LINT.test(said))
@@ -512,7 +566,19 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
   o = { ...o, ...Object.fromEntries((["checked", "expected", "actual"] as const).filter((k) => o[k]).map((k) => [k, shellSafeText(o[k]!, "updated", o.asIs)])) };
   const { root, client } = repoClient(ctx);
   const team = loadTeam(root);
-  const pr = await resolvePr(ctx, client, root, o.pr);
+  const pr = await withLiveReads(() => resolvePrForWrite(ctx, client, root, o.pr));
+  const samePr = (current: PullRequest, partial = false) => {
+    const detail = partial ? { ...pr, ...current } : current;
+    return detail?.pullRequestId === pr.pullRequestId && typeof pr.sourceRefName === "string" && /^refs\/heads\/.+/.test(pr.sourceRefName) &&
+      isBranchPr(client, detail, pr.sourceRefName) && detail.targetRefName === pr.targetRefName && samePrRepositoryIds(pr, current, partial);
+  };
+  const verify = (current: PullRequest) => {
+    if (!samePr(current) || (details && current.lastMergeSourceCommit?.commitId !== pr.lastMergeSourceCommit?.commitId))
+      throw new DpekError(`PR !${pr.pullRequestId}: cannot verify the same active PR, source, target and repository. Test row not written.`);
+    return current;
+  };
+  verify(pr);
+  const refresh = async () => verify(await withLiveReads(() => getPr(client, pr.pullRequestId)));
   let ev: Evidence;
   if (o.link) {
     const r = (o.result ?? "pass").toLowerCase();
@@ -520,12 +586,17 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
     ev = { name: o.name!.trim(), result: r as Outcome, link: o.link.trim() };
   } else if (o.fromFabricJob) ev = await evidenceFromFabricJob(ctx, o.fromFabricJob);
   else {
-    const id = Number(o.fromRun ?? o.fromRobot);
-    if (!Number.isInteger(id) || id <= 0) throw new DpekError("the run id must be a number (see dpek pipeline runs)");
-    ev = await evidenceFromBuild(client, id, o.fromRobot ? "Robot" : "", pr.sourceRefName);
+    const ref = (o.fromRun ?? o.fromRobot)!.trim();
+    const id = Number(ref);
+    if (!/^\d+$/.test(ref) || !Number.isSafeInteger(id) || id <= 0) throw new DpekError("the run id must be a number (see dpek pipeline runs)");
+    ev = await evidenceFromBuild(client, id, o.fromRobot ? "Robot" : "", pr);
   }
   if (o.name) ev.name = o.name;
   else ev.autoName = true;
+  // In the compact table the name is the link label. Neither part can supply the hidden marker behind the link.
+  if (/[\s|]|<!--/.test(ev.link) || evidenceSource(linked("run", ev))?.link !== ev.link)
+    throw new DpekError("the evidence link must be a single HTTP(S) URL without table separators or comments");
+  if (/<!--\s*(?:dpek|aihub):at\s/i.test(ev.name)) throw new DpekError("the test name cannot contain a commit marker");
   if (!o.link && o.result && !o.asIs) {
     const verdict = o.result.toLowerCase();
     if (!["pass", "fail", "partial"].includes(verdict)) throw new DpekError("--result must be pass, fail or partial");
@@ -536,31 +607,46 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
   if (o.expected?.trim()) ev.expected = o.expected.trim();
   if (o.actual?.trim()) ev.actual = o.actual.trim();
   if (o.criterion?.trim()) ev.criterion = o.criterion.trim();
-  // the detail (query and outcome) as a closed thread; the row links to it
-  if (details) {
-    const threadId = await postDetail(client, pr.pullRequestId, `**Test: ${ev.name}**\n\n${details}`, "closed");
+  const record = async () => {
+    const content = `**Test: ${ev.name}**\n\n${details}`;
+    const existing = details ? await withLiveReads(() => existingTestDetail(client, pr.pullRequestId, content)) : undefined;
+    // The evidence and thread reads may have taken time. Check the original PR immediately before the first write.
+    const before = await refresh();
+    const posted = details && !existing ? await postDetail(client, pr.pullRequestId, content, "closed") : undefined;
+    const threadId = existing ?? posted;
     if (threadId !== undefined) ev.details = threadUrl(client.prUrl(pr.pullRequestId), threadId);
-  }
-  try {
+    try {
+      return await writeRow(posted ? await refresh() : before);
+    } catch (e) {
+      if (ev.details && e instanceof Error)
+        e.message = `PR !${pr.pullRequestId}: details already posted at ${ev.details}. Check the row before retrying without --details-file. ${e.message}`;
+      throw e;
+    }
+  };
+  const writeRow = async (now: PullRequest) => {
     const lang = prLanguage(team);
-    // the PR as it is now (a detail comment was just posted): the TL;DR on top says what this row proves at once (prTldr.ts)
-    const now = await getPr(client, pr.pullRequestId);
     const tl = await import("./prTldr.js");
-    // the commit this result is of: the run's own when it ran on this branch, else the one the pull request is at now. A push
-    // after it makes the row a result of an older commit, and the block on top says so
-    const head = now.lastMergeSourceCommit?.commitId;
-    if (!ev.commit && head) ev.commit = head;
-    const out = addTestRow(await fullDescription(client, pr.pullRequestId, now.description), ev, lang);
-    const fit = splitOverflow(tl.withFreshTldr(out.description, await tl.descriptionFacts(ctx.env, client, team, now, { root })), lang);
+    // Recording a result at this moment says nothing about which commit ran.
+    const out = addTestRow(await fullDescription(client, pr.pullRequestId, now.description), { ...ev, commit: ev.commit ?? null }, lang);
+    const facts = await tl.descriptionFacts(ctx.env, client, team, { ...now, description: out.description }, { root });
+    const fit = splitOverflow(tl.withFreshTldr(out.description, facts), lang);
     // Permission for the detail does not extend to a second comment about the description.
+    if (details && fit.overflow) throw new CommentNeedsYes("Shorten the test row or request separate approval for an overflow comment (--yes-comment).");
     const comment = o.detailsFile === undefined ? ctx : { env: ctx.env };
-    const overflow = await writeDescription(client, pr.pullRequestId, { ...fit, comment }, lang);
+    const confirm = (current: PullRequest | undefined, partial: boolean) => {
+      // An older run is still valid evidence of that run. Compare the PR with its last observation, not the run.
+      const expected = now.lastMergeSourceCommit?.commitId ?? facts.head;
+      const received = current?.lastMergeSourceCommit;
+      const sameRevision = received === undefined ? partial || !now.lastMergeSourceCommit :
+        typeof received?.commitId === "string" && !!received.commitId &&
+        (expected == null || (typeof expected === "string" && received.commitId.toLowerCase() === expected.toLowerCase()));
+      if (!current || !samePr(current, partial) || !sameRevision)
+        throw new DpekError(`PR !${pr.pullRequestId}: could not confirm the same PR and revision. The test row may already be saved. Inspect the source commit and test section before retrying.`);
+    };
+    const overflow = details && fit.description === now.description ? undefined : await writeDescription(client, pr.pullRequestId, { ...fit, comment, confirm }, lang);
     return o.json
       ? JSON.stringify({ pr: pr.pullRequestId, section: out.heading, replaced: out.replaced, evidence: ev, ...(overflow ? { overflow } : {}) })
       : `PR !${pr.pullRequestId}: test row ${out.replaced ? "refreshed" : "added"} in '${out.heading}': ${ev.name}: ${ev.actual ? `${ev.checked} -> ${ev.actual}` : ev.result}${ev.detail ? ` (${ev.detail})` : ""}, ${duration(ev.durationMs)}, ${ev.link}${ev.details ? `; details: ${ev.details}` : ""}${overflow ? `; description over 4000 characters, the rest is in a PR comment: ${overflow}` : ""}`;
-  } catch (e) {
-    if (ev.details && e instanceof Error)
-      e.message = `PR !${pr.pullRequestId}: details already posted at ${ev.details}. Check the row before retrying without --details-file. ${e.message}`;
-    throw e;
-  }
+  };
+  return details && !trace.dryRun ? withPrWriteLock(ctx.env, { root, client }, pr.pullRequestId, record) : record();
 }
