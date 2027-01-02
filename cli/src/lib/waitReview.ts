@@ -1,8 +1,9 @@
 import type { SnapshotReads } from "./watch.js";
+import type { ThreadView } from "./comments.js";
 import { currentRuns, unconfirmed } from "./watch.js";
 import { isOpenThread } from "./reviewTodos.js";
 import { cleanUntrusted, untrustedBlock } from "./untrusted.js";
-import { failedLogExcerpt } from "./pipeline.js";
+import { failedLogExcerpt, validSha } from "./pipeline.js";
 
 type FailedLog = { run?: number; runUrl?: string; log?: number; stage?: string; step?: string; text?: string;
   lineNumbers?: (number | null)[]; untrusted?: true; unavailable?: string };
@@ -28,9 +29,42 @@ const clip = (clean: string, limit: number) =>
   clean.length <= limit ? clean : clean.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
 const MAX_THREADS = 10;
 const PREVIEW = 360;
+const MAX_COMMENT = 900;
+const MAX_HISTORY_BYTES = 900;
+
+// getThreads has already replaced hidden parts with a notice. A shortened
+// author, path or message is also a reason to keep the full-discussion link.
+const intact = (value: string, limit: number) => !!value && value.length <= limit && oneLine(value) === value &&
+  !/…$|\.{3}$|\p{Cs}|\p{Cf}|\uFFFD|\(dpek took \d+ hidden part\(s\) out:/u.test(value);
+
+function fitsDiscussion(open: ThreadView[]): boolean {
+  if (open.length > MAX_THREADS || new Set(open.map(t => t.threadId)).size !== open.length) return false;
+  let count = 0, length = 0, extra = 0;
+  for (const t of open) {
+    count += t.comments.length;
+    if (!t.comments.length || count > MAX_THREADS || !t.replyRef ||
+        (t.file !== undefined && !intact(t.file, 160)) ||
+        (t.line !== undefined && (!t.file || !Number.isSafeInteger(t.line) || t.line < 1))) return false;
+    let last = 0;
+    for (const c of t.comments) {
+      if (!Number.isSafeInteger(c.id) || c.id <= last || c.author === "?" ||
+          !intact(c.author, 80) || !intact(c.text, MAX_COMMENT)) return false;
+      last = c.id;
+      length += c.text.length;
+      // The first label (including a file, if any) already belongs to the preview.
+      // Charge one extra reply block for each earlier contribution, across all threads.
+      if (c !== t.comments.at(-1)) {
+        const block = untrustedBlock(`Thread ${t.threadId} reply`, c.author, c.text);
+        extra += Buffer.byteLength(block.join("\n")) + 1;
+        if (extra > MAX_HISTORY_BYTES) return false;
+      }
+    }
+  }
+  return length <= MAX_THREADS * PREVIEW;
+}
 
 /** A foreground review is a read. No todo, notification, PR description or thread is written. */
-export function reviewSummary(reads: SnapshotReads, prRef?: string, failedLog?: FailedLog) {
+export function reviewSummary(reads: SnapshotReads, prRef?: string, failedLog?: FailedLog, afterPushText = false) {
   const { snapshot, threads } = reads;
   if (!snapshot?.prId || !threads) return undefined;
   const runs = currentRuns(snapshot);
@@ -42,18 +76,21 @@ export function reviewSummary(reads: SnapshotReads, prRef?: string, failedLog?: 
     : !runs.length ? "no-current-run"
     : runs.every((b) => b.state === "succeeded") ? "succeeded" : "check-result";
   const open = threads.filter(isOpenThread);
+  const full = afterPushText && snapshot.prStatus === "active" && validSha(snapshot.head) && fitsDiscussion(open);
   const shown = open.slice(0, MAX_THREADS).map((t) => {
-    const comment = t.comments.at(-1)!;
+    const comment = t.comments.at(-1);
     return {
       threadId: t.threadId, ...(t.file ? { file: clip(oneLine(t.file), 160), line: t.line } : {}),
       ...(t.replyRef ? { replyRef: t.replyRef } : {}),
-      author: clip(oneLine(comment.author), 80), text: clip(oneLine(comment.text), 900), comments: t.comments.length,
+      ...(full && t.comments.length > 1 ? { earlier: t.comments.slice(0, -1).map(({ author, text }) => ({ author, text })) } : {}),
+      author: clip(oneLine(comment?.author ?? "?"), 80), text: clip(oneLine(comment?.text ?? ""), MAX_COMMENT), comments: t.comments.length,
     };
   });
   // Spend unused preview space only if the entire discussion fits. Keep the
   // short previews if the reader will need the full thread history anyway.
-  const more = open.length > shown.length || shown.some(t => t.comments > 1 || t.text.endsWith("…"))
-    || shown.reduce((n, t) => n + t.text.length, 0) > MAX_THREADS * PREVIEW;
+  const more = afterPushText ? open.length > 0 && !full
+    : open.length > shown.length || shown.some(t => t.comments > 1 || t.text.endsWith("…"))
+      || shown.reduce((n, t) => n + t.text.length, 0) > MAX_THREADS * PREVIEW;
   if (more) for (const t of shown) {
     t.text = clip(t.text, PREVIEW);
     delete t.replyRef;
@@ -71,8 +108,13 @@ export function reviewText(r: NonNullable<ReturnType<typeof reviewSummary>>): st
   const head = r.head ? ` at ${r.head.slice(0, 7)}` : "";
   const lines = [`PR !${r.pr}${head} (${r.status ?? "unknown"}${r.draft ? ", draft" : ""}): pipeline ${r.pipeline}, ${r.open} open review thread(s)${r.url ? ` (${r.url})` : ""}`];
   for (const t of r.threads) {
-    const location = t.file ? ` ${t.file}${t.line ? `:${t.line}` : ""}` : "";
-    lines.push(...untrustedBlock(`Thread ${t.threadId}${location}`, t.author, t.text));
+    const location = t.file ? ` ${t.file}${t.line && Number.isSafeInteger(t.line) ? `:${t.line}` : ""}` : "";
+    let label = `Thread ${t.threadId}${location}`;
+    for (const c of t.earlier ?? []) {
+      lines.push(...untrustedBlock(label, c.author, c.text));
+      label = `Thread ${t.threadId} reply`;
+    }
+    lines.push(...untrustedBlock(label, t.author, t.text));
     if (t.replyRef) lines.push(`Reply reference: ${t.replyRef}`);
   }
   if (r.more) lines.push(`Full discussion: ${r.more} --json`);

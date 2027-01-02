@@ -230,7 +230,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
     throw new DpekError(list.map((r) => r.message).join("; ") + next);
   };
   const options: WaitOpts = {
-    maxMs, endsAt, intervalMs, until, mergeOnly, review, failedLog, json: v.json, background: v.background, again,
+    maxMs, endsAt, intervalMs, until, mergeOnly, review, afterPush, failedLog, json: v.json, background: v.background, again,
     quickReview: !!review && until === "done" && v.interval === undefined && (afterPush || (!v.background && v.max === undefined)),
   };
   if (todo.length === 1) {
@@ -428,6 +428,7 @@ interface WaitOpts {
   intervalMs: number;
   until: "done" | "comment" | "vote";
   review?: boolean;
+  afterPush?: boolean;
   mergeOnly?: boolean;
   quickReview?: boolean;
   failedLog?: boolean;
@@ -512,7 +513,7 @@ async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
     if (r.reason === "error" || r.reason === "stopped" || r.reason === "timeout" && reads.snapshot === undefined) return r;
     // Only fetch the optional passage once at a completed foreground answer; never delay a pending wait slice.
     const failedLog = o.failedLog && r.reason !== "timeout" && !o.stop?.() ? await reviewFailedLog(reads) : undefined;
-    const review = reviewSummary(reads, t.kind === "pr" ? t.link?.ref : undefined, failedLog);
+    const review = reviewSummary(reads, t.kind === "pr" ? t.link?.ref : undefined, failedLog, o.afterPush && !o.json);
     if (!review) return r;
     if (o.json) return { ...r, review };
     const text = reviewText(review);
