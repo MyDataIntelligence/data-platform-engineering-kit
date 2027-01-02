@@ -2,10 +2,35 @@ import { spawnSync } from "node:child_process";
 import { realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { guardTestRun } from "./run-guard.js";
 import { tmp } from "./helpers.js";
 
 describe("the test run (vitest.config.ts)", () => {
+  it("rejects overlapping runs, watches the launcher and releases the slot on teardown", async () => {
+    const pipe = process.platform === "win32" ? `\\\\.\\pipe\\dpek-test-guard-${process.pid}` : join(tmp(), "guard.sock");
+    const stop = vi.fn((): never => { throw new Error("launcher exited"); });
+    let alive = true;
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const release = await guardTestRun(pipe, () => alive, stop);
+      try {
+        await expect(guardTestRun(pipe)).rejects.toThrow("already active");
+        vi.advanceTimersByTime(15_000);
+        expect(stop).not.toHaveBeenCalled();
+        alive = false;
+        expect(() => vi.advanceTimersByTime(15_000)).toThrow("launcher exited");
+      } finally {
+        release();
+      }
+      vi.advanceTimersByTime(15_000);
+      const releaseNext = await guardTestRun(pipe);
+      releaseNext();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("gives a test more time than vitest's own 5 seconds: a test world is 10-25 git calls, slow on Windows", async () => {
     const started = performance.now();
     await new Promise((done) => setTimeout(done, 5_200));
