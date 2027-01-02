@@ -8,17 +8,17 @@ import subprocess
 import sys
 
 
-def commands(kit, previous, legacy, out):
+def commands(kit, previous, legacy, out, previous_key="r176"):
     bench = ["node", "scripts/bench-offline/run.mjs"]
-    for name, ref in [("r176", previous), ("a", legacy)]:
+    for name, ref in [(previous_key, previous), ("a", legacy)]:
         yield "matrix-" + name, [*bench, "--matrix", "--baseline", ref, "--repeat", "3", "--json"]
-    for name, ref in [("r176", previous), ("a", legacy)]:
+    for name, ref in [(previous_key, previous), ("a", legacy)]:
         for ms in ("0", "25"):
             yield f"fabric-{name}-{ms}", ["node", "scripts/bench-offline/fabric-run.mjs",
                                          "--kit", kit, "--baseline", ref, "--repeat", "7", "--delay", ms]
     for group in ("chain", "replies", "review-read"):
         extra = [] if group == "chain" else ["--delay", "25"]
-        for name, tested in [("r176", previous), ("combined", kit)]:
+        for name, tested in [(previous_key, previous), ("combined", kit)]:
             yield f"{name}-{group}", [*bench, "--" + group, "--kit", tested, "--repeat", "5", "--json", *extra]
 
     def recovery(group, tested):
@@ -26,7 +26,7 @@ def commands(kit, previous, legacy, out):
         return [*bench, "--recovery", "--group", group, "--baseline", legacy, "--kit", tested, "--repeat", count, "--json"]
 
     for group in ("story", "pr"):
-        yield "r176-" + group, recovery(group, previous)
+        yield previous_key + "-" + group, recovery(group, previous)
     for group in ("story", "pr", "templates-original", "templates", "local", "startup"):
         yield group, recovery(group, kit)
     yield "routes", [*bench, "--routes", "--json"]
@@ -42,9 +42,9 @@ def identity(path):
     }
 
 
-def main():
+def main(reference="1.7.6", candidate=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("previous", type=Path, help="installed 1.7.6 package directory")
+    parser.add_argument("previous", type=Path, help=f"installed {reference} package directory")
     parser.add_argument("legacy", type=Path, help="installed 1.4.0 package directory")
     parser.add_argument("output", type=Path, help="new directory outside the source checkout")
     parser.add_argument("--run", action="store_true", help="execute the plan with local fixtures")
@@ -57,9 +57,11 @@ def main():
     if out.exists() or any(out.is_relative_to(r) for r in [kit.parent, *roots]):
         parser.error("Choose a new results directory outside all packages and the source tree.")
     kits = [identity(p) for p in roots]
-    if [v["version"] for v in kits[1:]] != ["1.7.6", "1.4.0"]:
-        parser.error("Expected reference versions 1.7.6 and 1.4.0, in that order.")
-    plan = [(key, list(map(str, cmd))) for key, cmd in commands(*roots, out)]
+    if candidate is not None and kits[0]["version"] != candidate:
+        parser.error(f"Expected candidate version {candidate}.")
+    if [v["version"] for v in kits[1:]] != [reference, "1.4.0"]:
+        parser.error(f"Expected reference versions {reference} and 1.4.0, in that order.")
+    plan = [(key, list(map(str, cmd))) for key, cmd in commands(*roots, out, "r" + reference.replace(".", ""))]
     if not opt.run:
         print(json.dumps(kits, indent=2))
         for key, cmd in plan:

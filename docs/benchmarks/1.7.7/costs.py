@@ -13,8 +13,8 @@ GROUPS = ("fabric-0", "fabric-25", "story", "pr", "templates-original", "templat
 CURRENT, LEGACY = SCENARIOS["CURRENT"], SCENARIOS["LEGACY"]
 
 
-def read_results(path):
-    for ref, key in [(CURRENT, "r176"), (LEGACY, "a")]:
+def read_results(path, current=CURRENT, previous_key="r176"):
+    for ref, key in [(current, previous_key), (LEGACY, "a")]:
         for group in GROUPS:
             if group.startswith("fabric-"):
                 name = "fabric-" + key + "-" + group.removeprefix("fabric-")
@@ -40,9 +40,9 @@ def read_results(path):
                        int(r["ok"]), *(r[k] if k else "" for k in keys)]
 
 
-def check(rows):
+def check(rows, current=CURRENT):
     expected = {(ref, group, name, rep, arm)
-                for (ref, group, name), counts in SCENARIOS["cases"]()
+                for (ref, group, name), counts in SCENARIOS["cases"](current)
                 if group in GROUPS and (ref == LEGACY or group.startswith("fabric-"))
                 for arm, n in zip("AP", counts) for rep in range(1, n + 1)}
     by_key = {}
@@ -59,10 +59,10 @@ def check(rows):
     return by_key
 
 
-def table(by_key):
+def table(by_key, current=CURRENT):
     yield "| Reference | Check | Pairs | Mean time (ms) | Change | CLI calls | API calls | Writes | Git calls | Output bytes |"
     yield "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
-    for ref in (CURRENT, LEGACY):
+    for ref in (current, LEGACY):
         for group in GROUPS:
             pairs = [(r, by_key[(*key[:4], "P")]) for key, r in by_key.items()
                      if key[:2] == (ref, group) and key[4] == "A"]

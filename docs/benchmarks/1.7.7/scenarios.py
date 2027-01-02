@@ -27,20 +27,20 @@ LABELS = {
 } | {k: v[0] for k, v in COMMON.items()}
 
 
-def cases():
-    for ref in (CURRENT, LEGACY):
+def cases(current=CURRENT):
+    for ref in (current, LEGACY):
         for group, (_, names, n) in COMMON.items():
             for case in names.split():
                 absent = ref == LEGACY and group == "pr" and case.startswith("E_")
                 yield (ref, group, case), (0 if absent else n, n)
     for name in "empty skipped unverified failed passed reuse changed".split():
         for variant in ("strict", "ordinary"):
-            yield (CURRENT, "chain", name + " " + variant), (5, 5)
+            yield (current, "chain", name + " " + variant), (5, 5)
     for name in "stable before between after-reply at-close lost-receipt".split():
         for variant in ("batch", "separate"):
-            yield (CURRENT, "replies", name + " " + variant), (5, 5) if name == "stable" else (1, 1)
+            yield (current, "replies", name + " " + variant), (5, 5) if name == "stable" else (1, 1)
     for name in ("stable reuse", "stable extra", "two reuse", "long reuse", "before reuse", "closed reuse"):
-        yield (CURRENT, "review-read", name), (5, 5) if name.startswith("stable") else (1, 1)
+        yield (current, "review-read", name), (5, 5) if name.startswith("stable") else (1, 1)
     for group in ("templates-original", "templates"):
         for name in TEMPLATES.split():
             yield (LEGACY, group, name), (5, 5)
@@ -55,8 +55,8 @@ def rows(name, columns):
         return list(read)
 
 
-def score(data):
-    remaining = dict(cases())
+def score(data, current=CURRENT):
+    remaining = dict(cases(current))
     scores = {}
     for ref, group, name, *values in data:
         a, n, b, m = map(int, values)
@@ -67,7 +67,7 @@ def score(data):
     assert not remaining
     yield "| Reference | Check | Reference passed | Proposed passed |"
     yield "| --- | --- | ---: | ---: |"
-    for ref in (CURRENT, LEGACY):
+    for ref in (current, LEGACY):
         for key in [*COMMON, "chain", "replies", "review-read", "templates-original", "templates", "local"]:
             if (ref, key) in scores:
                 x = scores[ref, key]
@@ -85,11 +85,11 @@ def startup(data):
         yield f"| {mode} | {pairs} | {same} | {a:.1f} → {b:.1f} | {x:.1f} → {y:.1f} |"
 
 
-def help_rows(data):
+def help_rows(data, expected=980):
     assert len({r[0] for r in data}) == len(data)
     for i in (1, 2):
         assert all(int(r[i]) >= 0 for r in data)
-        assert sum(int(r[i]) for r in data) == 980
+        assert sum(int(r[i]) for r in data) == expected
     yield "| Type of help | 1.4.0 | Proposed |"
     yield "| --- | ---: | ---: |"
     for label, a, b in data:

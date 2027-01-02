@@ -3,6 +3,7 @@ import csv
 from decimal import Decimal
 from itertools import product
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -16,24 +17,28 @@ HEADER = ["delay_ms", "case", "repeat", *(s + "_" + f for f in FIELDS for s in (
 HERE = Path(__file__).resolve().parent
 
 
-def read_matrix(path):
+def read_pairs(path):
     raw = json.loads(path.read_text())
-    assert raw["schema"] == 2 and raw["same"] is raw["ok"] is True
+    assert raw["schema"] == 2
+    assert raw["same"] is raw["ok"] is all(g["comparison"]["same"] for g in raw["measurements"])
     assert raw["cases"] == CASES and raw["repeats"] == 3
     assert [g["delayMs"] for g in raw["measurements"]] == list(DELAYS)
     for group in raw["measurements"]:
-        assert group["comparison"]["same"] is True
+        pairs = group["comparison"]["pairs"]
+        assert group["comparison"]["same"] is all(p["same"] for p in pairs)
         runs = {}
         for role in SIDES:
+            assert group[role]["ok"] is True
             observations = group[role]["runs"]
             assert len(observations) == 42
             runs[role] = {(r["case"], r["repeat"]): r for r in observations}
             assert len(runs[role]) == 42
-        for pair in group["comparison"]["pairs"]:
+        for pair in pairs:
             n, rep = pair["case"], pair["repeat"]
-            assert pair["same"] is True
             sides = [runs[s][n, rep] for s in SIDES]
-            assert sides[0]["functionalDigest"] == sides[1]["functionalDigest"]
+            a, b = [s["functionalDigest"] for s in sides]
+            assert all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in (a, b))
+            assert pair["same"] is (a == b)
             for role, run in zip(SIDES, sides):
                 assert pair[role]["passed"] is True and run["ok"] is True
                 assert run["delayMs"] == group["delayMs"] and run["checks"] and all(run["checks"].values())
@@ -44,7 +49,13 @@ def read_matrix(path):
             for key in FIELDS:
                 x, y = (obs["metrics"][key] for obs in sides)
                 row.extend(f"{v:.6f}" if key == "wallMs" else str(v) for v in (x, y, y - x))
-            yield list(map(str, row))
+            yield [*map(str, row), a, b]
+
+
+def read_matrix(path):
+    for *row, a, b in read_pairs(path):
+        assert a == b
+        yield row
 
 
 def check(rows):
@@ -67,6 +78,10 @@ def table(observations):
     yield "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
     for label in [*CASES, "**All workflows**"]:
         sample = observations if label.startswith("**") else [r for r in observations if r["case"] == label]
+
+        if not sample:
+            yield f"| {label} | 0 |" + " — |" * 6
+            continue
 
         def totals(key):
             return [sum(Decimal(r[side + "_" + key]) for r in sample) for side in SIDES]
