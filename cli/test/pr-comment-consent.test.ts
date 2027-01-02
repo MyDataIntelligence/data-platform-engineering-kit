@@ -342,22 +342,72 @@ describe("a separate PR comment", () => {
     expect(r.writes).toEqual([]);
   });
 
-  it("reports a posted detail when the subsequent PR read fails, so a retry can skip it", async () => {
+  it.each(["read denied", "PATCH denied", "PATCH lost", "PATCH saved but unconfirmed"])("keeps the approved detail linked after a failure (%s)", async fault => {
     const t = setup();
     t.existing();
-    t.w.fail = c => t.w.threads.get(42)?.length && c.method === "GET" && /pullrequests\/42\?/i.test(c.url)
-      ? { status: 403, message: "Denied" } : undefined;
-    const r = await t.run(...TEST, "--details-file", file(details), "--yes-comment");
+    const args = [...TEST, "--details-file", file(details)];
+    const saved = fault === "PATCH saved but unconfirmed";
+    let attempted = false;
+    t.w.fail = c => {
+      if (!t.w.threads.get(42)?.length || !/pullrequests\/42\?/i.test(c.url)) return;
+      if (c.method === "GET" && (fault === "read denied" || (saved && attempted))) return { status: 403, message: "Denied" };
+      if (c.method !== "PATCH") return;
+      attempted = true;
+      if (fault === "PATCH denied") return { status: 403, message: "Denied" };
+      if (saved) Object.assign(t.w.prs.get(42), c.body);
+      return { status: 504, message: "No confirmation" };
+    };
+    const r = await t.run(...args, "--yes-comment");
     expect(r.code).not.toBe(0);
-    expectOnlyThreadPost(r.writes);
-    expect(r.err).toContain("403");
-    expect(r.err).toContain("discussionId=1");
-    expect(r.err).toMatch(/without --details-file/);
-    expect(t.w.prs.get(42).description).toBe(SHORT);
+    expect(r.writes.map(w => w.split(" ")[0])).toEqual(fault === "read denied" ? ["POST"] : ["POST", "PATCH"]);
+    expect(r.err).toContain(fault.endsWith("denied") ? "403" : "test row may already be saved");
+    const link = /https?:\/\/\S+discussionId=1/.exec(r.err)?.[0];
+    expect(link).toBeDefined();
+    expect(r.err).toContain("Inspect the comment and test row.");
+    expect(r.err).toContain(`--pr "${link!.split("?")[0]}"`);
+    expect(r.err).toMatch(/same input including --details-file.*comment is unchanged.*row is missing.*approval still applies/);
+    if (saved) expect(t.w.prs.get(42).description).toContain(`[details](${link})`);
+    else expect(t.w.prs.get(42).description).toBe(SHORT);
+
     t.w.fail = undefined;
-    await t.ok(...TEST);
-    expect(t.w.prs.get(42).description).toContain("Two rows with the original dates");
-    expect(t.w.threads.get(42)).toMatchObject([{ comments: [{ content: expect.stringContaining(details) }] }]);
+    await t.refused(...args);
+    const retry = await t.ok(...args, "--yes-comment");
+    expect(retry.writes).toEqual(saved ? [] : [expect.stringMatching(/^PATCH .*\/pullrequests\/42$/i)]);
+    expect(t.w.calls.filter(c => c.method === "POST")).toHaveLength(1);
+    expect(t.w.threads.get(42)).toMatchObject([{ id: 1, status: "closed", comments: [{ content: expect.stringContaining(details) }] }]);
+    const row = t.w.prs.get(42).description;
+    expect(row).toContain(`[details](${link})`);
+    expect(row.match(/Two rows with the original dates/g)).toHaveLength(1);
+  });
+
+  it("resumes a compact test on the original PR after switching branches", async () => {
+    const t = setup();
+    sh(t.dir, ["checkout", "-b", BRANCH]);
+    t.existing();
+    const args = ["pr", "tests", "add", "--link", "https://example.com/run/9", "--name", "Daily export",
+      "--as-is", "--details-file", file(details), "--yes-comment"];
+    t.w.fail = c => c.method === "PATCH" ? { status: 403, message: "Denied" } : undefined;
+    const failed = await t.run(...args);
+    expect(failed.code).toBe(1);
+    expect(t.w.threads.get(42)).toHaveLength(1);
+    expect(t.w.prs.get(42).description).toBe(SHORT);
+    const target = /--pr "([^"]+)"/.exec(failed.err)?.[1];
+    expect(target).toBe("https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/42");
+
+    t.w.fail = undefined;
+    sh(t.dir, ["checkout", "-b", "other"]);
+    t.existing(SHORT, 43);
+    t.w.prs.get(43).sourceRefName = "refs/heads/other";
+    const retry = [...args, "--pr", target!];
+    expect((await t.ok(...retry)).writes).toEqual([expect.stringMatching(/^PATCH .*\/pullrequests\/42$/i)]);
+    expect((await t.ok(...retry)).writes).toEqual([]);
+    expect(t.w.calls.filter(c => c.method === "POST")).toHaveLength(1);
+    expect(t.w.prs.get(43).description).toBe(SHORT);
+    expect(t.w.threads.get(43)).toBeUndefined();
+    const row = t.w.prs.get(42).description;
+    expect(row).toContain("[Daily export](https://example.com/run/9)<!-- dpek:at unknown -->");
+    expect(row).toContain(`[details](${target}?_a=overview&discussionId=1)`);
+    expect(row.match(/discussionId=1/g)).toHaveLength(1);
   });
 
   it.each(["comment", "tests add"])("approval of a %s detail does not authorize a second comment for overflow", async route => {
@@ -372,6 +422,10 @@ describe("a separate PR comment", () => {
     const link = /https?:\/\/\S+discussionId=1/.exec(`${r.out}\n${r.err}`)?.[0];
     expect(link).toBeDefined();
     expect(r.err).toContain("--yes-comment");
+    if (route === "tests add") {
+      expect(r.err).toContain("Shorten the test row");
+      expect(r.err).not.toContain("Retry with the same input");
+    }
     const resume = route === "comment"
       ? ["pr", "update", "--pr", "42", "--section", "Tests", "--append-file", file(`Details: [Order counts](${link})`)]
       : TEST;

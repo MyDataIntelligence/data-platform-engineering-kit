@@ -6,14 +6,7 @@ import { setHint } from "../lib/allRepos.js";
 import { createPr, prSummaryAfterWrite, updatePr } from "../lib/pr.js";
 import { parsePrRef } from "../lib/prRef.js";
 import { run as runChanges } from "./pr-changes.js";
-
-function parse(argv: string[], options: Record<string, { type: "string" | "boolean"; multiple?: boolean }>) {
-  try {
-    return parseArgs({ args: argv, options, allowPositionals: true, tokens: true });
-  } catch (e) {
-    throw new DpekError(`${(e as Error).message}`);
-  }
-}
+import { parsePrArgs as parse, singleEvidenceOptions } from "../lib/prArgs.js";
 
 /**
  * PowerShell drops an empty `""` argument on the way to a program: `--replace-text ""` arrives as `--replace-text` with nothing
@@ -136,11 +129,7 @@ function parseUpdateArgs(argv: string[]) {
     json: { type: "boolean" },
   });
   if (parsed.values["evidence-file"] !== undefined || parsed.values["verify-head"] || parsed.values["tested-commit"] !== undefined) {
-    // parseArgs normally keeps the last value. Proof must not be silently redirected.
-    for (const name of ["pr", "evidence-file", "tested-commit"]) {
-      if (parsed.tokens.filter(t => t.kind === "option" && t.name === name).length > 1)
-        throw new DpekError(`pass --${name} just once for a PR evidence update: nothing written`);
-    }
+    singleEvidenceOptions(parsed.tokens, ["pr", "evidence-file", "tested-commit"]);
     if (parsed.values.pr === "") throw new DpekError("empty --pr for an evidence update: nothing written");
   }
   return parsed;

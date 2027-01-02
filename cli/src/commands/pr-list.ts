@@ -1,4 +1,5 @@
 import { parse } from "../lib/args.js";
+import { parsePrArgs, singleEvidenceOptions } from "../lib/prArgs.js";
 import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { fabricRunner, prDataDiff } from "../lib/dataDiff.js";
@@ -23,6 +24,7 @@ export const PR_LIST_USAGE =
 /** dpek pr list | pr show */
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
+  if (sub === "tests") return addTests(rest, ctx);
   const v = parse(rest, {
     ...(sub === "show" ? { "after-merge": { type: "boolean" as const } } : {}),
     mine: { type: "boolean" },
@@ -41,6 +43,28 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     ...(sub === "comment" ? { file: { type: "string" as const }, line: { type: "string" as const } } : {}),
     closed: { type: "boolean" },
     "link-section": { type: "string" },
+    "yes-comment": { type: "boolean" },
+    from: { type: "string" },
+    to: { type: "string" },
+    json: { type: "boolean" },
+  }, true).values;
+  if (sub === "list") return void ctx.out(await prList(ctx, { mine: v.mine, reviewer: v.reviewer, branch: v.branch, status: v.status, repo: v.repo, json: v.json, builds: v.builds }));
+  if (sub === "show") return void ctx.out(await prShow(ctx, { pr: await prRefOrBranch(ctx, v.pr), json: v.json, afterMerge: v["after-merge"] === true }));
+  ctx = withCommentChoice(ctx, v);
+  if (sub === "copy") {
+    if (!v.from || !v.to) throw new DpekError("usage: dpek pr copy --from <n|url> --to <n|url> (e.g. --from 41 --to 57)");
+    return void ctx.out(await prCopy(ctx, { from: v.from, to: v.to, json: v.json }));
+  }
+  if (sub === "comment") return void ctx.out(await prComment(ctx, { pr: v.pr, title: v.title, file: v.file as string | undefined, line: v.line as string | undefined, text: v.text, bodyFile: v["body-file"], closed: v.closed, linkSection: v["link-section"], json: v.json }));
+  if (sub === "data-diff") return void ctx.out(await prDataDiff(ctx, { pr: v.pr, write: v.write, baseline: v.baseline, feature: v.feature, json: v.json }, fabricRunner(ctx, fabricRun)));
+  throw new DpekError(`usage: ${PR_LIST_USAGE}`);
+}
+
+/** Only accept the flags this write actually uses. A list filter must never select the current PR by accident. */
+async function addTests(rest: string[], ctx: Ctx): Promise<void> {
+  if (rest[0] !== "add") throw new DpekError(`usage: ${PR_LIST_USAGE.split("\n").find((l) => l.startsWith("dpek pr tests add"))}`);
+  const { values: v, positionals, tokens } = parsePrArgs(rest, {
+    pr: { type: "string" },
     "from-run": { type: "string" },
     "from-robot": { type: "string" },
     "from-fabric-job": { type: "string" },
@@ -55,24 +79,18 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     "yes-comment": { type: "boolean" },
     "as-is": { type: "boolean" },
     unit: { type: "boolean" },
-    from: { type: "string" },
-    to: { type: "string" },
     json: { type: "boolean" },
-  }, true).values;
-  if (sub === "list") return void ctx.out(await prList(ctx, { mine: v.mine, reviewer: v.reviewer, branch: v.branch, status: v.status, repo: v.repo, json: v.json, builds: v.builds }));
-  if (sub === "show") return void ctx.out(await prShow(ctx, { pr: await prRefOrBranch(ctx, v.pr), json: v.json, afterMerge: v["after-merge"] === true }));
-  ctx = withCommentChoice(ctx, v);
-  if (sub === "copy") {
-    if (!v.from || !v.to) throw new DpekError("usage: dpek pr copy --from <n|url> --to <n|url> (e.g. --from 41 --to 57)");
-    return void ctx.out(await prCopy(ctx, { from: v.from, to: v.to, json: v.json }));
+  });
+  if (positionals.length !== 1) throw new DpekError("unexpected argument to pr tests add. Use --pr for the pull request.");
+  singleEvidenceOptions(tokens, [
+    "pr", "from-run", "from-robot", "from-fabric-job", "link", "details-file", "name", "result", "checked", "expected", "actual", "criterion",
+  ]);
+  for (const key of ["pr", "from-run", "from-robot", "from-fabric-job", "link", "details-file"] as const) {
+    if (v[key] !== undefined && !v[key].trim()) throw new DpekError(`empty --${key} for pr tests add. Nothing written.`);
   }
-  if (sub === "comment") return void ctx.out(await prComment(ctx, { pr: v.pr, title: v.title, file: v.file as string | undefined, line: v.line as string | undefined, text: v.text, bodyFile: v["body-file"], closed: v.closed, linkSection: v["link-section"], json: v.json }));
-  if (sub === "tests") {
-    if (rest[0] !== "add") throw new DpekError(`usage: ${PR_LIST_USAGE.split("\n").find((l) => l.startsWith("dpek pr tests add"))}`);
-    return void ctx.out(
-      await prTestsAdd(ctx, { pr: v.pr, fromRun: v["from-run"], fromRobot: v["from-robot"], fromFabricJob: v["from-fabric-job"], link: v.link, result: v.result, name: v.name, checked: v.checked, expected: v.expected, actual: v.actual, criterion: v.criterion, detailsFile: v["details-file"], asIs: v["as-is"], unit: v.unit as boolean | undefined, json: v.json }),
-    );
-  }
-  if (sub === "data-diff") return void ctx.out(await prDataDiff(ctx, { pr: v.pr, write: v.write, baseline: v.baseline, feature: v.feature, json: v.json }, fabricRunner(ctx, fabricRun)));
-  throw new DpekError(`usage: ${PR_LIST_USAGE}`);
+  ctx.out(await prTestsAdd(withCommentChoice(ctx, v), {
+    pr: v.pr, fromRun: v["from-run"], fromRobot: v["from-robot"], fromFabricJob: v["from-fabric-job"],
+    link: v.link, result: v.result, name: v.name, checked: v.checked, expected: v.expected, actual: v.actual,
+    criterion: v.criterion, detailsFile: v["details-file"], asIs: v["as-is"], unit: v.unit, json: v.json,
+  }));
 }
