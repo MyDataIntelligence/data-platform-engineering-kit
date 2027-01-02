@@ -1,6 +1,6 @@
 # Data Platform Engineering Kit
 
-**[CLI 1.8.2](docs/releases/1.8.2.md)** · [VS Code 1.2.0](vscode/README.md) · [Install](#install) · [What changed](#what-changed-for-users) · [Benchmarks](#how-much-time-can-the-agent-save)
+**[CLI 1.8.3](docs/releases/1.8.3.md)** · [VS Code 1.2.0](vscode/README.md) · [Install](#install) · [What changed](#what-changed-for-users) · [Benchmarks](#how-much-time-can-the-agent-save)
 
 **Go from an Azure DevOps story to a tested pull request without explaining your team's process in every chat.** DPEK gives OpenCode, Codex, Claude Code and GitHub Copilot the same team templates, checks and approval rules.
 
@@ -111,11 +111,13 @@ All 8 infrastructure failures across the three releases remain in the attempt co
 
 ## What changed for users?
 
+**CLI 1.8.3** runs more of a feature deployment from your PC and compares the IDs it uses with the live workspace before a write. The expected workspace name is now `<repository> <branch label>`, without `Fabric` in front. [Check your workspace and accept the plan again](docs/releases/1.8.3.md) after updating.
+
 **CLI 1.8.2** helps you pick up a story, investigate a red build and answer a reviewer with less back-and-forth.
 
 - **Starting a story** reads linked PRs once when the projects are clear. Ambiguous links still trigger a broader search.
 - **Diagnosing a build** can reuse the log you supplied. After a push, `wait` can show a short review discussion and its reply reference together.
-- **Recording a test and replying** can take one CLI call when you request both. The first reply with a full receipt took [380 ms instead of 536–589 ms](docs/benchmarks/cli-pairs/README.md) at 25 ms per simulated request. A retry took one more read. If interrupted, check what was saved before you retry. [See the preview and recovery steps](docs/releases/1.8.2.md).
+- **Recording a test and replying** can take one CLI call when you request both. The first reply with a full receipt took [380 ms instead of 536–589 ms](docs/benchmarks/cli-pairs/README.md) at 25 ms per simulated request. A retry took one more read. If interrupted, check what was saved before you retry. [See the release notes of 1.8.2](docs/releases/README.md).
 
 The [CLI 1.8.2 study](docs/benchmarks/1.8.2/README.md) found matching results in 126 of 126 pairs of simulated runs. On those pairs, 1.8.2 took 0.9% less time than 1.8.1 on average and finished first in 102. In separate recovery checks, 1.8.2 passed 30/30 story updates, 40/45 PR updates and 154/154 simulated Fabric checks.
 
@@ -156,7 +158,7 @@ The main agent can delegate work such as testing, investigating a failed build o
 
 After `dpek skills install --client opencode`, restart OpenCode. Click the status above the prompt or open `/dpek`. Follow the story, PR and pipeline links in the sidebar. Select an acceptance criterion to see its evidence.
 
-Click **Chatbudget** or use `/dpek-budget` to change a limit. Use `/dpek-nieuw` for an empty tab and `/dpek-verder` to continue with a summary. [Stop, resume or transfer a conversation](docs/releases/1.8.2.md#het-overzicht-in-opencode-2).
+Click **Chatbudget** or use `/dpek-budget` to change a limit. Use `/dpek-nieuw` for an empty tab and `/dpek-verder` to continue with a summary. [Stop, resume or transfer a conversation](docs/releases/1.8.3.md#het-overzicht-in-opencode-2).
 
 Prefer VS Code? The [optional extension](vscode/README.md) shows votes, checks, open threads and Microsoft Fabric runs beside your code. Chat shortcuts prepare text for you to send. Deployment controls use the CLI directly.
 

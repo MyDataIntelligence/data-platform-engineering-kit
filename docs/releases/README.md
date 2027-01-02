@@ -1,11 +1,12 @@
 # DPEK release notes
 
-**[CLI 1.8.2](1.8.2.md)** · [Install or update](../../README.md#install) · [VS Code 1.2.0](../../vscode/README.md) · [English changelog](../../CHANGELOG.md)
+**[CLI 1.8.3](1.8.3.md)** · [Install or update](../../README.md#install) · [VS Code 1.2.0](../../vscode/README.md) · [English changelog](../../CHANGELOG.md)
 
 ## Wat verandert er voor mij?
 
 | Als je dit wilt doen | Lees dan |
 | --- | --- |
+| Je featurebranch vanaf je pc uitrollen | [1.8.3](1.8.3.md) ondersteunt meer stappen en legt uit wat je na het bijwerken eerst controleert. |
 | Een testresultaat vastleggen en een reviewer antwoorden in één opdracht | [1.8.2](1.8.2.md) laat zien hoe je beide acties vooraf controleert en na een onderbreking alleen het ontbrekende deel doet. |
 | Een mislukte build onderzoeken of na een push de discussie volgen | [1.8.2](1.8.2.md) gebruikt de foutinformatie die je al hebt en kan een korte discussie direct tonen. |
 | Een pipeline bekijken of met een collega dezelfde PR aanpassen | [1.8.1](1.8.1.md) voorkomt een onbedoelde start en beschermt gelijktijdige lokale wijzigingen met dezelfde configuratie. |
@@ -21,7 +22,7 @@ Choose the CLI version you use. Each release has its own notes. Most are in Dutc
 
 | Topic | Versions, newest first |
 | --- | --- |
-| Stories, reviews and delivery | [1.8.2](1.8.2.md) · [1.8.1](1.8.1.md) · [1.8.0](1.8.0.md) |
+| Stories, reviews and delivery | [1.8.3](1.8.3.md) · [1.8.2](1.8.2.md) · [1.8.1](1.8.1.md) · [1.8.0](1.8.0.md) |
 | Test suggestions and review feedback | [1.7.7](1.7.7.md) · [1.7.6](1.7.6.md) · [1.7.5](1.7.5.md) · [1.7.4](1.7.4.md) · [1.7.3](1.7.3.md) · [1.7.2](1.7.2.md) · [1.7.1](1.7.1.md) · [1.7.0](1.7.0.md) |
 | Sonar checks before publishing | [1.6.1](1.6.1.md) · [1.6.0](1.6.0.md) |
 | Guided workshops | [1.5.0](1.5.0.md) |

@@ -2,6 +2,16 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.8.3
+
+- Local feature deployment expects the workspace name `<repository> <branch label>`, without `Fabric` in front. A workspace with the old name is refused. Run `dpek deploy doctor` after updating, then review and accept the plan again: an earlier approval no longer applies.
+- A local deployment supports more steps of the feature job: the workspace tag, dbt package sync, local dbt profiles and the Environment wheel from the saved snapshot. It reads the initial deployment marker and stops before any write when that deployment is unfinished.
+- Use `--skip-lakehouse <name>` when a feature workspace omits a Lakehouse on purpose. Pass it to each preview, doctor, accept and local deploy command. DPEK refuses the skip when a deployed definition still needs that Lakehouse.
+- Connection, Lakehouse and SQL endpoint IDs are compared with the live workspace before a write. The Copy job connection is looked up as `copyjob_conn_<repository>_test`.
+- Publishing can reach the Power BI endpoints that `fabric-cicd` uses. Writes stay limited to the verified workspace, and a transport failure now names its cause.
+- `dpek` can verify a GitHub origin before a push. Fetch and push must point to the same repository.
+- `dpek test changed` runs Vitest from the nearest package with its own configuration, so a monorepo package keeps its timeouts and setup.
+
 ## 1.8.2
 
 - `dpek comments reply` can record test evidence and answer a review in one call when the user requests both. Use `--tested-commit` with the revision you tested. If the second step stops, check what the first step saved before resuming.
