@@ -189,7 +189,7 @@ export class AdoClient {
   async request<T = any>(
     method: string,
     path: string,
-    opts: { query?: Query; body?: unknown; raw?: boolean; orgLevel?: boolean; contentType?: string; rawBody?: Uint8Array; headers?: Record<string, string>; cache?: "no-store" } = {},
+    opts: { query?: Query; body?: unknown; raw?: boolean; orgLevel?: boolean; contentType?: string; rawBody?: Uint8Array; headers?: Record<string, string>; cache?: "no-store"; requireComplete?: boolean } = {},
   ): Promise<{ data: T; headers: Headers }> {
     const fullUrl = this.url(path, opts.query, opts.orgLevel);
     const bodyText = opts.rawBody !== undefined ? `${opts.rawBody.length} bytes` : summarizeBody(opts.body);
@@ -272,6 +272,10 @@ export class AdoClient {
       throw new DpekError(this.auth.advice?.() ?? NOT_SIGNED_IN);
     }
     if (!res.ok) throw responseError(new AdoHttpError(httpMessage(res.status, text, method, path), res.status), method, path, res.status);
+    // A multipart response may omit Content-Range. Some readers need the full response, including the last item.
+    if (opts.requireComplete && (res.status !== 200 || res.headers.has("content-range") ||
+        res.headers.has("x-ms-continuationtoken") || /^multipart\//i.test(ctype)))
+      throw new DpekError("Azure DevOps did not return a complete response");
     if (opts.raw) return { data: text as unknown as T, headers: res.headers };
     if (!text) return { data: {} as T, headers: res.headers };
     try {

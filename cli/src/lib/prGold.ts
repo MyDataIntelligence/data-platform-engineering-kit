@@ -455,13 +455,31 @@ export function addTestRow(description: string, ev: Evidence, lang: string | und
 
 /** Only this GET is independent of the PR. Validate the returned address against the selected PR before reading counts. */
 async function readEvidenceBuild(client: AdoClient, id: number) {
-  const b = await client.get<Build & { startTime?: string; project?: { id?: string; name?: string }; _links?: { web?: { href?: string } } }>(`build/builds/${id}`);
+  const { data: b } = await client.request<Build & { startTime?: string; project?: { id?: string; name?: string }; _links?: { web?: { href?: string } } }>("GET", `build/builds/${id}`, { requireComplete: true });
   if (b?.id !== id) throw new DpekError(`Azure DevOps did not return run ${id}: nothing recorded`);
   return b;
 }
 
 export async function evidenceFromBuild(client: AdoClient, id: number, label: string, pr?: PullRequest): Promise<Evidence> {
   return buildEvidence(client, await readEvidenceBuild(client, id), label, pr);
+}
+
+/** Omit an optional count when the service only supplied a page or an incomplete run. */
+async function testCounts(client: AdoClient, id: number): Promise<string | undefined> {
+  type Run = { totalTests: number; passedTests: number; state?: string };
+  const { data } = await client.request<{ value: Run[]; count?: number; continuationToken?: string }>("GET", "test/runs", {
+    query: { buildUri: `vstfs:///Build/Build/${id}` }, requireComplete: true,
+  });
+  if (!Array.isArray(data?.value) || data.continuationToken || (data.count !== undefined && data.count !== data.value.length)) return;
+  let total = 0, passed = 0;
+  for (const run of data.value) {
+    if (!Number.isSafeInteger(run?.totalTests) || !Number.isSafeInteger(run?.passedTests) ||
+        run.passedTests < 0 || run.passedTests > run.totalTests ||
+        (run.state !== undefined && !/^completed$/i.test(run.state))) return;
+    total += run.totalTests;
+    passed += run.passedTests;
+  }
+  if (total > 0 && Number.isSafeInteger(total)) return `${passed}/${total} tests`;
 }
 
 async function buildEvidence(client: AdoClient, b: Awaited<ReturnType<typeof readEvidenceBuild>>, label: string, pr?: PullRequest): Promise<Evidence> {
@@ -483,10 +501,7 @@ async function buildEvidence(client: AdoClient, b: Awaited<ReturnType<typeof rea
   const ms = b.startTime && b.finishTime ? Date.parse(b.finishTime) - Date.parse(b.startTime) : undefined;
   let detail: string | undefined;
   try {
-    const runs = await client.get<{ value?: { totalTests?: number; passedTests?: number }[] }>("test/runs", { buildUri: `vstfs:///Build/Build/${id}` });
-    const total = (runs.value ?? []).reduce((a, r) => a + (r.totalTests ?? 0), 0);
-    const passed = (runs.value ?? []).reduce((a, r) => a + (r.passedTests ?? 0), 0);
-    if (total > 0) detail = `${passed}/${total} tests`;
+    detail = await testCounts(client, id);
   } catch {
     /* no test run data: the build result stands alone */
   }
@@ -681,10 +696,12 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
       if (!current || !samePr(pr, current, partial) || !sameRevision)
         throw new DpekError(`PR !${pr.pullRequestId}: could not confirm the same PR and revision. The test row may already be saved. Inspect the source commit and test section before retrying.`);
     };
-    const overflow = details && fit.description === now.description ? undefined : await writeDescription(client, pr.pullRequestId, { ...fit, comment, confirm }, lang);
+    const unchanged = !fit.overflow && fit.description === now.description;
+    const overflow = unchanged ? undefined : await writeDescription(client, pr.pullRequestId, { ...fit, comment, confirm }, lang);
     return o.json
       ? JSON.stringify({ pr: pr.pullRequestId, section: out.heading, replaced: out.replaced, evidence: ev, ...(overflow ? { overflow } : {}) })
       : `PR !${pr.pullRequestId}: test row ${out.replaced ? "refreshed" : "added"} in '${out.heading}': ${ev.name}: ${ev.actual ? `${ev.checked} -> ${ev.actual}` : ev.result}${ev.detail ? ` (${ev.detail})` : ""}, ${duration(ev.durationMs)}, ${ev.link}${ev.details ? `; details: ${ev.details}` : ""}${overflow ? `; description over 4000 characters, the rest is in a PR comment: ${overflow}` : ""}`;
   };
-  return details && !trace.dryRun ? withPrWriteLock(ctx.env, { root, client }, pr.pullRequestId, record) : record();
+  // Every row rewrites the description, even when it has no separate detail comment.
+  return trace.dryRun ? record() : withPrWriteLock(ctx.env, { root, client }, pr.pullRequestId, record);
 }

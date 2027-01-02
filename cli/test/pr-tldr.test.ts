@@ -1162,6 +1162,7 @@ describe("green needs a row that says it passed, on the commit the pull request 
     t.checks.builds[8841] = finished();
     expect((await t.run(ADD)).code).toBe(0);
     expect(head(t.pr().description)).toContain("✅ integration test (run 8841)");
+    let unknown: string | undefined;
     for (const other of [
       { sourceBranch: "refs/heads/other" }, { sourceBranch: undefined },
       { repository: { id: "different-id", name: "test-repo" } }, { repository: undefined },
@@ -1178,7 +1179,15 @@ describe("green needs a row that says it passed, on the commit the pull request 
       expect(recordedTests(t.pr().description)).toMatchObject([{ commit: null, result: "pass", run: 8841 }]);
       expect(t.pr().description.match(/<!-- dpek:at .*? -->/g)).toEqual([atCommit(null)]);
       expect(head(t.pr().description)).toContain("⏳ integration test commit unknown");
-      expect(t.w.calls.slice(start).filter(c => c.method !== "GET").map(c => c.method)).toEqual(["PATCH"]);
+      // Only the first change removes the verified commit. Each later mismatch leaves that exact row in place.
+      const writes = t.w.calls.slice(start).filter(c => c.method !== "GET").map(c => c.method);
+      if (unknown === undefined) {
+        expect(writes).toEqual(["PATCH"]);
+        unknown = t.pr().description;
+      } else {
+        expect(t.pr().description).toBe(unknown);
+        expect(writes).toEqual([]);
+      }
       expect(t.w.calls.slice(start).filter(c => /\/refs\?/.test(c.url))).toEqual([]);
     }
     t.checks.builds[8841] = finished({ repository: { id: "repo-guid" } });
