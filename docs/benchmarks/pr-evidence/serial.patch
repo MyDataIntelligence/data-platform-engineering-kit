@@ -1,0 +1,165 @@
+diff --git a/cli/src/commands/pr-list.ts b/cli/src/commands/pr-list.ts
+index f8b1356..09a5856 100644
+--- a/cli/src/commands/pr-list.ts
++++ b/cli/src/commands/pr-list.ts
+@@ -1,0 +2 @@ import { parse } from "../lib/args.js";
++import { parsePrArgs, singleEvidenceOptions } from "../lib/prArgs.js";
+@@ -25,0 +27 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
++  if (sub === "tests") return addTests(rest, ctx);
+@@ -43,0 +46,22 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
++    "yes-comment": { type: "boolean" },
++    from: { type: "string" },
++    to: { type: "string" },
++    json: { type: "boolean" },
++  }, true).values;
++  if (sub === "list") return void ctx.out(await prList(ctx, { mine: v.mine, reviewer: v.reviewer, branch: v.branch, status: v.status, repo: v.repo, json: v.json, builds: v.builds }));
++  if (sub === "show") return void ctx.out(await prShow(ctx, { pr: await prRefOrBranch(ctx, v.pr), json: v.json, afterMerge: v["after-merge"] === true }));
++  ctx = withCommentChoice(ctx, v);
++  if (sub === "copy") {
++    if (!v.from || !v.to) throw new DpekError("usage: dpek pr copy --from <n|url> --to <n|url> (e.g. --from 41 --to 57)");
++    return void ctx.out(await prCopy(ctx, { from: v.from, to: v.to, json: v.json }));
++  }
++  if (sub === "comment") return void ctx.out(await prComment(ctx, { pr: v.pr, title: v.title, file: v.file as string | undefined, line: v.line as string | undefined, text: v.text, bodyFile: v["body-file"], closed: v.closed, linkSection: v["link-section"], json: v.json }));
++  if (sub === "data-diff") return void ctx.out(await prDataDiff(ctx, { pr: v.pr, write: v.write, baseline: v.baseline, feature: v.feature, json: v.json }, fabricRunner(ctx, fabricRun)));
++  throw new DpekError(`usage: ${PR_LIST_USAGE}`);
++}
++
++/** Only accept the flags this write actually uses. A list filter must never select the current PR by accident. */
++async function addTests(rest: string[], ctx: Ctx): Promise<void> {
++  if (rest[0] !== "add") throw new DpekError(`usage: ${PR_LIST_USAGE.split("\n").find((l) => l.startsWith("dpek pr tests add"))}`);
++  const { values: v, positionals, tokens } = parsePrArgs(rest, {
++    pr: { type: "string" },
+@@ -58,2 +81,0 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
+-    from: { type: "string" },
+-    to: { type: "string" },
+@@ -61,7 +83,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
+-  }, true).values;
+-  if (sub === "list") return void ctx.out(await prList(ctx, { mine: v.mine, reviewer: v.reviewer, branch: v.branch, status: v.status, repo: v.repo, json: v.json, builds: v.builds }));
+-  if (sub === "show") return void ctx.out(await prShow(ctx, { pr: await prRefOrBranch(ctx, v.pr), json: v.json, afterMerge: v["after-merge"] === true }));
+-  ctx = withCommentChoice(ctx, v);
+-  if (sub === "copy") {
+-    if (!v.from || !v.to) throw new DpekError("usage: dpek pr copy --from <n|url> --to <n|url> (e.g. --from 41 --to 57)");
+-    return void ctx.out(await prCopy(ctx, { from: v.from, to: v.to, json: v.json }));
++  });
++  if (positionals.length !== 1) throw new DpekError("unexpected argument to pr tests add. Use --pr for the pull request.");
++  singleEvidenceOptions(tokens, [
++    "pr", "from-run", "from-robot", "from-fabric-job", "link", "details-file", "name", "result", "checked", "expected", "actual", "criterion",
++  ]);
++  for (const key of ["pr", "from-run", "from-robot", "from-fabric-job", "link", "details-file"] as const) {
++    if (v[key] !== undefined && !v[key].trim()) throw new DpekError(`empty --${key} for pr tests add. Nothing written.`);
+@@ -69,9 +91,5 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
+-  if (sub === "comment") return void ctx.out(await prComment(ctx, { pr: v.pr, title: v.title, file: v.file as string | undefined, line: v.line as string | undefined, text: v.text, bodyFile: v["body-file"], closed: v.closed, linkSection: v["link-section"], json: v.json }));
+-  if (sub === "tests") {
+-    if (rest[0] !== "add") throw new DpekError(`usage: ${PR_LIST_USAGE.split("\n").find((l) => l.startsWith("dpek pr tests add"))}`);
+-    return void ctx.out(
+-      await prTestsAdd(ctx, { pr: v.pr, fromRun: v["from-run"], fromRobot: v["from-robot"], fromFabricJob: v["from-fabric-job"], link: v.link, result: v.result, name: v.name, checked: v.checked, expected: v.expected, actual: v.actual, criterion: v.criterion, detailsFile: v["details-file"], asIs: v["as-is"], unit: v.unit as boolean | undefined, json: v.json }),
+-    );
+-  }
+-  if (sub === "data-diff") return void ctx.out(await prDataDiff(ctx, { pr: v.pr, write: v.write, baseline: v.baseline, feature: v.feature, json: v.json }, fabricRunner(ctx, fabricRun)));
+-  throw new DpekError(`usage: ${PR_LIST_USAGE}`);
++  ctx.out(await prTestsAdd(withCommentChoice(ctx, v), {
++    pr: v.pr, fromRun: v["from-run"], fromRobot: v["from-robot"], fromFabricJob: v["from-fabric-job"],
++    link: v.link, result: v.result, name: v.name, checked: v.checked, expected: v.expected, actual: v.actual,
++    criterion: v.criterion, detailsFile: v["details-file"], asIs: v["as-is"], unit: v.unit, json: v.json,
++  }));
+diff --git a/cli/src/commands/pr.ts b/cli/src/commands/pr.ts
+index 3013b37..80fd311 100644
+--- a/cli/src/commands/pr.ts
++++ b/cli/src/commands/pr.ts
+@@ -9,8 +9 @@ import { run as runChanges } from "./pr-changes.js";
+-
+-function parse(argv: string[], options: Record<string, { type: "string" | "boolean"; multiple?: boolean }>) {
+-  try {
+-    return parseArgs({ args: argv, options, allowPositionals: true, tokens: true });
+-  } catch (e) {
+-    throw new DpekError(`${(e as Error).message}`);
+-  }
+-}
++import { parsePrArgs as parse, singleEvidenceOptions } from "../lib/prArgs.js";
+@@ -139,5 +132 @@ function parseUpdateArgs(argv: string[]) {
+-    // parseArgs normally keeps the last value. Proof must not be silently redirected.
+-    for (const name of ["pr", "evidence-file", "tested-commit"]) {
+-      if (parsed.tokens.filter(t => t.kind === "option" && t.name === name).length > 1)
+-        throw new DpekError(`pass --${name} just once for a PR evidence update: nothing written`);
+-    }
++    singleEvidenceOptions(parsed.tokens, ["pr", "evidence-file", "tested-commit"]);
+diff --git a/cli/src/lib/prArgs.ts b/cli/src/lib/prArgs.ts
+new file mode 100644
+index 0000000..60a5d5c
+--- /dev/null
++++ b/cli/src/lib/prArgs.ts
+@@ -0,0 +1,20 @@
++import { parseArgs } from "node:util";
++import { DpekError } from "./errors.js";
++
++/** Keep the option tokens so a second value cannot silently redirect evidence. */
++export function parsePrArgs<T extends Record<string, { type: "string" | "boolean"; multiple?: boolean }>>(argv: string[], options: T) {
++  try {
++    return parseArgs({ args: argv, options, allowPositionals: true, tokens: true });
++  } catch (e) {
++    throw new DpekError((e as Error).message);
++  }
++}
++
++export function singleEvidenceOptions(tokens: ReturnType<typeof parsePrArgs>["tokens"], names: readonly string[]): void {
++  const seen = new Set<string>();
++  for (const token of tokens) {
++    if (token.kind !== "option" || !names.includes(token.name)) continue;
++    if (seen.has(token.name)) throw new DpekError(`pass --${token.name} just once for a PR evidence update: nothing written`);
++    seen.add(token.name);
++  }
++}
+diff --git a/cli/src/lib/prGold.ts b/cli/src/lib/prGold.ts
+index 399aed7..3c3b91c 100644
+--- a/cli/src/lib/prGold.ts
++++ b/cli/src/lib/prGold.ts
+@@ -103 +103 @@ async function postDetail(client: AdoClient, id: number, content: string, status
+-      e.message = `PR !${id}: the comment may already be posted (${e.message}). Inspect the PR before retrying. No link was written.`;
++      e.message = `PR !${id}: the comment may already be posted (${e.message}). Inspect the PR before retrying with --pr "${client.prUrl(id)}". No link was written.`;
+@@ -398 +397,0 @@ export function addTestRow(description: string, ev: Evidence, lang: string | und
+-  const result = `${w[ev.result]}${ev.detail ? ` (${ev.detail})` : ""}`;
+@@ -402,0 +402,15 @@ export function addTestRow(description: string, ev: Evidence, lang: string | und
++  const separateLink = old?.roles.includes("name") && old.roles.includes("link");
++  // Without an evidence column the linked name identifies the test. Keep
++  // detail links inside the result's parentheses so the verdict stays readable.
++  const result = (prior = "") => {
++    const links = new Set<string>();
++    while (!separateLink && prior.includes("[details](")) {
++      const source = evidenceSource(prior);
++      if (!source || source.ambiguous) break;
++      if (prior.slice(0, source.start).endsWith("[details") && source.link !== ev.link) links.add(`[details](${source.link})`);
++      prior = prior.slice(source.end);
++    }
++    if (!separateLink && ev.details && ev.details !== ev.link) links.add(`[details](${ev.details})`);
++    const note = [ev.detail, ...links].filter(Boolean).join(" · ");
++    return cell(`${w[ev.result]}${note ? ` (${note})` : ""}`);
++  };
+@@ -405 +419 @@ export function addTestRow(description: string, ev: Evidence, lang: string | und
+-    const table = [`| Test | ${nl ? "Resultaat" : "Result"} | ${nl ? "Duur" : "Duration"} |`, "|---|---|---|", `| ${linkText} | ${cell(result)} | ${duration(ev.durationMs)} |`];
++    const table = [`| Test | ${nl ? "Resultaat" : "Result"} | ${nl ? "Duur" : "Duration"} |`, "|---|---|---|", `| ${linkText} | ${result()} | ${duration(ev.durationMs)} |`];
+@@ -409 +422,0 @@ export function addTestRow(description: string, ev: Evidence, lang: string | und
+-  const hasLinkCol = roles.includes("link");
+@@ -413,3 +426,6 @@ export function addTestRow(description: string, ev: Evidence, lang: string | und
+-      if (r === "name") return hasLinkCol ? cell(ev.name) : linkText;
+-      if (r === "result") return cell(result);
+-      if (r === "link") return evidenceCell({ ...ev, durationMs: undefined, details: undefined }, prior[i]);
++      if (r === "name") return separateLink ? cell(ev.name) : linkText;
++      if (r === "result") return result(prior[i]);
++      if (r === "link") {
++        const source = { ...ev, durationMs: undefined, details: separateLink ? ev.details : undefined };
++        return evidenceCell(source, prior[i] ?? (!separateLink && ev.details ? linkText : ""));
++      }
+@@ -419 +435 @@ export function addTestRow(description: string, ev: Evidence, lang: string | und
+-    if (!roles.includes("name")) cells[0] = linkText;
++    if (!roles.includes("name") && !ev.details) cells[0] = linkText;
+@@ -592 +608 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
+-    ev = await evidenceFromBuild(client, id, o.fromRobot ? "Robot" : "", pr);
++    ev = await withLiveReads(() => evidenceFromBuild(client, id, o.fromRobot ? "Robot" : "", pr));
+@@ -621,2 +637,5 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
+-      if (ev.details && e instanceof Error)
+-        e.message = `PR !${pr.pullRequestId}: details already posted at ${ev.details}. Check the row before retrying without --details-file. ${e.message}`;
++      if (ev.details && e instanceof Error) {
++        const retry = e instanceof CommentNeedsYes ? "" :
++          " Retry with the same input including --details-file only if the comment is unchanged, the row is missing and approval still applies.";
++        e.message = `PR !${pr.pullRequestId}: details already posted at ${ev.details}. Inspect the comment and test row. Use --pr "${client.prUrl(pr.pullRequestId)}".${retry} ${e.message}`;
++      }

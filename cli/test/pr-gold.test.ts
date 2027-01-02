@@ -2,10 +2,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
-import { addTestRow, duration, threadUrl, type Evidence } from "../src/lib/prGold.js";
+import { cachedFetch, newAdoCacheProcess, setAdoCacheMode } from "../src/lib/adoCache.js";
+import { repoClient } from "../src/lib/context.js";
+import { addTestRow, duration, evidenceFromBuild, threadUrl, type Evidence } from "../src/lib/prGold.js";
 import { atCommit, recordedTests } from "../src/lib/prTestRows.js";
 import { integrationCheck } from "../src/lib/prTldr.js";
-import { ctxFor, fakeFetch, makeRepo, tmp, write, type Route } from "./helpers.js";
+import { ctxFor, fakeFetch, makeRepo, sh, tmp, write, type Route } from "./helpers.js";
 
 const PR_BASE = "/ferron-org/test-project/_apis/git/repositories/test-repo/pullrequests/7";
 const PR_URL = "https://dev.azure.com/ferron-org/test-project/_git/test-repo/pullrequest/7";
@@ -125,6 +127,30 @@ describe("addTestRow", () => {
     expect(recordedTests(again.description)).toEqual([{ name: ev.name, result: "pass", link: ev.link, unit: false, commit: null }]);
   });
 
+  it.each([
+    ["en", "Not run yet.", "pass"],
+    ["nl", "| Test | Resultaat |\n|---|---|", "partial"],
+    ["en", "| Link | Result |\n|---|---|", "pass"],
+    ["en", "| Test | Result | Evidence |\n|---|---|---|", "fail"],
+  ] as const)("keeps the compact source, verdict and a single detail link on refresh (%s, %s)", (lang, body, result) => {
+    const details = threadUrl(PR_URL, 31);
+    const commit = "b".repeat(40);
+    const test = { ...EV, result, commit };
+    const first = addTestRow("## Tests\n\n" + body, test, lang);
+    const linked = addTestRow(first.description, { ...test, details }, lang);
+    expect(linked.replaced).toBe(true);
+    expect(linked.description).toContain(`](${EV.link})${atCommit(commit)}`);
+    expect(linked.description.split(`[details](${details})`)).toHaveLength(2);
+    expect(recordedTests(linked.description)).toEqual([
+      { name: EV.name, result, run: 55, link: EV.link, commit: commit.slice(0, 10), unit: false },
+    ]);
+    for (const ev of [{ ...test, details }, test]) {
+      const again = addTestRow(linked.description, ev, lang);
+      expect(again.replaced).toBe(true);
+      expect(again.description).toBe(linked.description);
+    }
+  });
+
   it("refreshes the marked URL in place while preserving a report before it and the author note after it", () => {
     const note = "[report](https://example.invalid/reports/Orders_(daily))";
     const prior = `${note} · **[run](${EV.link})**${atCommit(null)} · reviewer note`;
@@ -192,6 +218,72 @@ describe("dpek pr tests add", () => {
   ];
   const D = "## Summary\n\nWhy.\n\n## Tests\n\nNot run yet.\n";
 
+  it.each([
+    "from-run", "from-robot", "from-fabric-job", "link", "details-file", "name", "result", "checked", "expected", "actual", "criterion",
+  ])("rejects a second --%s before reading the PR or publishing any test", async key => {
+    const w = world(D, "language: en\n", buildRoutes(build()));
+    const args = ["pr", "tests", "add", "--pr", "7", "--as-is", "--yes-comment"];
+    if (!["from-run", "from-robot", "from-fabric-job", "link"].includes(key)) args.push("--from-run", "55");
+    const values: Record<string, [string, string]> = {
+      "from-run": ["56", "55"], "from-robot": ["56", "55"], "from-fabric-job": ["a/b/c", "d/e/f"],
+      link: ["https://example.org/1", "https://example.org/2"], result: ["fail", "pass"],
+    };
+    if (key === "link") args.push("--name", "Order counts");
+    const [a, b] = values[key] ?? ["First", "Second"];
+    expect(await main([...args, `--${key}`, a, `--${key}=${b}`], w.ctx)).toBe(1);
+    expect(w.errs.join("\n")).toContain(`--${key} just once`);
+    expect(w.calls).toEqual([]);
+  });
+
+  it.each([
+    ["--pr=7", "--pr", "8"], ["--pr="], ["--from-run="], ["--from-robot= "], ["--from-fabric-job="],
+    ["--link="], ["--details-file="], ["7"], ["--", "--pr", "8"],
+  ])("stops a missing value or ambiguous target before selecting a PR (%s)", async (...extra) => {
+    const w = world(D, "language: en\n", buildRoutes(build()));
+    const args = ["pr", "tests", "add", "--as-is"];
+    if (!extra[0].startsWith("--pr")) args.push("--pr", "7");
+    if (!extra[0].startsWith("--from-run")) args.push("--from-run", "55");
+    expect(await main([...args, ...extra], w.ctx)).toBe(1);
+    expect(w.errs.join("\n")).toMatch(/empty --|pass --pr just once|unexpected argument/i);
+    expect(w.calls).toEqual([]);
+  });
+
+  function implicitTest() {
+    const active = { pullRequestId: 7, status: "active", sourceRefName: "refs/heads/f", targetRefName: "refs/heads/main" };
+    const w = world(D, "language: en\n", [
+      { match: /pullrequests\?.*searchCriteria/, respond: () => ({ body: { value: [active] } }) },
+      ...buildRoutes(build()),
+    ]);
+    sh(w.dir, ["switch", "-c", "f"]);
+    return { ...w, args: ["pr", "tests", "add", "--from-run", "55", "--checked", "Export", "--actual", "2 rows"] };
+  }
+
+  it("still accepts a test for the one active PR on this branch", async () => {
+    const w = implicitTest();
+    expect(await main(w.args, w.ctx), w.errs.join("\n")).toBe(0);
+    expect(w.patches).toHaveLength(1);
+    expect(w.patches[0].description).toContain("2 rows");
+  });
+
+  it.each([
+    ["--branch", "another"], ["--repo", "other"], ["--repo=other"], ["--status", "completed"],
+    ["--to", "9"], ["--from=8"], ["--mine"], ["--write"], ["--closed"], ["--title", "details"],
+  ])("rejects an unrelated option before selecting or changing a PR (%s)", async (...other) => {
+    const w = implicitTest();
+    expect(await main([...w.args, ...other], w.ctx)).toBe(1);
+    expect(w.errs.join("\n")).toContain(other[0].split("=")[0]);
+    expect(w.calls).toEqual([]);
+  });
+
+  it("allows evidence text to mention an option without treating it as another source", async () => {
+    const w = world(D, "language: en\n", buildRoutes(build()));
+    const code = await main(["pr", "tests", "add", "--pr=7", "--from-run=55",
+      "--checked", "Export with --from-run in a label", "--actual=Two rows labeled --checked"], w.ctx);
+    expect(code).toBe(0);
+    expect(w.patches).toHaveLength(1);
+    expect(w.patches[0].description).toContain("Two rows labeled --checked");
+  });
+
   function withDetails(change: (read: number) => object = () => ({}), pages?: Route["respond"], extra: Route[] = []) {
     let reads = 0;
     const threads: object[] = [];
@@ -213,8 +305,143 @@ describe("dpek pr tests add", () => {
     return { ...w, threads, run };
   }
 
-  it("refuses a closed PR before retrieving evidence and keeps the ordinary row at two PR reads", async () => {
+  function observe(w: ReturnType<typeof world>, parallel: string, delayed: string) {
+    const fetch = w.ctx.fetch;
+    const events: string[] = [];
+    let active = 0, peak = 0;
+    w.ctx.env.DPEK_PARALLEL = parallel;
+    w.ctx.env.DPEK_ADO_CACHE = "0";
+    w.ctx.fetch = async (input, init) => {
+      const step = `${init?.method ?? "GET"} ${new URL(String(input)).pathname.split("/").at(-1)}`;
+      events.push("+" + step);
+      peak = Math.max(peak, ++active);
+      try {
+        if (step === delayed) await new Promise<void>(resolve => setImmediate(resolve));
+        return await fetch(input, init);
+      } finally {
+        events.push("-" + step);
+        active--;
+      }
+    };
+    return { events, peak: () => peak, pending: () => active };
+  }
+
+  it.each([
+    ["1", "7", "--from-run", "GET 7"], ["2", "!7", "--from-run", "GET 7"], ["15", PR_URL, "--from-robot", "GET 55"],
+  ])("overlaps only the initial reads at DPEK_PARALLEL=%s", async (parallel, pr, source, delayed) => {
+    const w = withDetails();
+    const seen = observe(w, parallel, delayed);
+    const args = ["pr", "tests", "add", "--pr", pr, source, "55", "--checked", "Export orders", "--actual", "2 rows"];
+    expect(await main(args, w.ctx), w.errs.join("\n")).toBe(0);
+    expect(seen.peak()).toBe(parallel === "1" ? 1 : 2);
+    expect(seen.pending()).toBe(0);
+    if (parallel === "1") expect(seen.events.slice(0, 4)).toEqual(["+GET 7", "-GET 7", "+GET 55", "-GET 55"]);
+    else {
+      expect(seen.events.slice(0, 2).sort()).toEqual(["+GET 55", "+GET 7"]);
+      expect(seen.events.slice(2, 4).sort()).toEqual(["-GET 55", "-GET 7"]);
+    }
+    expect(seen.events.slice(4)).toEqual(["+GET runs", "-GET runs", "+GET 7", "-GET 7", "+PATCH 7", "-PATCH 7"]);
+    expect(w.patches[0].description).toContain(EV.link);
+  });
+
+  it.each([
+    ["1", "--from-run", "still inProgress"], ["2", "--from-run", "build denied"],
+    ["1", "--from-robot", "build denied"], ["2", "--from-robot", "still inProgress"],
+  ])("ignores cached success and counts at DPEK_PARALLEL=%s for %s (%s)", async (parallel, source, error) => {
+    const counts = [{ totalTests: 12, passedTests: 12 }];
+    const routes = buildRoutes(build(), counts);
+    const finished = routes[0].respond;
+    const w = world(D, "language: en\n", routes, "a".repeat(40));
+    w.ctx.env.DPEK_PARALLEL = parallel;
+    if (source === "--from-robot") w.ctx.batch = "run"; // build after PR selection, even at parallelism 2
+    setAdoCacheMode("all");
+    w.ctx.fetch = cachedFetch(w.ctx.fetch, w.ctx.env, () => 1);
+    const read = () => evidenceFromBuild(repoClient(w.ctx).client, 55, "");
+    expect(await read()).toMatchObject({ result: "pass", detail: "12/12 tests" });
+    newAdoCacheProcess();
+    w.calls.length = 0;
+    routes[0].respond = () => error === "build denied"
+      ? { status: 403, body: { message: error } }
+      : { body: build({ status: "inProgress", result: undefined }) };
+    counts[0] = { totalTests: 15, passedTests: 15 };
+    // An ordinary read still sees the previous process's answers for both URLs.
+    expect(await read()).toMatchObject({ result: "pass", detail: "12/12 tests" });
+    expect(w.calls).toEqual([]);
+
+    const args = ["pr", "tests", "add", "--pr", "7", "--as-is", source, "55"];
+    expect(await main(args, w.ctx)).toBe(1);
+    expect(w.errs.join("\n")).toContain(error);
+    expect(w.calls.map(c => c.method)).toEqual(["GET", "GET"]);
+    expect(w.calls.filter(c => routes[0].match.test(c.url))).toHaveLength(1);
+
+    newAdoCacheProcess();
+    w.calls.length = 0;
+    routes[0].respond = finished;
+    expect(await main(args, w.ctx), w.errs.join("\n")).toBe(0);
+    expect(w.calls.map(c => c.method)).toEqual(["GET", "GET", "GET", "GET", "PATCH"]);
+    for (const route of routes) expect(w.calls.filter(c => route.match.test(c.url))).toHaveLength(1);
+    expect(w.patches[0].description).toContain("pass (15/15 tests)");
+  });
+
+  it.each(["GET 55", "GET 7"])("drains both denied reads and reports the PR failure first when delaying %s", async delayed => {
+    const w = withDetails(undefined, undefined, [
+      { match: /pullrequests\/7\?/, respond: () => ({ status: 403, body: { message: "PR denied" } }) },
+      { match: /builds\/55\?/, respond: () => ({ status: 403, body: { message: "build denied" } }) },
+    ]);
+    const seen = observe(w, "2", delayed);
+    expect(await w.run()).toBe(1);
+    expect(seen.pending()).toBe(0);
+    expect(seen.peak()).toBe(2);
+    expect(w.calls.map(c => c.method)).toEqual(["GET", "GET"]);
+    expect(w.errs.join("\n")).toContain("PR denied");
+    expect(w.errs.join("\n")).not.toContain("build denied");
+  });
+
+  it("keeps a closed PR error ahead of a build error and starts no dependent calls", async () => {
+    const w = withDetails(() => ({ status: "completed" }), undefined, [
+      { match: /builds\/55\?/, respond: () => ({ status: 403, body: { message: "build denied" } }) },
+    ]);
+    const seen = observe(w, "2", "GET 7");
+    expect(await w.run()).toBe(1);
+    expect(seen.pending()).toBe(0);
+    expect(w.errs.join("\n")).toContain("cannot verify the same active PR");
+    expect(w.calls.map(c => c.method)).toEqual(["GET", "GET"]);
+  });
+
+  it("reports a denied build after confirming the PR and leaves no pending reads or writes", async () => {
+    const w = withDetails(undefined, undefined, [
+      { match: /builds\/55\?/, respond: () => ({ status: 403, body: { message: "build denied" } }) },
+    ]);
+    const seen = observe(w, "2", "GET 7");
+    expect(await w.run()).toBe(1);
+    expect(seen.pending()).toBe(0);
+    expect(w.errs.join("\n")).toContain("build denied");
+    expect(w.calls.map(c => c.method)).toEqual(["GET", "GET"]);
+  });
+
+  it.each(["batch", "allRepos"])("does not start a build read for a refused PR inside %s", async mode => {
+    const w = withDetails(() => ({ pullRequestId: 8 }));
+    if (mode === "batch") w.ctx.batch = "run";
+    else w.ctx.allRepos = {};
+    expect(await w.run(false)).toBe(1);
+    expect(w.calls.map(c => new URL(c.url).pathname)).toEqual([PR_BASE]);
+  });
+
+  it("rejects foreign PRs locally and never prefetches invalid run numbers or an implicit selection", async () => {
+    const w = world(D, "language: en\n", [{ match: /pullrequests\?/, respond: () => ({ body: { value: [] } }) }]);
+    const args = ["pr", "tests", "add", "--as-is", "--from-run"];
+    for (const pr of ["0", "7,8", PR_URL.replace("ferron-org", "other-org"), PR_URL.replace("test-repo", "other-repo")])
+      expect(await main([...args, "55", "--pr", pr], w.ctx)).toBe(1);
+    expect(w.calls).toEqual([]);
+    for (const run of ["0", "-1", "9007199254740992", EV.link])
+      expect(await main([...args, run, "--pr", "7"], w.ctx)).not.toBe(0);
+    expect(await main([...args, "55"], w.ctx)).toBe(1);
+    expect(w.calls.every(c => c.method === "GET" && c.url.includes("/pullrequests"))).toBe(true);
+  });
+
+  it("refuses a closed PR before retrieving evidence in serial mode and keeps the ordinary row at two PR reads", async () => {
     const closed = withDetails(() => ({ status: "completed" }));
+    closed.ctx.env.DPEK_PARALLEL = "1";
     expect(await closed.run()).toBe(1);
     expect(closed.calls.map(c => c.method)).toEqual(["GET"]);
     const ordinary = withDetails();
@@ -233,6 +460,7 @@ describe("dpek pr tests add", () => {
     expect(await w.run()).toBe(1);
     expect(w.calls.filter(c => c.method !== "GET").map(c => c.method)).toEqual(["POST"]);
     expect(w.errs.join("\n")).toMatch(/comment may already be posted.*Inspect the PR.*No link was written/);
+    expect(w.errs.join("\n")).toContain(`--pr "${PR_URL}"`);
     expect(w.lines).toEqual([]);
   });
 

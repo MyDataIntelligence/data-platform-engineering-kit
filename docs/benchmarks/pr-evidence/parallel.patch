@@ -1,0 +1,57 @@
+diff --git a/cli/src/lib/prGold.ts b/cli/src/lib/prGold.ts
+index 3c3b91c..5e64d42 100644
+--- a/cli/src/lib/prGold.ts
++++ b/cli/src/lib/prGold.ts
+@@ -9 +9,2 @@ import { resolvePr, resolvePrForWrite } from "./pr.js";
+-import { isBranchPr, samePrRepositoryIds } from "./prRef.js";
++import { isBranchPr, prIdIn, readPrPair, samePrRepositoryIds } from "./prRef.js";
++import { parallelOf } from "./pool.js";
+@@ -455 +456,2 @@ export function addTestRow(description: string, ev: Evidence, lang: string | und
+-export async function evidenceFromBuild(client: AdoClient, id: number, label: string, pr?: PullRequest): Promise<Evidence> {
++/** Only this GET is independent of the PR. Validate the returned address against the selected PR before reading counts. */
++async function readEvidenceBuild(client: AdoClient, id: number) {
+@@ -457,0 +460,9 @@ export async function evidenceFromBuild(client: AdoClient, id: number, label: st
++  return b;
++}
++
++export async function evidenceFromBuild(client: AdoClient, id: number, label: string, pr?: PullRequest): Promise<Evidence> {
++  return buildEvidence(client, await readEvidenceBuild(client, id), label, pr);
++}
++
++async function buildEvidence(client: AdoClient, b: Awaited<ReturnType<typeof readEvidenceBuild>>, label: string, pr?: PullRequest): Promise<Evidence> {
++  const id = b.id;
+@@ -585,2 +596 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
+-  const pr = await withLiveReads(() => resolvePrForWrite(ctx, client, root, o.pr));
+-  const samePr = (current: PullRequest, partial = false) => {
++  const samePr = (pr: PullRequest, current: PullRequest, partial = false) => {
+@@ -591,2 +601,2 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
+-  const verify = (current: PullRequest) => {
+-    if (!samePr(current) || (details && current.lastMergeSourceCommit?.commitId !== pr.lastMergeSourceCommit?.commitId))
++  const verify = (current: PullRequest, pr = current) => {
++    if (!samePr(pr, current) || (details && current.lastMergeSourceCommit?.commitId !== pr.lastMergeSourceCommit?.commitId))
+@@ -596,2 +606,11 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
+-  verify(pr);
+-  const refresh = async () => verify(await withLiveReads(() => getPr(client, pr.pullRequestId)));
++  const ref = (o.fromRun ?? o.fromRobot ?? "").trim();
++  const id = Number(ref);
++  const validRun = /^\d+$/.test(ref) && Number.isSafeInteger(id) && id > 0;
++  // Keep the entire PR selection in the first read so its errors win even when the build fails first.
++  const [pr, build] = await withLiveReads(async () => {
++    const select = async (c: AdoClient) => verify(await resolvePrForWrite(ctx, c, root, o.pr));
++    if (!o.pr || !validRun || o.link || o.fromFabricJob || ctx.batch || ctx.allRepos) return [await select(client), undefined] as const;
++    prIdIn(client, o.pr);
++    return readPrPair(client, parallelOf(ctx.env.DPEK_PARALLEL), select, c => readEvidenceBuild(c, id));
++  });
++  const refresh = async () => verify(await withLiveReads(() => getPr(client, pr.pullRequestId)), pr);
+@@ -605,4 +624,4 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
+-    const ref = (o.fromRun ?? o.fromRobot)!.trim();
+-    const id = Number(ref);
+-    if (!/^\d+$/.test(ref) || !Number.isSafeInteger(id) || id <= 0) throw new DpekError("the run id must be a number (see dpek pipeline runs)");
+-    ev = await withLiveReads(() => evidenceFromBuild(client, id, o.fromRobot ? "Robot" : "", pr));
++    if (!validRun) throw new DpekError("the run id must be a number (see dpek pipeline runs)");
++    const label = o.fromRobot ? "Robot" : "";
++    // Both the test counts and a build read after PR selection must reflect the current run.
++    ev = await withLiveReads(() => build ? buildEvidence(client, build, label, pr) : evidenceFromBuild(client, id, label, pr));
+@@ -662 +681 @@ export async function prTestsAdd(ctx: Ctx, o: TestsAddOpts): Promise<string> {
+-      if (!current || !samePr(current, partial) || !sameRevision)
++      if (!current || !samePr(pr, current, partial) || !sameRevision)

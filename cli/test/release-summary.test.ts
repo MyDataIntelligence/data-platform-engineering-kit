@@ -52,6 +52,7 @@ describe("offline release job summary", () => {
       ["python3", "-IB", "../docs/benchmarks/round-15/verify.py", "--quiet"],
       ["python3", "-IB", "../docs/benchmarks/1.7.7/verify.py"],
       ["python3", "-IB", "../docs/benchmarks/cli-checks/summary.py", "--check"],
+      ["python3", "-IB", "../docs/benchmarks/pr-evidence/results.py", "--check"],
       ["python3", "-IB", "../docs/benchmarks/round-16/readme.py", "--quiet"],
       ["python3", "-IB", "../docs/benchmarks/round-16/skills.py", "--check-project"],
     ]);
@@ -60,15 +61,16 @@ describe("offline release job summary", () => {
     expect(passed).toContain("Verified the stored round 15 tables and chart labels.");
     expect(passed).toContain("Verified the published CLI 1.7.7 tables");
     expect(passed).toContain("Verified the two runs of 24 command comparisons and their timing table.");
+    expect(passed).toContain("Verified the three ways to record PR evidence.");
     expect(passed).toContain("Verified the round 16 agent comparison and six average charts.");
     expect(passed).toContain("Verified the 41 tasks across three releases.");
     for (const state of ["failed", "blocked", "platform"])
       expect(releaseSummary(scenarios, undefined, true, state, checked.results)).not.toContain("Published benchmarks");
   });
 
-  it.each(["round15", "cli177", "cliChecks", "round16", "skills177"])("fails the release for a broken %s report", id => {
+  it.each(["round15", "cli177", "cliChecks", "prEvidence", "round16", "skills177"])("fails the release for a broken %s report", id => {
     let n = 0;
-    const ids = ["round15", "cli177", "cliChecks", "round16", "skills177"];
+    const ids = ["round15", "cli177", "cliChecks", "prEvidence", "round16", "skills177"];
     const { status, results } = verifyReports(() => ids[n++] === id ? 2 : 0);
     expect(n).toBe(ids.length);
     expect(status).toBe(2);
@@ -87,7 +89,7 @@ describe("offline release job summary", () => {
     const { status, results } = verifyReports(() => null);
     expect(status).toBe(1);
     const failed = releaseSummary(scenarios, undefined, true, "passed", { ...results, fake: "<details>" });
-    expect(failed.match(/Failed to verify the/g)).toHaveLength(5);
+    expect(failed.match(/Failed to verify the/g)).toHaveLength(6);
     expect(failed).not.toContain("<details>");
     expect(failed).not.toContain("Verified the");
   });
