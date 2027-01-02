@@ -231,7 +231,8 @@ function store(env: NodeJS.ProcessEnv, file: string, e: Entry, now: number): voi
 /** A fetch that serves and keeps the repeated Azure DevOps reads; writes drop what they change. */
 export function cachedFetch(base: typeof fetch, env: NodeJS.ProcessEnv, now: () => number = Date.now): typeof fetch {
   activeEnv = env;
-  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+  // Node-only fetch declarations can omit the cache field that AdoClient sets on a single request.
+  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1] & { cache?: string }) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
     const method = (init?.method ?? "GET").toUpperCase();
     const at = apiPathOf(url);
