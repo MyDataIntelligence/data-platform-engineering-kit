@@ -337,6 +337,16 @@ describe("dpek pr tests add", () => {
     expect(w.calls).toHaveLength(2);
   });
 
+  it("retains a build refusal and its status even with a continuation header", async () => {
+    const routes = buildRoutes(build());
+    routes[0].respond = () => ({ status: 403, headers: { "x-ms-continuationtoken": "more" }, text: "build denied" });
+    const w = world(D, "language: en\n", routes);
+    await expect(evidenceFromBuild(repoClient(w.ctx).client, 55, "")).rejects.toMatchObject({
+      status: 403, message: expect.stringContaining("build denied"),
+    });
+    expect(w.calls).toHaveLength(1);
+  });
+
   it.each(["1", "2"])("rejects a partial build before collecting counts at DPEK_PARALLEL=%s", async parallel => {
     const routes = buildRoutes(build());
     routes[0].respond = () => ({ body: build(), status: 206 });

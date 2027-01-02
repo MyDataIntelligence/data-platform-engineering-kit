@@ -16,7 +16,7 @@ import { currentBranch } from "./git.js";
 import { actUrl, detectClient, storeEvent, toastOf, type Client, type Verb } from "./open.js";
 import { AUMID, clearScript, psQuote, tagOf, toastScript, type ToastSpec } from "./toast.js";
 import {
-  currentBuildPolicy, currentBuildSelection, failedSteps, NO_RUN_FOR_HEAD_MS,
+  currentBuildPolicy, currentBuildSelection, failedTimeline, NO_RUN_FOR_HEAD_MS,
   parseDuration, selectBuilds, sha7, type Build, type BuildPolicyState, type CurrentSelection, type PipelinePr, type RunFreshness,
 } from "./pipeline.js";
 
@@ -329,7 +329,7 @@ export interface SnapshotReads {
   detailedFailures?: Map<number, string>;
   /** Only the foreground opt-in keeps the first known failed step's log locator, never its text. */
   wantFailedLog?: boolean;
-  failedLogTarget?: { client: AdoClient; run: number; log: number };
+  failedLogTarget?: { client: AdoClient; run: number; log: number; stage?: string; step?: string };
 }
 
 type Revision = Pick<Snapshot, "prId" | "head" | "merge" | "target" | "mergeTarget">;
@@ -344,18 +344,25 @@ interface SnapshotOptions {
   previousBranchPr?: { id: number; target?: string };
 }
 
+/** Never present a shortened name as an exact step. */
+const stepLabel = (name: string) => name && Buffer.byteLength(name) <= 120 ? name : undefined;
+
 /** Failure details describe a visible event or log. They do not determine
  * build freshness, the outcome of a poll or whether waiting should stop. */
 async function readFailedDetails(client: AdoClient, builds: Snapshot["builds"], wantLog = false): Promise<SnapshotReads["failedLogTarget"]> {
   const logs = await pool(builds, ADO_PARALLEL, async (build) => {
     if (!build.bad || !Number.isSafeInteger(build.id) || build.id <= 0) return undefined;
     try {
-      const steps = await failedSteps(client, build.id);
+      const { steps, uniqueLog } = await failedTimeline(client, build.id);
       const first = steps[0];
-      if (first) build.failed = first.stage ? `${first.stage} / ${first.step}` : first.step;
+      // A nonempty summary also records that we already checked this timeline, even if both labels were unsafe.
+      if (first) build.failed = [first.stage, first.step].filter(Boolean).join(" / ") || "failed task";
       if (wantLog && build.state === "failed") {
-        const log = steps.find(step => Number.isSafeInteger(step.logId) && step.logId! > 0)?.logId;
-        if (log !== undefined) return { client, run: build.id, log };
+        const source = steps.find(step => Number.isSafeInteger(step.logId) && step.logId! > 0);
+        if (source?.logId !== undefined) {
+          return { client, run: build.id, log: source.logId,
+            ...(uniqueLog(source.logId) ? { stage: stepLabel(source.stage), step: stepLabel(source.step) } : {}) };
+        }
       }
     } catch {
       /* the message just has no stage */

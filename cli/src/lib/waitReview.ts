@@ -4,7 +4,8 @@ import { isOpenThread } from "./reviewTodos.js";
 import { cleanUntrusted, untrustedBlock } from "./untrusted.js";
 import { failedLogExcerpt } from "./pipeline.js";
 
-type FailedLog = { run?: number; log?: number; text?: string; untrusted?: true; unavailable?: string };
+type FailedLog = { run?: number; runUrl?: string; log?: number; stage?: string; step?: string; text?: string;
+  lineNumbers?: (number | null)[]; untrusted?: true; unavailable?: string };
 
 /** A log is optional evidence from a current failed build, addressed by the same snapshot's client and timeline. */
 export async function reviewFailedLog(reads: SnapshotReads): Promise<FailedLog | undefined> {
@@ -13,10 +14,13 @@ export async function reviewFailedLog(reads: SnapshotReads): Promise<FailedLog |
     b.freshness === "current" && b.done && b.state === "failed")) return undefined;
   const target = reads.failedLogTarget;
   if (!target) return { unavailable: "no readable failed step log in the current run's timeline" };
-  const { client, run, log } = target;
+  const { client, run, log, stage, step } = target;
   if (!snapshot.builds.some((b) => b.id === run && b.freshness === "current" && b.done && b.state === "failed")) return undefined;
-  const text = await failedLogExcerpt(client, run, log);
-  return text ? { run, log, text, untrusted: true } : { run, log, unavailable: "the failed step log was empty or could not be read" };
+  const lineNumbers: (number | null)[] = [];
+  const text = await failedLogExcerpt(client, run, log, lineNumbers);
+  if (!text) return { run, log, unavailable: "the failed step log was empty, incomplete or could not be displayed safely" };
+  const { runUrl } = await import("./pipelineView.js");
+  return { run, runUrl: runUrl(client, run), log, stage, step, text, untrusted: true, ...(lineNumbers.some(n => n !== null) ? { lineNumbers } : {}) };
 }
 
 const oneLine = (value: string) => cleanUntrusted(value).text.replace(/\s+/g, " ").trim();
@@ -72,8 +76,13 @@ export function reviewText(r: NonNullable<ReturnType<typeof reviewSummary>>): st
     if (t.replyRef) lines.push(`Reply reference: ${t.replyRef}`);
   }
   if (r.more) lines.push(`Full discussion: ${r.more} --json`);
-  if (r.failedLog?.text) lines.push(...untrustedBlock(`Failed log (run ${r.failedLog.run}, log ${r.failedLog.log})`, "pipeline", r.failedLog.text));
-  else if (r.failedLog?.unavailable) lines.push(`Failed log unavailable: ${r.failedLog.unavailable}`);
+  const log = r.failedLog;
+  if (log?.text) {
+    const body = log.text.split("\n").map((line, i) => `${log.lineNumbers?.[i] ?? "?"} | ${line}`);
+    if (log.step) body.unshift(`Step ${log.stage ? log.stage + " / " : ""}${log.step}`);
+    if (log.runUrl) body.unshift(log.runUrl);
+    lines.push(...untrustedBlock(`Failed log (run ${log.run}, log ${log.log})`, "pipeline", body.join("\n")));
+  } else if (log?.unavailable) lines.push(`Failed log unavailable: ${log.unavailable}`);
   if (r.status === "active" && r.open) {
     lines.push("Monitoring is read-only. A build repair does not authorize review changes or replies.");
     if (!r.more && r.open === r.threads.length && r.threads.every(t => t.replyRef))

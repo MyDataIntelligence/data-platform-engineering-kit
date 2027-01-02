@@ -22,11 +22,11 @@ function dropControls(text: string, seen: () => void): string {
 }
 
 /** The text without what a reader of the web view cannot see, nor what a terminal would act on; `removed`: how many parts went. */
-export function cleanUntrusted(text: string): { text: string; removed: number } {
+export function cleanUntrusted(text: string, keepWhitespace = false): { text: string; removed: number } {
   let removed = 0;
   const count = (re: RegExp) => (t: string) => t.replace(re, () => (removed++, ""));
   const out = dropControls(count(INVISIBLE)(count(HIDDEN_HTML)(count(COMMENT)(text ?? ""))), () => removed++);
-  return { text: out.replace(/\n{3,}/g, "\n\n").trim(), removed };
+  return { text: keepWhitespace ? out : out.replace(/\n{3,}/g, "\n\n").trim(), removed };
 }
 
 const HIDDEN_NOTE = (n: number) => `(dpek took ${n} hidden part(s) out: HTML comments, hidden HTML, invisible or control characters)`;

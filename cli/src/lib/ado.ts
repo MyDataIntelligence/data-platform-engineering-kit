@@ -192,7 +192,7 @@ export class AdoClient {
   async request<T = any>(
     method: string,
     path: string,
-    opts: { query?: Query; body?: unknown; raw?: boolean; orgLevel?: boolean; contentType?: string; rawBody?: Uint8Array; headers?: Record<string, string>; cache?: "no-store"; requireComplete?: boolean | "page" } = {},
+    opts: { query?: Query; body?: unknown; raw?: boolean; orgLevel?: boolean; contentType?: string; rawBody?: Uint8Array; headers?: Record<string, string>; cache?: "no-store"; requireComplete?: boolean | "page"; omitRawErrors?: boolean } = {},
   ): Promise<{ data: T; headers: Headers }> {
     const fullUrl = this.url(path, opts.query, opts.orgLevel);
     const bodyText = opts.rawBody !== undefined ? `${opts.rawBody.length} bytes` : summarizeBody(opts.body);
@@ -274,11 +274,15 @@ export class AdoClient {
     if (res.status === 401 || res.status === 203 || (html && (!isRestWrite(method, path) || /sign[ -]?in|login\.microsoftonline\.com|_signin/i.test(text)))) {
       throw new DpekError(this.auth.advice?.() ?? NOT_SIGNED_IN);
     }
-    if (!res.ok) throw responseError(new AdoHttpError(httpMessage(res.status, text, method, path), res.status), method, path, res.status);
-    // A multipart response may omit Content-Range. Some readers need the full response, including the last item.
-    // Only the paged reader can consume a continuation token. A single-response read still rejects it.
-    if (opts.requireComplete && (res.status !== 200 || res.headers.has("content-range") ||
-        (opts.requireComplete !== "page" && res.headers.has("x-ms-continuationtoken")) || /^multipart\//i.test(ctype)))
+    // The paged reader consumes continuation tokens. Single-response evidence must be complete.
+    // Multipart responses can omit Content-Range. Keep the HTTP status even when a log fragment is unsafe to quote.
+    const partial = opts.requireComplete && (res.headers.has("content-range") ||
+      (opts.requireComplete !== "page" && res.headers.has("x-ms-continuationtoken")) || /^multipart\//i.test(ctype));
+    if (!res.ok) {
+      const body = partial && opts.omitRawErrors ? "" : text;
+      throw responseError(new AdoHttpError(httpMessage(res.status, body, method, path, opts.omitRawErrors), res.status), method, path, res.status);
+    }
+    if (opts.requireComplete && (res.status !== 200 || partial))
       throw new AdoIncompleteResponse("Azure DevOps did not return a complete response");
     if (opts.raw) return { data: text as unknown as T, headers: res.headers };
     if (!text) return { data: {} as T, headers: res.headers };
@@ -286,6 +290,7 @@ export class AdoClient {
       return { data: JSON.parse(text) as T, headers: res.headers };
     } catch {
       // a proxy or sign-in page with status 200, or an answer cut off half-way
+      if (opts.omitRawErrors) throw new DpekError("Azure DevOps did not return complete JSON");
       throw responseError(new DpekError(`Azure DevOps answered ${method} ${path.split("?")[0]} with something that is not JSON (${res.status}): ${plainBody(text).slice(0, 120)}`), method, path, res.status);
     }
   }
@@ -373,7 +378,7 @@ export class AdoClient {
   }
 }
 
-function httpMessage(status: number, body: string, method: string, path: string): string {
+function httpMessage(status: number, body: string, method: string, path: string, omitRaw = false): string {
   let detail = "";
   try {
     const j = JSON.parse(body) as { message?: string; customProperties?: { ValidationResults?: { result?: string; message?: string }[] } };
@@ -382,7 +387,7 @@ function httpMessage(status: number, body: string, method: string, path: string)
     const why = (j.customProperties?.ValidationResults ?? []).map((v) => v.message).filter(Boolean).join("; ");
     if (why) detail = `${detail} ${why}`;
   } catch {
-    detail = plainBody(body).slice(0, 200);
+    if (!omitRaw) detail = plainBody(body).slice(0, 200);
   }
   detail = detail.replace(/\s+/g, " ").trim();
   const p = path.split("?")[0];
