@@ -4,11 +4,10 @@ import type { Ctx } from "./lib/context.js";
 import { withPresentation } from "./lib/personalOutput.js";
 import { findSet } from "./lib/setInfo.js";
 import { DpekError, PrChoiceRequired, WAIT_AGAIN_EXIT } from "./lib/errors.js";
-import { prPositional } from "./lib/cliargs.js";
+import { prPositional, wantsAllRepos } from "./lib/cliargs.js";
 import { cliVersion } from "./lib/pack.js";
 import { agentOf, setTrace } from "./lib/trace.js";
 import { setAdoCacheMode } from "./lib/adoCache.js";
-import { runAllRepos, wantsAllRepos } from "./lib/allRepos.js";
 import { isInside } from "./lib/gitx.js";
 import { appendJournal, isJournaled } from "./lib/journal.js";
 
@@ -401,7 +400,8 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
   const simulated = (l: string) => l.split("\n").map((x) => (x.trim() ? `  (simulated) ${x}` : x)).join("\n");
   const base: Ctx = dryRun && !ownDryRun && !json ? { ...ctx, out: (l) => ctx.out(simulated(l)) } : ctx;
   const run: Ctx = { ...base, out: (l) => (outLines.push(l), base.out(l)) };
-  const journal = name !== "deploy" && !ctx.poll && isJournaled(name, args) && !wantsAllRepos(name, args);
+  const allRepos = wantsAllRepos(name, args);
+  const journal = name !== "deploy" && !ctx.poll && isJournaled(name, args) && !allRepos;
   const exactRefs = name === "pipeline" && (args[0] === "refs" || args[0] === "run" && args.some(a => /^--(?:expect-refs|repo-ref)(?:=|$)/.test(a)));
   setAdoCacheMode(name === "deploy" || exactRefs || args.some(a => /^--deploy(?:=|$)/.test(a)) || prTests || rest.includes("--fresh") ? "off" : isJournaled(name, args) ? "stable" : "all");
   // --fresh also asks az again when it gave no token a moment ago (that answer is otherwise remembered for 10 minutes)
@@ -410,7 +410,7 @@ async function runCommand(argv0: string[], ctx: Ctx, registry: Record<string, Co
     if (journal) appendJournal(ctx.cwd, name, args, ok, name === "pipeline" && args[0] === "follow" ? [...outLines].reverse() : outLines, err, (ctx.now ?? Date.now)());
   };
   try {
-    if (wantsAllRepos(name, args)) await runAllRepos(name, args, run, registry);
+    if (allRepos) await (await import("./lib/allRepos.js")).runAllRepos(name, args, run, registry);
     else {
       try {
         await runWithAutopilot(name, args, run, fn);

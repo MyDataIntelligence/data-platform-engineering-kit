@@ -24,5 +24,5 @@ const common = {
 // dist/cli.js only switches on the compile cache and then loads dist/run.js; a cache switched on inside the bundle itself would
 // come too late for that bundle.
 await build({ entryPoints: [join(cli, "src", "cli.ts")], outfile: join(dist, "cli.js"), platform: "node", format: "esm", target: "node22", logLevel: "warning" });
-await build({ ...common, entryPoints: [join(cli, "src", "run.ts")], outfile: join(dist, "run.js") });
+await build({ ...common, minifyWhitespace: true, lineLimit: 160, entryPoints: [join(cli, "src", "run.ts")], outfile: join(dist, "run.js") });
 await build({ ...common, entryPoints: [join(cli, "src", "tools", "lintSkills.ts")], outfile: join(dist, "tools", "lintSkills.js") });

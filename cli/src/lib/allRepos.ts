@@ -17,17 +17,6 @@ import { isProtected, loadTeam, teamOrStop } from "./team.js";
 import { targetHere } from "./baseBranch.js";
 import { trace } from "./trace.js";
 
-/** `--all-repos` is understood by these commands only (`search --all-repos` means something else). */
-export function wantsAllRepos(name: string, args: string[]): boolean {
-  if (!args.includes("--all-repos")) return false;
-  const sub = args.find((a) => !a.startsWith("--"));
-  if (name === "commit") return !args.includes("--preview");
-  if (name === "status") return true;
-  if (name === "pr") return sub === "create" || sub === "update";
-  if (name === "pipeline") return sub === "follow";
-  return false;
-}
-
 /** The repositories to work on: the set when there is one, else the repositories of team.yaml that are checked out next to this one on the same branch. */
 export function repoDirsFor(ctx: Ctx): { dirs: { name: string; dir: string }[]; set?: SetInfo; story?: number } {
   const set = findSet(ctx.cwd);

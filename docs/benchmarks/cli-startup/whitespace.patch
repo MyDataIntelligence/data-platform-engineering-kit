@@ -1,0 +1,5 @@
+--- a/cli/scripts/bundle.mjs
++++ b/cli/scripts/bundle.mjs
+@@ -27 +27 @@
+-await build({ ...common, entryPoints: [join(cli, "src", "run.ts")], outfile: join(dist, "run.js") });
++await build({ ...common, minifyWhitespace: true, lineLimit: 160, entryPoints: [join(cli, "src", "run.ts")], outfile: join(dist, "run.js") });

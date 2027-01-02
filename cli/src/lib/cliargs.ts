@@ -11,6 +11,17 @@ export function parseFlags(argv: string[], options: Opts): Record<string, string
   }
 }
 
+/** `--all-repos` is understood by these commands only (`search --all-repos` means something else). */
+export function wantsAllRepos(name: string, args: string[]): boolean {
+  if (!args.includes("--all-repos")) return false;
+  const sub = args.find((a) => !a.startsWith("--"));
+  if (name === "commit") return !args.includes("--preview");
+  if (name === "status") return true;
+  if (name === "pr") return sub === "create" || sub === "update";
+  if (name === "pipeline") return sub === "follow";
+  return false;
+}
+
 /**
  * `dpek pr explain 42`: a number, !number or pull request link right after the subcommand is its --pr, as `pr update 42`
  * always was. A single target must be unambiguous before a command can select it.
