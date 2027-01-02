@@ -7,6 +7,7 @@ const checks = [
   ["round15", "stored round 15 tables and chart labels", "round-15/verify.py", "--quiet"],
   ["cli177", "published CLI 1.7.7 tables", "1.7.7/verify.py"],
   ["cli181", "published CLI 1.8.1 tables", "1.8.1/verify.py", "--check-project"],
+  ["cli182", "published CLI 1.8.2 tables", "1.8.2/verify.py", "--check-project"],
   ["cliPairs", "four paired CLI workflow checks", "cli-pairs/summary.py"],
   ["cliStartup", "three CLI startup options", "cli-startup/run.py", "--verify"],
   ["cliChecks", "two runs of 24 command comparisons and their timing table", "cli-checks/summary.py", "--check"],

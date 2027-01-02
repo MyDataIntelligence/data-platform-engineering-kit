@@ -1,0 +1,4 @@
+mode,pairs,same_output,checks_passed,reference_mean_ms,candidate_mean_ms,reference_startup_median_ms,candidate_startup_median_ms
+disabled,48,24,1,219.3615,223.3775,168.5,182.5
+fresh,48,24,1,237.1734375,241.59495833333332,190.5,200.5
+warm,48,24,1,141.57279166666666,137.8926875,99.0,90.0
