@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
+import { AdoClient, parseRemote } from "../src/lib/ado.js";
 import { cachedFetch, newAdoCacheProcess } from "../src/lib/adoCache.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write, type Route } from "./helpers.js";
 
@@ -50,6 +51,88 @@ function world() {
 }
 
 afterEach(() => newAdoCacheProcess());
+
+describe("complete Azure DevOps responses across processes", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function cache(respond: Route["respond"]) {
+    const cfg = tmp("dpek-cache-");
+    dirs.push(cfg);
+    const f = fakeFetch([{ match: /_apis\/test\/runs\?/, respond }]);
+    const remote = parseRemote("https://dev.azure.com/ferron-test/test-project/_git/test-repo");
+    const client = new AdoClient(remote, async () => "Basic synthetic", cachedFetch(f.fn, { DPEK_CONFIG_HOME: cfg }, () => 1));
+    const read = () => client.request("GET", "test/runs", { requireComplete: true });
+    return { client, read, calls: f.calls, dir: join(cfg, "ado-cache") };
+  }
+
+  it.each(["range", "empty range", "206", "multipart"])("does not reuse a partial response or a superseded full answer (%s)", async kind => {
+    const headers: Record<string, string> = {};
+    if (kind === "range" || kind === "empty range") headers["Content-Range"] = kind === "range" ? "items 0-0/2" : "";
+    if (kind === "multipart") headers["content-type"] = 'multipart/related; type="application/json"';
+    const body = { value: [{ id: 1 }] };
+    let partial = false;
+    const { client, read, calls } = cache(() => partial ? { status: kind === "206" ? 206 : 200, headers, body } : { body });
+    const other = () => client.request("GET", "test/runs", { query: { buildId: 2 }, requireComplete: true });
+    await other();
+    expect((await read()).data).toEqual(body);
+    partial = true; // A second read in the same process polls the live endpoint.
+    await expect(read()).rejects.toThrow(/complete response/);
+    newAdoCacheProcess();
+    await expect(read()).rejects.toThrow(/complete response/);
+    expect((await other()).data).toEqual(body);
+    expect(calls).toHaveLength(4);
+  });
+
+  it("refreshes an older entry with unknown range metadata once and reuses the full replacement", async () => {
+    const body = { value: [{ id: 1 }, { id: 2 }] };
+    const { dir, read, calls } = cache(() => ({ body }));
+    await read();
+    const [file] = readdirSync(dir);
+    write(dir, file, JSON.stringify({ t: 1, by: "older-process", status: 200,
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ value: [{ id: 1 }] }) }));
+    newAdoCacheProcess();
+    expect((await read()).data).toEqual(body);
+    newAdoCacheProcess();
+    expect((await read()).data).toEqual(body);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("replays both pages with the exact continuation token, keeping only the required headers", async () => {
+    const next = "second+/=";
+    const { client, dir, read, calls } = cache(c => new URL(c.url).searchParams.get("continuationToken") === next
+      ? { body: { value: [2] } }
+      : { body: { value: [1] }, headers: { "x-ms-continuationtoken": next, "set-cookie": "private", authorization: "private" } });
+    expect(await client.list("test/runs")).toEqual([1, 2]);
+    newAdoCacheProcess();
+    await expect(read()).rejects.toThrow(/complete response/);
+    expect(await client.list("test/runs")).toEqual([1, 2]);
+    expect(calls).toHaveLength(2);
+    for (const file of readdirSync(dir)) expect(readFileSync(join(dir, file), "utf8")).not.toMatch(/set-cookie|authorization|private|Basic synthetic/i);
+  });
+
+  it("preserves even an empty continuation header for readers requiring one complete response", async () => {
+    const { read, calls } = cache(() => ({ body: { value: [1] }, headers: { "x-ms-continuationtoken": "" } }));
+    await expect(read()).rejects.toThrow(/complete response/);
+    newAdoCacheProcess();
+    await expect(read()).rejects.toThrow(/complete response/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("does not store a page whose continuation header looks like a credential", async () => {
+    let partial = false;
+    const { read, calls } = cache(() => ({ body: { value: [1] },
+      headers: partial ? { "x-ms-continuationtoken": "Bearer synthetic-example-only" } : undefined }));
+    await read();
+    partial = true;
+    await expect(read()).rejects.toThrow(/complete response/);
+    newAdoCacheProcess();
+    await expect(read()).rejects.toThrow(/complete response/);
+    expect(calls).toHaveLength(3);
+  });
+});
 
 describe("network budget: repeated Azure DevOps reads come from the short cache", () => {
   it("status twice: the second asks Azure DevOps nothing; --fresh asks again", async () => {
