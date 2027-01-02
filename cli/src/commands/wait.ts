@@ -140,7 +140,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
     // Identify local addresses without requiring a clone for external link waits.
     try { localRemote = (await import("../lib/context.js")).repoClient(ctx).client.remote; } catch { /* a full link is enough */ }
   }
-  const prThing = (ref: string): Thing => {
+  const prThing = (ref: string): Extract<Thing, { kind: "pr" }> => {
     const link = monitoringPrLink(ref);
     if (link) {
       const r = link.remote;
@@ -151,10 +151,11 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
     if (!/^!?\d+$/.test(ref.trim())) throw new DpekError("--pr needs a number or a full Azure DevOps pull request link");
     return { kind: "pr", pr: parsePrRef(ref.trim()) };
   };
+  const addressedPrs = prs.map(prThing);
   const things: Thing[] = [
     ...runThings,
     ...fabric.map((f): Thing => ({ kind: "run", target: wr.parseFabricJob(f) })),
-    ...prs.map(prThing),
+    ...addressedPrs,
     ...branches.map((b): Thing => ({ kind: "branch", branch: b })),
   ];
   if (v.id) things.push(...(await storyThings(ctx, v.id)));
@@ -184,7 +185,14 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
   const now = ctx.now ?? Date.now;
   const waitKey = [ctx.cwd, mergeOnly ? "merged" : until, ...(review ? ["review"] : []), ...(failedLog ? ["failed-log"] : []), ...todo.map((t) => keyOf(t, localRemote)).sort()].join("|");
   const since = wm.waitStart(ctx.env, waitKey, now());
-  const again = wm.againCommand("wait", argv);
+  // Keep the original flags and their order. Text, JSON and errors repeat only the validated PR addresses.
+  let prIndex = 0;
+  const again = wm.againCommand("wait", argv.flatMap((arg, i) => {
+    if (arg === "--pr") return [];
+    if (argv[i - 1] !== "--pr" && !arg.startsWith("--pr=")) return [arg];
+    const target = addressedPrs[prIndex++];
+    return ["--pr", target.link?.ref ?? String(target.pr)];
+  }));
   const stillRunning = (open: Result[]) => {
     const at = now();
     wm.waitGoesOn(ctx.env, waitKey, since, at);
@@ -222,7 +230,7 @@ export async function run(argv: string[], ctx: Ctx, observeBranch?: (outcome: Br
     throw new DpekError(list.map((r) => r.message).join("; ") + next);
   };
   const options: WaitOpts = {
-    maxMs, endsAt, intervalMs, until, mergeOnly, review, failedLog, json: v.json, background: v.background,
+    maxMs, endsAt, intervalMs, until, mergeOnly, review, failedLog, json: v.json, background: v.background, again,
     quickReview: !!review && until === "done" && v.interval === undefined && (afterPush || (!v.background && v.max === undefined)),
   };
   if (todo.length === 1) {
@@ -415,6 +423,7 @@ async function storyThings(ctx: Ctx, ref: string): Promise<Thing[]> {
 /** `endsAt`: when the slice of this call ends on the real clock (the looks of a run, a PR or a branch end then). */
 interface WaitOpts {
   maxMs: number;
+  again: string;
   endsAt?: number;
   intervalMs: number;
   until: "done" | "comment" | "vote";
@@ -475,6 +484,10 @@ async function waitForMerge(ctx: Ctx, t: Extract<Thing, { kind: "pr" }>, o: Wait
   }
 }
 
+// Only the trailing PR command in noBuildReason (policy.ts) is advice. Names can themselves contain "; next:".
+const POLICY_NEXT = /; next: dpek [^;\n]+ --pr \d+(?: --draft false| --policy "[^\n]*"| shows what blocks\))?$/;
+const linkedPolicyHint = (text: string, ref: string) => text.replace(POLICY_NEXT, `; next: dpek pr checks --pr "${ref}"`);
+
 /** Follows one thing until its outcome, --max, or (with several things and --first) another answer. */
 async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   // Merge observation must bypass both TL;DR writes and the build, policy and thread reads.
@@ -490,9 +503,8 @@ async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   if (t.kind === "pr" && t.link?.foreign) {
     // Policy messages often contain local-repo "next:" commands. Never suggest applying one to the wrong PR.
     const ref = t.link.ref;
-    const hint = (text: string) => text.replace(/; next:[^\n]*/g, `; next: dpek pr checks --pr "${ref}"`);
-    const message = hint(r.message);
-    r = { ...r, message: message.includes(r.what) ? message : `${r.what}: ${message}`, ...(r.notice ? { notice: hint(r.notice) } : {}), ...(r.state ? { state: hint(r.state) } : {}) };
+    const message = linkedPolicyHint(r.message, ref);
+    r = { ...r, message: message.includes(r.what) ? message : `${r.what}: ${message}`, ...(r.notice && !o.review ? { notice: linkedPolicyHint(r.notice, ref) } : {}) };
   }
   if (o.review && reads) {
     // Read-only: the caller gets the same poll's outcome and open threads, without editing the PR or a to-do list.
@@ -503,9 +515,13 @@ async function waitOne(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
     const review = reviewSummary(reads, t.kind === "pr" ? t.link?.ref : undefined, failedLog);
     if (!review) return r;
     if (o.json) return { ...r, review };
-    return r.reason === "timeout"
-      ? { ...r, state: `${r.state ?? "running"}\n${reviewText(review)}` }
-      : { ...r, message: `${r.message}\n${reviewText(review)}` };
+    const text = reviewText(review);
+    if (r.reason !== "timeout") return { ...r, message: `${r.message}\n${text}` };
+    // A single pending PR prints its policy notice instead of the state. Keep the same review and read-only wait there.
+    return {
+      ...r, state: `${r.state ?? "running"}\n${text}`,
+      ...(r.notice ? { notice: `${r.notice}\n${text}` } : {}),
+    };
   }
   // A linked foreign PR has no local team/board context for these side effects.
   // An automatic observer has no chosen PR to edit, even when the branch currently has one.
@@ -695,10 +711,12 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   if (w.reason === "pending") {
     const old = earlierRun(w.last);
     const why = w.last?.policy?.summary ?? "a current build is not yet verified";
-    const next = pr ? `dpek pr checks --pr ${pr}` : `dpek wait --branch ${branch}`;
+    const summary = why.replace(POLICY_NEXT, "");
+    const next = o.review ? o.again : pr ? `dpek pr checks --pr ${pr}` : `dpek wait --branch ${branch}`;
     const missing = old?.mixed ? "not all pipeline runs verified" : old?.sameSource ? "no pipeline run for the current PR merge" : `no pipeline run${old ? ` for commit ${old.head}` : ""}`;
-    const detail = `${missing} on ${what} after 1 min${old ? ` (${old.text})` : ""}: ${why}${why.includes("; next:") ? "" : `; next: ${next}`}`;
-    const state = `${old ? `${old.waiting}; ` : ""}${why.split("; next:")[0]}`;
+    const advice = o.review || why === summary ? `${summary}; next: ${next}` : why;
+    const detail = `${missing} on ${what} after 1 min${old ? ` (${old.text})` : ""}: ${advice}`;
+    const state = `${old ? `${old.waiting}; ` : ""}${summary}`;
     return { what, reason: "timeout", message: what, failed: false, state, notice: detail };
   }
   if (w.reason === "no-checks") {
@@ -725,7 +743,7 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
       const old = earlierRun(snap);
       if (open.length) state = open.map((b) => `${b.name} run ${b.id} ${b.state}`).join(", ");
       else if (snap.policy?.state && snap.policy.state !== "ready") {
-        const why = (snap.policy.summary ?? snap.policy.state).split("; next:")[0];
+        const why = (snap.policy.summary ?? snap.policy.state).replace(POLICY_NEXT, "");
         state = `${old ? `${old.waiting}; ` : ""}${why}`;
       }
       else if (snap.builds.some((b) => b.freshness === "unknown")) state = "could not verify which run belongs to the latest commit";
@@ -735,7 +753,7 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
         // This is the final poll's policy explanation. A separate lookup would
         // read the PR and policies again after that snapshot's review threads.
         const why = snap.policy?.summary ?? await policy.whyNoBuild(client, pr);
-        state = why?.split("; next:")[0] ?? state;
+        state = why?.replace(POLICY_NEXT, "") ?? state;
       }
     } catch {
       /* the state is a convenience: the line still says that it runs */
@@ -744,7 +762,9 @@ async function waitOnce(ctx: Ctx, t: Thing, o: WaitOpts): Promise<Result> {
   }
   if (w.reason === "error" || w.reason === "branch-selection")
     return { what, reason: "error", message: `could not read ${what} (${w.error ?? "error"})`, failed: false, needsPr: w.reason === "branch-selection" };
-  const last = w.events.filter((e) => e.kind !== "timeout").map((e) => e.message);
+  // A later comment or vote can follow a policy command. Bind it to the linked PR before joining the events.
+  const last = w.events.filter((e) => e.kind !== "timeout").map((e) =>
+    e.kind === "policy" && t.kind === "pr" && t.link?.foreign ? linkedPolicyHint(e.message, t.link.ref) : e.message);
   // A pipeline name (for instance "failover") and a previous run are not the outcome of this wait.
   const failed = (o.until === "done" && w.last
     ? watch.currentRuns(w.last).some((b) => b.done && b.bad) || w.last.policy?.state === "blocked"

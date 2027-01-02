@@ -4,10 +4,11 @@ import { describe, expect, it } from "vitest";
 import { observeSpawns } from "../src/lib/proc.js";
 import { TEAM_FILE } from "../src/lib/team.js";
 import { main } from "../src/router.js";
-import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
+import { ctxFor, fakeFetch, makeRepo, sh, write, type Route } from "./helpers.js";
 
 const head = "b".repeat(40);
 const last = "c".repeat(40);
+const sourceRef = "refs/heads/feature/export";
 const files = [
   { type: "edit", path: "/app/items.py" },
   { type: "add", path: "/tests/test_items.py" },
@@ -16,15 +17,18 @@ const files = [
 function setup(opts: {
   problem?: "repeat" | "error" | "incomplete"; source?: string; noHead?: boolean; empty?: boolean; parallel?: string;
   wrongPr?: boolean; blocked?: boolean; extra?: { path: string; type?: string }[];
+  pr?: Record<string, unknown>; refs?: Route["respond"];
 } = {}) {
   const { dir, bare } = makeRepo();
   const source = opts.source === "HEAD" ? sh(dir, ["rev-parse", "HEAD"]) : opts.source ?? head;
   const skips: number[] = [];
   const f = fakeFetch([
     { match: /pullrequests\/7\?/, respond: () => ({ body: {
-      pullRequestId: opts.wrongPr ? 8 : 7, title: "Export", status: "active", sourceRefName: "refs/heads/feature/export",
+      pullRequestId: opts.wrongPr ? 8 : 7, title: "Export", status: "active", sourceRefName: sourceRef,
       targetRefName: "refs/heads/main", lastMergeSourceCommit: { commitId: last },
+      repository: { name: "test-repo", project: { name: "test-project" } }, ...opts.pr,
     } }) },
+    { match: /\/refs\?/, respond: opts.refs ?? (() => ({ body: { value: [] } })) },
     { match: /pullrequests\/7\/iterations\?/, respond: () => opts.blocked ? { status: 403, body: { message: "no iteration access" } } : ({ body: { value: opts.empty ? [] : [
       { id: 5, sourceRefCommit: opts.noHead ? undefined : { commitId: source } },
       { id: 1, sourceRefCommit: { commitId: last } },
@@ -149,6 +153,7 @@ describe("pr changes --files-only", () => {
     const text = s.lines.join("\n");
     expect(text).toContain("head unknown");
     expect(text).toContain("last merge source " + last);
+    expect(s.calls.some(c => c.url.includes("/refs?"))).toBe(false);
   });
 
   it.each(["bad-id", "0".repeat(40)])("rejects an invalid iteration commit as evidence (%s)", async source => {
@@ -221,7 +226,7 @@ describe("pr changes --tests", () => {
   });
 
   it("finds a standalone check of two TS modules and distinguishes a matching commit from a clean checkout", async () => {
-    const s = setup({ source: "HEAD", extra: [{ path: "/web/tax.ts" }, { path: "/web/total.ts" }] });
+    const s = setup({ source: "HEAD", pr: { sourceRefName: "refs/heads/export(v2)" }, extra: [{ path: "/web/tax.ts" }, { path: "/web/total.ts" }] });
     const imports = "import { tax } from '../tax';\nimport { total } from '../total';\n";
     write(s.dir, "web/tests/helper.ts", imports);
     write(s.dir, "web/tests/purchase.ts", imports + "expect(total(tax())).toBe(5);\n");
@@ -229,6 +234,9 @@ describe("pr changes --tests", () => {
     expect(await s.run("pr", "changes", "--tests", "--json")).toBe(0);
     const result = JSON.parse(s.lines[0]);
     expect(result.checkoutMatchesHead).toBe(true);
+    expect(result.source).toBe("export(v2)");
+    expect(result).not.toHaveProperty("checkoutMatchesSource");
+    expect(s.calls).toHaveLength(4);
     expect(result.note).toContain("uncommitted edits");
     expect(result.tests).toEqual([{ file: "web/tests/purchase.ts", reason: "matches multiple changed files", for: ["web/tax.ts", "web/total.ts"] }]);
   });
@@ -238,9 +246,106 @@ describe("pr changes --tests", () => {
     expect(await s.run("pr", "changes", "--tests")).toBe(0);
     const text = s.lines.join("\n");
     expect(text).toContain("head unknown");
+    expect(text).toContain("Current source branch comparison unavailable");
     expect(text).toContain("No local test identified");
     expect(text).toContain("tests/test_items.py");
     expect(text).not.toContain(last);
+  });
+
+  it("checks the exact live source once per observation without identifying the iteration from it", async () => {
+    const ref = { name: sourceRef, objectId: head };
+    const merge = { commitId: last };
+    const s = setup({ noHead: true, pr: { lastMergeSourceCommit: merge },
+      refs: () => ({ body: { value: [{ name: sourceRef + "-old", objectId: head }, ref] } }) });
+    ref.objectId = sh(s.dir, ["rev-parse", "HEAD"]).toUpperCase();
+    expect(await s.run("pr", "changes", "--tests", "--json")).toBe(0);
+    const result = JSON.parse(s.lines[0]);
+    expect(result).toMatchObject({ head: null, checkoutMatchesHead: null, lastMergeSource: last, checkoutMatchesSource: true });
+    expect(result.unknown.join(" ")).toContain("Verify the revision before testing");
+    expect(result).not.toHaveProperty("sourceHead");
+    expect(s.calls.map(c => c.method)).toEqual(["GET", "GET", "GET", "GET", "GET"]);
+    const url = new URL(s.calls[4].url);
+    expect(url.pathname).toMatch(/\/test-project\/_apis\/git\/repositories\/test-repo\/refs$/);
+    expect(url.searchParams.get("filter")).toBe("heads/feature/export");
+    merge.commitId = ref.objectId;
+    ref.objectId = head;
+    expect(await s.run("pr", "changes", "--tests", "--json")).toBe(0);
+    expect(JSON.parse(s.lines[1])).toMatchObject({ head: null, checkoutMatchesHead: null, checkoutMatchesSource: false });
+    expect(s.lines[1]).not.toContain(head);
+    expect(s.calls).toHaveLength(10);
+  });
+
+  it("reads checkout after the last remote observation and never treats the merge source as proof", async () => {
+    let dir = "", before = "";
+    const s = setup({ noHead: true, parallel: "1", refs: () => {
+      sh(dir, ["commit", "--allow-empty", "-m", "New local commit"]);
+      return { body: { value: [{ name: sourceRef, objectId: before }] } };
+    } });
+    dir = s.dir;
+    before = sh(dir, ["rev-parse", "HEAD"]);
+    expect(await s.run("pr", "changes", "--tests", "--json")).toBe(0);
+    const after = sh(dir, ["rev-parse", "HEAD"]);
+    expect(after).not.toBe(before);
+    expect(JSON.parse(s.lines[0])).toMatchObject({
+      head: null, checkoutMatchesHead: null, checkout: after, checkoutMatchesSource: false,
+    });
+    expect(s.peak()).toBe(1);
+    expect(s.calls).toHaveLength(5);
+  });
+
+  it("compares a branch with punctuation using its exact ref name", async () => {
+    const name = "refs/heads/feature/béta(v2)+réglage#1";
+    const s = setup({ noHead: true, pr: { sourceRefName: name },
+      refs: () => ({ body: { value: [{ name, objectId: head }] } }) });
+    expect(await s.run("pr", "changes", "--tests", "--json")).toBe(0);
+    expect(JSON.parse(s.lines[0])).toMatchObject({ source: name.slice(11), head: null, checkoutMatchesSource: false });
+    expect(s.calls).toHaveLength(5);
+    expect(new URL(s.calls[4].url).searchParams.get("filter")).toBe(name.slice(5));
+  });
+
+  it("labels the current source separately in text when the iteration commit is invalid", async () => {
+    const s = setup({ source: "invalid", refs: () => ({ body: { value: [{ name: sourceRef, objectId: head }] } }) });
+    expect(await s.run("pr", "changes", "--tests")).toBe(0);
+    expect(s.lines[0]).toContain("Checkout differs from the current source branch. The iteration may be older.");
+    expect(s.lines[0]).toContain("head unknown");
+    expect(s.lines[0]).not.toContain("invalid");
+  });
+
+  it.each([
+    ["denied", { status: 403, body: { message: "private error" } }],
+    ["different", { body: { value: [{ name: sourceRef + "-private", objectId: head }] } }],
+    ["duplicate", { body: { value: [head, last].map(objectId => ({ name: sourceRef, objectId })) } }],
+    ["invalid", { body: { value: [{ name: sourceRef, objectId: "private value" }] } }],
+    ["zero", { body: { value: [{ name: sourceRef, objectId: "0".repeat(40) }] } }],
+  ] as const)("keeps %s ref data out of the advice", async (_, reply) => {
+    const s = setup({ noHead: true, refs: () => reply });
+    expect(await s.run("pr", "changes", "--tests", "--json")).toBe(0);
+    expect(JSON.parse(s.lines[0])).toMatchObject({ head: null, checkoutMatchesHead: null, checkoutMatchesSource: null });
+    expect(s.calls).toHaveLength(5);
+    expect([...s.lines, ...s.errs].join(" ")).not.toContain("private");
+  });
+
+  it.each([
+    { forkSource: { name: sourceRef, repository: { id: "11111111-2222-3333-4444-555555555555" } } },
+    { status: "completed" }, { status: "abandoned" }, { repository: undefined },
+    { repository: { name: "test-repo" } }, { targetRefName: sourceRef }, { targetRefName: "refs/tags/private" },
+    { sourceRefName: undefined }, { sourceRefName: "refs/tags/private" }, { sourceRefName: sourceRef + "\nprivate" },
+    { sourceRefName: "refs/heads/private.lock/main" }, { sourceRefName: "refs/heads/../private" },
+    { sourceRefName: "refs/heads/private@{1}" }, { sourceRefName: "refs/heads/private[0]" },
+    { sourceRefName: "refs/heads/topic\\private" }, { sourceRefName: "refs/heads/topic\u202eprivate" },
+  ])("skips the source read for an unverified PR %o", async pr => {
+    const s = setup({ noHead: true, pr });
+    expect(await s.run("pr", "changes", "--tests", "--json")).toBe(0);
+    expect(JSON.parse(s.lines[0])).toMatchObject({ head: null, checkoutMatchesHead: null, checkoutMatchesSource: null });
+    expect(s.lines[0]).not.toContain("private");
+    expect(s.calls).toHaveLength(4);
+  });
+
+  it("rejects mismatched repository metadata before reading changes or refs", async () => {
+    const s = setup({ noHead: true, pr: { repository: { name: "other" } } });
+    expect(await s.run("pr", "changes", "--tests", "--json")).not.toBe(0);
+    expect(s.lines).toEqual([]);
+    expect(s.calls).toHaveLength(2);
   });
 
   it("skips unsafe paths, a linked test folder and a linked team file without exposing their contents", async () => {

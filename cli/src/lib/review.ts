@@ -131,10 +131,11 @@ export async function reviewShow(ctx: Ctx, o: ShowOpts): Promise<string> {
   const tfRisk: { file: string; flags: string[] }[] = [];
   const iterationCommit = it?.sourceRefCommit?.commitId;
   const baseCommit = it?.commonRefCommit?.commitId;
-  const sourceCommit = iterationCommit || pr.lastMergeSourceCommit?.commitId;
+  // Text shows the discussion and line numbers. Only JSON includes source snippets for the threads.
+  const sourceCommit = o.json ? iterationCommit || pr.lastMergeSourceCommit?.commitId : undefined;
   // The diff and inline context use the same immutable text for this client and
   // iteration. Only successful source reads can answer the second consumer.
-  const sourceFiles = iterationCommit && /^[a-f0-9]{40}$/i.test(iterationCommit) ? new Map<string, string>() : undefined;
+  const sourceFiles = o.json && !o.noDiff && iterationCommit && /^[a-f0-9]{40}$/i.test(iterationCommit) ? new Map<string, string>() : undefined;
   let sourceBudget = 1_000_000; // keep at most this many source characters for inline context
   // An incomplete iteration must never turn a diff into an unversioned read.
   if (!o.noDiff && iterationCommit && baseCommit) {

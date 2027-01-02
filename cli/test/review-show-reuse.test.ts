@@ -11,6 +11,7 @@ function setup(opts: { fail?: boolean; delay?: number; head?: string; missing?: 
   const { dir } = makeRepo();
   let head = opts.head ?? HEAD;
   let failure = opts.fail;
+  let denyThreads = false;
   let throttle = opts.throttle;
   let activeBlobs = 0;
   let peakBlobs = 0;
@@ -18,7 +19,7 @@ function setup(opts: { fail?: boolean; delay?: number; head?: string; missing?: 
     { match: /pullrequests\/5\?/, respond: () => ({ body: { pullRequestId: 5, title: "Export records", status: "active", sourceRefName: "refs/heads/feature/12-export", targetRefName: "refs/heads/main", lastMergeSourceCommit: { commitId: head } } }) },
     { match: /pullrequests\/5\/iterations\?/, respond: () => ({ body: { value: [{ id: 1, sourceRefCommit: opts.missing === "source" ? {} : { commitId: head }, commonRefCommit: opts.missing === "base" ? {} : { commitId: BASE } }] } }) },
     { match: /pullrequests\/5\/iterations\/1\/changes/, respond: () => ({ body: { changeEntries: files.map(path => ({ changeType: "edit", item: { path } })) } }) },
-    { match: /pullrequests\/5\/threads/, respond: () => ({ body: { value: [comment(7, FIRST), comment(8, FIRST), comment(9, SECOND)] } }) },
+    { match: /pullrequests\/5\/threads/, respond: () => denyThreads ? { status: 403, body: { message: "no read access" } } : { body: { value: [comment(7, FIRST), comment(8, FIRST), comment(9, SECOND)] } } },
     { match: /\/items\?/, respond: c => {
       const p = new URL(c.url).searchParams;
       if (failure && p.get("path") === FIRST && p.get("versionDescriptor.version") === head) {
@@ -48,13 +49,13 @@ function setup(opts: { fail?: boolean; delay?: number; head?: string; missing?: 
   const c = ctxFor(dir, fetchFn);
   c.ctx.env.DPEK_ADO_CACHE = "0";
   c.ctx.env.DPEK_PARALLEL = opts.parallel ?? "15";
-  const run = async (...args: string[]) => {
+  const invoke = async (command: "show" | "prepare", ...args: string[]) => {
     const offset = f.calls.length;
     c.lines.length = 0;
     peakBlobs = 0;
-    const code = await main(["review", "show", "--pr", "5", "--json", ...args], c.ctx);
+    const code = await main(["review", command, "--pr", "5", ...args], c.ctx);
     expect(code, c.errs.join("\n")).toBe(0);
-    const out = JSON.parse(c.lines[0]);
+    const out = args.includes("--json") ? JSON.parse(c.lines[0]) : c.lines.join("\n");
     const requests = f.calls.slice(offset).map(call => {
       expect(call.method).toBe("GET");
       const url = new URL(call.url);
@@ -62,7 +63,15 @@ function setup(opts: { fail?: boolean; delay?: number; head?: string; missing?: 
     });
     return { out, requests, peakBlobs };
   };
-  return { run, setHead: (value: string) => (head = value) };
+  const run = (...args: string[]) => invoke("show", "--json", ...args);
+  const denied = async () => {
+    denyThreads = true;
+    const start = f.calls.length;
+    c.lines.length = c.errs.length = 0;
+    const code = await main(["review", "show", "--pr", "5", "--no-diff"], c.ctx);
+    return { code, text: c.lines.join("\n"), error: c.errs.join("\n"), calls: f.calls.slice(start) };
+  };
+  return { run, invoke, denied, setHead: (value: string) => (head = value) };
 }
 
 describe("review show shares immutable source text within one observation", () => {
@@ -80,6 +89,46 @@ describe("review show shares immutable source text within one observation", () =
     expect(requests.filter(Array.isArray)).toEqual([[FIRST, HEAD], [SECOND, HEAD]]);
     expect(out.threads.map((t: { threadId: number }) => t.threadId)).toEqual([7, 8, 9]);
     expect(peakBlobs).toBe(peak);
+  });
+
+  it.each(["1", "15"])("keeps text and line numbers without fetching snippets for --no-diff (parallel %s)", async parallel => {
+    const { out, requests } = await setup({ parallel }).invoke("show", "--no-diff");
+    expect(out).toContain("Threads: 3");
+    expect(out).toContain("[7] /src/export.py:2 (active) Reviewer: Check section 7");
+    expect(out).toContain("[8] /src/export.py:2 (active) Reviewer: Check section 8");
+    expect(out).toContain("[9] /src/other.py:2 (active) Reviewer: Check section 9");
+    expect(requests).toHaveLength(4);
+    expect(requests.filter(Array.isArray)).toEqual([]);
+  });
+
+  it.each(["show", "prepare"] as const)("reads just the displayed diff for review %s in text mode", async command => {
+    const s = setup();
+    const text = await s.invoke(command, "--max-files", "1");
+    expect(text.out).toMatch(/\+ +2 new/);
+    expect(text.out).toContain("1 more file(s) not shown");
+    expect(text.out).toContain("[9] /src/other.py:2 (active) Reviewer: Check section 9");
+    expect(text.requests.filter(Array.isArray)).toEqual([[FIRST, BASE], [FIRST, HEAD]]);
+    const json = await s.invoke(command, "--json", "--max-files", "1");
+    expect(json.out.threads[2].code[1].text).toBe("new");
+    expect(json.requests.filter(Array.isArray)).toEqual([[FIRST, BASE], [FIRST, HEAD], [SECOND, HEAD]]);
+  });
+
+  it("does not reuse JSON comments or snippets after a denied thread read in text mode", async () => {
+    const s = setup();
+    expect((await s.run("--no-diff")).out.threads[2].code[1].text).toBe("new");
+    const denied = await s.denied();
+    expect(denied.code).not.toBe(0);
+    expect(denied.error).toMatch(/403|no read access|denied/i);
+    expect(denied.text).not.toMatch(/Check section|Threads:/);
+    expect(denied.calls.filter(c => c.url.includes("/threads?"))).toHaveLength(1);
+    expect(denied.calls.some(c => c.method !== "GET" || c.url.includes("/items?"))).toBe(false);
+  });
+
+  it("does not retry a failed source read for a snippet that text will not show", async () => {
+    const { out, requests } = await setup({ fail: true }).invoke("show", "--max-files", "1");
+    expect(out).toContain("Threads: 3");
+    expect(out).not.toMatch(/\+ +2 new/);
+    expect(requests.filter(Array.isArray)).toEqual([[FIRST, BASE], [FIRST, HEAD]]);
   });
 
   it("keeps independent snippets when the diff is skipped or capped", async () => {

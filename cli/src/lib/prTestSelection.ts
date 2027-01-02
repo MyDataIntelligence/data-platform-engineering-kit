@@ -13,6 +13,7 @@ interface PrFiles {
   iteration: number;
   head: string | null;
   lastMergeSource?: string;
+  sourceHead?: string;
   checkout: string | null;
   files: { type: string; path: string }[];
 }
@@ -87,8 +88,10 @@ function indexed(root: string, unknown: string[]): string[] {
 }
 
 export function suggestPrTests(root: string, pr: PrFiles, json = false): string {
-  const { files, head, checkout, ...meta } = pr;
-  const checkoutMatchesHead = head && checkout ? head.toLowerCase() === checkout.toLowerCase() : null;
+  const { files, head, sourceHead, checkout, ...meta } = pr;
+  const matchesCheckout = (sha?: string | null) => sha && checkout ? sha.toLowerCase() === checkout.toLowerCase() : null;
+  const checkoutMatchesHead = matchesCheckout(head);
+  const checkoutMatchesSource = head ? undefined : matchesCheckout(sourceHead);
   const unknown: string[] = [];
   if (checkoutMatchesHead === null) unknown.push("PR head or checkout unknown. Verify the revision before testing.");
   else if (!checkoutMatchesHead) unknown.push("Checkout differs from the PR head. Suggestions use local files.");
@@ -151,10 +154,12 @@ export function suggestPrTests(root: string, pr: PrFiles, json = false): string 
   if (missed.length) unknown.push("No local match for " + missed.slice(0, 4).join(", ") + (missed.length > 4 ? " and more" : ""));
   if (!tests.length) unknown.push("No local test identified.");
   const note = "Local suggestions only. Check uncommitted edits and test scope before running anything.";
-  if (json) return JSON.stringify({ ...meta, head, checkout, checkoutMatchesHead, changed: files.length, tests, unknown, note });
+  if (json) return JSON.stringify({ ...meta, head, checkout, checkoutMatchesHead, checkoutMatchesSource, changed: files.length, tests, unknown, note });
   return [
     "PR !" + meta.id + " (iteration " + meta.iteration + "), " + files.length + " changed file(s)",
     "head " + (head ?? "unknown") + "  checkout " + (checkout ?? "unknown"),
+    ...(head ? [] : [checkoutMatchesSource === null ? "Current source branch comparison unavailable." :
+      "Checkout " + (checkoutMatchesSource ? "matches" : "differs from") + " the current source branch. The iteration may be older."]),
     note,
     ...tests.map(t => t.file + " (" + t.reason + " for " + t.for.join(", ") + ")"),
     ...unknown.map(s => "! " + s),
