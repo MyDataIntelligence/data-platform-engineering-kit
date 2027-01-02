@@ -42,6 +42,30 @@ function world() {
   return { ...ctxFor(dir, f.fn), calls: f.calls, dir };
 }
 
+describe("team show", () => {
+  it.each([
+    { args: [], message: expect.stringMatching(/^dpek: dpek team show needs a repository .*cd into a clone/) },
+    { args: ["--json"], message: "dpek: not inside a repository or a worktree set: open a repository first" },
+  ])("explains how to proceed outside a repository with $args", async ({ args, message }) => {
+    const { ctx, lines, errs } = ctxFor(tmp(), fakeFetch([]).fn);
+    expect(await main(["team", "show", ...args], ctx)).toBe(1);
+    expect(lines).toEqual([]);
+    expect(errs).toEqual([message]);
+  });
+
+  it("returns the settings for a local repository", async () => {
+    const dir = tmp();
+    sh(dir, ["init", "-q", "-b", "main"]);
+    write(dir, TEAM_FILE, TEAM);
+    const t = ctxFor(dir, fakeFetch([]).fn);
+    expect(await routeJson(t, ["team", "show", "--json"])).toMatchObject({
+      scope: { kind: "repo" },
+      source: { kind: "repo", path: TEAM_FILE },
+    });
+    expect(t.errs).toEqual([]);
+  });
+});
+
 describe("team preview, init and edit routes", () => {
   it("renders a commit preview from the clone and the team's template without writes", async () => {
     const t = world();
