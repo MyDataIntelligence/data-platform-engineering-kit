@@ -115,6 +115,15 @@ function addStatic(vars: Vars, raw: unknown, file: string) {
   }
 }
 
+function resolveLeadingUtilitiesRepositoryName(central: Checkout): string | undefined {
+  const file = inside(central.dir, "scripts", "configs", "cdp_repos.py");
+  if (!existsSync(file)) return undefined; // Minimal synthetic pipeline fixtures may omit platform configuration.
+  const matches = [...readFileSync(file, "utf8").matchAll(/^CDP_DEVELOPERS_REPO_NAME\s*=\s*['\"]([^'\"]+)['\"]\s*$/gm)];
+  if (!matches.length) return undefined;
+  if (matches.length !== 1 || !matches[0][1].trim()) fail("The pinned CD template's leading utilities repository is ambiguous.");
+  return matches[0][1].trim();
+}
+
 /** Ignore cosmetic labels, but include nested templates, the entire helper/package tree, inputs,
  * conditions, bindings and extra dependency trees. Never grant the consumer itself code execution. */
 function semantics(doc: Mapping): string {
@@ -152,6 +161,9 @@ export function pipeline(ctx: Ctx, t: Target, rev: Revision, dir: string, plan: 
   const dependencies: Vars = { [shared.alias]: central.dir };
   plan.route.push(`${shared.project}/${shared.name}/${spec.file} · ${shared.ref} @${central.commit}`);
   const orchestration = yaml(spec.file, central.dir);
+  const leadingUtilitiesRepository = resolveLeadingUtilitiesRepositoryName(central);
+  const utilitiesAreLeading = !!leadingUtilitiesRepository && t.repo.toLowerCase() === leadingUtilitiesRepository.toLowerCase();
+  if (utilitiesAreLeading) plan.notes.push(`${t.repo} is the pinned template's leading utilities repository; local deployment keeps its utils authoritative and skips parent synchronization.`);
   const feature = list(orchestration.stages, spec.file).filter(s => s.stage === featureStage);
   if (feature.length !== 1) fail(`${spec.file}: expected exactly one ${featureStage} stage`);
   const stage = feature[0];
@@ -187,7 +199,7 @@ export function pipeline(ctx: Ctx, t: Target, rev: Revision, dir: string, plan: 
   const parentAlias = parameters.parentRepositoryAlias ?? "";
   Object.assign(vars, {
     WORKSPACE: t.workspace, WORKSPACE_EXISTS: "FOUND", NEW_FBW: "FALSE", SKIP_DEPLOYMENT: "FALSE",
-    HAS_PARENT_REPOSITORY: parentAlias ? "TRUE" : "FALSE", PARENT_UTILS_CHANGED: "FALSE", PUSH_NEW_OBJECT_ID: rev.commit,
+    HAS_PARENT_REPOSITORY: parentAlias && !utilitiesAreLeading ? "TRUE" : "FALSE", PARENT_UTILS_CHANGED: "FALSE", PUSH_NEW_OBJECT_ID: rev.commit,
   });
   const doc = loadJob(central.dir, file, { parameters, variables: vars, alias: shared.alias });
   if (doc.notes.length) plan.issues.push(...doc.notes);
@@ -220,17 +232,19 @@ export function pipeline(ctx: Ctx, t: Target, rev: Revision, dir: string, plan: 
       dependencies[r.alias] = c.dir;
       extra.push([r, name, git(c.dir, ["rev-parse", "HEAD^{tree}"])]);
       if (alias === parentAlias) {
-        parent = { ...c, project: r.project };
-        const changes = utilities(parent, consumer);
-        vars.PARENT_UTILS_CHANGED = changes.length ? "TRUE" : "FALSE";
-        vars.PARENT_REPOSITORY_URL = `${t.remote.orgUrl}/${encodeURIComponent(r.project)}/_git/${encodeURIComponent(r.name)}`;
-        vars.PARENT_REPOSITORY_BRANCH = r.ref;
-        plan.changes.push(...changes);
+        if (!utilitiesAreLeading) {
+          parent = { ...c, project: r.project };
+          const changes = utilities(parent, consumer);
+          vars.PARENT_UTILS_CHANGED = changes.length ? "TRUE" : "FALSE";
+          vars.PARENT_REPOSITORY_URL = `${t.remote.orgUrl}/${encodeURIComponent(r.project)}/_git/${encodeURIComponent(r.name)}`;
+          vars.PARENT_REPOSITORY_BRANCH = r.ref;
+          plan.changes.push(...changes);
+        }
       }
     } catch (e) { plan.issues.push(`${file}, checkout ${r.name}: ${problem(e)}`); }
   }
   if (!seen.has("self") || !seen.has(shared.alias.toLowerCase())) plan.issues.push(`${file}: both self and ${shared.alias} must be checked out`);
-  if (parentAlias && !parent) plan.issues.push(`${file}: parent ${parentAlias} is not available`);
+  if (parentAlias && !parent && !utilitiesAreLeading) plan.issues.push(`${file}: parent ${parentAlias} is not available`);
   const templates = new Set([spec.file, file, ...doc.steps.map(s => s.file)]);
   const digest = hash(JSON.stringify([semantics(root), shared, content(central, templates), extra, plan.skipLakehouses ?? []]));
   return { dir, sources, consumer, central, parent, dependencies, parameters, vars, steps: doc.steps, digest,

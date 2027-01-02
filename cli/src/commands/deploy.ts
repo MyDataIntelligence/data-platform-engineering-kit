@@ -16,15 +16,15 @@ import { pipelineFiles, pipelineKind, readPipeline } from "../lib/pipelineAdvice
 import { parseRefs, selections, showRefs } from "../lib/pipelineRefs.js";
 
 export const DEPLOY_USAGE =
-  "dpek deploy inspect [--yaml path] [--json]   inspect the committed entry point offline\n" +
-  "dpek deploy pipelines [--json]   choose another pipeline for a single test\n" +
-  "dpek deploy doctor [--definition id] [--skip-lakehouse name] [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--json]   check local CI prerequisites or the feature deployment target\n" +
-  "dpek deploy --dry-run [--skip-lakehouse name] [--no-fetch] [--yaml file] [--target-branch ref] [--repo-ref key=ref] [--remote] [--definition id] [--json]   preview steps, targets, refs and changes\n" +
-  "dpek deploy accept --fingerprint sha256 [--skip-lakehouse name] [--expect-snapshot sha] [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--no-fetch] [--json]   after reviewing code and dependencies, trust this plan on this PC\n" +
+  "dpek deploy inspect [--yaml path] [--json]   inspect the committed entry point\n" +
+  "dpek deploy pipelines [--json]   choose a pipeline\n" +
+  "dpek deploy doctor [--definition id] [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--json]   check target\n" +
+  "dpek deploy --dry-run [--skip-lakehouse name] [--no-fetch] [--yaml file] [--repo-ref alias=branch] [--remote] [--json]   preview\n" +
+  "dpek deploy accept --fingerprint sha256 [--expect-snapshot sha] [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--no-fetch] [--json]   after reviewing code and dependencies, trust this plan on this PC\n" +
   "dpek deploy validate [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--expect-refs hash] [--no-fetch] [--expect-snapshot sha] [--json]   run the reviewed validators only\n" +
   "dpek deploy ci [--yaml path] [--target-branch branch] [--repo-ref alias=branch] [--expect-refs hash] [--no-fetch] [--dry-run] [--expect-snapshot sha] [--json]   select and check a CI pipeline locally\n" +
-  "dpek deploy --confirm-workspace name [--expect-snapshot sha] [--expect-scope hash] [--skip-lakehouse name] [--definition id] [--acknowledge-partial] [--json]   deploy the saved worktree snapshot to your existing feature workspace\n" +
-  "dpek deploy --remote [--definition id] [--yaml file] [--id run] [--expect-snapshot sha] [--repo-ref key=ref] [--expect-refs hash] [--build id] [--json]   queue one published commit, or follow a specific existing build with --build\n" +
+  "dpek deploy --confirm-workspace name [--expect-snapshot sha] [--expect-scope hash] [--json]   local feature deploy\n" +
+  "dpek deploy --remote [--definition id] [--yaml file] [--repo-ref alias=branch] [--expect-refs hash] [--build id] [--json]   queue/follow\n" +
   "dpek deploy status [--id run] [--tail n] [--json]   read local progress\n" +
   "dpek deploy history [--json]   recent runs on this branch\n" +
   "dpek deploy logs [--id run] [--step number] [--tail n] [--json]   read sanitised output for the run or a single step\n" +
@@ -101,7 +101,7 @@ const flags = {
 
 const allowed: Record<string, string[]> = {
   inspect: ["yaml"], status: ["id", "tail"], history: [], pipelines: [], logs: ["id", "step", "tail"], investigate: ["id", "fix"], cancel: ["id", "remote"],
-  doctor: ["yaml", "definition", "target-branch", "repo-ref", "skip-lakehouse"], validate: ["yaml", "no-fetch", "expect-snapshot", "target-branch", "repo-ref", "expect-refs"],
+  doctor: ["yaml", "definition", "target-branch", "repo-ref", "skip-lakehouse"], validate: ["yaml", "no-fetch", "expect-snapshot", "target-branch", "repo-ref", "expect-refs", "skip-lakehouse"],
   accept: ["yaml", "fingerprint", "expect-snapshot", "no-fetch", "target-branch", "repo-ref", "skip-lakehouse"],
   ci: ["yaml", "no-fetch", "expect-snapshot", "target-branch", "dry-run", "repo-ref", "expect-refs"],
   retry: ["id", "confirm-workspace", "acknowledge-partial"], _run: ["id"],

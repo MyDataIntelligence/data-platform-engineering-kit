@@ -11,7 +11,7 @@ import { environmentName, type Action, type Op } from "../src/lib/deploy/operati
 import { type Job, type Vars } from "../src/lib/deploy/pipeline.js";
 import { Batches, checkedPython, executePython, verifyArtifacts } from "../src/lib/deploy/python.js";
 import { resolveConnectionNames, Workspace } from "../src/lib/deploy/workspace.js";
-import { cacheKey, runtime, systemEnv } from "../src/lib/deploy/runtime.js";
+import { buildPythonCachePath, cacheKey, runtime, systemEnv } from "../src/lib/deploy/runtime.js";
 import { maskCommandLine, readLog } from "../src/lib/preflight/vso.js";
 
 const action = (op: Op) => ({ op, step: { name: "test" } } as Action);
@@ -92,6 +92,11 @@ describe("validator outputs and per-job isolation", () => {
     const r = { python: process.execPath, version: "3.12.0", git: "git" };
     expect(new Set([cacheKey(r, "v1", true), cacheKey(r, "v2", true), cacheKey(r, "v1", false),
       cacheKey({ ...r, version: "3.12.1" }, "v1", true)])).toHaveLength(4);
+    const root = buildPythonCachePath({ DPEK_HOME: "C:\\Users\\a-long-user-name\\.dpek" }, "a".repeat(64), "b".repeat(64));
+    const packagePath = join(root, "Lib", "site-packages", "jsonschema_specifications", "schemas", "draft202012", "vocabularies", "format-annotation");
+    expect(packagePath.length).toBeLessThan(240);
+    expect(buildPythonCachePath({ DPEK_HOME: "C:\\Users\\a-long-user-name\\.dpek" }, "a".repeat(64), "b".repeat(64))).toBe(root);
+    expect(buildPythonCachePath({ DPEK_HOME: "C:\\Users\\a-long-user-name\\.dpek" }, "a".repeat(64), "c".repeat(64))).not.toBe(root);
     expect(() => inside(dir, "..", "outside")).toThrow();
   });
 });

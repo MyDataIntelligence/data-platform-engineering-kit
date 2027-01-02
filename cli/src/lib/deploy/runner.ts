@@ -203,7 +203,7 @@ export async function execute(ctx: Ctx, t: Target, prepared: Prepared, run: Run,
         continue;
       }
       const client = live.api.client;
-      const repo = await client.get(client.repoPath());
+      const repo = await client.get(client.repoPath(), { includeParent: true });
       if (!repo?.id || repo.id !== run.pipeline?.repositoryId || repo.name !== t.repo) fail("Cannot verify utility ownership for this repository");
       if (!repo.parentRepository && repo.isFork !== true) {
         step.status = "skipped";

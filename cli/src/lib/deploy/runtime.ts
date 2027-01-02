@@ -46,6 +46,11 @@ export function cacheKey(r: Runtime, digest: string, install: boolean, platform 
   return hash(JSON.stringify([platform, process.arch, r.version, realpathSync(r.python), digest, install]));
 }
 
+/** Use one cache component so nested Windows site-packages stay below the legacy path limit. */
+export function buildPythonCachePath(env: NodeJS.ProcessEnv, targetKey: string, key: string) {
+  return home(env, "python", hash(JSON.stringify(["venv-cache-v2", targetKey, key])));
+}
+
 /** A private venv in its final location. Its readiness file is published last, after pip check.
  * Incomplete installs can be rebuilt under the same workspace lease. */
 export async function preparePython(env: NodeJS.ProcessEnv, job: Job, targetKey: string, install: boolean, signal: AbortSignal, log: (msg: string) => void, quality?: Quality) {
@@ -54,7 +59,7 @@ export async function preparePython(env: NodeJS.ProcessEnv, job: Job, targetKey:
   const clean = systemEnv(env, dir);
   const r = runtime(env, dir);
   const key = cacheKey(r, job.digest, install);
-  const root = home(env, "python", targetKey, key);
+  const root = buildPythonCachePath(env, targetKey, key);
   const ready = inside(root, "ready.json");
   const marker = inside(root, "owned");
   const python = join(root, process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
