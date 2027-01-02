@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { localTarget } from "../src/lib/deploy/model.js";
-import { preview } from "../src/lib/deploy/plan.js";
+import { run as command } from "../src/commands/deploy.js";
+import { entry, localTarget } from "../src/lib/deploy/model.js";
+import { assertReady, preview } from "../src/lib/deploy/plan.js";
 import { revision } from "../src/lib/deploy/sources.js";
 import { consumer, fixture } from "./deploy-fixtures.js";
 import { write } from "./helpers.js";
@@ -21,6 +22,34 @@ const configs = "python scripts/validate_configs.py";
 const options = { yaml, noFetch: true };
 
 describe("local CI adapters", () => {
+  it("reports the selected YAML error without relaxing the CI entry point filter", async () => {
+    const { ctx, dir, lines, api } = ci(script(configs));
+    const args = ["ci", "--dry-run", "--json", "--no-fetch"];
+    write(dir, "ci_docs.yml", "trigger: none\nsteps: []\n");
+    await expect(command(args, ctx)).rejects.toThrow(/Choose the CI file/);
+    await expect(command([...args, "--yaml", entry], ctx)).rejects.toThrow(/No matching CI/);
+    await command([...args, "--yaml", yaml], ctx);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ yaml, kind: "ci", reviewRequired: true });
+    write(dir, yaml, "trigger: none\nsteps: []\nsteps: []\n");
+    await expect(command([...args, "--yaml", yaml], ctx)).rejects.toThrow(/ci\.yaml:3/);
+    expect(JSON.parse(lines.at(-1)!).error).toContain("ci.yaml:3");
+    expect(api.calls).toEqual([]);
+  });
+
+  it("blocks missing CI inputs and still lists the other checks and online tasks in order", async () => {
+    const { ctx, t, rev, api } = ci([
+      "  - task: DownloadPipelineArtifact@2", script("python scripts/validate_logical_ids.py"),
+      script("python -m pip install -r missing.txt"), script(configs), "  - task: PublishTestResults@2",
+    ].join("\n"));
+    const plan = await preview(ctx, t, rev, options);
+    expect(plan.steps.map(s => s.status)).toEqual(["skipped", "blocked", "blocked", "pending", "skipped"]);
+    expect(plan.remaining).toEqual([expect.stringContaining("DownloadPipelineArtifact"), expect.stringContaining("PublishTestResults")]);
+    expect(plan.issues).toEqual([expect.stringContaining("validate_logical_ids.py"), expect.stringContaining("requirements")]);
+    expect(plan.reviewRequired).toBeUndefined();
+    expect(() => assertReady(plan)).toThrow(/validate_logical_ids/);
+    expect(api.calls).toEqual([]);
+  });
+
   const detect = "  - task: PythonScript@0\n    inputs:\n      scriptPath: scripts/detect_changed_files.py\n      workingDirectory: $(Build.SourcesDirectory)";
   it.each(["", "  - checkout: self\n"])("resolves Build.SourcesDirectory to the sole self checkout (%s)", async checkout => {
     const { ctx, dir, t } = ci(checkout + detect + "\n" +

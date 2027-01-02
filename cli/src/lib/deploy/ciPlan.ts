@@ -44,6 +44,12 @@ function fill(value: unknown, params: Row): any {
   return match ? parameters(params, match[1]) : value.replace(paramRef, (raw, key) => scalar(parameters(params, key)) ?? raw);
 }
 
+function stepEnabled(row: Row, p: Row) {
+  if (!Object.hasOwn(row, "enabled")) return true;
+  const value = scalar(fill(row.enabled, p))?.trim().toLowerCase();
+  return value === "true" ? true : value === "false" ? false : undefined;
+}
+
 function argumentsOf(doc: Row, supplied: Row, outer: Row, state: ConditionState, file: string) {
   const values: Row = Object.create(null);
   if (Array.isArray(doc.parameters)) {
@@ -126,11 +132,11 @@ export function qualityPlan(ctx: Ctx, t: Target, rev: Revision, dir: string, con
   // sources folder for multiple repos. A template import is not a checkout.
   function sourceRoot(steps: ExpandedStep[]) {
     if (!plan.issues.length && steps.some(s => s.unresolved && !s.reason)) return null;
-    const checkout = steps.map(s => s.row).filter(s => s.checkout !== undefined);
+    const checkout = steps.filter(s => s.row.checkout !== undefined);
     if (!checkout.length) return consumer.dir;
-    if (checkout.some(s => s.checkout === "none" || s.path || s.workspaceRepo || s.condition || s.enabled === false)) return null;
-    if (checkout.length === 1) return checkouts.get(checkout[0].checkout)?.dir ?? null;
-    return checkout.filter(s => s.checkout === "self").length === 1 ? sources : null;
+    if (checkout.some(({ row: s, p }) => s.checkout === "none" || s.path || s.workspaceRepo || s.condition !== undefined || !stepEnabled(s, p))) return null;
+    if (checkout.length === 1) return checkouts.get(checkout[0].row.checkout)?.dir ?? null;
+    return checkout.filter(s => s.row.checkout === "self").length === 1 ? sources : null;
   }
 
   function task(s: Row, source: Checkout, file: string, p: Row, root: string | null, scope: Scope, reason?: string) {
@@ -140,7 +146,8 @@ export function qualityPlan(ctx: Ctx, t: Target, rev: Revision, dir: string, con
       status: "skipped", sourcePath: inside(source.dir, file), condition: s.condition && clean(String(s.condition)) };
     plan.steps.push(step);
     const online = (why: string) => { step.reason = why; output(step.name + " · " + why); };
-    if (reason || s.enabled === false) { step.reason = reason ?? "Disabled in YAML"; return; }
+    const blocked = (why: string) => { step.level = "local"; step.status = "blocked"; step.reason = why; plan.issues.push(why); };
+    if (reason) { step.reason = reason; return; }
     if (!quality) return online("Inspect in the calling pipeline");
     if (!root) return online("This checkout layout needs an Azure run");
     const sharedOnly = root !== sources && root !== consumer.dir;
@@ -191,7 +198,7 @@ export function qualityPlan(ctx: Ctx, t: Target, rev: Revision, dir: string, con
       const file = raw.startsWith(prefix) ? inside(root, raw.slice(prefix.length)) : inside(cwd, raw);
       const repo = sharedOnly || raw.startsWith(prefix) && root === sources ? source : consumer;
       inside(repo.dir, file);
-      if (!existsSync(file)) fail(`Missing CI validator ${name} in the pinned checkout.`);
+      if (!existsSync(file)) return blocked(`Missing CI validator ${name} in the pinned checkout.`);
       if (helper && helper.dir !== repo.dir) fail("Several CI helper roots were selected. Use online validation.");
       helper = repo;
       step.script = relative(sources, file).replace(/\\/g, "/");
@@ -249,7 +256,7 @@ export function qualityPlan(ctx: Ctx, t: Target, rev: Revision, dir: string, con
       if ((setup.project && cwd === sources) || (setup.requirements && cwd !== consumer.dir))
         return online("Check dependencies in the selected working directory");
       if (setup.requirements) {
-        if (!existsSync(inside(consumer.dir, setup.requirements))) fail("Missing CI requirements file in the pinned checkout.");
+        if (!existsSync(inside(consumer.dir, setup.requirements))) return blocked("Missing CI requirements file in the pinned checkout.");
         ci.requirements = setup.requirements;
       }
       if (setup.project) setProject(cwd, setup.project);
@@ -262,8 +269,9 @@ export function qualityPlan(ctx: Ctx, t: Target, rev: Revision, dir: string, con
 
 
   function condition(row: Row, p: Row, scope: Scope, reason?: string) {
+    if (reason || !quality || !Object.hasOwn(row, "condition")) return reason;
     const cond = scalar(fill(row.condition, p));
-    if (reason || !quality || !cond) return reason;
+    if (!cond) return null;
     const ref = /^\s*eq\(\s*dependencies\.([\w-]+)\.outputs\['([\w-]+(?:\.[\w-]+)?)\.runValidation'\],\s*'TRUE'\s*\)\s*$/i.exec(cond);
     if (ref) {
       const key = ref[2].includes(".") ? keyOf(ref[1], ref[2]) : keyOf(scope.stage, ref[1], ref[2]);
@@ -343,9 +351,12 @@ export function qualityPlan(ctx: Ctx, t: Target, rev: Revision, dir: string, con
         const root = sourceRoot(steps);
         for (const item of steps) {
           if (item.unresolved) { pending(...item.unresolved, item.source, item.file); continue; }
-          const skipped = condition(item.row, item.p, scope, item.reason);
-          if (skipped === null) pending(String(item.row.displayName ?? item.row.task ?? "Conditional task"), "Resolve runtime condition online", item.source, item.file);
-          else task(item.row, item.source, item.file, item.p, root, scope, skipped);
+          const enabled = stepEnabled(item.row, item.p);
+          const skipped = enabled === false ? "Disabled in YAML" : condition(item.row, item.p, scope, item.reason);
+          if (skipped === null || (!skipped && enabled === undefined)) {
+            const name = fill(item.row.displayName, item.p) ?? item.row.task ?? (item.row.checkout ? "Checkout " + item.row.checkout : "Conditional task");
+            pending(String(name), enabled === undefined ? "Resolve enabled setting online" : "Resolve runtime condition online", item.source, item.file);
+          } else task(item.row, item.source, item.file, item.p, root, scope, skipped);
         }
         delete vars.HAS_DBT_PROJECTS;
       }

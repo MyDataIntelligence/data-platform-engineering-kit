@@ -12,7 +12,7 @@ import { cancel, launch, worker, workerTarget } from "../lib/deploy/runner.js";
 import { revision } from "../lib/deploy/sources.js";
 import { envelope, history, lines, readRun } from "../lib/deploy/store.js";
 import { shareable } from "../lib/workErrors.js";
-import { pipelineFiles, pipelineKind } from "../lib/pipelineAdvice.js";
+import { pipelineFiles, pipelineKind, readPipeline } from "../lib/pipelineAdvice.js";
 import { parseRefs, selections, showRefs } from "../lib/pipelineRefs.js";
 
 export const DEPLOY_USAGE =
@@ -157,7 +157,10 @@ async function command(argv: string[], ctx: Ctx) {
   }
   const t = localTarget(ctx.cwd);
   if (sub === "ci") {
-    const files = Object.entries(pipelineFiles(t.root)).filter(([path, kind]) => kind === "ci" && (!v.yaml || path === yaml));
+    const kinds = pipelineFiles(t.root);
+    // The picker keeps broken YAML as a generic pipeline. Surface its diagnostic for an explicit preview.
+    if (v["dry-run"] && v.yaml && kinds[yaml] === "pipeline") readPipeline(t.root, yaml);
+    const files = Object.entries(kinds).filter(([path, kind]) => kind === "ci" && (!v.yaml || path === yaml));
     if (files.length !== 1) fail(files.length ? `Choose the CI file with --yaml. Found ${files.map(([path]) => path).join(", ")}.` :
       "No matching CI entry point. Check deploy pipelines.");
     yaml = files[0][0];
