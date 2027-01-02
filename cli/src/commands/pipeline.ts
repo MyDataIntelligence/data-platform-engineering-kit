@@ -169,6 +169,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (sub === "status") return void ctx.out(await pipelineStatus(ctx, { ...sel, json: v.json }));
   if (sub === "runs") return void ctx.out(await pipelineRuns(ctx, { ...sel, json: v.json }));
   // logs on the terminal stay under LOGS_BYTES; --out <file> writes everything, an explicit --tail N is printed as asked
+  if (sub === "logs" && v.failed && v.step?.startsWith("log:"))
+    throw new DpekError("Omit --failed when selecting one task with --step log:<id>");
   if (sub === "logs" && v.failed) return void ctx.out(await pipelineFailed(ctx, { run: sel.run ? String(sel.run) : undefined, tail: num(v.tail, "--tail"), json: v.json, out: v.out, budget: LOGS_BYTES, ...place }, protectedOfTeam(ctx.cwd)));
   if (sub === "logs") {
     if (!sel.run) throw new DpekError("dpek pipeline logs needs --run <id> (see 'dpek pipeline runs')");

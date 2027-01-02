@@ -3,9 +3,8 @@ import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { GENERIC_ERROR } from "./errorSignature.js";
-import { clampLines, errorExcerpt, WINDOW_BYTES } from "./fabric-digest.js";
-import { redact } from "./fabric-redact.js";
-import { cleanUntrusted } from "./untrusted.js";
+import { clampLines, errorExcerptRows, WINDOW_BYTES } from "./fabric-digest.js";
+import { redactLogEvidence } from "./fabric-redact.js";
 import { parse } from "yaml";
 import { branchRef, findActivePr, getPr, matchesAddress, shortBranch, validAzureId, type AdoClient, type PullRequest } from "./ado.js";
 import { withLiveReads } from "./adoCache.js";
@@ -596,9 +595,45 @@ export async function currentBuildSelection(
 // ---- timeline and logs ------------------------------------------------------
 
 export async function failedSteps(client: AdoClient, buildId: number): Promise<{ stage: string; step: string; logId?: number }[]> {
-  const t = await client.get<{ records?: TimelineRecord[] }>(`build/builds/${buildId}/timeline`);
-  const recs = t.records ?? [];
-  const byId = new Map(recs.map((r) => [r.id, r]));
+  return (await failedTimeline(client, buildId)).steps;
+}
+
+/** Task labels and service messages can contain credentials. Keep raw responses off disk. */
+async function logRead<T>(client: AdoClient, path: string, raw = false) {
+  try {
+    return await client.request<T>("GET", path, { cache: "no-store", requireComplete: true, omitRawErrors: true, raw });
+  } catch (e) {
+    if (e instanceof Error) e.message = redactLogEvidence(e.message) ?? "Could not safely read the pipeline log";
+    throw e;
+  }
+}
+
+async function logTimeline(client: AdoClient, run: number) {
+  if (!Number.isSafeInteger(run) || run <= 0) throw new DpekError("Invalid run ID");
+  const { data } = await logRead<{ records?: TimelineRecord[] }>(client, `build/builds/${run}/timeline`);
+  if (!Array.isArray(data?.records)) throw new DpekError("Azure DevOps did not return a task timeline");
+  const records = data.records.map(r => ({
+    ...r, name: typeof r.name === "string" ? redactLogEvidence(r.name)?.replace(/\s+/g, " ").trim() ?? "" : "",
+  }));
+  const byId = new Map<string, TimelineRecord | undefined>();
+  const owners = new Map<number, TimelineRecord | undefined>();
+  for (const r of records) {
+    if (r.id) byId.set(r.id, byId.has(r.id) ? undefined : r);
+    if (r.type === "Task" && r.log?.id != null) {
+      const id = Number(r.log.id);
+      owners.set(id, owners.has(id) || id !== r.log.id ? undefined : r);
+    }
+  }
+  const uniqueLog = (id: number) => {
+    const owner = owners.get(id);
+    return !!owner && byId.get(owner.id) === owner;
+  };
+  return { records, byId, uniqueLog };
+}
+
+/** Successful and canceled tasks also count when checking which task owns a log. */
+export async function failedTimeline(client: AdoClient, buildId: number) {
+  const { records, byId, uniqueLog } = await logTimeline(client, buildId);
   const stageOf = (r: TimelineRecord): string => {
     let p = r.parentId ? byId.get(r.parentId) : undefined;
     let name = "";
@@ -611,10 +646,11 @@ export async function failedSteps(client: AdoClient, buildId: number): Promise<{
     }
     return name;
   };
-  return recs
+  const steps = records
     .filter((r) => r.type === "Task" && r.result === "failed")
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
     .map((r) => ({ stage: stageOf(r), step: r.name, logId: r.log?.id }));
+  return { steps, uniqueLog };
 }
 
 const ERROR_RE = /##\[error\]|\berror\b|\bfailed\b|exception|traceback/i;
@@ -636,23 +672,45 @@ export async function stepLog(client: AdoClient, buildId: number, logId: number)
   return cleanLog(await client.getText(`build/builds/${buildId}/logs/${logId}`));
 }
 
+/** Wait and its follow-up searches must use the same complete, redacted source. */
+async function logEvidence(client: AdoClient, run: number, log: number) {
+  if (!Number.isSafeInteger(run) || run <= 0 || !Number.isSafeInteger(log) || log <= 0) throw new DpekError("Invalid run or log ID");
+  const { data, headers } = await logRead<string>(client, `build/builds/${run}/logs/${log}`, true);
+  if (!/^text\/plain(?:\s*;|$)/i.test(headers.get("content-type") ?? "")) throw new DpekError("Azure DevOps did not return a plain text log");
+  const clean = redactLogEvidence(data);
+  if (clean === undefined) throw new DpekError("This log cannot be displayed safely");
+  const lines = cleanLog(clean);
+  // Cleanup can remove line breaks. A bare carriage return can overwrite a line.
+  let count = 1;
+  for (let i = data.indexOf("\n"); i >= 0; i = data.indexOf("\n", i + 1)) count++;
+  return { lines, numbered: count === lines.length && !/\r(?!\n)/.test(data) };
+}
+
 /** One foreground log read from the verified timeline. Redact and clean the whole input before selecting a bounded
  * passage. The raw log never becomes part of a watch snapshot, persisted event or returned JSON. */
-export async function failedLogExcerpt(client: AdoClient, run: number, log: number): Promise<string | undefined> {
-  if (!Number.isSafeInteger(run) || run <= 0 || !Number.isSafeInteger(log) || log <= 0) return undefined;
+export async function failedLogExcerpt(client: AdoClient, run: number, log: number, lineNumbers?: (number | null)[]): Promise<string | undefined> {
   try {
-    const response = await client.request<string>("GET", `build/builds/${run}/logs/${log}`, { raw: true });
-    if (response.headers.get("content-type")?.includes("text/html")) return undefined;
-    const lines = cleanLog(redact(cleanUntrusted(response.data.replace(/\r(?!\n)/g, "\n")).text));
+    const { lines, numbered } = await logEvidence(client, run, log);
     if (!lines.some((line) => line.trim())) return undefined;
-    const failure = errorExcerpt(lines, 12);
-    // Azure's error marker is sometimes well before cleanup output, so a plain tail can hide the actual failure.
-    let marker = lines.length - 1;
-    while (marker >= 0 && !/##\[error\]/i.test(lines[marker])) marker--;
-    const window = marker < 0 ? lines : lines.slice(Math.max(0, marker - 2), marker + 10);
-    const passage = (failure.length ? failure : excerpt(window, 12)).map((line) => line.length > 200 ? line.slice(0, 199) + "…" : line);
+    const rows = errorExcerptRows(lines, 12);
+    if (!rows.length) {
+      // Azure's error marker is sometimes well before cleanup output. Never locate a line by its text alone.
+      let marker = lines.length - 1;
+      while (marker >= 0 && !/##\[error\]/i.test(lines[marker])) marker--;
+      // Keep original text for quotations. The CLI's tail markers are not part of a source line.
+      let end = marker < 0 ? lines.length : Math.min(lines.length, marker + 10);
+      while (end && !lines[end - 1].trim()) end--;
+      const start = Math.max(0, marker < 0 ? end - 12 : marker - 2);
+      for (let index = start; index < end; index++) rows.push({ text: lines[index], index });
+    }
+    const passage = rows.map(({ text }) => text.length > 200 ? text.slice(0, 199) + "…" : text);
     // Reserve room for the truncation notice so output is below 3 KB even for wide Unicode and huge individual lines.
-    return clampLines(passage, 2_800, "inspect the run's full log if needed").join("\n");
+    const shown = clampLines(passage, 2_800, "inspect the run's full log if needed");
+    if (lineNumbers && numbered) shown.forEach((text, i) => {
+      const row = rows[i];
+      lineNumbers.push(row.index !== undefined && text === row.text ? row.index + 1 : null);
+    });
+    return shown.join("\n");
   } catch {
     // Diagnostic data is optional. Do not copy an exception body, which can include a raw log or authorization details.
     return undefined;
@@ -915,7 +973,7 @@ export interface LogSearch {
 const attemptOf = (r: TimelineRecord): number | undefined =>
   typeof r.attempt === "number" && Number.isInteger(r.attempt) && r.attempt > 0 ? r.attempt : undefined;
 
-function stepLocation(task: TimelineRecord, byId: Map<string, TimelineRecord>): StepLocation | undefined {
+function stepLocation(task: TimelineRecord, byId: Map<string, TimelineRecord | undefined>): StepLocation | undefined {
   const location: StepLocation = { taskAttempt: attemptOf(task) };
   const seen = new Set([task.id]);
   let parent = task.parentId ? byId.get(task.parentId) : undefined;
@@ -958,19 +1016,30 @@ function shares(sizes: number[], bytes: number): number[] {
 
 /** The steps of a run whose logs are asked for, failed ones first, with their logs; `none` says why there are none. */
 async function readSteps(client: AdoClient, o: { run: number; step?: string; all?: boolean }): Promise<{ steps: StepLog[]; none?: string }> {
-  const t = await client.get<{ records?: TimelineRecord[] }>(`build/builds/${o.run}/timeline`);
-  const records = t.records ?? [];
-  const byId = new Map(records.map((r) => [r.id, r]));
+  const log = o.step?.startsWith("log:") ? Number(o.step.slice(4)) : undefined;
+  if (log !== undefined && (!Number.isSafeInteger(log) || log <= 0 || o.step !== `log:${log}`))
+    throw new DpekError("Use --step log:<positive log id> for a failed step");
+  const { records, byId, uniqueLog } = await logTimeline(client, o.run);
   const tasks = records.filter((r) => r.type === "Task" && r.log?.id);
   const rank = (r: TimelineRecord) => (r.result === "failed" ? 0 : r.result === "canceled" ? 1 : 2);
   let sel = tasks.sort((a, b) => rank(a) - rank(b) || (a.order ?? 0) - (b.order ?? 0));
-  if (o.step) sel = sel.filter((r) => r.name.toLowerCase().includes(o.step!.toLowerCase()));
+  if (log !== undefined) {
+    // A follow-up must not fall through to a similarly named step or the log of a successful retry.
+    sel = sel.filter(r => r.log?.id === log && r.result === "failed");
+    if (!uniqueLog(log) || sel.length !== 1) throw new DpekError(`run ${o.run}: cannot verify a unique failed task for log ${log}`);
+  } else if (o.step) sel = sel.filter((r) => r.name.toLowerCase().includes(o.step!.toLowerCase()));
   else if (!o.all) sel = sel.filter((r) => r.result === "failed");
   if (!sel.length) return { steps: [], none: o.step ? `run ${o.run}: no step matches '${o.step}'` : `run ${o.run}: no failed steps (use --step or --search)` };
   // the logs of the steps ADO_PARALLEL at a time; the output keeps the order of the steps
-  const logs = await pool(sel, ADO_PARALLEL, (r) => stepLog(client, o.run, r.log!.id));
-  // a log ends with a line end: that is no line of its own
-  return { steps: sel.map((r, i) => ({ step: r.name, result: r.result ?? r.state ?? "", location: stepLocation(r, byId), lines: logs[i][logs[i].length - 1] === "" ? logs[i].slice(0, -1) : logs[i] })) };
+  const steps = await pool(sel, ADO_PARALLEL, async r => {
+    const { lines, numbered } = await logEvidence(client, o.run, r.log!.id);
+    if (o.all && !numbered) throw new DpekError("Cannot verify source line numbers for this log search");
+    if (lines.at(-1) === "") lines.pop();
+    const known = uniqueLog(r.log!.id);
+    return { step: known && r.name ? r.name : "unknown task", result: r.result ?? r.state ?? "",
+      location: known ? stepLocation(r, byId) : undefined, lines };
+  });
+  return { steps };
 }
 
 /**
@@ -1210,8 +1279,11 @@ export async function pipelineFailed(ctx: Ctx, o: { run?: string; tail?: number;
   let build: Build | undefined;
   let selection: Selection | undefined;
   let incompleteHistory = false;
-  if (o.run) build = await client.get<Build>(`build/builds/${parseRunRef(o.run)}`);
-  else {
+  if (o.run) {
+    const id = parseRunRef(o.run);
+    build = await client.get<Build>(`build/builds/${id}`);
+    if (build?.id !== id) throw new DpekError(`Azure DevOps did not return run ${id}`);
+  } else {
     selection = await selectBuilds(client, root!, {});
     const scoped = await repositoryBuilds(client, selection);
     incompleteHistory = scoped.uncertain;

@@ -28,21 +28,27 @@ export const meaningful = (l: string) => !!l.trim() && !FRAMING.test(l.trim()) &
  * bare exception line with the stack lines under it. INFO lines that merely mention "Exception" (token caches) are skipped.
  */
 export function errorExcerpt(lines: string[], max = 15): string[] {
+  return errorExcerptRows(lines, max).map(row => row.text);
+}
+
+/** Preserve positions through skipped blank lines and shortened traces. The omission marker has no source. */
+export function errorExcerptRows(lines: string[], max = 15): { text: string; index?: number }[] {
+  const row = (index: number) => ({ text: lines[index], index });
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!/Traceback \(most recent call last\)/.test(lines[i])) continue;
-    const out: string[] = [];
+    const out: { text: string; index: number }[] = [];
     for (let k = i; k < lines.length && out.length < 60; k++) {
-      if (lines[k].trim()) out.push(lines[k]);
+      if (lines[k].trim()) out.push(row(k));
       if (k > i && EXCEPTION_LINE.test(lines[k].trim())) break;
     }
     // keep the head (where it started) and the tail (the exception) when it is long
-    return out.length > max ? [...out.slice(0, 3), "  ...", ...out.slice(-(max - 4))] : out;
+    return out.length > max ? [...out.slice(0, 3), { text: "  ..." }, ...out.slice(-(max - 4))] : out;
   }
   const at = lines.findIndex((l) => /^(?:\S+\s+){0,3}(?:ERROR|FATAL|CRITICAL)\b/.test(l.trim()) || EXCEPTION_LINE.test(l.trim()));
   if (at < 0) return [];
-  const out = [lines[at]];
+  const out = [row(at)];
   for (let k = at + 1; k < lines.length && out.length < max; k++) {
-    if (/^\s+(?:at |\.\.\.|File )|^Caused by:|^\s+\^/.test(lines[k])) out.push(lines[k]);
+    if (/^\s+(?:at |\.\.\.|File )|^Caused by:|^\s+\^/.test(lines[k])) out.push(row(k));
     else break;
   }
   return out;

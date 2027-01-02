@@ -1,3 +1,6 @@
+import { stripVTControlCharacters } from "node:util";
+import { cleanUntrusted } from "./untrusted.js";
+
 const MARK = "<redacted>";
 
 /** Patterns ported from the legacy Hub log redaction: group 1 stays, group 2 is replaced (group 3 stays). */
@@ -39,4 +42,19 @@ export function redact(text: string): string {
       return `${a}${MARK}${typeof rest[0] === "string" ? rest[0] : ""}`;
     });
   return out.replace(PEM, MARK).replace(JWT, MARK).replace(TOKEN, MARK);
+}
+
+// Task labels and build logs can contain JSON or quoted assignments. A space or escaped quote does not end a value.
+const QUOTED_LOG_SECRET = /((?:\b|_)(?:(?:access|refresh|id|sas)[_-]?token|token|secret|(?:api|account|access|private)[_-]?key|passwd|password|pwd|client[_-]?(?:secret|assertion)|authorization|signature)["']?\s*[:=]\s*)(["'])(?:\\[^\r\n]|(?!\2)[^\\\r\n])*(\2)?/gi;
+
+/** Keep whitespace for source positions. Strip terminal escapes before looking for credential keys. */
+export function redactLogEvidence(text: string): string | undefined {
+  const clean = cleanUntrusted(stripVTControlCharacters(text).replace(/\r(?!\n)/g, "\n"), true).text.replace(PEM, MARK);
+  if (/-----(?:BEGIN|END) [A-Z ]*PRIVATE KEY-----/i.test(clean)) return;
+  let incomplete = false;
+  const masked = clean.replace(QUOTED_LOG_SECRET, (_, key, quote, end) => {
+    if (!end) incomplete = true;
+    return key + quote + MARK + quote;
+  });
+  return incomplete ? undefined : redact(masked);
 }
