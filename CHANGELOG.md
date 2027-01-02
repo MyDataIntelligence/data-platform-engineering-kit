@@ -2,6 +2,13 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.8.1
+
+- `dpek pr tests add` now shares the local PR lock with `dpek pr update` even without a separate comment. Commands with the same configuration keep both contributions. Edits made elsewhere can still race with a local write.
+- Repeating a test that leaves a short PR description unchanged skips the write. A partial build stops the update. A confirmed build with incomplete or inconsistent test counts appears without a total.
+- A pipeline start rejects unsupported options before queueing work. Use `pipeline run-again --run 123 --plan` to inspect a run. Repeated deployment choices stop a commit or PR push. Approval advice keeps the offline setting.
+- Pipeline references and advice agree on paths from subdirectories. CI previews respect disabled steps, retain other known checks when an input is missing and label estimates in incomplete deployment plans.
+
 ## 1.8.0
 
 - Preview a feature deployment with `dpek deploy --dry-run`. Inspect the YAML, revisions, checks and writes. Run supported validators locally, or publish a saved snapshot to an existing Git-connected feature workspace after confirmation.

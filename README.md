@@ -73,7 +73,9 @@ All 8 infrastructure failures across the three releases remain in the attempt co
 
 ## What changed for users?
 
-**CLI and OpenCode 1.8.0, VS Code 1.2.0.** [Preview a feature deployment](docs/deploy.md), choose local or online delivery before pushing, and reopen the same run in either editor. Local CI lists what it checked and what still needs Azure. [Inspect or change the pipeline branches](docs/deploy.md#check-the-branches) and get improvement suggestions for a YAML file, a story or a PR. See the [release notes](docs/releases/1.8.0.md).
+**CLI 1.8.1.** A pipeline start now rejects a preview flag before anything is queued. Local PR updates keep both contributions when commands share one configuration. [Review the changes and examples](docs/releases/1.8.1.md).
+
+**CLI and OpenCode 1.8.0, VS Code 1.2.0.** [Preview a feature deployment](docs/deploy.md), choose local or online delivery before pushing, and reopen the same run in either editor. Local CI lists what it checked and what still needs Azure. [Inspect or change the pipeline branches](docs/deploy.md#check-the-branches) and get improvement suggestions for a YAML file, a story or a PR.
 
 **CLI 1.7.7.** Use `dpek pr changes --pr 42 --tests` to see the changed files and suggested tests in one step. You still run the tests yourself. The combined command took [309 ms instead of 437 ms](docs/benchmarks/pr-tests/README.md) on average. With 25 ms per simulated request, [loading feedback](docs/benchmarks/pr-reads/README.md) took 14–33% less time. The CLI also stopped before contacting the service in [all ten cases with ambiguous PR options](docs/benchmarks/pr-choices/README.md).
 
@@ -85,7 +87,7 @@ Across [14 broader workflows](docs/benchmarks/1.7.7/README.md), the average chan
 
 **CLI 1.7.5.** Twelve targeted tasks used 115 service requests, down from 129 in 1.7.4. Nine tasks needed fewer reads and three stayed level. In three separate checks the CLI stopped before creating a PR that would leave all the intended work on the local machine. [See the cases and repeat the check](docs/benchmarks/1.7.5/README.md).
 
-Across 14 broader workflows, the CLI took about the same time as 1.7.4 and was 2.8% slower than 1.4.0 in a separate run. In simulated failures, it recovered from lost responses more often. A concurrent edit can still overwrite a PR description. [See the timings, recovery tests and Fabric simulations](docs/benchmarks/1.8.0/cli.md).
+The earlier test build `a156aaa` used the CLI from 1.7.5. Across 14 workflows it took about the same time as 1.7.4 and 2.8% longer than 1.4.0. It recovered from lost responses more often. The report uses the working version number 1.8.0. The published 1.8.0 came later. A PR edit from another computer can still overwrite a concurrent change. [See the timings, recovery tests and Fabric simulations](docs/benchmarks/1.8.0/cli.md).
 
 ## OpenCode 2
 
@@ -93,7 +95,7 @@ After `dpek skills install --client opencode`, restart OpenCode. Click the statu
 to review the work. The sidebar links to the story, PR and pipeline run. Click a criterion to see its evidence.
 Click **Chatbudget** or use `/dpek-budget` to change a limit without losing the first reading. Use `/dpek-nieuw`
 for an empty tab and `/dpek-verder` to continue with a summary.
-[Stop, resume or transfer a conversation](docs/releases/1.8.0.md#het-overzicht-in-opencode-2).
+[Stop, resume or transfer a conversation](docs/releases/1.8.1.md#het-overzicht-in-opencode-2).
 
 ## Check scope and delivery
 
@@ -107,7 +109,7 @@ and the post-merge list in `dpek pr show --pr 42 --after-merge`.
 Set a personal monthly reference with `dpek budget monthly 100`. Check the percentage with `dpek budget convert 5`.
 Only `dpek budget set --usd 5` sets a chat limit in this example. [How usage is measured](docs/how-it-works.md).
 
-See the [release notes](docs/releases/1.8.0.md) for examples.
+See the [release notes](docs/releases/1.8.1.md) for examples.
 
 ## Install
 
