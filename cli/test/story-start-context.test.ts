@@ -14,7 +14,7 @@ const ACCEPTANCE = "<ul><li>[ ] Toon de planning in volgorde.</li><li>[ ] Behoud
 const PR_LINK = { rel: "ArtifactLink", url: "vstfs:///Git/PullRequestId/proj%2Frepo%2F12" };
 const OLD_BRANCH = { rel: "ArtifactLink", url: "vstfs:///Git/Ref/proj%2Frepo%2FGBfeature%2F731-eerder" };
 
-function setup(options: { state?: string; project?: string; routes?: Route[]; template?: string } = {}) {
+function setup(options: { state?: string; project?: string; routes?: Route[]; template?: string; relations?: typeof PR_LINK[] } = {}) {
   const parent = newParent();
   const { dir, bare } = makeNamedRepo(parent, "test-repo");
   write(dir, ".agents/skills/_shared/references/team.yaml", "language: nl\npullRequest:\n  language: nl\nworkItems:\n  states:\n    active: Active\n    finished: Done\n");
@@ -36,7 +36,7 @@ function setup(options: { state?: string; project?: string; routes?: Route[]; te
         "System.Description": `<p>${DESCRIPTION}</p><h2>Technical notes</h2><p>Behoud het planning-contract.</p><h2>Out of scope</h2><p>Geen externe services.</p>`,
         "Microsoft.VSTS.Common.AcceptanceCriteria": ACCEPTANCE,
       },
-      relations: [PR_LINK, PR_LINK, OLD_BRANCH],
+      relations: options.relations ?? [PR_LINK, PR_LINK, OLD_BRANCH],
     } }) },
     { match: /wit\/workitemtypes\/User%20Story\/states/, respond: () => ({ body: { value: [
       { name: "New", category: "Proposed" }, { name: "Active", category: "InProgress" }, { name: "Done", category: "Completed" },
@@ -56,6 +56,374 @@ function setup(options: { state?: string; project?: string; routes?: Route[]; te
   const writes = () => f.calls.filter((c) => c.method === "PATCH" || c.method === "POST");
   return { parent, dir, bare, ctx, lines, errs, patches, run, storyReads, prReads, writes, calls: f.calls };
 }
+
+describe("linked PRs in a story start across repositories", () => {
+  const project = "aaaa0000-0000-0000-0000-000000000001";
+  const first = "bbbb0000-0000-0000-0000-000000000002";
+  const second = "cccc0000-0000-0000-0000-000000000003";
+  const link = (repo: string, id: number, proj = project) => ({
+    rel: "ArtifactLink", url: `vstfs:///Git/PullRequestId/${proj}%2F${repo}%2F${id}`,
+  });
+  const repos = ["test-repo", "other-repo"];
+  const flags = ["--json", "--repos", repos.join(","), "--base", "main", "--no-checkout"];
+  function pair(relations: typeof PR_LINK[], extra: Route[] = [], other = second) {
+    const repository = (name: string) => ({ id: name === repos[0] ? first : other, name, project: { id: project } });
+    const t = setup({ relations, routes: [
+      ...extra,
+      { match: /git\/repositories\/[^/?]+\?/, respond: c => ({ body: repository(/repositories\/([^/?]+)/.exec(c.url)![1]) }) },
+      { match: /\/pullrequests\/\d+/, respond: c => {
+        const path = new URL(c.url).pathname;
+        const [, name, number] = /repositories\/([^/]+)\/pullrequests\/(\d+)/.exec(path)!;
+        const id = Number(number);
+        if (name !== repos[id % 2]) return { status: 404 };
+        if (path.endsWith("/changes")) return { body: { changeEntries: [{ item: { path: id % 2 ? "/README.md" : "/src/legacy.py" } }] } };
+        if (path.endsWith("/iterations")) return { body: { value: [{ id: 2 }] } };
+        return { body: { pullRequestId: id, title: `Change ${id}`, status: "completed", repository: repository(name) } };
+      } },
+    ] });
+    const checkout = makeNamedRepo(t.parent, repos[1]);
+    const paths = () => t.calls.filter(c => c.method === "GET" && c.url.includes("/pullrequests/"))
+      .map(c => new URL(c.url).pathname.split("/repositories/")[1]);
+    return { ...t, paths, checkout };
+  }
+
+  function changeRemote(t: ReturnType<typeof pair>, url: string) {
+    const { dir, bare } = t.checkout;
+    sh(dir, ["config", `url.${bare.replace(/\\/g, "/")}.insteadOf`, url]);
+    sh(dir, ["config", "remote.origin.url", url]);
+  }
+
+  it("uses six PR reads instead of eight while preserving the original repository order and file ranking", async () => {
+    const t = pair([link(second, 13), link(first.toUpperCase(), 12)]);
+    expect(await t.run(["--work", ...flags])).toBe(0);
+    const { context } = JSON.parse(t.lines[0]);
+    const reads = t.paths();
+    expect(reads.sort()).toEqual(["test-repo/pullrequests/12", "other-repo/pullrequests/13"]
+      .flatMap(p => [p, p + "/iterations", p + "/iterations/2/changes"]).sort());
+    expect(t.calls.filter(c => c.method === "GET" && /git\/repositories\/[^/?]+\?/.test(c.url))).toHaveLength(2);
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.patches.flatMap(p => p.ops.map(op => op.path))).toEqual(["/relations/-", "/relations/-", "/fields/System.State"]);
+    expect(context.prs.map((pr: { id: number }) => pr.id)).toEqual([12, 13]);
+    expect(context.files).toEqual(expect.arrayContaining([
+      expect.objectContaining({ repo: repos[0], path: "src/legacy.py", reason: "touched by PR !12" }),
+      expect.objectContaining({ repo: repos[1], path: "README.md", reason: "touched by PR !13" }),
+    ]));
+    const separate = JSON.parse(await storyContext.storyContext(t.ctx, { id: ID, repos, json: true }));
+    expect(t.paths().slice(reads.length)).toHaveLength(8);
+    expect(context.files).toEqual(separate.files);
+    expect(context.prs).toEqual(separate.prs);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("searches both repositories once per number for duplicate, conflicting, foreign and incomplete links", async () => {
+    const t = pair([link(first, 12), link(first, 12), link(second, 13), link(first, 13),
+      link(first, 14, second), link("other", 15), { ...PR_LINK, url: "vstfs:///Git/PullRequestId/16" }]);
+    expect(await t.run(["--context", ...flags])).toBe(0);
+    const details = t.paths().filter(path => /pullrequests\/\d+$/.test(path));
+    expect(details.sort()).toEqual(repos.flatMap(r => [12, 13, 14, 15, 16].map(id => `${r}/pullrequests/${id}`)).sort());
+    expect(t.paths()).toHaveLength(20);
+    expect(JSON.parse(t.lines[0]).context.prs).toHaveLength(5);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("ignores numbers in web addresses, queries and branch names while keeping valid artifact links", async () => {
+    const t = pair([link(first, 12),
+      { ...PR_LINK, url: "https://dev.azure.com/ferron-org/test-project/PullRequestId/7?tab=14" },
+      { ...PR_LINK, url: "https://example.invalid/PullRequestId/16" },
+      { ...PR_LINK, url: link(first, 12).url + "?tab=18" },
+      { ...PR_LINK, url: "vstfs:///Git/Ref/proj%2Frepo%2FGBfeature%2FPullRequestId%2F20" },
+    ]);
+    expect(await t.run(["--context", ...flags])).toBe(0);
+    const { context } = JSON.parse(t.lines[0]);
+    expect(context.prs).toEqual([{ id: 12, title: "Change 12", status: "completed" }]);
+    expect(context.branches).toContain("feature/PullRequestId/20");
+    expect(t.paths()).toHaveLength(3);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("prefers complete metadata from the wider search without moving the PR", async () => {
+    const t = pair([link(first, 13), link(first, 12)], [
+      { match: /test-repo\/pullrequests\/13\?/, respond: () => ({ body: {
+        pullRequestId: 13, title: " ", status: "active", repository: { id: first, project: { id: project } },
+      } }) },
+      { match: /test-repo\/pullrequests\/13\/iterations\?/, respond: () => ({ body: { value: [{ id: 1 }] } }) },
+      { match: /test-repo\/pullrequests\/13\/iterations\/1\/changes/, respond: () => ({
+        body: { changeEntries: [{ item: { path: "/README.md" } }] },
+      }) },
+    ]);
+    expect(await t.run(["--context", ...flags])).toBe(0);
+    const { context } = JSON.parse(t.lines[0]);
+    expect(context.prs).toEqual([13, 12].map(id => ({ id, title: `Change ${id}`, status: "completed" })));
+    const separate = JSON.parse(await storyContext.storyContext(t.ctx, { id: ID, repos, json: true }));
+    expect(context.prs).toEqual(separate.prs);
+    expect(context.files).toEqual(separate.files);
+  });
+
+  it("checks the project and repository names against each checkout before trusting its IDs", async () => {
+    const elsewhere = "dddd0000-0000-0000-0000-000000000004";
+    const target = { id: second, name: repos[1], project: { id: elsewhere, name: "other-project" } };
+    const t = pair([link(second, 12, elsewhere), link(first, 13), link(second, 15, elsewhere)], [
+      { match: /other-project\/_apis\/git\/repositories\/other-repo\?/, respond: () => ({ body: target }) },
+      { match: /other-repo\/pullrequests\/12\?/, respond: () => ({ body: {
+        pullRequestId: 12, title: "Wrong project", status: "active",
+        repository: { ...target, project: { id: elsewhere, name: "test-project" } },
+      } }) },
+      { match: /test-repo\/pullrequests\/13\?/, respond: () => ({ body: {
+        pullRequestId: 13, title: "Wrong repository", status: "active", repository: { id: first, name: repos[1], project: { id: project } },
+      } }) },
+      { match: /other-repo\/pullrequests\/(13|15)\?/, respond: c => {
+        const id = c.url.includes("/13?") ? 13 : 15;
+        return { body: { pullRequestId: id, title: `Change ${id}`, status: "active", repository: target } };
+      } },
+    ]);
+    changeRemote(t, "https://dev.azure.com/ferron-org/other-project/_git/other-repo");
+    expect(await t.run(["--work", ...flags])).toBe(0);
+    expect(t.paths()).not.toContain("other-repo/pullrequests/12/iterations");
+    expect(t.paths()).not.toContain("test-repo/pullrequests/13/iterations");
+    expect(t.paths()).not.toContain("test-repo/pullrequests/15");
+    expect(JSON.parse(t.lines[0]).context.prs.map((pr: { title: string }) => pr.title)).toEqual(["Change 12", "Change 13", "Change 15"]);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("keeps the PR and its files when a blank repository or project ID requires a wider search", async () => {
+    const t = pair([link(first, 12), link(second, 13)], [
+      { match: /test-repo\/pullrequests\/12\?/, respond: () => ({ body: {
+        pullRequestId: 12, title: "Known 12", status: "completed", repository: { id: " ", project: { id: project } },
+      } }) },
+      { match: /other-repo\/pullrequests\/13\?/, respond: () => ({ body: {
+        pullRequestId: 13, title: "Known 13", status: "active", repository: { id: second, project: { id: "" } },
+      } }) },
+    ]);
+    expect(await t.run(["--work", ...flags])).toBe(0);
+    const { context } = JSON.parse(t.lines[0]);
+    expect(t.paths()).toHaveLength(8);
+    expect(t.paths()).toEqual(expect.arrayContaining(["other-repo/pullrequests/12", "test-repo/pullrequests/13"]));
+    expect(context.prs.map((pr: { title: string }) => pr.title)).toEqual(["Known 12", "Known 13"]);
+    const separate = JSON.parse(await storyContext.storyContext(t.ctx, { id: ID, repos, json: true }));
+    expect(context.prs).toEqual(separate.prs);
+    expect(context.files).toEqual(separate.files);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("rejects a conflicting repository or project ID before reading its iterations", async () => {
+    const t = pair([link(second, 12), link(first, 13)], [
+      { match: /other-repo\/pullrequests\/12\?/, respond: () => ({ body: {
+        pullRequestId: 12, title: "Wrong project", status: "active", repository: { id: second, project: { id: first } },
+      } }) },
+      { match: /test-repo\/pullrequests\/13\?/, respond: () => ({ body: {
+        pullRequestId: 13, title: "Wrong repository", status: "active", repository: { id: second, project: { id: project } },
+      } }) },
+    ]);
+    expect(await t.run(["--context", ...flags])).toBe(0);
+    expect(t.paths()).toHaveLength(8);
+    expect(t.paths()).not.toContain("other-repo/pullrequests/12/iterations");
+    expect(t.paths()).not.toContain("test-repo/pullrequests/13/iterations");
+    expect(JSON.parse(t.lines[0]).context.prs.map((pr: { title: string }) => pr.title)).toEqual(["Change 12", "Change 13"]);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("only narrows the search after every iteration page has a value array", async () => {
+    const t = pair([link(second, 28), link(second, 13)], [
+      { match: /other-repo\/pullrequests\/(28|13)\/iterations\?/, respond: c => {
+        const url = new URL(c.url);
+        if (!url.searchParams.has("continuationToken"))
+          return { body: { value: [{ id: 1 }] }, headers: { "x-ms-continuationtoken": "next" } };
+        return { body: url.pathname.includes("/28/") ? {} : { value: [{ id: 2 }] } };
+      } },
+      { match: /other-repo\/pullrequests\/28\?/, respond: () => ({ body: {
+        pullRequestId: 28, title: "Partial", status: "active", repository: { id: second, project: { id: project } },
+      } }) },
+      { match: /other-repo\/pullrequests\/28\/iterations\/1\/changes/, respond: () => ({
+        body: { changeEntries: [{ item: { path: "/README.md" } }] },
+      }) },
+    ]);
+    expect(await t.run(["--work", ...flags])).toBe(0);
+    const { context } = JSON.parse(t.lines[0]);
+    const requests = t.calls.filter(c => c.method === "GET" && c.url.includes("/pullrequests/")).map(c => c.url);
+    expect(requests).toHaveLength(10);
+    expect(new Set(requests).size).toBe(10);
+    expect(requests.filter(url => new URL(url).searchParams.get("continuationToken") === "next")).toHaveLength(2);
+    expect(t.paths()).toEqual(expect.arrayContaining(["test-repo/pullrequests/28", "other-repo/pullrequests/13/iterations/2/changes"]));
+    expect(t.paths()).not.toContain("other-repo/pullrequests/28/iterations/1/changes");
+    expect(t.paths()).not.toContain("test-repo/pullrequests/13");
+    expect(context.prs.map((pr: { title: string }) => pr.title)).toEqual(["Change 28", "Change 13"]);
+    const separate = JSON.parse(await storyContext.storyContext(t.ctx, { id: ID, repos, json: true }));
+    expect(t.paths()).toHaveLength(10 + 11);
+    expect(context.prs).toEqual(separate.prs);
+    expect(context.files).toEqual(separate.files);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("keeps the cross-project search broad on partial PR responses, including incomplete iteration pages", async () => {
+    const elsewhere = "dddd0000-0000-0000-0000-000000000004";
+    const repository = { id: second, name: repos[1], project: { id: elsewhere, name: "other-project" } };
+    const partial = [12, 14, 16, 18, 20, 22, 24];
+    const t = pair([...partial, 13, 15].map(id => link(second, id, elsewhere)), [
+      { match: /other-project\/.*\/repositories\/other-repo\?/, respond: () => ({ body: repository }) },
+      { match: /other-project\/.*\/other-repo\/pullrequests\/(\d+)/, respond: (c): ReturnType<Route["respond"]> => {
+        const url = new URL(c.url);
+        const id = Number(/pullrequests\/(\d+)/.exec(url.pathname)![1]);
+        if (url.pathname.endsWith("/iterations")) {
+          const body = { count: 1, value: [{ id: 2 }] };
+          if (id === 14 || id === 15) return { status: 206, body };
+          if (id === 16) return { headers: { "content-range": "items 0-0/2" }, body };
+          if (id === 18) return { body: { ...body, count: 2 } };
+          if (id === 20) return { body: { ...body, continuationToken: "more" } };
+          if (id === 13 && !url.searchParams.has("continuationToken"))
+            return { headers: { "x-ms-continuationtoken": "next" }, body: { count: 1, value: [{ id: 1 }] } };
+          return { body };
+        }
+        if (url.pathname.endsWith("/changes")) {
+          const body = { changeEntries: [{ item: { path: "/README.md" } }] };
+          if (id === 22) return { headers: { "x-ms-continuationtoken": "more" }, body };
+          if (id === 24) return { headers: { "content-type": "multipart/byteranges" }, body };
+          return { body };
+        }
+        return { status: id === 12 ? 206 : 200, body: { pullRequestId: id, title: `Change ${id}`, status: "completed", repository } };
+      } },
+    ]);
+    changeRemote(t, "https://dev.azure.com/ferron-org/other-project/_git/other-repo");
+    expect(await t.run(["--context", ...flags])).toBe(0);
+    const paths = t.paths();
+    for (const id of [...partial, 15]) expect(paths).toContain(`test-repo/pullrequests/${id}`);
+    expect(paths).not.toContain("other-repo/pullrequests/12/iterations");
+    for (const id of [14, 15, 16, 18, 20]) expect(paths).not.toContain(`other-repo/pullrequests/${id}/iterations/2/changes`);
+    expect(paths).toContain("other-repo/pullrequests/13/iterations/2/changes");
+    expect(paths).not.toContain("test-repo/pullrequests/13");
+    const { context } = JSON.parse(t.lines[0]);
+    expect(context.prs.map((pr: { id: number }) => pr.id)).toEqual([...partial, 13, 15]);
+    expect(context.files).toContainEqual(expect.objectContaining({ repo: repos[1], path: "README.md", reason: "touched by PR !13" }));
+    const separate = JSON.parse(await storyContext.storyContext(t.ctx, { id: ID, repos, json: true }));
+    expect(context.files).toEqual(separate.files);
+    expect(context.prs).toEqual(separate.prs);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("never ranks the last visible iteration after a repeated token in either search", async () => {
+    let pages = 0;
+    const t = pair([link(second, 13)], [
+      { match: /other-repo\/pullrequests\/13\/iterations\?/, respond: () => {
+        if (++pages === 3) return { body: { value: [{ id: 3 }] } };
+        return { body: { value: [{ id: pages }] }, headers: { "x-ms-continuationtoken": "again" } };
+      } },
+      { match: /other-repo\/pullrequests\/13\/iterations\/3\/changes/, respond: () => ({ body: { changeEntries: [] } }) },
+    ]);
+    expect(await t.run(["--context", ...flags])).toBe(0);
+    expect(pages).toBe(2);
+    expect(t.paths()).toHaveLength(4);
+    expect(t.paths()).toContain("test-repo/pullrequests/13");
+    pages = 0;
+    const separate = JSON.parse(await storyContext.storyContext(t.ctx, { id: ID, repos, json: true }));
+    expect(pages).toBe(2);
+    expect(t.paths().some(path => path.endsWith("/changes"))).toBe(false);
+    const { context } = JSON.parse(t.lines[0]);
+    expect(context.prs).toEqual([{ id: 13, title: "Change 13", status: "completed" }]);
+    expect(context.prs).toEqual(separate.prs);
+    expect(context.files).toEqual(separate.files);
+    expect(JSON.stringify(context.files)).not.toContain("PR !13");
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("keeps the broad ranking and order when a matching repository returns incomplete HTTP 200 data", async () => {
+    const ids = [12, 14, 16, 18, 20, 22, 24, 26];
+    const entry = { item: { path: "/README.md" } };
+    const partial = ids.map((id): Route => ({
+      match: new RegExp(`other-repo/pullrequests/${id}(?:/|\\?)`),
+      respond: c => {
+        const path = new URL(c.url).pathname;
+        if (path.endsWith("/iterations")) {
+          if (id === 16) return { body: {} };
+          return { body: { value: id === 26 ? [{ id: 2 }, { id: 0 }] : [{ id: 2 }] } };
+        }
+        if (path.endsWith("/changes")) {
+          if (id === 18) return { body: {} };
+          if (id === 20) return { body: { changeEntries: [entry, {}] } };
+          if (id === 22) return { body: { changeEntries: [entry], nextSkip: 1 } };
+          return { body: { changeEntries: id === 24 ? [] : [entry] } };
+        }
+        return { body: { pullRequestId: id, title: id === 12 ? " " : "Partial", status: id === 14 ? undefined : "active",
+          repository: { id: second, project: { id: project } } } };
+      },
+    }));
+    const t = pair([link(second, 13), ...ids.map(id => link(second, id))], partial);
+    expect(await t.run(["--work", ...flags])).toBe(0);
+    const { context } = JSON.parse(t.lines[0]);
+    const reads = t.paths();
+    expect(new Set(reads).size).toBe(reads.length);
+    for (const id of ids) expect(reads).toContain(`test-repo/pullrequests/${id}`);
+    expect(reads).not.toContain("test-repo/pullrequests/13");
+    expect(context.prs.map((pr: { id: number }) => pr.id)).toEqual([...ids, 13]);
+    const separate = JSON.parse(await storyContext.storyContext(t.ctx, { id: ID, repos, json: true }));
+    expect(context.prs).toEqual(separate.prs);
+    expect(context.files).toEqual(separate.files);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("searches both organizations even when each artifact matches a known repository", async () => {
+    const t = pair([link(second, 13), link(first, 12)]);
+    changeRemote(t, "https://dev.azure.com/other-org/test-project/_git/other-repo");
+    expect(await t.run(["--context", ...flags])).toBe(0);
+    expect(t.paths()).toHaveLength(8);
+    expect(t.calls.some(c => c.url.includes("/other-org/test-project/_apis/git/repositories/other-repo/pullrequests/12?"))).toBe(true);
+    expect(t.paths()).toContain("test-repo/pullrequests/13");
+    expect(JSON.parse(t.lines[0]).context.prs.map((pr: { id: number }) => pr.id)).toEqual([12, 13]);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("does not mix titles or file scores for the same PR number in two organizations", async () => {
+    const t = pair([link(second, 13), link(first, 12)], [
+      { match: /(?:other-repo\/pullrequests\/12|test-repo\/pullrequests\/13)(?:\/|\?)/, respond: c => {
+        const path = new URL(c.url).pathname;
+        if (path.endsWith("/iterations")) return { body: { value: [{ id: 2 }] } };
+        if (path.endsWith("/changes")) return { body: { changeEntries: [{ item: { path: "/README.md" } }] } };
+        const other = path.includes("/other-repo/");
+        return { body: { pullRequestId: other ? 12 : 13, title: "Unrelated", status: "active",
+          repository: { id: other ? second : first, project: { id: project } } } };
+      } },
+    ]);
+    changeRemote(t, "https://dev.azure.com/other-org/test-project/_git/other-repo");
+    expect(await t.run(["--context", ...flags])).toBe(0);
+    const { context } = JSON.parse(t.lines[0]);
+    expect(context.prs.map((pr: { title: string }) => pr.title)).toEqual(["Change 12", "Change 13"]);
+    expect(context.files).toContainEqual(expect.objectContaining({ repo: repos[1], path: "README.md", reason: "touched by PR !13" }));
+    expect(context.files).not.toContainEqual(expect.objectContaining({ repo: repos[0], path: "README.md", reason: expect.stringContaining("PR !13") }));
+    const separate = JSON.parse(await storyContext.storyContext(t.ctx, { id: ID, repos, json: true }));
+    expect(context.prs).toEqual(separate.prs);
+    expect(context.files).toEqual(separate.files);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("does not choose between two checkouts reporting the same repository ID", async () => {
+    const t = pair([link(first, 12)], [], first);
+    expect(await t.run(["--context", ...flags])).toBe(0);
+    expect(t.paths()).toHaveLength(4);
+    expect(t.paths()).toContain("other-repo/pullrequests/12");
+    // Both branches point at the same artifact, so only one link is added.
+    expect(t.writes()).toHaveLength(2);
+  });
+
+  it("tries the other repository on denied, mismatched or incomplete reads without repeating any request", async () => {
+    const t = pair([link(second, 12), link(first, 13), link(second, 14), link(second, 15)], [
+      { match: /other-repo\/pullrequests\/12\?/, respond: () => ({ status: 403 }) },
+      { match: /test-repo\/pullrequests\/13\?/, respond: () => ({ body: { pullRequestId: 99, title: "Wrong PR" } }) },
+      { match: /other-repo\/pullrequests\/14\?/, respond: () => ({ body: {
+        pullRequestId: 14, repository: { id: second, project: { id: project } },
+      } }) },
+      { match: /other-repo\/pullrequests\/14\/iterations\?/, respond: () => ({ status: 403 }) },
+      { match: /other-repo\/pullrequests\/15\?/, respond: () => ({ body: {
+        pullRequestId: 15, title: "Change 15", status: "completed", repository: { id: second },
+      } }) },
+    ]);
+    expect(await t.run(["--work", ...flags])).toBe(0);
+    expect(t.paths()).toHaveLength(17);
+    expect(new Set(t.paths()).size).toBe(17);
+    expect(t.paths()).toContain("test-repo/pullrequests/15");
+    expect(JSON.parse(t.lines[0]).context.prs.map((pr: { title: string }) => pr.title))
+      .toEqual(["Change 12", "Change 14", "Change 13", "Change 15"]);
+    expect(t.storyReads()).toHaveLength(1);
+    expect(t.writes()).toHaveLength(3);
+  });
+});
 
 describe("resuming local story work", () => {
   const branch = "feature/731-local";

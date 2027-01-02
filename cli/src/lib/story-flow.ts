@@ -343,7 +343,9 @@ export async function startStory(ctx: Ctx, o: StartOpts): Promise<string> {
         ...raw,
         fields: { ...raw.fields, "System.State": !dry && moves && active ? active : wi.state },
         relations: dry ? originalRelations : wi.relations,
-      }, { id: o.id, root, client: mainClient, storyClient: itemClient(mainClient, wi), team, dirs: repos });
+      }, { id: o.id, root, client: mainClient, storyClient: itemClient(mainClient, wi), team, dirs: repos,
+        // Already resolved before linking each branch, in the same order as repos.
+        repoInfos: repos.length > 1 ? await Promise.all(infos) : undefined });
       if (o.work && !dry) details.context.work = localWorkHints(root, team, single ? results[0] : undefined);
       extra = { context: { ...details.context, description: details.description, prLanguage: details.language } };
       if (!o.json) lines.push("", dry ? "Current story context (read-only):" : "Implementation context:", formatStoryContext(details, { branches: dry ? [] : results.map((r) => String(r.branch)) }));
