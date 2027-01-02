@@ -133,7 +133,8 @@ export async function publishedRefs(t: Target, plan: Plan, api: Online) {
     fingerprintRefs(plan.refs), Object.keys(plan.overrides ?? {}).sort()]));
 }
 
-export function review(ctx: Ctx, t: Target, plan: Plan, fingerprint?: string) {
+// A worker carries noFetch on its run. A preview supplies it separately.
+export function review(ctx: Ctx, t: Target, plan: Plan & { noFetch?: boolean }, fingerprint?: string, noFetch = plan.noFetch) {
   if (!fingerprint && (plan.issues.length || !plan.fingerprint)) return;
   const file = reviewPath(ctx, t, plan.yaml!);
   const old = read<{ fingerprint: string; dependencies: Record<string, string> }>(file);
@@ -145,7 +146,7 @@ export function review(ctx: Ctx, t: Target, plan: Plan, fingerprint?: string) {
   } else if (old?.fingerprint !== plan.fingerprint || !plan.fingerprint) {
     const change = old ? "Shared code or pipeline inputs changed" : "First use of this pipeline";
     const arg = (plan.yaml === entry ? "" : ` --yaml "${plan.yaml}"`) + (plan.targetBranch ? ` --target-branch "${plan.targetBranch}"` : "") +
-      Object.entries(plan.overrides ?? {}).map(([alias, branch]) => ` --repo-ref ${alias}=${branch}`).join("");
+      Object.entries(plan.overrides ?? {}).map(([alias, branch]) => ` --repo-ref ${alias}=${branch}`).join("") + (noFetch ? " --no-fetch" : "");
     plan.reviewRequired = true;
     plan.issues.push(`${change}. Review all task bindings, imports and dependency revisions before running dpek deploy accept${arg} --fingerprint ${plan.fingerprint} --expect-snapshot ${plan.snapshot}`);
   }
@@ -192,7 +193,7 @@ export async function preview(ctx: Ctx, t: Target, rev: Revision, options: {
     if (options.remote) await remotePreview(ctx, t, rev, plan, options.definition);
     else {
       const prepared = inspectSources(ctx, t, rev, dir, plan, !options.noFetch, "preview");
-      review(ctx, t, plan, options.accept);
+      review(ctx, t, plan, options.accept, options.noFetch);
       if (options.doctor) {
         const r = runtime(ctx.env, dir);
         plan.notes.push(`Git and Python ${r.version} found. PowerShell ${r.shell ? "available" : "not on PATH"} (known inline tasks use local adapters).`);

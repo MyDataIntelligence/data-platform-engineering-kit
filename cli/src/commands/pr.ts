@@ -5,7 +5,7 @@ import { DpekError } from "../lib/errors.js";
 import { setHint } from "../lib/allRepos.js";
 import { createPr, prSummaryAfterWrite, updatePr } from "../lib/pr.js";
 import { parsePrRef } from "../lib/prRef.js";
-import { begin, pushFlags, withRun } from "../lib/deploy/push.js";
+import { begin, pushFlags, singlePushOptions, withRun } from "../lib/deploy/push.js";
 import { freshRefSha, freshBranchRef, originSha } from "../lib/git.js";
 import { run as runChanges } from "./pr-changes.js";
 import { parsePrArgs as parse, singleEvidenceOptions } from "../lib/prArgs.js";
@@ -77,7 +77,7 @@ export const PR_USAGE = [
 ].join("\n");
 
 export function parseCreateArgs(rest: string[]) {
-  const { values: v, positionals } = parse(rest, {
+  const { values: v, positionals, tokens } = parse(rest, {
     ...pushFlags,
     title: { type: "string" },
     "summary-text": { type: "string" },
@@ -96,6 +96,7 @@ export function parseCreateArgs(rest: string[]) {
   });
   if (positionals.length) throw new DpekError("unexpected argument to pr create. Use --title for a title and omit a flag to leave it off");
   if (v.draft && v.anyway) throw new DpekError("choose either --draft or --anyway");
+  singlePushOptions(tokens);
   return v;
 }
 

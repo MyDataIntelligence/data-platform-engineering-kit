@@ -70,6 +70,8 @@ dpek pipeline refs --file cicd/ci_pipeline.yaml --preview --definition 12 --set 
 dpek pipeline run --name 12 --branch feature/example --repo-ref shared=feature/example --expect-refs "$SERVER_HASH"
 ```
 
+Use `dpek pipeline run-again --run 123 --plan` to inspect a previous run. A manual `pipeline run` rejects `--plan` and `--set` before it contacts the service. In the example above, `--set` belongs to the branch preview. The manual run uses `--repo-ref` with `--expect-refs` after you have reviewed the selected branches and approved the run.
+
 To follow a new online job in the deployment panel for the current branch, preview `dpek deploy --dry-run --remote --definition 12 --yaml cicd/ci_pipeline.yaml --json`. Only after inspection, repeat with `--expect-snapshot "$SNAPSHOT"` in place of `--dry-run`. If you previewed an override, repeat `--repo-ref` and pass the plan's `--expect-refs` value too. Use one start route per run.
 
 ### Change the saved YAML
