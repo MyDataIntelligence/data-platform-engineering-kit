@@ -21,6 +21,12 @@ describe("test changed --require-pass evidence", () => {
     expect(passingSummary(text)).toEqual({ passed: 3, skipped: 1 });
   });
 
+  it("keeps Vitest totals when the known Vite CJS deprecation warning follows on stderr", () => {
+    const warning = "The CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.";
+    const output = `Test Files  10 passed (10)\n      Tests  136 passed (136)\n   Start at  16:56:28\n   Duration  2.97s\n\n${warning}\n`;
+    expect(passingSummary(output, warning)).toEqual({ passed: 136, skipped: 0 });
+  });
+
   it.each([
     "", "0", "7 passed", "preflight: 3 passed in 1.0s", "Tests 3 passed (4)",
     "Ran 2 tests in 0.04s\n\nOK (skipped=2)", "Ran 2 tests in 0.04s\n\nOK (skipped=3)",

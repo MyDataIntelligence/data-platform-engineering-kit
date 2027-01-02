@@ -57,6 +57,7 @@ export interface Plan {
   repo: string;
   branch: string;
   workspace: string;
+  skipLakehouses?: string[];
   workspaceId?: string;
   snapshot: string;
   baseline?: string;
@@ -170,6 +171,9 @@ export function inside(root: string, ...parts: string[]): string {
 export function eligible(root: string, branch: string): boolean {
   return /^feature\/.+/.test(branch) && existsSync(join(root, entry));
 }
+function getFeatureWorkspaceName(repo: string, branch: string): string {
+  return `${repo} ${branch.split("/").at(-1)!}`;
+}
 export function localTarget(cwd: string, plannedBranch?: string): Target {
   const folders = gitFolders(cwd);
   const root = folders?.root ?? repoRoot(cwd);
@@ -182,8 +186,7 @@ export function localTarget(cwd: string, plannedBranch?: string): Target {
   const repo = safeName(remote.repo);
   safeName(remote.project);
   safeName(remote.org);
-  const label = branch.split("/").at(-1)!;
-  const workspace = `Fabric ${repo} ${label}`;
+  const workspace = getFeatureWorkspaceName(repo, branch);
   const head = freshRefSha(root, "HEAD");
   if (!head || !sha.test(head)) fail("A deployment requires a committed Git base.");
   return { root: realpathSync(root), repo, remote, branch, head, team, workspace,
@@ -193,7 +196,7 @@ export function localTarget(cwd: string, plannedBranch?: string): Target {
 export function guardTarget(t: Target): void {
   const label = t.branch.split("/").at(-1)!;
   if (!/^feature\/.+/.test(t.branch) || !/^[\p{L}\d_][\p{L}\d_.-]*$/u.test(label) || /^(?:tst|test|test-cd|staging|stage|main|master|dev|shared|release|hotfix)$/i.test(label) ||
-    t.workspace !== `Fabric ${t.repo} ${label}` || inferEnv(t.workspace) !== "dev" || isProtected(t.team, t.branch, t.root))
+    t.workspace !== getFeatureWorkspaceName(t.repo, t.branch) || inferEnv(t.workspace) !== "dev" || isProtected(t.team, t.branch, t.root))
     fail(`Refusing ${t.workspace}. Choose your own feature branch.`);
   refuseNeverTouch(t.workspace);
   const excluded = (t.team.preflight as { apply?: { refuseWorkspaces?: string[] } } | undefined)?.apply?.refuseWorkspaces;

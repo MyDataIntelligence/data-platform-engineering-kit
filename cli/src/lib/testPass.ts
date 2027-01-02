@@ -1,6 +1,6 @@
 import { completePass, countsOf, type LocalRun } from "./localTests.js";
 
-const DEPRECATION = /^(?:(?:[A-Za-z]:)?[\w./\\-]+\.py:[1-9]\d*: |\(node:\d+\) (?:\[DEP\d+\] )?)?DeprecationWarning: [\w][\w .,'"/()-]{0,255}$/;
+const DEPRECATION = /^(?:(?:(?:[A-Za-z]:)?[\w./\\-]+\.py:[1-9]\d*: |\(node:\d+\) (?:\[DEP\d+\] )?)?DeprecationWarning: [\w][\w .,'"/()-]{0,255}|The CJS build of Vite's Node API is deprecated\. See https:\/\/vite\.dev\/guide\/troubleshooting\.html#vite-cjs-node-api-deprecated for more details\.)$/;
 const OUTCOME = /\b(?:fail(?:ed|ing|ures?)?|errors?|pass(?:ed)?|skip(?:ped)?|tests?|incomplete|cancelled|aborted|interrupted|exception|timeout|fatal)\b/i;
 
 /** A runner's final totals, independent of the looser counts used for display. Unknown formats fail closed. */
@@ -33,7 +33,7 @@ export function passingSummary(output: string, stderr?: string): { passed: numbe
     return valid(counts.passed ?? 0, counts.skipped ?? 0);
   }
   // Only ignore one isolated stderr warning, after checking the full output for failures and competing totals.
-  const warning = !!stderr && last === stderr.trim() && output.endsWith("\n" + stderr) && DEPRECATION.test(last) && !OUTCOME.test(last);
+  const warning = !!stderr && last === stderr.trim() && output.trimEnd().endsWith("\n" + stderr.trim()) && DEPRECATION.test(last) && !OUTCOME.test(last);
   if (warning) lines.pop();
   // pytest, Vitest and Jest. Check the reported total when the runner gives one.
   const pytest = /^(?:=+ )?(\d+ (?:passed|skipped|warnings?)(?:, \d+ (?:passed|skipped|warnings?))*) in \d+(?:\.\d+)?s(?: \([\d:]+\))?(?: =+)?$/.exec(lines.at(-1) ?? "");

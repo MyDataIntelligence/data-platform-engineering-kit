@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/router.js";
 import { parseRemote } from "../src/lib/ado.js";
-import { bindPrPushTarget, checkPrPushTarget } from "../src/lib/prPushTarget.js";
+import { bindOrigin, bindPrPushTarget, checkPrPushTarget } from "../src/lib/prPushTarget.js";
 import { observeSpawns } from "../src/lib/proc.js";
 import { ctxFor, fakeFetch, makeRepo, sh, tmp, write } from "./helpers.js";
 
@@ -206,5 +206,28 @@ describe("read-only transport snapshots", () => {
     expect(bound.local).toBe(false);
     expect(() => checkPrPushTarget(dir, bound)).not.toThrow();
     expect(parseRemote(https)).not.toEqual(parseRemote(ssh.replace(/fixture-repo$/, "different-repo")));
+  });
+
+  it("verifies matching GitHub fetch and push origins for commit-only publication", () => {
+    const { dir } = makeRepo();
+    sh(dir, ["config", "remote.origin.url", "https://github.com/MyDataIntelligence/data-platform-engineering-kit.git"]);
+    sh(dir, ["config", "remote.origin.pushurl", "git@github.com:MyDataIntelligence/data-platform-engineering-kit.git"]);
+    expect(bindOrigin(dir)).toMatchObject({ push: "git@github.com:MyDataIntelligence/data-platform-engineering-kit.git", local: false });
+    expect(() => checkPrPushTarget(dir, bindOrigin(dir))).not.toThrow();
+    sh(dir, ["config", "remote.origin.pushurl", "git@github.com:another-owner/data-platform-engineering-kit.git"]);
+    expect(() => bindOrigin(dir)).toThrow(/Cannot verify the origin repository/);
+  });
+
+  it.each([
+    "http://github.com/owner/repo.git",
+    "https://token@github.com/owner/repo.git",
+    "https://github.com/owner/repo.git?redirect=other",
+    "git@github.com:other-owner/repo.git",
+    "git@github.com:owner/other-repo.git",
+  ])("rejects unsafe or mismatched GitHub origin %s", url => {
+    const { dir } = makeRepo();
+    sh(dir, ["config", "remote.origin.url", "https://github.com/owner/repo.git"]);
+    sh(dir, ["config", "remote.origin.pushurl", url]);
+    expect(() => bindOrigin(dir)).toThrow(/Cannot verify the origin repository/);
   });
 });

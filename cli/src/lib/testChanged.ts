@@ -5,7 +5,7 @@ import { switchedOffIn, switchedOffInDiff, switchedOffNote } from "./testGuard.j
 import { spawnSync, withoutShell } from "./proc.js";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { basename, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
@@ -344,12 +344,17 @@ export function planTests(
   // a changed file whose only tests were dropped: said like any file without a test ("no test touched")
   for (const f of changedFiles) if (!unmapped.includes(f) && [...found].some(([, s]) => s.has(f)) && !tests.some((t) => t.for.includes(f))) unmapped.push(f);
   // a JS test written for node's own runner (node:test) runs with `node --test`, never with vitest
-  return { tests, unmapped, wide, commands: commandsFor(tests.flatMap((t) => t.only ?? [t.file]), cfg.command, (f) => /['"]node:test['"]/.test(read(f))) };
+  return { tests, unmapped, wide, commands: commandsFor(tests.flatMap((t) => t.only ?? [t.file]), cfg.command, (f) => usesNodeTestRunner(read(f)), root) };
 }
 
 const q = (p: string) => (/[\s"']/.test(p) ? `"${p.replace(/"/g, '\\"')}"` : p);
 
-export function commandsFor(files: string[], template?: string, nodeTest: (file: string) => boolean = () => false): string[] {
+export function usesNodeTestRunner(source: string): boolean {
+  return /^\s*import\s+(?:(?:[\w$*{},\s]+?)\s+from\s+)?["']node:test["']\s*;?\s*$/m.test(source) ||
+    /^\s*(?:const|let|var)\s+[\w$,{*}\s]+\s*=\s*require\(\s*["']node:test["']\s*\)\s*;?\s*$/m.test(source);
+}
+
+export function commandsFor(files: string[], template?: string, nodeTest: (file: string) => boolean = () => false, root = process.cwd()): string[] {
   if (!files.length) return [];
   if (template) return [template.replace(/\{tests\}/g, files.map(q).join(" "))];
   // a pytest node id (tests/test_a.py::test_x) is a Python test too
@@ -357,7 +362,31 @@ export function commandsFor(files: string[], template?: string, nodeTest: (file:
   const py = files.filter(isPy);
   const node = files.filter((f) => !isPy(f) && nodeTest(f));
   const js = files.filter((f) => !isPy(f) && !node.includes(f));
-  return [...(py.length ? [`python -m pytest ${py.map(q).join(" ")}`] : []), ...(node.length ? [`node --test ${node.map(q).join(" ")}`] : []), ...(js.length ? [`npx vitest run ${js.map(q).join(" ")}`] : [])];
+  const groups = new Map<string, string[]>();
+  for (const file of js) {
+    const packageRoot = resolveVitestPackage(root, file);
+    groups.set(packageRoot, [...(groups.get(packageRoot) ?? []), file]);
+  }
+  const vitest = [...groups].map(([packageRoot, selected]) => {
+    const files = selected.map(file => packageRoot ? file.replace(/\\/g, "/").slice(packageRoot.length + 1) : file);
+    const prefix = packageRoot ? `cd ${q(packageRoot)} && ` : "";
+    const config = packageRoot ? "--config vitest.config.ts " : "";
+    return `${prefix}npx vitest run ${packageRoot ? "--minWorkers=1 " : ""}${config}${files.map(q).join(" ")}`;
+  });
+  return [...(py.length ? [`python -m pytest ${py.map(q).join(" ")}`] : []), ...(node.length ? [`node --test ${node.map(q).join(" ")}`] : []), ...vitest];
+}
+
+/** Use the nearest package-local Vitest config so monorepo tests inherit their real timeouts and setup. */
+function resolveVitestPackage(root: string, file: string): string {
+  const normalized = file.replace(/\\/g, "/").replace(/^\.\//, "");
+  const parts = normalized.split("/").slice(0, -1);
+  let selected = "";
+  for (let index = 1; index <= parts.length; index++) {
+    const candidate = parts.slice(0, index).join("/");
+    if (["vitest.config.ts", "vitest.config.mts", "vitest.config.js", "vitest.config.mjs"].some(name => existsSync(join(root, candidate, name))))
+      selected = candidate;
+  }
+  return selected;
 }
 
 /** Test runners a repository's own pre-commit hook starts: dpek commit triggers it, so the agent does not run them again. */
@@ -659,7 +688,7 @@ function selectAndRun(ctx: Ctx, o: TestChangedOpts, runner: (cmd: string, cwd: s
   const plan = skippedHere.length
     ? (() => {
         const tests = planned.tests.filter((t) => !skippedHere.some((s) => s.file === t.file));
-        return { ...planned, tests, commands: commandsFor(tests.flatMap((t) => t.only ?? [t.file]), cfg.command, (f) => /['"]node:test['"]/.test(readSome(root, f))) };
+        return { ...planned, tests, commands: commandsFor(tests.flatMap((t) => t.only ?? [t.file]), cfg.command, (f) => usesNodeTestRunner(readSome(root, f)), root) };
       })()
     : planned;
   const skipLine = skippedHere.length ? `skipped on this PC (dpek test skip-here; the pipeline runs them): ${skippedHere.map((x) => `${x.file} (${x.rule.reason || x.rule.pattern})`).join(", ")}` : "";

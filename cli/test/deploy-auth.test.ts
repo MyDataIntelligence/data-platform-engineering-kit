@@ -15,9 +15,13 @@ function setup(env: string[] = []) {
     repositoryName: t.repo, branchName: t.branch, directoryName: "/" };
   const connected = { gitConnectionState: "ConnectedAndInitialized", gitProviderDetails };
   const visible = [row];
-  const services = Object.entries(connections).map(([key, name]) =>
-    ({ displayName: `${name}_connection_${t.repo}_test`, type: "Connection", id: randomUUID(), key }));
-  const assets = Object.entries(items).map(([key, displayName]) => ({
+  // Fabric lists physical resources once, even when multiple pipeline variables refer to them.
+  const services = [...new Set(Object.values(connections))].map(role => ({
+    displayName: role.startsWith("sql_") ? `sql_lh_conn_${t.repo}_sample_${role.slice(4)}`
+      : `${role}_${role === "notebook" ? "connection" : "conn"}_${t.repo}_test`,
+    type: "Connection", id: randomUUID(), role,
+  }));
+  const assets = Object.entries(items).filter(([key]) => !key.startsWith("LAKEHOUSE_")).map(([key, displayName]) => ({
     displayName, type: key.startsWith("PL_") ? "DataPipeline" : key.endsWith("_FOLDER_ID") ? "Folder" : "Lakehouse",
     id: randomUUID(), key,
   }));
@@ -55,10 +59,15 @@ describe("personal Fabric connection and identity checks", () => {
     expect(await w.verify()).toBe(f.row.id);
     expect(f.requested).toEqual([RESOURCES.fabric, RESOURCES.storage]);
     expect(f.api.calls.some(c => c.url.includes("continuationToken=pg2"))).toBe(true);
-    const ids = { WORKSPACE_ID: w.id!, ...Object.fromEntries([...f.services, ...f.assets].map(r => [r.key, r.id])) };
+    const ids = { WORKSPACE_ID: w.id!,
+      ...Object.fromEntries(Object.entries(connections).map(([key, role]) => [key, f.services.find(s => s.role === role)!.id])),
+      ...Object.fromEntries(Object.entries(items).map(([key, name]) => [key, f.assets.find(a => a.displayName === name)!.id])),
+    };
     await w.verifyIds(ids);
     await expect(w.verifyIds({ ...ids, WORKSPACE_ID: randomUUID() })).rejects.toThrow(/workspace ID/);
     await expect(w.verifyIds({ ...ids, DBT_CONNECTION_ID: randomUUID() })).rejects.toThrow(/does not match/);
+    await expect(w.verifyIds({ ...ids, PIPELINE_CONNECTION_ID: randomUUID() })).rejects.toThrow(/does not match/);
+    await expect(w.verifyIds({ ...ids, LAKEHOUSE_RAW_ID: randomUUID() })).rejects.toThrow(/inconsistent/);
     const moved = f.assets.at(-1)!;
     moved.id = randomUUID();
     await expect(w.verifyIds(ids)).rejects.toThrow(/inconsistent/);
@@ -96,7 +105,7 @@ describe("personal Fabric connection and identity checks", () => {
 
   it.each(Object.keys(connections))("requires exactly one matching %s across all pages", async key => {
     const f = setup([key]);
-    const index = f.services.findIndex(s => s.key === key);
+    const index = f.services.findIndex(s => s.role === connections[key]);
     const [wanted] = f.services.splice(index, 1);
     await expect(f.create().verify()).rejects.toThrow(/visible/);
     f.services.push(wanted);

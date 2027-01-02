@@ -62,7 +62,7 @@ export function inspectSources(ctx: Ctx, t: Target, rev: Revision, dir: string, 
   plan.kind = "cd";
   const ops = actions(plan, job);
   checkBindings(job, plan, ops);
-  plan.fingerprint = hash(JSON.stringify(["deploy-v1", job.digest, plan.steps.map(s => [s.fingerprint, s.level])]));
+  plan.fingerprint = hash(JSON.stringify(["deploy-v2", job.digest, plan.skipLakehouses ?? [], plan.steps.map(s => [s.fingerprint, s.level])]));
   plan.notes.push("Local runs target the existing Git-linked feature workspace. Provisioning, branch policies, governance, shared stages and pipeline artifacts stay online.",
     "Review the shared code, imports, packages and task bindings. Python runs with your OS permissions. No service connection or job token is copied.");
   if (ops.some(a => a.op === "create")) plan.notes.push("The feature generator runs with event delivery disabled. Event credentials are never requested.");
@@ -167,7 +167,7 @@ export function assertReady(plan: Plan) {
 export async function verify(ctx: Ctx, t: Target, rev: Revision, plan: Plan, prepared: Prepared, definition?: number): Promise<Live> {
   const api = new Online(ctx, t);
   const pipeline = plan.pipeline = await api.resolve(definition, plan.yaml);
-  const workspace = new Workspace(ctx, t, prepared.actions);
+  const workspace = new Workspace(ctx, t, prepared.actions, prepared.job.skipLakehouses);
   const id = await workspace.verify();
   if (plan.workspaceId && id !== plan.workspaceId) fail("The workspace ID changed after verification.");
   plan.workspaceId = id;
@@ -191,9 +191,13 @@ export async function remotePreview(ctx: Ctx, t: Target, rev: Revision, plan: Pl
 }
 
 export async function preview(ctx: Ctx, t: Target, rev: Revision, options: {
-  doctor?: boolean; noFetch?: boolean; definition?: number; accept?: string; remote?: boolean; yaml?: string; targetBranch?: string; overrides?: Record<string, string>;
+  doctor?: boolean; noFetch?: boolean; definition?: number; accept?: string; remote?: boolean; yaml?: string; targetBranch?: string; overrides?: Record<string, string>; skipLakehouses?: string[];
 } = {}) {
   const plan = newPlan(t, rev, options.yaml);
+  const skipLakehouses = [...new Set((options.skipLakehouses ?? []).map(name => name.trim().toLowerCase()))].sort();
+  if (skipLakehouses.some(name => !/^[a-z][a-z0-9_-]*$/.test(name))) fail("Use simple Lakehouse names with --skip-lakehouse.");
+  plan.skipLakehouses = skipLakehouses.length ? skipLakehouses : undefined;
+  if (skipLakehouses.length) plan.notes.push(`Explicitly skip Lakehouse item(s) and their dependent ID bindings: ${skipLakehouses.join(", ")}.`);
   plan.targetBranch = options.targetBranch;
   plan.overrides = options.overrides;
   const dir = temp(t.root);

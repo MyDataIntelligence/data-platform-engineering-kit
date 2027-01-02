@@ -2,7 +2,7 @@ import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { main } from "../src/router.js";
-import { commandsFor, missingModuleErrors, planTests, pushTestsAlreadyGreen, testChanged } from "../src/lib/testChanged.js";
+import { commandsFor, missingModuleErrors, planTests, pushTestsAlreadyGreen, testChanged, usesNodeTestRunner } from "../src/lib/testChanged.js";
 import { localRuns, recordLocalRun } from "../src/lib/localTests.js";
 import { skipFor } from "../src/lib/testSkipHere.js";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
@@ -90,6 +90,23 @@ describe("planTests heuristics", () => {
   it("quotes paths with spaces", () => {
     expect(commandsFor(["tests/my tests/test_a.py"])).toEqual(['python -m pytest "tests/my tests/test_a.py"']);
     expect(commandsFor([])).toEqual([]);
+  });
+
+  it("runs monorepo Vitest selections from the nearest package config", () => {
+    const { dir } = makeRepo();
+    write(dir, "cli/vitest.config.ts", "export default {}\n");
+    write(dir, "vscode/vitest.config.ts", "export default {}\n");
+    expect(commandsFor(["cli/test/deploy.test.ts", "vscode/test/model.test.ts"], undefined, () => false, dir)).toEqual([
+      "cd cli && npx vitest run --minWorkers=1 --config vitest.config.ts test/deploy.test.ts",
+      "cd vscode && npx vitest run --minWorkers=1 --config vitest.config.ts test/model.test.ts",
+    ]);
+  });
+
+  it("does not mistake a fixture string for a node:test import", () => {
+    const source = `import { it } from "vitest";\nconst example = 'import test from "node:test";';\n`;
+    expect(usesNodeTestRunner(source)).toBe(false);
+    expect(usesNodeTestRunner('import test from "node:test";\n')).toBe(true);
+    expect(usesNodeTestRunner('const { test } = require("node:test");\n')).toBe(true);
   });
 });
 

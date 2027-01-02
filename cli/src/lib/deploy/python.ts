@@ -3,37 +3,51 @@ import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { runCommand } from "../preflight/exec.js";
 import { masker, readLine, type StepLog } from "../preflight/vso.js";
 import { artifactDir, bind, checkSize, outputs } from "./bindings.js";
-import { clean, fail, inside, type Step } from "./model.js";
+import { clean, fail, inside, uuid, type Step } from "./model.js";
 import type { Action } from "./operations.js";
 import type { Job, Vars } from "./pipeline.js";
 import { systemEnv } from "./runtime.js";
 import type { Workspace } from "./workspace.js";
+import { verifySnapshotWheel } from "./wheel.js";
 
 /** Defence in depth for reviewed scripts, not a sandbox. Only the shared checkout and
  * the declared helper path are import roots. No inherited job token or Azure client credentials. */
 const launch = String.raw`
-import http.client, os, runpy, sys, urllib.parse
+import http.client, os, re, runpy, sys, urllib.parse
 _, shared, level, op, workspace, script, *args = sys.argv
 sys.argv = [script, *args]
-allowed = {"api.fabric.microsoft.com", "onelake.dfs.fabric.microsoft.com", "onelake.blob.fabric.microsoft.com"}
+onelake_hosts = {"onelake.dfs.fabric.microsoft.com", "onelake.blob.fabric.microsoft.com"}
+table_host = "onelake.table.fabric.microsoft.com"
+if op == "create_ddl_pipeline_artifacts.py" and level == "read":
+    onelake_hosts.add(table_host)
+def is_workspace_host(host):
+    return host == "api.fabric.microsoft.com" or (op == "publish_all_items.py" and (
+        host == "api.powerbi.com" or re.fullmatch(r"wabi-[a-z0-9-]+-redirect\.analysis\.windows\.net", host)))
+def deny_request(reason):
+    print("DPEK: PermissionError: " + reason, file=sys.stderr, flush=True)
+    raise PermissionError(reason)
 def audit(event, args):
     if event in ("socket.connect", "socket.getaddrinfo", "http.client.connect") and level == "local":
         raise PermissionError("Network disabled for local deployment checks")
-    if event == "socket.getaddrinfo" and str(args[0]).lower() not in allowed:
-        raise PermissionError("Only Fabric and OneLake endpoints are allowed")
+    if event == "socket.getaddrinfo":
+        host = str(args[0]).lower()
+        if host not in onelake_hosts and not is_workspace_host(host):
+            deny_request("Unrecognised deployment endpoint")
 sys.addaudithook(audit)
 original = http.client.HTTPConnection.putrequest
 def send(self, method, url, *args, **kwargs):
     host = self.host.lower()
-    if host not in allowed or self.port != 443:
-        raise PermissionError("Unrecognised deployment endpoint")
+    if self.port != 443 or (host not in onelake_hosts and not is_workspace_host(host)):
+        deny_request("Unrecognised deployment endpoint")
     path = urllib.parse.unquote(urllib.parse.urlsplit(url).path)
     if ".." in path.split("/") or "\\" in path:
-        raise PermissionError("Invalid request path")
+        deny_request("Invalid request path")
+    if host == table_host and (method != "GET" or not workspace or not path.startswith("/delta/" + workspace + "/")):
+        deny_request("OneLake table metadata reads require the verified feature workspace")
     if method.upper() not in ("GET", "HEAD", "OPTIONS"):
-        prefix = ("/v1/workspaces/" if host == "api.fabric.microsoft.com" else "/") + workspace + "/"
+        prefix = ("/" if host in onelake_hosts else "/v1/workspaces/") + workspace + "/"
         if level != "apply" or not workspace or not path.startswith(prefix) or path[len(prefix):].lower().startswith(("git/", "roleassignments", "assign", "unassign")):
-            raise PermissionError("Write outside the verified feature workspace")
+            deny_request("Write outside the verified feature workspace")
     return original(self, method, url, *args, **kwargs)
 http.client.HTTPConnection.putrequest = send
 sys.path.insert(0, shared)
@@ -54,6 +68,43 @@ if op == "create_update_ddl.py":
             raise RuntimeError("The Livy response belongs to a different batch. Check the submitted job before retrying.")
         return result
     livy_batch.get_livy_batch = checked_get
+if op == "publish_all_items.py":
+    # fabric-cicd reads its workspace API root at import time and defaults to Power BI.
+    os.environ["DEFAULT_API_ROOT_URL"] = "https://api.fabric.microsoft.com"
+    # fabric-cicd retries transport failures without reporting their cause. Never print request data.
+    import importlib.util
+    if importlib.util.find_spec("requests"):
+        import requests
+        original_send = requests.Session.send
+        def send_with_diagnostics(*args, **kwargs):
+            try:
+                return original_send(*args, **kwargs)
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
+                chain = []
+                cause = error
+                while cause is not None and len(chain) < 10:
+                    chain.append(type(cause).__name__)
+                    cause = cause.__cause__ or cause.__context__
+                print("DPEK: HTTP failure: " + " -> ".join(chain), file=sys.stderr, flush=True)
+                raise
+        requests.Session.send = send_with_diagnostics
+if op == "publish_all_items.py" and os.environ.get("DPEK_LOCAL_SKIP_LAKEHOUSES"):
+    import fabric_cicd, re
+    skipped = [name.strip().lower() for name in os.environ["DPEK_LOCAL_SKIP_LAKEHOUSES"].split(",") if name.strip()]
+    original_publish = fabric_cicd.publish_all_items
+    def publish_excluding_lakehouses(workspace, *args, **kwargs):
+        scoped = workspace.repository_items
+        for name in skipped:
+            matches = [(kind.lower(), item.lower().removesuffix(".lakehouse")) for kind, entries in scoped.items() for item in entries
+                       if item.lower().removesuffix(".lakehouse") == name]
+            if matches != [("lakehouse", name)]:
+                raise PermissionError("Skipped Lakehouse item is ambiguous or missing from the pinned repository")
+        patterns = [kwargs.get("item_name_exclude_regex"), *("(?i:^" + re.escape(name) + r"(?:\.Lakehouse)?$)" for name in skipped)]
+        patterns = [pattern for pattern in patterns if pattern]
+        kwargs["item_name_exclude_regex"] = "(?:" + ")|(?:".join(patterns) + ")"
+        print("DPEK: preserving skipped Lakehouse item(s): " + ", ".join(skipped))
+        return original_publish(workspace, *args, **kwargs)
+    fabric_cicd.publish_all_items = publish_excluding_lakehouses
 runpy.run_path(script, run_name="__main__")
 `;
 
@@ -67,7 +118,7 @@ export function verifyArtifacts(job: Job, vars: Vars) {
     let payload;
     try { payload = JSON.parse(readFileSync(file, "utf8")); } catch { fail(`Malformed DDL payload ${name}`); }
     const ids = Object.entries(vars).filter(([k]) => /^(?:LAKEHOUSE_(?:SOURCE|RAW|TRANSFORM|OUTPUT)|LH_ORCHESTRATION)_ID$/.test(k)).map(([, v]) => v);
-    if (!ids.includes(payload.lakehouseId) || targets.has(payload.lakehouseId) || !Array.isArray(payload.ddlOperations)) fail(`Unverified DDL target ${name}`);
+    if (!uuid.test(payload.lakehouseId) || !ids.includes(payload.lakehouseId) || targets.has(payload.lakehouseId) || !Array.isArray(payload.ddlOperations)) fail(`Unverified DDL target ${name}`);
     for (const op of payload.ddlOperations) {
       if (!["create", "alter", "delete"].includes(op.operationType) || !Array.isArray(op.statements) || !op.statements.length ||
         op.statements.some((s: unknown) => typeof s !== "string" || !s.trim())) fail("Unsupported DDL operation");
@@ -153,7 +204,15 @@ export async function checkedPython(job: Job, step: Step, events: Events, file: 
 export async function executePython(env: NodeJS.ProcessEnv, python: string, job: Job, action: Action, events: Events, workspace?: Workspace) {
   const { step, op, script } = action;
   if (!script) fail("Missing reviewed script");
-  const b = bind(job, action, job.vars);
+  if (op === "configure_fabric_environment_libraries.py" || op === "publish_environment_package_to_onelake.py") {
+    verifySnapshotWheel(job);
+    if (op === "publish_environment_package_to_onelake.py") {
+      if (!workspace) fail("No verified source workspace for package upload");
+      await workspace.verifyIds(job.vars);
+    }
+  }
+  const actual = { ...job.vars, ...(workspace?.getConnectionBindings() ?? {}) };
+  const b = bind(job, action, actual);
   const local = systemEnv(env, inside(job.dir, "tmp"));
   local.PATH = dirname(python) + delimiter + local.PATH;
   for (const [k, v] of Object.entries(job.vars)) {
