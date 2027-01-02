@@ -15,7 +15,8 @@ import { AdoHttpError, AdoWriteUncertain, closedPrLine,
   type PullRequest,
 } from "./ado.js";
 import { repoClient, type Ctx, type RepoClient } from "./context.js";
-import { getRequestedPr, isBranchPr, matchesPrRepository, notHereError, prIdIn, prLinkOf, samePrRepositoryIds, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
+import { getRequestedPr, isBranchPr, matchesPrRepository, notHereError, prIdIn, prLinkOf, readPrPair, samePrRepositoryIds, uniqueActiveBranchPr, verifiedBranchPr } from "./prRef.js";
+import { parallelOf } from "./pool.js";
 import { DpekError, PrSelectionError } from "./errors.js";
 import { sonarBeforePublish, type PublicationScan } from "./sonar.js";
 import { trace } from "./trace.js";
@@ -676,6 +677,30 @@ export async function resolvePrForWrite(ctx: Ctx, client: AdoClient, root: strin
   return pr;
 }
 
+/** A branch needs a list before we know which PR to lock. Read the actual details under the lock. */
+async function prToLock(ctx: Ctx, { root, client }: RepoClient, ref: string | undefined, rawDescription: boolean) {
+  const implicit = ref ? undefined : await withLiveReads(() => implicitSelection(client, root));
+  const id = implicit ? implicit.selected.pullRequestId : prIdIn(client, ref!);
+  const detail = async (c: AdoClient, waited: boolean) => {
+    if (!implicit) return resolvePrForWrite(ctx, c, root, ref, rawDescription);
+    // The original PR can still be active even if a second one opened while waiting.
+    if (waited) {
+      const current = await uniqueActiveBranchPr(c, implicit.source);
+      if (!current || current.pullRequestId !== id || current.targetRefName !== implicit.selected.targetRefName ||
+          !samePrRepositoryIds(implicit.selected, current))
+        throw new DpekError(`The PR selection changed while waiting for !${id}. Inspect the branch and pass --pr <number|url>. Nothing written.`);
+    }
+    return resolveImplicitPrForWrite(c, root, rawDescription, implicit);
+  };
+  return { id, detail };
+}
+
+/** Standalone replies with reviewed references share the PR lock with combined evidence updates. */
+export async function withReviewedPr<T>(ctx: Ctx, repo: RepoClient, ref: string | undefined, reply: (pr: PullRequest) => Promise<T>): Promise<T> {
+  const { id, detail } = await prToLock(ctx, repo, ref, false);
+  return withPrWriteLock(ctx.env, repo, id, async waited => reply(await withLiveReads(() => detail(repo.client, waited))));
+}
+
 const testAlias = (heading: string): string | undefined => {
   const name = heading.trim().toLowerCase();
   return name === "tests" ? "testen" : name === "testen" ? "tests" : undefined;
@@ -699,6 +724,12 @@ function testUpdateHeading(request: string, existing: string[], template: string
     if (matches.length === 1) return matches[0];
   }
   return undefined;
+}
+
+/** Keep the same PR lock from the first thread read through the last reply or status write. */
+export interface EvidenceReview {
+  preflight(client: AdoClient, id: number): Promise<unknown>;
+  reply(evidence: string, verify: () => Promise<{ client: AdoClient; pr: PullRequest; checkCheckout: () => void }>): Promise<string>;
 }
 
 /** A push can go to a different remote. Check the actual source on the PR server, including on a retry.
@@ -730,17 +761,34 @@ async function verifiedEvidencePr(client: AdoClient, root: string, pr: PullReque
   if (exact.length !== 1 || !sameCommit(exact[0].objectId)) throw stop("the live PR source does not match HEAD");
   const latest = await withLiveReads(() => getRequestedPr(client, pr.pullRequestId, true));
   check(latest);
-  if (freshBranchRef(root) !== source || freshRefSha(root, "HEAD") !== head)
+  const sameCheckout = () => freshBranchRef(root) === source && freshRefSha(root, "HEAD") === head;
+  if (!sameCheckout())
     throw stop("the local branch or HEAD changed during verification");
+  let confirmed = latest;
   const confirm = (current: PullRequest | undefined, partial: boolean) => {
     const why = current ? mismatch(current, partial) : "could not confirm the update";
-    if (why) throw new DpekError(`PR !${pr.pullRequestId}: ${why}. The evidence may already be saved. Check the source commit and test section before retrying.`);
+    if (!current || why) throw new DpekError(`PR !${pr.pullRequestId}: ${why}. The evidence may already be saved. Check the source commit and test section before retrying.`);
+    confirmed = current;
   };
-  return { latest, confirm };
+  const forReply = async () => {
+    // A short receipt confirms a description, but cannot select a PR for a separate action.
+    const complete = confirmed.repository?.id && confirmed.repository.project?.id &&
+      !mismatch(confirmed) && sameCommit(confirmed.lastMergeSourceCommit?.commitId);
+    const current = complete || trace.dryRun ? confirmed : await withLiveReads(() => getRequestedPr(client, pr.pullRequestId, true));
+    if (mismatch(current) || current.description !== confirmed.description || (latest.lastMergeSourceCommit && !current.lastMergeSourceCommit) ||
+        !sameCheckout())
+      throw new DpekError("The PR, evidence or checkout changed. Inspect it before replying. No replies sent.");
+    const checkCheckout = () => {
+      if (!sameCheckout()) throw new DpekError("The local branch or HEAD changed. Inspect the checkout and discussion before continuing.");
+    };
+    return { client, pr: current, checkCheckout };
+  };
+  return { latest, confirm, forReply };
 }
 
-export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
+export async function updatePr(ctx: Ctx, o: UpdateOpts, review?: EvidenceReview): Promise<string> {
   const verifyHead = o.verifyHead || o.testedCommit !== undefined;
+  if (review && !verifyHead) throw new DpekError("replies with evidence require --verify-head or --tested-commit");
   if (verifyHead && (!o.pr?.trim() || o.evidenceFile === undefined))
     throw new DpekError(`${o.testedCommit !== undefined ? "--tested-commit" : "--verify-head"} requires --pr and --evidence-file: nothing written`);
   if (o.testedCommit !== undefined && !(await import("./pipeline.js")).validSha(o.testedCommit))
@@ -766,28 +814,19 @@ export async function updatePr(ctx: Ctx, o: UpdateOpts): Promise<string> {
   if (o.testedCommit !== undefined && o.testedCommit.toLowerCase() !== head)
     throw new DpekError("local HEAD differs from --tested-commit. Check the tested revision or rerun the test on HEAD. Nothing written.");
 
-  // A branch needs a list before we know which PR to lock. Never use the list's description for an edit.
-  const ref = o.pr;
-  const implicit = ref ? undefined : await withLiveReads(() => implicitSelection(client, root));
-  const id = implicit ? implicit.selected.pullRequestId : prIdIn(client, ref!);
+  const { id, detail } = await prToLock(ctx, repo, o.pr, true);
   const update = async (waited: boolean) => {
-    if (waited && implicit) {
-      const current = await withLiveReads(() => uniqueActiveBranchPr(client, implicit.source));
-      if (!current || current.pullRequestId !== id || current.targetRefName !== implicit.selected.targetRefName ||
-          !samePrRepositoryIds(implicit.selected, current))
-        throw new DpekError(`The PR selection changed while waiting for !${id}. Inspect the branch and pass --pr <number|url>. Nothing written.`);
-    }
-    const pr = await withLiveReads(() => implicit
-      ? resolveImplicitPrForWrite(client, root, true, implicit)
-      : resolvePrForWrite(ctx, client, root, ref, true));
+    const pr = await withLiveReads(() => review
+      ? readPrPair(client, parallelOf(ctx.env.DPEK_PARALLEL), c => detail(c, waited), c => review.preflight(c, id)).then(([current]) => current)
+      : detail(client, waited));
     const closed = closedPrLine(pr.pullRequestId, pr.status);
     if (closed) throw new DpekError(`PR !${pr.pullRequestId} is ${closed}`);
-    return updateSelectedPr(ctx, o, repo, pr, evidence === undefined ? undefined : { text: evidence, source, head });
+    return updateSelectedPr(ctx, o, repo, pr, evidence === undefined ? undefined : { text: evidence, source, head, review });
   };
   return trace.dryRun ? update(false) : withPrWriteLock(ctx.env, repo, id, update);
 }
 
-async function updateSelectedPr(ctx: Ctx, o: UpdateOpts, { root, client }: RepoClient, pr: PullRequest, evidence?: { text: string; source?: string; head?: string }): Promise<string> {
+async function updateSelectedPr(ctx: Ctx, o: UpdateOpts, { root, client }: RepoClient, pr: PullRequest, evidence?: { text: string; source?: string; head?: string; review?: EvidenceReview }): Promise<string> {
   if (evidence) {
     const { text, source, head } = evidence;
     const url = client.prUrl(pr.pullRequestId);
@@ -800,6 +839,7 @@ async function updateSelectedPr(ctx: Ctx, o: UpdateOpts, { root, client }: RepoC
     const original = pr.description ?? "";
     const initial = prepare(original);
     const verifiedPr = source && head ? await verifiedEvidencePr(client, root, pr, source, head) : undefined;
+    const finish = (output: string) => evidence.review && verifiedPr ? evidence.review.reply(output, verifiedPr.forReply) : output;
     const before = (verifiedPr?.latest ?? pr).description ?? "";
     const changedText = before !== original;
     const result = changedText ? prepare(before) : initial;
@@ -812,12 +852,12 @@ async function updateSelectedPr(ctx: Ctx, o: UpdateOpts, { root, client }: RepoC
     const note = /<!-- (?:dpek|aihub):tldr\b/i.test(before) && (await import("./prTldr.js")).hasTldr(before)
       ? `PR summary unchanged. To refresh test status, use dpek pr tldr --pr ${pr.pullRequestId}.` : undefined;
     const suffix = note ? "\n" + note : "";
-    if (result.description === before) return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed: [], notes: ["evidence already present", ...(note ? [note] : [])], verifiedHead: head }) : `PR !${pr.pullRequestId}: evidence already present in '${result.heading}'${verified}${suffix}`;
+    if (result.description === before) return finish(o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed: [], notes: ["evidence already present", ...(note ? [note] : [])], verifiedHead: head }) : `PR !${pr.pullRequestId}: evidence already present in '${result.heading}'${verified}${suffix}`);
     const team = loadTeam(root);
     checkActionSections({ description: result.description, only: [result.heading], configured: team.pullRequest?.actionSections, emptyText: emptyFor(team), verb: "updated" });
     await writeDescription(client, pr.pullRequestId, { description: result.description, confirm: verifiedPr?.confirm }, prLanguage(team));
     const changed = [`section ${result.heading}`];
-    return o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed, verifiedHead: head, ...(note ? { notes: [note] } : {}) }) : `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${verified}${suffix}`;
+    return finish(o.json ? JSON.stringify({ id: pr.pullRequestId, url, changed, verifiedHead: head, ...(note ? { notes: [note] } : {}) }) : `PR !${pr.pullRequestId} updated: ${url} (${changed.join(", ")})${verified}${suffix}`);
   }
   // the whole text: what an earlier write moved to the overflow comment is put back before anything changes
   const noRest: string[] = [];

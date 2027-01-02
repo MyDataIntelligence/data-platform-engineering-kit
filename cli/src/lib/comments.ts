@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
 import { parse } from "yaml";
 import { AdoHttpError, type AdoClient, type PullRequest } from "./ado.js";
 import { repoClient, type Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
-import { parsePrRef, resolvePr, resolvePrForWrite } from "./pr.js";
+import { parsePrRef, resolvePr, resolvePrForWrite, updatePr, withReviewedPr, type EvidenceReview, type UpdateOpts } from "./pr.js";
+import { appendJournal } from "./journal.js";
 import { matchesPrRepository, prClient, prIdIn, readPrPair } from "./prRef.js";
 import { editorThreads } from "./prThreads.js";
 import { readUtf8 } from "./team.js";
@@ -391,7 +393,13 @@ export function parseReplies(yamlText: string): Reply[] {
     const known = new Set(["threadId", "thread", "text", "status", "resolve"]);
     const stray = Object.keys(r ?? {}).filter((k) => !known.has(k));
     if (stray.length) throw new DpekError(`replies[${i}]: unknown key '${stray[0]}'; use threadId, text and status (fixed|wontFix|closed|active)`);
-    if (r.status === undefined && (r.resolve === true || r.resolve === "true")) r = { ...r, status: "fixed" };
+    if (r.resolve !== undefined) {
+      const resolve = r.resolve === true || r.resolve === "true";
+      if (!resolve && r.resolve !== false && r.resolve !== "false") throw new DpekError(`replies[${i}]: resolve must be true or false`);
+      if (resolve ? r.status !== undefined && r.status !== "fixed" : r.status && r.status !== "active")
+        throw new DpekError(`replies[${i}]: status and resolve disagree`);
+      if (resolve) r = { ...r, status: "fixed" };
+    }
     if (r.threadId === undefined && r.thread !== undefined) r = { ...r, threadId: r.thread };
     const target = replyTarget(r.threadId, `replies[${i}]`);
     if (r.thread !== undefined) {
@@ -459,30 +467,31 @@ async function readReplyThreads(client: AdoClient, base: string): Promise<RawThr
   throw new DpekError("incomplete review thread list");
 }
 
-function checkedComments(thread: RawThread, beforeWrite = false): RawComment[] {
+function checkedComments(thread: RawThread, state = ""): RawComment[] {
   const comments = thread.comments;
   if (!Array.isArray(comments) || comments.some(c => !validReplyId(c?.id)))
-    throw new DpekError(`thread ${thread.id}: incomplete or ambiguous comments; inspect the thread before retrying.${beforeWrite ? " Nothing posted or changed." : ""}`);
+    throw new DpekError(`thread ${thread.id}: incomplete or ambiguous comments; inspect the thread before retrying.${state}`);
   return comments;
 }
 
 function replyAuthor(client: AdoClient) {
   let identity: Promise<string> | undefined;
-  return async (comments: RawComment[], id: number, beforeWrite = false): Promise<boolean> => {
+  const load = () => identity ??= import("./work.js").then(({ myId }) => myId(client)).catch(() => "");
+  const isOwn = async (comments: RawComment[], id: number, state = ""): Promise<boolean> => {
     const authors = comments.map(c => c.author?.id);
     const valid = (value: unknown): value is string => typeof value === "string" && !!value.trim();
     if (authors.every(valid)) {
-      identity ??= import("./work.js").then(({ myId }) => myId(client)).catch(() => "");
-      const actor = await identity;
+      const actor = await load();
       if (valid(actor)) return authors.every(a => a.toLowerCase() === actor.toLowerCase());
     }
-    throw new DpekError(`thread ${id}: cannot verify the author of an identical reply${beforeWrite ? "; nothing posted or changed" : ""}. Check the thread before retrying`);
+    throw new DpekError(`thread ${id}: cannot verify the author of an identical reply.${state} Check the thread before retrying`);
   };
+  return { isOwn, load, get checked() { return !!identity; } };
 }
 
 /** A retry can contain several answers on the same thread, with a failure between any two.
  * Only skip a prefix that matches this caller's most recent visible messages in that order. */
-async function postedReplies(threads: Map<number, RawThread>, replies: PreparedReply[], isOwn: ReturnType<typeof replyAuthor>): Promise<Set<PreparedReply>> {
+async function postedReplies(threads: Map<number, RawThread>, replies: PreparedReply[], isOwn: ReturnType<typeof replyAuthor>["isOwn"], state: string): Promise<Set<PreparedReply>> {
   const skip = new Set<PreparedReply>();
   const series = new Map<number, PreparedReply[]>();
   for (const r of replies) {
@@ -501,20 +510,20 @@ async function postedReplies(threads: Map<number, RawThread>, replies: PreparedR
     const visible = visibleComments(threads.get(id)!).filter(c => c.id !== 1);
     const ordered = [...visible].sort((a, b) => a.id - b.id);
     const latest = ordered.at(-1)?.id;
-    const ambiguous = () => new DpekError(`thread ${id}: cannot verify the order of the latest replies; inspect the thread before retrying. Nothing posted or changed.`);
+    const ambiguous = () => new DpekError(`thread ${id}: cannot verify the order of the latest replies; inspect the thread before retrying.${state}`);
     const sameLatest = ordered.filter(c => c.id === latest);
     if (sameLatest.length > 1) {
       // A repeated latest ID can hide a reviewer reply, even if the
       // matching own answer is not the final element returned.
       for (const comment of sameLatest) {
         if (matchesReplyParent(comment) && pending.some(r => matchesReply(comment, r)) &&
-            await isOwn([comment], id, true)) throw ambiguous();
+            await isOwn([comment], id, state)) throw ambiguous();
       }
     }
     for (let count = Math.min(ordered.length, pending.length); count > 0; count--) {
       const tail = ordered.slice(-count);
       if (!tail.every((c, i) => matchesReplyParent(c) && matchesReply(c, pending[i]))) continue;
-      if (!(await isOwn(tail, id, true))) continue;
+      if (!(await isOwn(tail, id, state))) continue;
       if (new Set(tail.map(c => c.id)).size !== tail.length) throw ambiguous();
       for (const r of pending.slice(0, count)) skip.add(r);
       break;
@@ -523,8 +532,8 @@ async function postedReplies(threads: Map<number, RawThread>, replies: PreparedR
     // newer feedback. Keep the existing behavior for plain numeric IDs.
     const guarded = pending.find(r => r.replyRef && !skip.has(r));
     if (guarded) for (const comment of ordered.slice(0, -1)) {
-      if (matchesReplyParent(comment) && matchesReply(comment, guarded) && await isOwn([comment], id, true))
-        throw new DpekError(`thread ${id}: your earlier answer precedes newer feedback. Inspect it before replying. Nothing posted or changed.`);
+      if (matchesReplyParent(comment) && matchesReply(comment, guarded) && await isOwn([comment], id, state))
+        throw new DpekError(`thread ${id}: your earlier answer precedes newer feedback. Inspect it before replying.${state}`);
     }
     // Reject an apparently late matching reply returned after a
     // higher-ID comment. A normally ordered new round is still valid.
@@ -532,7 +541,7 @@ async function postedReplies(threads: Map<number, RawThread>, replies: PreparedR
     for (const comment of visible) {
       if (comment.id < highest && matchesReplyParent(comment) &&
           pending.some(r => !skip.has(r) && matchesReply(comment, r)) &&
-          await isOwn([comment], id, true)) throw ambiguous();
+          await isOwn([comment], id, state)) throw ambiguous();
       highest = Math.max(highest, comment.id);
     }
   }
@@ -542,7 +551,7 @@ async function postedReplies(threads: Map<number, RawThread>, replies: PreparedR
 /** The POST's endpoint binds the receipt to this thread. An ID alone is
  * sufficient when it is new, but a response may not contradict the reply. */
 async function confirmReply(client: AdoClient, base: string, thread: RawThread, reply: PreparedReply,
-  receipt: RawComment | undefined, previous: number, isOwn: ReturnType<typeof replyAuthor>): Promise<{ id: number; current?: RawThread }> {
+  receipt: RawComment | undefined, previous: number, author: ReturnType<typeof replyAuthor>): Promise<{ id: number; current?: RawThread }> {
   const unconfirmed = () => new DpekError(`thread ${thread.id}: reply could not be verified; inspect the thread before retrying`);
   if (receipt?.isDeleted || (receipt?.commentType !== undefined && receipt.commentType !== "text") ||
       (receipt?.parentCommentId !== undefined && receipt.parentCommentId !== 1) ||
@@ -551,12 +560,15 @@ async function confirmReply(client: AdoClient, base: string, thread: RawThread, 
     if (!validReplyId(receipt.id) || receipt.id <= previous) throw unconfirmed();
     return { id: receipt.id };
   }
+  // This readback also guards the status change. Finish the author lookup first
+  // so feedback during that request is included in the discussion we check.
+  if (reply.replyRef && reply.status && reply.status !== thread.status) await author.load();
   const current = (await readReplyThreads(client, base)).find(t => t.id === thread.id);
   if (!current) throw unconfirmed();
   checkedComments(current);
   const [latest, next] = visibleComments(current).sort((a, b) => b.id - a.id);
   if (!latest || latest.id <= previous || latest.id === next?.id ||
-      !matchesReplyParent(latest) || !matchesReply(latest, reply) || !(await isOwn([latest], thread.id)))
+      !matchesReplyParent(latest) || !matchesReply(latest, reply) || !(await author.isOwn([latest], thread.id)))
     throw unconfirmed();
   return { id: latest.id, current };
 }
@@ -588,11 +600,67 @@ function supersededStatuses(replies: PreparedReply[], posted: Set<PreparedReply>
   return superseded;
 }
 
-export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: string; replies?: string[]; json?: boolean; returnThreads?: boolean }): Promise<string> {
+interface ReplyOptions {
+  pr?: string;
+  repliesFile?: string;
+  replies?: string[];
+  json?: boolean;
+  returnThreads?: boolean;
+  evidence?: Pick<UpdateOpts, "evidenceFor" | "verifyHead" | "testedCommit"> & { evidenceFile: string };
+}
+
+function requireSeparateFiles(repliesFile: string, evidenceFile: string) {
+  // Follow symlinks and compare file identities so a hard link cannot publish the reply list as proof.
+  try {
+    const replies = statSync(repliesFile, { bigint: true });
+    const evidence = statSync(evidenceFile, { bigint: true });
+    if (replies.isFile() && evidence.isFile() && (replies.dev !== evidence.dev || replies.ino !== evidence.ino)) return;
+  } catch { /* Do not include either path in the error. */ }
+  throw new DpekError("--replies-file and --evidence-file must be separate, readable files. Nothing written.");
+}
+
+export async function commentsReply(ctx: Ctx, o: ReplyOptions): Promise<string> {
+  if (o.evidence && o.repliesFile) requireSeparateFiles(o.repliesFile, o.evidence.evidenceFile);
   const replies = [...(o.repliesFile ? parseReplies(readUtf8(o.repliesFile)) : []), ...(o.replies ?? []).map(parseInlineReply)].map(prepareReply);
   if (!replies.length) throw new DpekError("dpek comments reply needs --replies-file <file.yaml> or one or more --reply \"<threadId>:<status>:<text>\"");
+  if (o.evidence) {
+    if (!o.pr?.trim() || replies.some(r => !r.replyRef) || new Set(replies.map(r => r.threadId)).size !== replies.length)
+      throw new DpekError("replies with evidence require one --pr and one reviewed replyRef (threadId@version) per thread");
+    const id = parsePrRef(o.pr);
+    const { evidenceFile, evidenceFor, testedCommit } = o.evidence;
+    let confirmed = false;
+    const review: EvidenceReview = {
+      preflight: (client, pullRequestId) => checkReplies(client, { pullRequestId }, replies),
+      async reply(evidence, verify) {
+        confirmed = true;
+        if (!ctx.poll) {
+          const args = ["update", "--pr", String(id), "--evidence-file", evidenceFile, ...(evidenceFor ? ["--evidence-for", evidenceFor] : []),
+            ...(testedCommit ? ["--tested-commit", testedCommit] : ["--verify-head"])];
+          appendJournal(ctx.cwd, "pr", args, true, [evidence], "", (ctx.now ?? Date.now)());
+        }
+        const { client, pr, checkCheckout } = await verify();
+        const result = await replyToPr(ctx, o, client, pr, replies, checkCheckout);
+        return o.json
+          ? JSON.stringify({ ...JSON.parse(result), evidence: JSON.parse(evidence), ...(trace.dryRun ? { dryRun: true } : {}) })
+          : `${evidence}\n${result}`;
+      },
+    };
+    try {
+      return await updatePr(ctx, { ...o.evidence, pr: o.pr, json: o.json }, review);
+    } catch (e) {
+      if (e instanceof Error && !confirmed) e.message = `PR !${id}: evidence step stopped. No replies sent. ${e.message}`;
+      else if (e instanceof Error && !trace.dryRun) e.message = `PR !${id}: evidence confirmed. Inspect the latest threads before resuming replies. Reply step: ${e.message}`;
+      throw e;
+    }
+  }
   const { root, client } = prPlace(ctx, o.pr);
+  if (!trace.dryRun && replies.some(r => r.replyRef))
+    return withReviewedPr(ctx, { root, client }, o.pr, pr => replyToPr(ctx, o, client, pr, replies));
   const pr = await resolvePrForWrite(ctx, client, root, o.pr);
+  return replyToPr(ctx, o, client, pr, replies);
+}
+
+async function checkReplies(client: AdoClient, pr: Pick<PullRequest, "pullRequestId">, replies: PreparedReply[], afterEvidence = false) {
   const base = `${client.repoPath()}/pullrequests/${pr.pullRequestId}/threads`;
   // the threads read once before the first write: an id that is not there stops everything, and a reply that is there
   // already (a run before that failed later) is not posted twice
@@ -600,7 +668,8 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
   try {
     threads = await readReplyThreads(client, base);
   } catch (e) {
-    throw new DpekError(`the threads of PR !${pr.pullRequestId} could not be read (${(e as Error).message.split("\n")[0]}): nothing was posted; run the command again`);
+    const hint = afterEvidence ? "No replies sent. Check the discussions before retrying." : "nothing was posted; run the command again";
+    throw new DpekError(`the threads of PR !${pr.pullRequestId} could not be read (${(e as Error).message.split("\n")[0]}): ${hint}`);
   }
   const byId = new Map(threads.map((t) => [t.id, t]));
   const unknown = [...new Set(replies.map((r) => r.threadId).filter((id) => !byId.has(id)))];
@@ -608,26 +677,31 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
     const own = threads.filter((t) => (t.comments ?? []).some((c) => !c.isDeleted && (c.commentType ?? "text") !== "system")).map((t) => t.id);
     throw new DpekError(`thread${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")} ${unknown.length > 1 ? "are" : "is"} not in PR !${pr.pullRequestId}: nothing was posted (its threads: ${own.slice(0, 30).join(", ") || "none"}; dpek comments get --pr ${pr.pullRequestId})`);
   }
+  const state = afterEvidence ? " No replies or statuses changed in this attempt." : " Nothing posted or changed.";
   const lastIds = new Map([...new Set(replies.map(r => r.threadId))].map(id =>
-    [id, checkedComments(byId.get(id)!, true).reduce((last, c) => Math.max(last, c.id), 1)]));
+    [id, checkedComments(byId.get(id)!, state).reduce((last, c) => Math.max(last, c.id), 1)]));
   for (const r of replies) {
     if (!r.replyRef) continue;
     if (replies.some(other => other !== r && other.threadId === r.threadId))
-      throw new DpekError(`thread ${r.threadId}: send one reply per reviewed thread reference. Nothing posted or changed.`);
-    if (!sameDiscussion(client, pr.pullRequestId, r, byId.get(r.threadId)))
-      throw new DpekError(`thread ${r.threadId} changed or the reference belongs to another discussion. Inspect the latest comments. Do not resend an answer already posted. Nothing written in this attempt.`);
+      throw new DpekError(`thread ${r.threadId}: send one reply per reviewed thread reference.${state}`);
+    if (!sameDiscussion(client, pr.pullRequestId, r, byId.get(r.threadId))) {
+      const written = afterEvidence ? state : " Nothing written in this attempt.";
+      throw new DpekError(`thread ${r.threadId} changed or the reference belongs to another discussion. Inspect the latest comments. Do not resend an answer already posted.${written}`);
+    }
   }
-  const isOwn = replyAuthor(client);
-  let checkedAuthor = false;
-  const alreadyPosted = await postedReplies(byId, replies, (...args) => {
-    checkedAuthor = true;
-    return isOwn(...args);
-  });
+  const author = replyAuthor(client);
+  const alreadyPosted = await postedReplies(byId, replies, author.isOwn, state);
+  return { base, byId, lastIds, author, alreadyPosted };
+}
+
+async function replyToPr(ctx: Ctx, o: ReplyOptions, client: AdoClient, pr: PullRequest, replies: PreparedReply[], checkCheckout?: () => void): Promise<string> {
+  // Evidence and replies are separate writes. The earlier thread snapshot cannot authorize a reply now.
+  const { base, byId, lastIds, author, alreadyPosted } = await checkReplies(client, pr, replies, !!o.evidence);
   const superseded = supersededStatuses(replies, alreadyPosted);
   const seen = new Map<number, number>();
   const done: string[] = [];
-  // the reply was in its thread already, only the status was set now
   const statusSet: string[] = [];
+  let explicitStatusOnly = false;
   const there: string[] = [];
   const finished: (Reply & { seenLimit: number })[] = [];
   for (const [k, original] of replies.entries()) {
@@ -642,15 +716,16 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
     try {
       // Earlier writes or an author lookup can outlive the snapshot used to
       // preflight this batch. Never post to the next thread on that snapshot.
-      if (r.replyRef && !trace.dryRun && (done.length || statusSet.length || checkedAuthor) && (sendText || setStatus)) {
+      if (r.replyRef && !trace.dryRun && (done.length || statusSet.length || author.checked) && (sendText || setStatus)) {
         const current = (await readReplyThreads(client, base)).find(item => item.id === r.threadId);
         if (!sameDiscussion(client, pr.pullRequestId, r, current))
           throw new DpekError(`thread ${r.threadId} changed. Inspect the latest comments. Do not resend an answer already posted.`);
       }
       if (sendText) {
+        checkCheckout?.();
         const receipt = await client.post<RawComment>(`${base}/${r.threadId}/comments`, { content, parentCommentId: 1, commentType: "text" });
         if (!trace.dryRun) {
-          confirmed = await confirmReply(client, base, t, r, receipt, lastIds.get(r.threadId)!, isOwn);
+          confirmed = await confirmReply(client, base, t, r, receipt, lastIds.get(r.threadId)!, author);
           lastIds.set(r.threadId, confirmed.id);
         }
         textSent = true;
@@ -661,6 +736,7 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
           if (!sameDiscussion(client, pr.pullRequestId, r, current, confirmed.id))
             throw new DpekError(`thread ${r.threadId} changed. Status left alone. Inspect the latest comments. Do not resend an answer already posted.`);
         }
+        checkCheckout?.();
         const receipt = await client.patch<RawThread>(`${base}/${r.threadId}`, { status: r.status });
         // A successful status update can have an empty response. If the
         // service returns a thread, it must agree with the requested update.
@@ -673,7 +749,7 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
         t.status = r.status;
       }
     } catch (e) {
-      (await import("./reviewTodos.js")).markReplied(ctx, pr.pullRequestId, finished);
+      if (!trace.dryRun) (await import("./reviewTodos.js")).markReplied(ctx, pr.pullRequestId, finished);
       // the reply of this thread may be posted while its status failed: said as it is
       const wrote = [...done, ...statusSet.map((s) => `${s} (status only)`), ...(textSent ? [`${r.threadId} (reply only)`] : [])];
       const statusFailed = textSent || !sendText;
@@ -686,11 +762,14 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
     finished.push({ ...r, seenLimit });
     const what = `${r.threadId}${r.status ? `=${r.status}` : ""}`;
     if (!sendText && !setStatus) there.push(what);
-    else if (posted) statusSet.push(what);
-    else done.push(what);
+    else if (sendText) done.push(what);
+    else {
+      statusSet.push(what);
+      if (!posted) explicitStatusOnly = true;
+    }
   }
   // the to-do points of these threads: resolved = done, answered and left open = waits for the reviewer
-  (await import("./reviewTodos.js")).markReplied(ctx, pr.pullRequestId, finished);
+  if (!trace.dryRun) (await import("./reviewTodos.js")).markReplied(ctx, pr.pullRequestId, finished);
   if (o.json) {
     // The editor needs the tracked threads after the last write. Text output only uses the confirmed results above.
     const replied = replies.map((r) => r.threadId);
@@ -700,7 +779,7 @@ export async function commentsReply(ctx: Ctx, o: { pr?: string; repliesFile?: st
   }
   const parts = [
     done.length ? `${done.length} repl${done.length === 1 ? "y" : "ies"} posted (${done.join(", ")})` : "nothing posted",
-    statusSet.length ? `status set: ${statusSet.join(", ")} (the reply was in the thread already)` : "",
+    statusSet.length ? `status set: ${statusSet.join(", ")}${explicitStatusOnly ? "" : " (the reply was in the thread already)"}` : "",
     there.length ? `in the thread already, not posted again: ${there.join(", ")}` : "",
   ];
   return `!${pr.pullRequestId}: ${parts.filter(Boolean).join("; ")}`;
