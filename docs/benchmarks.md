@@ -9,6 +9,8 @@ A completed change has to survive more than a successful command. These two suit
 
 See the [comparison with an ordinary agent](benchmarks/round-16/README.md) and [41 additional assignments on three releases](benchmarks/round-16/skills.md). The [earlier 41-task agent study and follow-ups](benchmarks/agent-followup/README.md) compare released and proposed instructions.
 
+The [two runs of 24 CLI comparisons](benchmarks/cli-checks/README.md) show how many requests text and JSON views make, which reads can overlap and what it costs to verify test results before publication.
+
 Planning a change? Start with the [optimization guidelines](#optimization-guidelines).
 
 ## How CI/CD checks the results
@@ -23,7 +25,7 @@ Open the GitHub Actions run and look for **Offline release checks** in **Summary
 
 The [10 scenarios](../cli/scripts/bench-offline/README.md) cover three ways to publish a tested change, updating one PR section, stopping on failed tests, recovering a lost response with a matching or stale commit, two ways to monitor reviews, and publishing across repositories. They use local Git projects and simulated services. Run `node scripts/release-check.mjs` from a built `cli/` on Linux to reproduce the checks. The larger matrix adds two PR metadata cases, a PR explanation and a pipeline diagnosis, each at the same three delays as the other ten.
 
-The Linux [release check](../cli/scripts/release-check.mjs) recalculates the [released agent comparison](benchmarks/round-16/README.md#check-the-numbers), [41 tasks](benchmarks/round-16/skills.md), [earlier experiment](benchmarks/round-15/README.md#check-the-numbers) and [CLI 1.7.7 tables](benchmarks/1.7.7/README.md#check-the-published-numbers). It verifies the recorded attempts, matched results, user requests and average charts against the stored measurements. Each report has its own result in the job summary. A discrepancy fails the job. A successful check certifies the published calculations. Measuring a later build requires a new comparison.
+The Linux [release check](../cli/scripts/release-check.mjs) recalculates the [released agent comparison](benchmarks/round-16/README.md#check-the-numbers), [41 tasks](benchmarks/round-16/skills.md), [earlier experiment](benchmarks/round-15/README.md#check-the-numbers), [CLI 1.7.7 tables](benchmarks/1.7.7/README.md#check-the-published-numbers) and [two runs of 24 command comparisons](benchmarks/cli-checks/README.md). It verifies the recorded attempts, matched results, user requests and average charts against the stored measurements. Each report has its own result in the job summary. A discrepancy fails the job. A successful check certifies the published calculations. Measuring a later build requires a new comparison.
 
 **Real agents run separately.** The [registered comparison](#registered-agent-comparison) uses model quota, an isolated environment for each conversation and a fixed plan. The person preparing a release checks the score and investigates any action taken before permission. GitHub Actions does not enforce the live targets or contact a model for these offline checks. The counts in the summary let you investigate changes in work done. They are not timing thresholds.
 
