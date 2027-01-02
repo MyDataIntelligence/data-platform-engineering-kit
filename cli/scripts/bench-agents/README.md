@@ -1,15 +1,23 @@
-# Opt-in local agent benchmark
+# Compare DPEK with an ordinary coding agent
 
-This is a portable Linux benchmark for a built local dpek package and OpenCode 2.x. It uses disposable synthetic Git repositories, actual source changes and tests, a private simulated Azure DevOps service, and an independently scored PR/review outcome.
+**Start with the plan.** You can inspect the tasks and verify the published results without spending model quota. For a comparison with real models, the runner uses OpenCode, temporary Git repositories, working code and tests, a simulated Azure DevOps service and an independent check of the PR and review outcome.
 
-The default command is a **dry plan**. It needs Python 3 and does not check for OpenCode, connect a provider, build a package, create a fixture, or run a model.
+| What do you want to know? | Start here |
+| --- | --- |
+| Did the user have to repeat instructions? | [Messages and reminders with DPEK 1.7.7](../../../docs/benchmarks/round-16/README.md#how-much-did-users-repeat) |
+| Did the agent get the work right? | [Delivery and approvals](../../../docs/benchmarks/round-16/README.md#work-delivered) and [41 individual tasks](../../../docs/benchmarks/round-16/skills.md) |
+| How does the installed CLI perform on its own? | [CLI 1.8.2 measurements](../../../docs/benchmarks/1.8.2/README.md) and [offline runner](../bench-offline/README.md) |
+| How can I compare a new change? | [Repeat the main comparison](#repeat-the-registered-main-comparison) or [separate the CLI and agent changes](#separate-the-cli-and-agent-changes). |
+
+## Preview the cases
+
+From the repository root, use Python 3 to print a plan. The preview needs no OpenCode installation, provider connection or built package. The second command selects only the ordinary agent (U) and the DPEK candidate (P). Keep the `--plan` flag while exploring. Commands with `--run` use your provider account.
 
 ```sh
 cd cli
 python3 scripts/bench-agents/run.py --plan
 python3 scripts/bench-agents/run.py --plan --cases K01,MONITOR --arms U,P --models openai/gpt-6-luna --reps 1 2 --seed 321
 ```
-
 
 ## Repeat the registered main comparison
 
@@ -27,17 +35,22 @@ From a clean checkout, prepare the CLI once. The Linux runner requires Python 3.
 ```sh
 npm ci --ignore-scripts
 npm run build
-npm run bench:repeat -- --check
+```
+
+[Unpack and verify CLI 1.4.0](../bench-offline/recovery/README.md#unpack-cli-140) in the same shell. The setup defines `$baseline` and can contact npm. Then check the runtime offline.
+
+```sh
+npm run bench:repeat -- --check --baseline "$baseline"
 ```
 
 Keep the candidate files fixed through collection and assessment. Each full run starts **128 real conversations** on the connected OpenAI provider and consumes its quota. Run only one of these examples, using a fresh directory.
 
 ```sh
-npm run bench:repeat -- --run --output ./results/main-1
-npm run bench:repeat -- --run --output ./results/main-2 --round 2 --kit /path/to/built/cli
+npm run bench:repeat -- --baseline "$baseline" --run --output ./results/main-1
+npm run bench:repeat -- --baseline "$baseline" --run --output ./results/main-2 --round 2 --kit /path/to/built/cli
 ```
 
-With `--run`, the entry point obtains the public 1.4.0 npm baseline with scripts disabled, checks its pinned SHA-256, and safely extracts it into a disposable directory. Use `--tarball /path/to/1.4.0.tgz` to skip the download. The extracted baseline reuses the checkout's existing dependencies when its lock matches 1.4.0. Alternatively, pass `--baseline /path/to/baseline/cli` with that exact kit and its own dependencies. The benchmark uses the existing runner and the registered checker.
+Keep the same `--baseline` for collection and retries. The automatic download and `--tarball` paths require a checkout whose dependency graph matches the 1.4.0 lockfile. Use the unpacked directory above for 1.8.2.
 
 ```sh
 npm run bench:repeat -- --assess ./results/main-1
@@ -82,7 +95,7 @@ A quota event also stops admission if another event prevents measurement. When a
 If an original block has a recorded infrastructure failure, assessment lists its safe retry identifier. Retry that entire case, model and repetition with one explicit operation. For example, with an eligible block:
 
 ```sh
-npm run bench:repeat -- --run --retry ./results/main-1 K01 'openai/gpt-6-luna#low' 151
+npm run bench:repeat -- --baseline "$baseline" --run --retry ./results/main-1 K01 'openai/gpt-6-luna#low' 151
 ```
 
 Supply the same `--kit` and baseline source when needed. The retry verifies the recorded kit and client identities and reserves a new sibling location under `main-1.retries/`. All four arms run in one attempt. The original results stay intact. Subsequent `--assess ./results/main-1` discovers those retries automatically. A reserved retry cannot be launched again, including after an interruption. A missing result or a functional failure alone does not authorize a retry. If collection recorded a quota stop, the shortcut starts no more attempts.
@@ -101,7 +114,7 @@ collection. Use `--assess` for scoring and registered whole-block infrastructure
 unused output directory and cannot append a subset of jobs safely, so this status command never starts a continuation.
 
 
-The local tests can run without OpenCode. Add `DPEK_REPEAT_TEST_TARBALL=/path/to/1.4.0.tgz` to exercise the exact release bytes via the installed checkout dependencies.
+The local tests can run without OpenCode. Only in a checkout with the 1.4.0 dependency graph, add `DPEK_REPEAT_TEST_TARBALL=/path/to/1.4.0.tgz` to exercise the exact release bytes via the installed checkout dependencies.
 
 ```sh
 python3 -B -m unittest discover -s scripts/bench-agents -p test_repeat.py
@@ -149,7 +162,7 @@ Conversation handover adds two more files to the sixteen above. If the agent sta
 
 Any other difference outside the agent, skills and release notes still fails. The CLI comparison measures the combined effect of the CLI and the selected plugins and templates. The agent comparison keeps them identical on both sides.
 
-To compare the exact kit identities offline, supply `--check --tarball /path/to/1.4.0.tgz` or `--check --baseline /path/to/unpacked/cli` with each option. The right side of the CLI comparison should match the left side of the agent comparison.
+**Check compatibility before spending quota.** These comparisons require two builds with matching files outside the selected components. The released 1.8.2 and 1.4.0 packages differ outside those components, so use the [full comparison](#repeat-the-registered-main-comparison) for that pair. The example below uses 1.7.7 with the [1.4.0 baseline](../bench-offline/recovery/README.md#unpack-cli-140).
 
 Print the two plans from `cli/` without contacting a provider.
 
@@ -158,12 +171,29 @@ npm run --silent bench:repeat -- --component cli
 npm run --silent bench:repeat -- --component agent
 ```
 
-Each `--run` below uses model quota for 16 conversations. Use a fresh output directory for each. The same [runtime and credentials](#repeat-the-registered-main-comparison) apply, including the verified baseline download when no local input is given. Keep the results private. Read the results offline with `--assess`. Add `--json` to see the totals, permission checks, missing values, exclusions and replacement pairs.
+To check both sides offline after downloading the candidate, run this from `cli/` in the same shell as the baseline setup. The right side of the CLI comparison should match the left side of the agent comparison.
 
 ```sh
-npm run bench:repeat -- --component cli --include-run-state --include-story-pr --include-opencode-plugins --run --output ./results/cli
+set -eu
+candidate=$(mktemp -d)
+npm pack --ignore-scripts --pack-destination "$candidate" data-platform-engineering-kit@1.7.7
+archive="$candidate/data-platform-engineering-kit-1.7.7.tgz"
+printf '%s  %s\n' ed6e68632ef53a4aeb07a4e17de6ac04d4c412266edd7e4195d017f8833f44ad "$archive" | sha256sum -c -
+tar -xzf "$archive" --strip-components=1 -C "$candidate"
+ln -s "$PWD/node_modules" "$candidate/node_modules"
+for side in cli agent
+do
+  npm run --silent bench:repeat -- --component "$side" --check --kit "$candidate" --baseline "$baseline" \
+    --include-run-state --include-story-pr --include-opencode-plugins
+done
+```
+
+Each `--run` below uses model quota for 16 conversations. Use a fresh output directory for each. Start only after both checks pass. Keep the results private. Use `--assess` to read the results offline. Add `--json` for totals, permission checks, missing values, exclusions and replacement pairs.
+
+```sh
+npm run bench:repeat -- --component cli --include-run-state --include-story-pr --include-opencode-plugins --kit "$candidate" --baseline "$baseline" --run --output ./results/cli
 npm run bench:repeat -- --component cli --assess ./results/cli
-npm run bench:repeat -- --component agent --include-run-state --include-story-pr --include-opencode-plugins --run --output ./results/agent
+npm run bench:repeat -- --component agent --include-run-state --include-story-pr --include-opencode-plugins --kit "$candidate" --baseline "$baseline" --run --output ./results/agent
 npm run bench:repeat -- --component agent --assess ./results/agent
 ```
 

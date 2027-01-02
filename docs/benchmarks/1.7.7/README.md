@@ -2,6 +2,8 @@
 
 **The clear gains are in specific review tasks.** Using [one command to find tests](../pr-tests/README.md) took 29% less time than asking for the file list and then selecting tests on the branch. [Reading PR feedback](../pr-reads/README.md) took 14–33% less time with a simulated delay of 25 ms per request. A [separate check of publishing options](../pr-choices/README.md) went from 14 to 30 passes out of 30. These tests run without an agent.
 
+**Choose the right measurement.** This page times commands. For the same release with a coding agent, see [story delivery, build recovery and user messages](../round-16/README.md). To try the shortcuts yourself, start with [changed paths](../pr-files/README.md) or [test suggestions](../pr-tests/README.md).
+
 The **14 broader workflows** averaged nearly the same time as 1.7.6. Both builds returned equivalent results across all 126 pairs. In a separate comparison with 1.4.0, the proposed CLI took 2.8% longer. The fixed workflows do not request the new test suggestions. They include work such as waiting for reviews, checking test evidence and diagnosing a failed build.
 
 | Compared with | Average time | Faster pairs | Service requests | Git commands |
@@ -100,3 +102,5 @@ python3 -IB "$guide/costs.py" "$work/results"
 ```
 
 The [offline CLI guide](../../../cli/scripts/bench-offline/README.md) gives individual commands and explains how the simulator limits writes. No paid model calls are part of these comparisons. The [agent study](../round-15/README.md) has its own setup and separate release criteria.
+
+[How to repeat the offline comparisons](#how-to-repeat-the-offline-comparisons) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

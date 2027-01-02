@@ -1,6 +1,8 @@
 # DPEK 1.8.0 rc24 in the registered agent comparison
 
-**This is an interrupted study, separate from the CLI 1.7.5 release.** The candidate was built from `a156aaac40370c2810c6474d250f48676544e3a0`. We recorded 68 of the planned 128 conversations. A machine restart interrupted four others and 56 had not started at this snapshot. Only the 17 complete groups can be compared. Neither unfinished attempts nor unstarted conversations count as failures or successes.
+**Looking for the released CLI?** Read the [1.8.0 release notes](../../releases/1.8.0.md) or the [published 1.8.0 package compared with 1.8.1](../1.8.1/README.md). The working label on this agent study predates that release. Its [compiled CLI matched 1.7.5](cli.md).
+
+**The study stopped early.** The candidate was built from `a156aaac40370c2810c6474d250f48676544e3a0`. We recorded 68 of the planned 128 conversations. A machine restart interrupted four others and 56 had not started at this snapshot. Only the 17 complete groups can be compared. Neither unfinished attempts nor unstarted conversations count as failures or successes.
 
 Of the ordinary agent's 17 attempts, 16 delivered technically. The candidate delivered 15. Both delivered in the same 15 groups. In those pairs DPEK made 491 simulated service requests against 259. Of the 232 additional requests, 166 came during changes and review handling. This is a useful place to look for repeated reads. It does not show that each extra read was unnecessary.
 
@@ -374,3 +376,5 @@ Use [paired totals and means](paired.csv) to check a chart. Select one reference
 The CSV uses `all`, the two task codes and the four model identifiers. The first six bar charts in the project README use reference U. The model charts compare time and API requests on a common scale per metric across the three references. [Verify the report files](SHA256SUMS) with `sha256sum --check SHA256SUMS` from this directory.
 
 See the [registered protocol](../../../cli/scripts/bench-agents/README.md#repeat-the-registered-main-comparison), [scoring definitions](../../../cli/scripts/bench-agents/SUMMARY.md) and [offline CI checks](../../benchmarks.md#how-cicd-checks-the-results). To repeat this plan, use `--round 14` and a fresh output directory with the registered command. Only `--run` starts real model calls and spends quota. For a saved complete run, use `--assess` with `--average time`, `messages`, `tokens`, `tools`, `input` or `requests` to regenerate a primary chart. A missed target can produce a valid chart and exit code 1. In a checkout with the [request breakdown](../../../cli/scripts/bench-agents/present.py), use `--assess <directory> --phases` to examine work by user request. A review can also take place during another request.
+
+[Check the numbers](#check-the-numbers) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

@@ -2,6 +2,8 @@
 
 When you record a test from a build and specify the pull request, the CLI can read the PR and build at the same time. It checks the answers before writing. Across three completed tasks this saved about **26 ms per command** with 25 ms added per simulated request. At 100 ms it saved **99 ms**. With no added delay the parallel version took **2.6 ms longer** on average. These times concern individual commands inside the CLI process.
 
+**Read the comparison in two steps.** The [first study](../cli-checks/README.md) measured the cost of extra verification against CLI 1.7.7. Here, compare B and C to see how much time overlapping the independent reads recovers. For recording evidence while replying, see the [combined review action](../cli-pairs/README.md).
+
 **What happens on failure?** A different build number stops the operation. It appears separately in the table. If the service refuses the PR, a build read can already be in progress. That costs one additional read in the parallel path. No dependent action should follow. Set `DPEK_PARALLEL=1` to read sequentially. A completed command used the same number of requests in all three versions.
 
 ## Three versions of the same four tasks
@@ -56,3 +58,5 @@ run_dir="$(mktemp -d)/evidence"
 bash docs/benchmarks/pr-evidence/compare.sh "$run_dir"
 cat "$run_dir/summary.csv"
 ```
+
+[Recalculate or repeat](#recalculate-or-repeat) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

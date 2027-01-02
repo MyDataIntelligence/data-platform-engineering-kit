@@ -1,5 +1,7 @@
 # When a pull request needs a choice
 
+**If publishing is blocked**, decide what to do about the missing evidence before retrying. The table below explains the choices checked for [CLI 1.7.7](../../releases/1.7.7.md). [Find tests for the changed files](../pr-tests/README.md) if you want to collect the evidence first.
+
 A team can require proof of its acceptance criteria before publication with `pullRequest.draftUntilCriteriaProven: true` in `team.yaml`. If a normal interactive run stops for missing evidence, the next step belongs to the user. Test first, choose a draft, or explicitly approve publication despite the missing evidence.
 
 | Situation | What to do |
@@ -43,3 +45,5 @@ npx --no-install vitest run test/pr-create-choice.test.ts test/commit-set-bodies
 ```
 
 The tests cover ambiguous targets, negative flag values, explicit choices, earlier run state and partially completed repository sets. Check both the exit code and the write history. An error reported after a write is different from stopping before that write.
+
+[Check the behavior locally](#check-the-behavior-locally) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

@@ -20,7 +20,8 @@ describe("every dpek line in the texts names what the command has", () => {
   it("skills, agents, slash commands, prompts, the team pack and the CLI's own strings: subcommands and options of the command table", async () => {
     const table = await optionTable();
     const texts = ["skills", "agents", "commands", "prompts", "guidelines", "team-pack"].flatMap((d) => walk(join(repo, d), /\.(md|ya?ml|toml|json|txt)$/));
-    const files = [...texts, join(repo, "README.md"), join(repo, "docs", "onboarding.md"), ...walk(join(repo, "cli", "src"), /\.ts$/)];
+    const guides = ["README.md", "cli/README.md", "vscode/README.md", "docs/releases/README.md", "docs/onboarding.md"];
+    const files = [...texts, ...guides.map((guide) => join(repo, guide)), ...walk(join(repo, "cli", "src"), /\.ts$/)];
     expect(files.length).toBeGreaterThan(400);
     const errors: string[] = [];
     for (const f of files) checkCommandLines(relative(repo, f).replace(/\\/g, "/"), readFileSync(f, "utf8"), table, errors);

@@ -2,6 +2,8 @@
 
 The 1.7.6 CLI can read two files together. Six different files with one repeated comment took eight GET requests for `comments get` and ten for `review show --no-diff` on both versions. All 48 pairs returned identical JSON, including the order of discussion threads. We also compared the method and URL of every request. Setting `DPEK_PARALLEL=1` keeps the reads sequential.
 
+**When this helps.** With 25 ms of simulated delay, loading comments across six files took 37% less time. On one file it took 0.6% more. The [next review comparison](../pr-reads/README.md) tests a separate optimization for PRs identified by number or URL.
+
 ## Average milliseconds per command
 
 Each cell averages six runs. We used the same synthetic repository and a simulated service. The delay applies to every service response. These times cover the command inside the CLI, excluding Node startup and any agent conversation.
@@ -67,3 +69,5 @@ printf 'Results in %s\n' "$tmp"
 ```
 
 Pair each batch's records by command, number of files, delay and repetition. Compare `hash`, `calls` and `bytes` first. Then average the `ms` values by command, file count and delay. The [wider CLI test](../1.8.0/cli.md) and [agent comparison](../1.8.0/README.md) refer to an earlier study.
+
+[Repeat the comparison](#repeat-the-comparison) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

@@ -2,6 +2,8 @@
 
 **The experimental agent needed one reminder across 25 workflows. The ordinary agent needed 64 reminders or explanations.** Both received 75 requests from the scripted user. The experimental agent asked for more approvals, 22 in total compared with 16. The overall number of user messages fell from 155 to 100. The model spent about 71 fewer seconds per workflow.
 
+**This was an experiment with proposed instructions.** Read the [permission checks on individual tasks](../agent-followup/README.md) alongside the timing results. For a comparison of the released DPEK 1.7.7 with the ordinary agent, go to [round 16](../round-16/README.md).
+
 **Decision on 1 January 2027** · Keep the proposed instructions in [PR #176](https://github.com/MyDataIntelligence/data-platform-engineering-kit/pull/176) out of the release. The comparison has 31 of 32 complete groups. Agent time fell by 37.5%, below the 40% target. The experiment also opened two simulated PRs before the user chose how to proceed in a [separate permission test](../agent-followup/README.md).
 
 ## What happened on the same work?
@@ -131,3 +133,5 @@ npm run --silent bench:repeat -- --assess ../results --round 15 --average time
 ```
 
 A fresh run samples the models again. The safe numeric export here allows anyone to check the published arithmetic without running another experiment. Raw conversations and local execution logs remain private.
+
+[Check the numbers](#check-the-numbers) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

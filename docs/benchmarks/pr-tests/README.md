@@ -1,5 +1,7 @@
 # Which tests should I run for a pull request?
 
+**Use this to pick tests before a review.** [CLI 1.7.7](../../releases/1.7.7.md) added the shortcut below. If you only need the paths and revision, [request the file list](../pr-files/README.md). If a PR needs evidence, [check the publication choices](../pr-choices/README.md).
+
 From a local checkout, supply the PR number or its Azure DevOps URL.
 
 ```sh
@@ -62,3 +64,5 @@ python3 -IB ../docs/benchmarks/pr-tests/summary.py "$out"
 ```
 
 The two-step route lists PR files and separately selects tests for the local branch. The single command selects from the PR's changed paths and the local files. Both routes use the same committed changes in these examples. They can differ when a branch has other work. Each pair must identify the expected test. The runner also checks for accidental test execution, writes, changes to Git references and workspace changes.
+
+[Repeat the timing comparison](#repeat-the-timing-comparison) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

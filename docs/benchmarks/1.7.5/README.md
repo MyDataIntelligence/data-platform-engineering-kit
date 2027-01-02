@@ -2,6 +2,8 @@
 
 **Twelve targeted examples needed 115 service requests instead of 129.** Nine used fewer requests and three stayed level. The difference comes from 14 fewer reads. The ten other requests were unchanged. In a separate safety check the new version stopped before pushing unfinished work in three out of three cases.
 
+**Where the requests disappeared.** Opening a PR and fetching its context can require several reads. The table separates reads from writes so you can see which work the CLI skipped. For elapsed time across everyday workflows, see the [wider CLI comparison](../1.8.0/cli.md).
+
 These examples exercise the changed code. They do not represent an average working day or a measure of model speed. Counts include attempts against a simulated service. A single command can make several service requests. This table counts every request seen by each test's simulated client, including setup calls made by the workflow itself.
 
 | Task | 1.7.4 | 1.7.5 | What happened |
@@ -62,3 +64,5 @@ The [request counts](request-counts.csv) describe 12 selected tasks and three se
 A separate comparison against 1.4.0 took 134.573 seconds for the reference and 138.365 for the research build. The latter was 2.8% slower and made 54 additional PR reads and 234 additional Git calls. A fresh read can help detect a changed PR description. Someone else can still save an edit between the last read and the write.
 
 [How to run the wider CLI matrix](../../../cli/scripts/bench-offline/README.md) · [Separate agent study](../1.8.0/README.md)
+
+[How to repeat the counts](#how-to-repeat-the-counts) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

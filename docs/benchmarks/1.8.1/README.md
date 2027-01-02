@@ -2,6 +2,8 @@
 
 **The patch improved failure handling.** The 14 regular workflows averaged 1.132 seconds, up from 1.126 seconds in 1.8.0. That is a 0.5% increase. Both versions made 2,187 requests. Version 1.8.1 finished first in 58 of 126 pairs. Use the [release examples](../../releases/1.8.1.md) to see how it handles previews, repeated PR evidence and overlapping local edits.
 
+**Before sharing a PR edit**, check whether both commands use the same local configuration. Only then can they share a lock. See the [failure cases](#what-happens-when-something-goes-wrong) for concurrent edits and the [1.8.2 comparison](../1.8.2/README.md) for the next release.
+
 These measurements use the released npm archives for 1.8.1, 1.8.0 and 1.4.0. The [older 1.8.0 agent candidate](../1.8.0/README.md) was a separate, interrupted experiment. No language model or live workspace was involved here. The [full agent comparison](../round-16/README.md) covers 1.7.7.
 
 ## What took more time?
@@ -102,3 +104,5 @@ exit "$status"
 A completed command can return 1 for an unmet criterion. Inspect the JSON and stderr for every such group. In this run six groups returned 1. They were `matrix-a`, `fabric-a-0`, `fabric-a-25`, `r180-pr`, `pr` and `templates-original`. A missing measurement, a wrong version or a startup error needs investigation before interpreting averages. Timings depend on the machine. Keep measured outputs private. They can contain local paths. The files published here contain only synthetic labels, checksums and numeric observations.
 
 The [offline guide](../../../cli/scripts/bench-offline/README.md) explains the individual commands. The [agent study](../round-16/README.md) measures complete conversations separately.
+
+[Reproduce the comparison](#reproduce-the-comparison) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

@@ -49,7 +49,7 @@ npm run build
 | [Three guarded review replies](../cli/scripts/bench-offline/README.md#can-three-review-replies-share-a-command) in one command or three on Linux | `npm run bench -- --replies --repeat 5 --delay 25` |
 | All 14 CLI scenarios with 0, 25 and 75 ms of simulated API delay | `npm run bench -- --matrix` |
 | Compare the same matrix against another built checkout | `npm run --silent bench -- --matrix --baseline ../../previous/cli --json` |
-| [First and repeated CLI starts](../cli/scripts/bench-offline/recovery/README.md#first-and-repeated-starts) on Linux with a local 1.4.0 archive | `npm run --silent bench -- --recovery --group startup --tarball data-platform-engineering-kit-1.4.0.tgz --repeat 8` |
+| [First and repeated CLI starts](../cli/scripts/bench-offline/recovery/README.md#first-and-repeated-starts) on Linux with the [unpacked 1.4.0 baseline](../cli/scripts/bench-offline/recovery/README.md#unpack-cli-140) | `npm run --silent bench -- --recovery --group startup --baseline "$baseline" --repeat 8` |
 | Deterministic release checks including scoring tests on Linux | `node scripts/release-check.mjs` |
 | Print the registered agent plan as JSON | `npm run --silent bench:repeat` |
 | Show all groups and outcomes from a completed comparison | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --markdown` |
@@ -57,7 +57,7 @@ npm run build
 | Check chart averages in a spreadsheet | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --csv > chart-values.csv` |
 | Regenerate the grouped time chart | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --svg` |
 | Regenerate a compact chart with an overall mean and both workflows | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --average time` (also `messages`, `tokens`, `tools`, `input` or `requests`) |
-| Check the installed runtime and local candidate | `npm run bench:repeat -- --check` |
+| Check the installed runtime and local candidate with the same baseline | `npm run bench:repeat -- --check --baseline "$baseline"` |
 | Inspect which conversations have finished, without spending provider quota | `npm run --silent bench:repeat -- --status ./bench-results/main-1` |
 | Score a saved registered run and its retries | `npm run --silent bench:repeat -- --assess ./bench-results/main-1 --json` |
 | Plan a [separate comparison of CLI or agent changes](../cli/scripts/bench-agents/README.md#separate-the-cli-and-agent-changes) | `npm run --silent bench:repeat -- --component cli` or `--component agent` |
@@ -66,10 +66,10 @@ The [CLI matrix](../cli/scripts/bench-offline/README.md) checks that both builds
 
 ### Registered agent comparison
 
-The [registered run](../cli/scripts/bench-agents/README.md#repeat-the-registered-main-comparison) uses Linux, Python 3.10+, Bubblewrap with user namespaces and OpenCode 2.6.1 with the OpenAI connection configured. The local check cannot confirm provider access or remaining quota. The full command below starts **128 real conversations**. It verifies the public 1.4.0 npm baseline, records the compared builds and scores the saved measurements.
+The [registered run](../cli/scripts/bench-agents/README.md#repeat-the-registered-main-comparison) uses Linux, Python 3.10+, Bubblewrap with user namespaces and OpenCode 2.6.1 with the OpenAI connection configured. The local check cannot confirm provider access or remaining quota. First [unpack the 1.4.0 baseline](../cli/scripts/bench-offline/recovery/README.md#unpack-cli-140) from `cli/` in the same shell. The full command below starts **128 real conversations**. It verifies the public 1.4.0 npm baseline, records the compared builds and scores the saved measurements.
 
 ```sh
-npm run bench:repeat -- --run --output ./bench-results/main-1
+npm run bench:repeat -- --baseline "$baseline" --run --output ./bench-results/main-1
 ```
 
 Each case runs on four models at low effort, with four repetitions and four arms per block. U, the ordinary agent without instructions or team files, is the main reference. C has the team files, A runs 1.4.0 and P runs the candidate. Keep the candidate unchanged throughout a run. Reproduce a later registered round by supplying its `--round` number and a fresh output directory. Model decisions, wall time and token counts can vary even with an identical plan.

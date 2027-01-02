@@ -2,6 +2,8 @@
 
 **The combined change cut the average time from 156 to 145 ms with a previously populated Node compile cache.** That is 7.2% across six commands. Allowing the cache to start empty saved 6.9% and disabling it saved 6.3%. These measurements include launching and exiting the process.
 
+**When does startup matter?** A command that exits in milliseconds pays the cost of starting Node each time. This study isolates the build options used for [CLI 1.8.2](../../releases/1.8.2.md). For commands that also wait for service responses, see [the full workflows](../1.8.2/README.md).
+
 | Option | Change | Average time with a populated cache | Difference |
 | --- | --- | ---: | ---: |
 | `bounded` | Both changes below | 156.00 → 144.76 ms | −7.2% |
@@ -41,3 +43,5 @@ dpek team preview --template commit --json
 dpek guidelines show --paths src/orders.py --json
 dpek test changed --run --foreground --base main --json
 ```
+
+[Reproduce the comparison](#reproduce-the-comparison) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

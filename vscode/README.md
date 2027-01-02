@@ -1,12 +1,38 @@
 # Data Platform Engineering Kit for VS Code
 
-A thin shell over the [`dpek` CLI](../README.md). Publisher `FerronHooi`, name `dpek`.
+**Extension 1.2.0** · [DPEK CLI 1.8.2](#get-started) · VS Code 1.95+ · `FerronHooi.data-platform-engineering-kit`
+
+**See what is holding up your pull request without leaving the editor.** The status bar shows the story, branch, review votes, pipeline and open comments. The **DPEK** panel beside Terminal shows the next step, Fabric runs and recent events.
+
+## Get started
+
+1. Install the extension and the [DPEK CLI from npm](https://www.npmjs.com/package/data-platform-engineering-kit). The CLI needs Node.js 22+ and Git. Run `npm i -g data-platform-engineering-kit`, then `dpek skills install` for chat actions.
+2. Open your team's repository and run `dpek doctor` in the integrated terminal. Check Azure DevOps access, the remote and the templates.
+3. Choose **DPEK: Refresh status** in the Command Palette. Select the PR or pipeline in the status bar, or open the **DPEK** tab beside Terminal. A quiet repository shows one status item.
+
+If the CLI is missing, choose **DPEK: How to install the dpek CLI**. Basic status needs CLI 1.0.0 or newer. Pipeline advice and feature deployments require CLI 1.8.0 or newer.
+
+## Choose your next action
+
+| Situation | What to do |
+| --- | --- |
+| A reviewer asks for a change | Open the comment on the relevant line. Choose **Fix in chat** to prepare a prompt. **Reply**, **Resolve**, **Won't fix** and **Reactivate** update the thread directly. |
+| The build failed | Open the run and inspect the failing step. For a deployment, use **Show failed step log** and [AI help](#feature-deployments) to prepare a diagnosis or fix. |
+| A story spans repositories | Open **Worktree Sets** to work on one branch across repositories, sync or push changes, or prepare `/pr` in chat. |
+| You need a different pipeline branch | [Preview the revision](#azure-pipeline-branches-and-advice) before choosing a one-off validation or a saved YAML change. |
+| You want to see what will deploy | Start with **DPEK: Preview Deployment Impact…**. The selected file highlights its place in the full plan. |
+
+### What goes to chat?
+
+Chat shortcuts such as `/pr`, `/review` and `/commit` prepare text for you to send. Set `dpek.chatTarget` to `copilot`, `opencode` or `auto`. The default `auto` uses an open OpenCode terminal when available and Copilot Chat otherwise.
+
+Copilot Chat selects the agent set by `dpek.chatAgentName`, normally `dpek`. If it is missing, the extension uses the default agent mode and offers installation once. For OpenCode, start `opencode --agent dpek`. Git operations, review thread actions and deployment controls can act directly. Check the target before confirming.
 
 ## Azure pipeline branches and advice
 
 Open a saved pipeline YAML file on any branch. Choose **DPEK: Manage Azure Pipeline Branches…** from the Command Palette, Explorer or editor. The first list uses cached origin refs. Select a repository to see its revision, choose a cached branch or type a branch name. **Refresh branches from Azure DevOps** reads the latest published branches.
 
-The branch picker suggests your current Git branch first when the full name matches a branch in the selected repository. It identifies an existing match. If the branch is missing, keep the current ref, refresh online or choose another branch. Ordinary runs still use the YAML until you explicitly select a branch for one run or save a change.
+The branch picker suggests your current Git branch first when the full name matches a branch in the selected repository. If the branch is missing, keep the current ref, refresh online or choose another branch. Ordinary runs still use the YAML until you explicitly select a branch for one run or save a change.
 
 - **Validate once locally…** checks a repository branch for this validation only. Review the selected revision and snapshot before running the scripts. The YAML stays unchanged.
 - **Preview YAML change…** checks the branch in Azure DevOps. Inspect the file, line, old ref, new ref and resolved commit. **Save YAML change** updates only that ref in the saved file. No checkout, staging, commit, push or build occurs.
@@ -35,20 +61,33 @@ The CLI owns the worker and run history. The normal bar read includes the curren
 
 ## Other features
 
-- **Mijn kennis → Fouten** lists the solution status, count and source with CLI 1.7.0. Select a failure to inspect the cause, fix and recorded retest. Choose **Privéoplossing vastleggen** to save those three details locally against that failure. Follow a linked note back to its failure with **Bijbehorende fout bekijken**.
-- **Status bar** (the main entry): story and branch, pull request with votes, pipeline, open review threads, Fabric runs of the branch's workspace, and events from `dpek watch --mine`. Quiet repositories show one item.
-- **Panel** ("DPEK" next to Problems/Terminal): the same chips, the next step, action buttons, the Fabric run table and the events.
-- **[Personal preferences](../docs/preferences.md)** are available from the person icon or **DPEK: Persoonlijke voorkeuren (Preferences)**. Review a proposed change, edit a rule or change learning mode. The bar uses its existing read. Opening the picker runs `dpek prefs profile --json` once. The selected `/voorkeuren` action goes to the chat input for you to send.
-- **Chat actions** put the matching command (`/pr`, `/review`, `/commit`, ...) in the chat input for you to send. Set `dpek.chatTarget` to `copilot`, `opencode` or `auto`. Auto uses an open opencode terminal when available and Copilot Chat otherwise. Deployment controls run the CLI directly.
-- **The chat opens with the `dpek` agent.** In Copilot Chat the text goes in the input with the agent `dpek` selected (setting `dpek.chatAgentName`; installed by `dpek skills install`). If it is not installed the default agent mode is used and the install command is offered once. With opencode the text goes to the opencode terminal; start opencode with `--agent dpek`.
-- **Branch menu** (Explorer right-click and Source Control menus, DPEK > Branch): Reset to Branch or Commit, Check for Merge Conflicts, Clean Up Unrelated Changes, Squash Branch Commits, Switch Branch. Plain git in the extension; destructive steps ask first and list the files.
-- **Worktree Sets** (Explorer view): one branch in several repositories, in one folder with one workspace file. Create, open, add repositories, sync, push, create pull requests (opens the set and puts `/pr` in chat), remove, clean up merged worktrees, repo groups. The git code is the one of Worktree Maker. Settings `dpek.worktrees.*`.
-- **PR review threads in the editor**: the open threads of the branch's PR (`dpek comments get --json`) appear as comment threads on the files, with Resolve, Won't fix, Reactivate and Reply (`dpek comments reply --reply "<id>:<status>:<text>"`) and "Fix in chat" (a prompt with the thread goes to your chat with the dpek agent, same chatTarget logic).
-- **Panel height**: VS Code gives extensions no way to set the height of a panel, so the DPEK tab opens as high as your panel is. The strip itself is 30 px; drag the panel border down once and VS Code remembers it.
-- **No logic here.** A refresh is one `dpek bar --json` process (status, checks of the active PR, Fabric failures and logs, watching, events), spawned with a time limit; with a dpek CLI older than `bar` it falls back to the separate reads (`status`, `pr checks`, `fabric failures`, `fabric logs`, `watch list`, `watch events`). Fabric is asked again after 3 minutes, but a branch without a Fabric workspace (or without a Fabric sign-in) is asked once until the branch changes, the settings change or you refresh. Without an Azure DevOps sign-in the status bar shows "not signed in" within a second instead of waiting for every read to fail. Events are read from the files `dpek watch --mine` stores in `~/.dpek/events`.
-- **Low load, silent by default.** The bar reads status after the window opens, on a branch change, when the window regains focus after five minutes, and after DPEK records a change such as a push in the Git journal. Journal refreshes are combined over three seconds and respect `dpek.refreshIntervalSeconds` (default 60, minimum 15). During a pipeline run the bar checks after 1, 2, 4 and then every 5 minutes. Automatic refresh pauses while the window is in the background. Fabric reads are cached for at least 3 minutes.
-- **Performance log (on by default, local only).** The extension logs what it costs: activation per phase and its activation event, every command and status read (name, duration, ok), every child process (`git`, `dpek`, `az`: program, masked arguments, duration, exit code, `windowsHide`, how many ran at once), the timers and file watchers with their interval or glob and how often they fired, the notifications, and every 60 s (30 s with `dpek.performanceLog.level: verbose`) the event-loop delay p50/p99/max, CPU and memory of the extension host. JSON lines in the extension's global storage under `perf/dpek-perf-<date>.jsonl`, at most 10 MB per day, 7 days kept, written buffered and asynchronously. Never tokens, PATs, passwords, e-mail addresses, URL queries, commit messages or file contents; paths are relative to the workspace. **DPEK: Show Performance Report** summarises the last 24 h (slowest actions, processes per minute, activation phases, event-loop p99, timers and watchers, notifications); **DPEK: Export Performance Log** saves the last 7 days as one `.jsonl` to share; `dpek doctor` shows where the log is and its 24 h summary. Off with `dpek.performanceLog.enabled: false`.
-- **CLI missing or too old:** the status bar says so, the panel shows one message with `npm i -g data-platform-engineering-kit` (needs 1.0.0 or newer).
+- **Branch menu** in Explorer and Source Control supports switching branches, checking merge conflicts, cleaning up unrelated changes, resetting and squashing. Destructive actions list affected files and ask first.
+- **Worktree Sets** can create or open a workspace, add repositories, manage repository groups and remove merged worktrees. See `dpek.worktrees.*` in Settings.
+- **[Personal preferences](https://github.com/MyDataIntelligence/data-platform-engineering-kit/blob/main/docs/preferences.md)** are available from the person icon or **DPEK: Persoonlijke voorkeuren (Preferences)**. Review a proposed change, edit a rule or change learning mode. The picker reads `dpek prefs profile --json` once and prepares `/voorkeuren` in chat.
+- **Mijn kennis → Fouten** shows past failures with their source, count and solution status from CLI 1.7.0 onward. Use **Privéoplossing vastleggen** to record a cause, fix and retest locally. Use **Bijbehorende fout bekijken** to return to the failure.
+- **Panel height** follows the VS Code panel. Drag its border once to resize it.
+
+## Refresh and diagnostics
+
+The extension reads `dpek bar --json` with a time limit and falls back to individual commands on older versions. The bar includes events recorded locally by `dpek watch --mine`. If sign-in is missing, run `dpek doctor` and refresh after signing in.
+
+<details>
+<summary>When does the extension refresh?</summary>
+
+Status updates after opening the window, switching branches, returning after five minutes or recording a change such as a push in the Git journal. Journal events are combined over three seconds and respect `dpek.refreshIntervalSeconds` (default 60, minimum 15). During a pipeline run the bar checks after 1, 2, 4 and then every 5 minutes. Automatic refresh pauses in the background.
+
+Fabric reads are cached for at least three minutes. A missing workspace or sign-in is checked again after a branch change, settings change or manual refresh. Deployment logs have a separate refresh cycle while visible.
+
+</details>
+
+<details>
+<summary>Inspect performance or export a local log</summary>
+
+**DPEK: Show Performance Report** summarizes the last 24 hours. **DPEK: Export Performance Log** saves up to seven days as one `.jsonl` file. Review it before sharing. Run `dpek doctor` to find the log and daily summary. Disable logging with `dpek.performanceLog.enabled` set to `false`.
+
+Logging is local and enabled by default. It records activation, command duration and outcome, child processes with masked arguments, timers, watchers, notifications, CPU, memory and event-loop delay. Sampling is every 60 seconds, or 30 seconds with `dpek.performanceLog.level` set to `verbose`. Logs live under `perf/dpek-perf-<date>.jsonl` in extension storage, with a 10 MB daily limit and seven days of retention.
+
+</details>
 
 ## Develop
 
@@ -58,6 +97,6 @@ npm run typecheck && npm run test:unit   # unit tests run against a fake dpek (t
 npm run package                          # ../build/data-platform-engineering-kit-<version>.vsix (not tracked)
 ```
 
-What replaces what in the frozen 2.x extension: [../docs/vscode-inventory.md](../docs/vscode-inventory.md).
+With access to the source repository, see the [migration inventory for the old extension](https://github.com/MyDataIntelligence/data-platform-engineering-kit/blob/main/docs/vscode-inventory.md).
 
-Live check: install the `.vsix` in an isolated profile (`--user-data-dir`, `--extensions-dir`), never your own.
+For a live check, install the `.vsix` in an isolated profile with `--user-data-dir` and `--extensions-dir`.

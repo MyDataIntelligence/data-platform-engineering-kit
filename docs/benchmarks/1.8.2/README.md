@@ -2,6 +2,8 @@
 
 The [CLI 1.8.2 study](matrix.md) found matching results in 126 of 126 pairs of simulated runs. On those pairs, 1.8.2 took 0.9% less time than 1.8.1 on average and finished first in 102. In separate recovery checks, 1.8.2 passed 30/30 story updates, 40/45 PR updates and 154/154 simulated Fabric checks. The average went from 1.128 to 1.118 seconds. These are measurements of installed npm packages in simulated projects. No language model or live service took part.
 
+**What changed in practice?** If you need to record a test and reply to a reviewer, [one CLI call can do both](../cli-pairs/README.md). The [release guide](../../releases/1.8.2.md) shows how to preview the operation. For concurrent PR edits, read the [five lost updates](#how-to-read-the-results) before relying on the local lock.
+
 | Reference | Matched pairs | Earlier (s) | 1.8.2 (s) | Time | Faster pairs | API calls | Git calls |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1.8.1 | 126 | 1.128 | 1.118 | -0.9% | 102/126 | 2187 → 2187 | 2151 → 2151 |
@@ -82,3 +84,5 @@ exit "$status"
 ```
 
 A completed command can return 1 if a criterion fails. Keep those results and check the JSON and errors for each group. The runner stops if a result is missing, a version differs or the package changes. The [offline guide](../../../cli/scripts/bench-offline/README.md) explains the individual commands.
+
+[Check the published numbers](#check-the-published-numbers) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

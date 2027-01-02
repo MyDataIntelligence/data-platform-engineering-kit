@@ -2,6 +2,8 @@
 
 Finding failed tests across five earlier builds was the biggest speed gain for equivalent work. Independent reads ran together. A text review also finished sooner because it stopped fetching file excerpts that nobody would see. The JSON review still includes them.
 
+**Read by task.** Start with the row closest to your daily work and compare both runs. These are targeted changes after CLI 1.7.7. The [follow-up on test evidence](../pr-evidence/README.md) shows how two checks can run together while preserving the verification step.
+
 **Fewer requests did not consistently save time.** Status for two repositories dropped two work item reads, but these were already concurrent. Verifying a result can take longer. A new detail comment requires checking the source, looking for a previous post and checking the PR again. On a retry after a confirmed post, the updated command reuses the comment.
 
 ## All 24 tasks at 25 ms per simulated request
@@ -68,3 +70,5 @@ cat "$run_dir/summary.csv"
 ```
 
 Compare task by task at the same delay. The script runs one complete 432-pair comparison. Use another new directory to repeat it. The release check verifies the stored numbers. Only a new measurement tests speed again.
+
+[Check the numbers without a model or network](#check-the-numbers-without-a-model-or-network) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)
