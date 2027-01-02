@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import type { CommandFn } from "../router.js";
 import type { Ctx } from "./context.js";
+import type { PushOptions } from "./deploy/push.js";
 import { CRITERIA_NOT_PROVEN_EXIT, DpekError, PrChoiceRequired } from "./errors.js";
 import { branchRef, type PullRequest } from "./ado.js";
 import { currentBranch, freshRefSha, repoRoot, workItemFromBranch } from "./git.js";
@@ -222,12 +223,12 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
   const commitPr = name === "commit" && rest.includes("--pr");
   if ((creating || (name === "commit" && (commitPr || rest.includes("--push")))) && !trace.dryRun) {
     const { pushCandidate, required, targetInfo } = await import("./deploy/push.js");
-    const options = creating ? (await import("../commands/pr.js")).parseCreateArgs(rest.slice(1)) :
+    const options: PushOptions = creating ? (await import("../commands/pr.js")).parseCreateArgs(rest.slice(1)) :
       (await import("../commands/commit.js")).parseCommitArgs(rest).values;
     const targets = [];
     for (const d of dirs) {
       if (inputs ? !inputs.bodies.has(d.dir) : creating ? aheadOfTarget(d.dir, ctx, target) === 0 : changedFiles(d.dir) === 0) continue;
-      const planned = commitPr ? await (await import("./commit.js")).plannedFeature(d.dir, options.subject as string | undefined) : undefined;
+      const planned = commitPr ? await (await import("./commit.js")).plannedFeature(d.dir, options.subject) : undefined;
       const t = pushCandidate(d.dir, planned);
       if (t) targets.push(targetInfo(t));
     }

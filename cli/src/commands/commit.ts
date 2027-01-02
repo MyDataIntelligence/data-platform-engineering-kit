@@ -48,6 +48,8 @@ export function parseCommitArgs(argv: string[]) {
         throw new DpekError(`${argv[i]} takes no value. Omit it to leave it off. Use --subject for a literal message.`);
     }
     if (parsed.values.subject !== undefined) throw new DpekError("unexpected argument after --subject. Give the subject only once.");
+    // Both set-wide planning and the eventual commit must derive the same feature branch.
+    parsed.values.subject = parsed.positionals.join(" ");
   }
   return parsed;
 }
@@ -68,7 +70,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return void ctx.out(commitPreview(ctx, !!v.json));
   }
   // dpek commit --pr "<what changed>": the subject may come without --subject
-  const subject = v.subject ?? (v.pr && parsed.positionals.length ? parsed.positionals.join(" ") : undefined);
+  const subject = v.subject;
   if (parsed.positionals.length && !v.pr) throw new DpekError(`unexpected argument '${parsed.positionals[0]}': pass the message as --subject "<what changed>"`);
   const story = v.story === undefined ? undefined : Number(String(v.story).replace(/^AB#/i, ""));
   if (story !== undefined && (!Number.isInteger(story) || story <= 0)) throw new DpekError("--story must be a number");

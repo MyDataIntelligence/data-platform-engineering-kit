@@ -97,6 +97,23 @@ describe("feature push decision", () => {
     expect(other.git("rev-parse", "HEAD")).toEqual(other.t.head);
     expect(api.calls).toEqual([]);
   });
+  it("shows the same planned branch for a positional and named subject before a set PR", async () => {
+    const { ctx, dir, t, git, lines, api } = fixture();
+    git("switch", "-q", "-c", "develop");
+    write(dirname(dir), ".dpek-set.json", JSON.stringify({ story: 42, branch: "develop", repos: [{ name: t.repo, path: dir, source: dir }] }));
+    write(dir, "new.txt", "content");
+    for (const subject of [["--subject", "rename routes"], ["rename", "routes"]]) {
+      const args = ["commit", "--pr", "--all-repos", "--json", ...subject];
+      expect(await main(args, ctx)).not.toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ kind: "deploymentChoiceRequired", targets: [{ branch: "feature/rename-routes" }] });
+      expect(await main([...args, "--deploy", "cancel"], ctx)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ cancelled: true, pushed: false, targets: [{ branch: "feature/rename-routes" }] });
+      expect(git("branch", "--show-current")).toBe("develop");
+      expect(git("rev-parse", "HEAD")).toBe(t.head);
+      expect(git("status", "--porcelain")).toBe("?? new.txt");
+    }
+    expect(api.calls).toEqual([]);
+  });
   it("keeps a commit without push local and free of skip markers", async () => {
     const { ctx, dir, git, t, lines, errs, api } = fixture();
     write(dir, "local.json", "{}");
