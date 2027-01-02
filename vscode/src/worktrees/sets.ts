@@ -168,24 +168,33 @@ function setPath(folder: string, p: string): string {
 async function withSetLock<T>(folder: string, fn: () => Promise<T>): Promise<T> {
   const lock = path.join(folder, ".dpek-set.lock");
   const deadline = Date.now() + 3000;
+  let handle: fs.promises.FileHandle;
   for (;;) {
     try {
-      const h = await fs.promises.open(lock, "wx");
-      await h.write(`${process.pid} ${Date.now()}`);
-      await h.close();
+      handle = await fs.promises.open(lock, "wx");
       break;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") return fn();
+      // Windows can still report a busy file after the previous writer removed its lock.
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST" && code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw e;
       try {
-        if (Date.now() - (await fs.promises.stat(lock)).mtimeMs > 10_000) await fs.promises.rm(lock, { force: true });
+        if (code === "EEXIST" && Date.now() - (await fs.promises.stat(lock)).mtimeMs > 10_000) await fs.promises.rm(lock, { force: true });
       } catch {
-        continue;
+        // A disappearing lock is still subject to the deadline.
       }
-      if (Date.now() > deadline) throw new Error("the set file is being written by another window; try again in a moment");
+      if (Date.now() > deadline) {
+        if (code !== "EEXIST") throw e;
+        throw new Error("the set file is being written by another window; try again in a moment");
+      }
       await new Promise((r) => setTimeout(r, 25));
     }
   }
   try {
+    try {
+      await handle.write(`${process.pid} ${Date.now()}`);
+    } finally {
+      await handle.close();
+    }
     return await fn();
   } finally {
     await fs.promises.rm(lock, { force: true });
