@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { stageSnapshotWheel, verifySnapshotWheel } from "../src/lib/deploy/wheel.js";
 import { mkdirSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tmp, write } from "./helpers.js";
 import { artifactDir, bind, checkBindings, checkSize, mergeCheck, outputs, parseMap } from "../src/lib/deploy/bindings.js";
@@ -92,11 +92,13 @@ describe("validator outputs and per-job isolation", () => {
     const r = { python: process.execPath, version: "3.12.0", git: "git" };
     expect(new Set([cacheKey(r, "v1", true), cacheKey(r, "v2", true), cacheKey(r, "v1", false),
       cacheKey({ ...r, version: "3.12.1" }, "v1", true)])).toHaveLength(4);
-    const root = buildPythonCachePath({ DPEK_HOME: "C:\\Users\\a-long-user-name\\.dpek" }, "a".repeat(64), "b".repeat(64));
-    const packagePath = join(root, "Lib", "site-packages", "jsonschema_specifications", "schemas", "draft202012", "vocabularies", "format-annotation");
+    const userHome = "C:\\Users\\a-long-user-name\\.dpek";
+    const root = buildPythonCachePath({ DPEK_HOME: userHome }, "a".repeat(64), "b".repeat(64));
+    // Off Windows this home is a relative path: leave the checkout folder of the test run out of the measured length.
+    const packagePath = win32.join(userHome, relative(resolve(userHome), root), "Lib", "site-packages", "jsonschema_specifications", "schemas", "draft202012", "vocabularies", "format-annotation");
     expect(packagePath.length).toBeLessThan(240);
-    expect(buildPythonCachePath({ DPEK_HOME: "C:\\Users\\a-long-user-name\\.dpek" }, "a".repeat(64), "b".repeat(64))).toBe(root);
-    expect(buildPythonCachePath({ DPEK_HOME: "C:\\Users\\a-long-user-name\\.dpek" }, "a".repeat(64), "c".repeat(64))).not.toBe(root);
+    expect(buildPythonCachePath({ DPEK_HOME: userHome }, "a".repeat(64), "b".repeat(64))).toBe(root);
+    expect(buildPythonCachePath({ DPEK_HOME: userHome }, "a".repeat(64), "c".repeat(64))).not.toBe(root);
     expect(() => inside(dir, "..", "outside")).toThrow();
   });
 });
