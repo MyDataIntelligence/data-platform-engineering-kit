@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { getPr, shortBranch, type AdoClient } from "./ado.js";
+import { AdoIncompleteResponse, shortBranch, validAzureId, type AdoClient, type PullRequest } from "./ado.js";
 import { findStoryBranchNames } from "./branches.js";
 import { repoClient, type Ctx } from "./context.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
@@ -10,10 +10,11 @@ import { tryGit } from "./gitx.js";
 import { ACCEPTANCE_FIELD } from "./fieldLayout.js";
 import { emptyFor, headingsMatch, parseSections, resultKindOf } from "./templates.js";
 import { currentBranch } from "./git.js";
+import { matchesPrRepository } from "./prRef.js";
 import { refTemplateSource, resolvePrTemplate } from "./prTemplate.js";
 import { looksLikeSecretFile } from "./commitLeftOut.js";
 import { loadTeam, teamTargetFor, type TeamConfig } from "./team.js";
-import { readWorkItem, type WorkItemRead } from "./workitems.js";
+import { artifactKey, prArtifact, readWorkItem, type RepoInfo, type WorkItemRead } from "./workitems.js";
 import { prLanguage } from "./language.js";
 import type { Tip } from "./pipelineAdvice.js";
 
@@ -121,20 +122,57 @@ export function scoreFile(f: FileInput, keywords: string[]): { score: number; re
   return { score, reason };
 }
 
-async function prFiles(client: AdoClient, id: number): Promise<{ title: string; status: string; files: string[] } | undefined> {
+async function prFiles(client: AdoClient, id: number, expected?: RepoInfo) {
+  let detail: { title: string; status: string; artifact?: string; usable: boolean } | undefined;
   try {
-    const pr = await getPr(client, id);
-    const its = await client.list<{ id: number }>(`${client.repoPath()}/pullrequests/${id}/iterations`);
-    const last = its.sort((a, b) => b.id - a.id)[0];
+    const path = `${client.repoPath()}/pullrequests/${id}`;
+    const { data: pr } = await client.request<PullRequest>("GET", path, { requireComplete: true });
+    const repo = pr.repository;
+    // A blank identifier leaves the PR usable for the broad search. A conflicting identifier rules it out.
+    if (!matchesPrRepository(client, pr) || (pr.pullRequestId != null && pr.pullRequestId !== id)) return;
+    if (expected && (repo?.id?.trim() && repo.id.toLowerCase() !== expected.id.toLowerCase() ||
+      repo?.project?.id?.trim() && repo.project.id.toLowerCase() !== expected.projectId.toLowerCase())) return;
+    const repoId = repo?.id, projectId = repo?.project?.id;
+    const artifact = pr.pullRequestId === id && validAzureId(repoId) && validAzureId(projectId)
+      ? artifactKey(prArtifact({ id: repoId, projectId }, id)) : undefined;
+    const usable = typeof pr.title === "string" && !!pr.title.trim() && ["active", "completed", "abandoned"].includes(pr.status);
+    detail = { title: pr.title, status: pr.status, artifact, usable };
+    let complete = false;
+    const its = await client.list<{ id: number }>(`${path}/iterations`, {}, () => { complete = true; });
+    // Both search paths need the latest iteration. A partial list can still identify the PR, never its latest files.
+    const last = complete && its.every(it => Number.isSafeInteger(it?.id) && it.id > 0) ? its.sort((a, b) => b.id - a.id)[0] : undefined;
     const files: string[] = [];
+    let confirmed = false;
     if (last) {
-      const r = await client.get<{ changeEntries?: { item?: { path?: string; isFolder?: boolean } }[] }>(`${client.repoPath()}/pullrequests/${id}/iterations/${last.id}/changes`);
+      const { data: r } = await client.request<{ changeEntries?: { item?: { path?: string; isFolder?: boolean } }[]; nextSkip?: number }>(
+        "GET", `${path}/iterations/${last.id}/changes`, { requireComplete: true });
       for (const e of r.changeEntries ?? []) if (e.item?.path && !e.item.isFolder) files.push(e.item.path.replace(/^\//, ""));
+      // Keep partial results in their normal repository order. Only skip other checkouts for a usable, complete read.
+      confirmed = !!expected && !!artifact && usable &&
+        (r.nextSkip == null || r.nextSkip === 0) && files.length > 0 && Array.isArray(r.changeEntries) &&
+        r.changeEntries.every(({ item }) => typeof item?.path === "string" && !!item.path.replace(/^\//, "").trim() &&
+          (item.isFolder === undefined || typeof item.isFolder === "boolean"));
     }
-    return { title: pr.title, status: pr.status, files };
-  } catch {
+    return { ...detail, files, confirmed };
+  } catch (e) {
+    if (detail && e instanceof AdoIncompleteResponse) return { ...detail, files: [], confirmed: false };
     return undefined; // the PR belongs to another repository
   }
+}
+
+/** A story start already looked up these repositories. Try a unique artifact's own checkout first.
+ * Only a confirmed, successful read can rule out the other checkouts. Never build a client from a link. */
+async function linkedReads(links: Map<number, string | undefined>, clients: AdoClient[], repos?: RepoInfo[]) {
+  const reads = new Map<number, { index: number; info: Awaited<ReturnType<typeof prFiles>> }>();
+  if (!repos || repos.length !== clients.length || clients.length < 2 ||
+    repos.some(r => !validAzureId(r.id) || !validAzureId(r.projectId)) ||
+    new Set(repos.map(r => r.id.toLowerCase())).size !== repos.length) return reads;
+  await pool([...links], ADO_PARALLEL, async ([id, url]) => {
+    if (!url || !Number.isSafeInteger(id) || id <= 0) return;
+    const index = repos.findIndex(r => artifactKey(prArtifact(r, id)) === url);
+    if (index >= 0) reads.set(id, { index, info: await prFiles(clients[index], id, repos[index]) });
+  });
+  return reads;
 }
 
 /** The index can still list files under a directory replaced locally by a link.
@@ -206,6 +244,7 @@ interface CollectOpts {
   storyClient: AdoClient;
   team: TeamConfig;
   dirs: RepoDir[];
+  repoInfos?: RepoInfo[];
   top?: number;
 }
 
@@ -234,36 +273,56 @@ export async function collectStoryContext(ctx: Ctx, raw: WorkItemRead, o: Collec
   const pipelineWork = /\b(?:azure(?: devops)? pipelines?|ado pipelines?|ci\s*\/\s*cd|(?:ci|cd|yaml)[ _-]?pipelines?|pipelines?[ _-]?(?:ya?ml|aanpassingen?|wijzigingen?|changes?|refs?|templates?|branches?)|deploy(?:ments?|s)? (?:groeperen|grouping)|deployment jobs?|resources\.repositories|azure-pipelines?\.ya?ml)\b/i.test(topic);
   const candidates: RankedFile[] = [];
 
-  const prIds = new Set<number>();
+  const prIds = new Map<number, string | undefined>();
   const linkedBranches = new Set<string>();
   for (const rel of raw.relations ?? []) {
     if (rel.rel !== "ArtifactLink") continue;
     let u: string;
     try {
-      u = decodeURIComponent(rel.url);
+      u = artifactKey(rel.url);
     } catch {
       continue; // a malformed artifact link is not a reason to lose the story text
     }
-    const pm = /PullRequestId\/.*?(\d+)$/i.exec(u);
-    if (pm) prIds.add(Number(pm[1]));
-    const bm = /Git\/Ref\/.*?GB(.+)$/i.exec(u);
+    const pm = /^vstfs:\/\/\/Git\/PullRequestId\/(?:([^/?#]+)\/)?(?:([^/?#]+)\/)?(\d+)$/i.exec(u);
+    if (pm && Number.isSafeInteger(Number(pm[3])) && Number(pm[3]) > 0) {
+      const id = Number(pm[3]);
+      // Repeated or non-standard links still use the original search, once per number and repository.
+      prIds.set(id, !prIds.has(id) && validAzureId(pm[1]) && validAzureId(pm[2]) && pm[3] === String(id) ? u : undefined);
+    }
+    const bm = /^vstfs:\/\/\/Git\/Ref\/[^/]+\/[^/]+\/GB(.+)$/i.exec(u);
     if (bm) linkedBranches.add(bm[1]);
   }
 
-  const linkedPrs = [...prIds];
+  const linkedPrs = [...prIds.keys()];
+  const clients = dirs.map(r => r.dir === root ? client : clientForDir(ctx, r.dir));
+  const foreign = clients.map(c => c.remote.org.toLowerCase() !== storyClient.remote.org.toLowerCase());
+  const mixed = foreign.some(Boolean);
+  const reads = await linkedReads(prIds, clients, mixed ? undefined : o.repoInfos);
   const prs: StoryContext["prs"] = [];
   const ranked: RankedFile[] = [];
-  const seenPr = new Set<number>();
+  const seenPr = new Map<number, { index: number; usable: boolean }>();
   const budget = { left: 80_000_000 };
-  for (const r of dirs) {
-    const rc = r.dir === root ? client : clientForDir(ctx, r.dir);
+  for (const [index, r] of dirs.entries()) {
     const touched = new Map<string, string[]>();
     // the linked pull requests side by side (each its PR, iterations and changes one after the other); used in link order
-    const infos = await pool(linkedPrs, ADO_PARALLEL, (id) => prFiles(rc, id));
+    const infos = await pool(linkedPrs, ADO_PARALLEL, async (id) => {
+      const first = reads.get(id);
+      if (first?.index === index) return first.info;
+      if (!first?.info?.confirmed) return prFiles(clients[index], id);
+    });
     for (const [i, id] of linkedPrs.entries()) {
       const info = infos[i];
       if (!info) continue;
-      if (!seenPr.has(id)) (seenPr.add(id), prs.push({ id, title: info.title, status: info.status }));
+      // Across organisations identical numbers can name unrelated PRs. Require a match for a unique
+      // artifact, otherwise keep only candidates in the work item's organisation.
+      const link = prIds.get(id);
+      if (mixed && (link ? info.artifact !== link : foreign[index])) continue;
+      const seen = seenPr.get(id);
+      if (!seen || (!seen.usable && info.usable)) {
+        const slot = seen?.index ?? prs.length;
+        prs[slot] = { id, title: info.title, status: info.status };
+        seenPr.set(id, { index: slot, usable: info.usable });
+      }
       for (const f of info.files) touched.set(f, [...(touched.get(f) ?? []), `PR !${id}`]);
     }
     for (const b of new Set([...linkedBranches, ...findStoryBranchNames(r.dir, o.id)])) {

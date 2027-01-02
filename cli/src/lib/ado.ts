@@ -100,6 +100,9 @@ export class AdoHttpError extends DpekError {
   }
 }
 
+/** A reader may still use earlier, independent details when a later collection is partial. */
+export class AdoIncompleteResponse extends DpekError {}
+
 /**
  * A write was attempted, but the service's answer does not establish whether it took effect.
  * A caller may verify the effect by reading. This never authorizes sending the write again.
@@ -189,7 +192,7 @@ export class AdoClient {
   async request<T = any>(
     method: string,
     path: string,
-    opts: { query?: Query; body?: unknown; raw?: boolean; orgLevel?: boolean; contentType?: string; rawBody?: Uint8Array; headers?: Record<string, string>; cache?: "no-store"; requireComplete?: boolean } = {},
+    opts: { query?: Query; body?: unknown; raw?: boolean; orgLevel?: boolean; contentType?: string; rawBody?: Uint8Array; headers?: Record<string, string>; cache?: "no-store"; requireComplete?: boolean | "page" } = {},
   ): Promise<{ data: T; headers: Headers }> {
     const fullUrl = this.url(path, opts.query, opts.orgLevel);
     const bodyText = opts.rawBody !== undefined ? `${opts.rawBody.length} bytes` : summarizeBody(opts.body);
@@ -273,9 +276,10 @@ export class AdoClient {
     }
     if (!res.ok) throw responseError(new AdoHttpError(httpMessage(res.status, text, method, path), res.status), method, path, res.status);
     // A multipart response may omit Content-Range. Some readers need the full response, including the last item.
+    // Only the paged reader can consume a continuation token. A single-response read still rejects it.
     if (opts.requireComplete && (res.status !== 200 || res.headers.has("content-range") ||
-        res.headers.has("x-ms-continuationtoken") || /^multipart\//i.test(ctype)))
-      throw new DpekError("Azure DevOps did not return a complete response");
+        (opts.requireComplete !== "page" && res.headers.has("x-ms-continuationtoken")) || /^multipart\//i.test(ctype)))
+      throw new AdoIncompleteResponse("Azure DevOps did not return a complete response");
     if (opts.raw) return { data: text as unknown as T, headers: res.headers };
     if (!text) return { data: {} as T, headers: res.headers };
     try {
@@ -295,18 +299,27 @@ export class AdoClient {
     return this.request<T>("GET", path, { query: { "api-version": "7.1-preview.1", ...query }, orgLevel: true }).then((r) => r.data);
   }
 
-  /** GET a collection, following x-ms-continuationtoken. Returns all `value` items. */
-  async list<T = any>(path: string, query: Query = {}): Promise<T[]> {
+  /** GET a collection, following x-ms-continuationtoken. Callers that need to distinguish a partial
+   * result can opt into onComplete, fired only for complete pages ending without a token. */
+  async list<T = any>(path: string, query: Query = {}, onComplete?: () => void): Promise<T[]> {
     const out: T[] = [];
+    const seen = onComplete && new Set<string>();
+    let complete = true;
     let token: string | null = null;
     for (let i = 0; i < 100; i++) {
-      const r: { data: { value?: T[] }; headers: Headers } = await this.request("GET", path, {
+      const r: { data: { value?: T[]; count?: number; continuationToken?: string }; headers: Headers } = await this.request("GET", path, {
         query: { ...query, ...(token ? { continuationToken: token } : {}) },
+        requireComplete: onComplete ? "page" : undefined,
       });
+      if (seen && !Array.isArray(r.data?.value)) return out;
+      if (seen && (r.data.continuationToken ||
+          (r.data.count !== undefined && r.data.count !== r.data.value?.length))) complete = false;
       out.push(...(r.data.value ?? []));
       token = r.headers.get("x-ms-continuationtoken");
-      if (!token) break;
+      if (!token || seen?.has(token)) break;
+      seen?.add(token);
     }
+    if (complete && token === null) onComplete?.();
     return out;
   }
 
