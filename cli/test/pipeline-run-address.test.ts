@@ -70,14 +70,14 @@ describe("the pipeline run address in follow, status and runs", () => {
 });
 
 describe("the pipeline run address for writes", () => {
-  function writes() {
+  function writes(definition: { id?: number } = { id: 3 }) {
     const { dir } = makeRepo();
     const f = fakeFetch([
       { match: /build\/builds\/42\?/, respond: () => ({ body: {
         id: 42, status: "inProgress", definition: { id: 3, name: "Synthetic CI" },
         sourceBranch: "refs/heads/feature/7-csv",
       } }) },
-      { match: /build\/definitions\/3\?/, respond: () => ({ body: {} }) },
+      { match: /build\/definitions\/3\?/, respond: () => ({ body: definition }) },
       { match: /build\/builds\/42\/timeline\?/, respond: () => ({ body: { records: [
         { id: "stage", type: "Stage", name: "Test", identifier: "Test", result: "failed" },
       ] } }) },
@@ -101,6 +101,14 @@ describe("the pipeline run address for writes", () => {
     expect(await main(["pipeline", sub, "--run", LINK, "--json"], t.ctx, commands), t.errs.join("\n")).toBe(0);
     expect(t.mutations()).toEqual([[verb, "/other-org/other-project/_apis" + path, body]]);
     expect(t.calls.every(c => new URL(c.url).pathname.startsWith("/other-org/other-project/_apis/"))).toBe(true);
+  });
+
+  it.each([{}, { id: 4 }])("refuses an unconfirmed definition in the linked project (%j)", async definition => {
+    const t = writes(definition);
+    expect(await main(["pipeline", "run-again", "--run", LINK, "--json"], t.ctx, commands)).toBe(1);
+    expect(t.errs.join("\n")).toContain("invalid pipeline definition");
+    expect(t.calls.every(c => new URL(c.url).pathname.startsWith("/other-org/other-project/_apis/"))).toBe(true);
+    expect(t.mutations()).toEqual([]);
   });
 
   it("still cancels a numeric run in the current project", async () => {

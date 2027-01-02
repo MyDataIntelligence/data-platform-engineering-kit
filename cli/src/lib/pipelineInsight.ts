@@ -7,10 +7,12 @@ import { DpekError } from "./errors.js";
 import { redact } from "./fabric-redact.js";
 import { cut, day, emit, encode, guardStage, table, top, type Flags } from "./devops.js";
 import { findGroup } from "./library.js";
+import { compareSecrets, displayParam, displaySecrets, parameterDefinition, queueEntries, readParameterFacts, runSecrets, SECRET_PARAM, secretNames } from "./pipelineParameters.js";
 import { ADO_PARALLEL, pool } from "./pool.js";
 import { errorLines, GENERIC_ERROR, stepLog } from "./pipeline.js";
 
 interface Build {
+  variables?: unknown;
   id: number;
   buildNumber?: string;
   status?: string;
@@ -23,7 +25,7 @@ interface Build {
   finishTime?: string;
   parameters?: string;
   templateParameters?: Record<string, unknown>;
-  definition?: { id: number; name: string };
+  definition?: { id: number; name: string; revision?: number; variables?: unknown };
   requestedFor?: { displayName?: string };
 }
 
@@ -159,16 +161,35 @@ export async function tests(c: AdoClient, ctx: Ctx, v: Flags, run: number): Prom
   const prior: Set<string>[] = [];
   if (history && b.definition?.id && failed.length) {
     try {
-      const { value: prev } = await c.get<{ value?: Build[] }>("build/builds", { definitions: b.definition.id, $top: history + 1, queryOrder: "queueTimeDescending", statusFilter: "completed" });
+      // Start the page at the selected run, even when the caller inspects an older failure.
+      const queued = Date.parse(b.queueTime ?? "");
+      const { value: prev } = await c.get<{ value?: Build[] }>("build/builds", {
+        definitions: b.definition.id, $top: history + 1, queryOrder: "queueTimeDescending", statusFilter: "completed",
+        ...(Number.isFinite(queued) ? { maxTime: b.queueTime } : {}),
+      });
       if (!Array.isArray(prev)) throw new DpekError("build history could not be verified");
-      for (const p of prev.filter((x) => x.id !== run).slice(0, history)) {
+      // Each build reads its own runs serially. Collect faults in history order, regardless of which build finishes first.
+      const builds = prev.filter(x => {
+        if (!Number.isSafeInteger(x?.id) || x.id <= 0 || x.id >= run) return false;
+        if ((x.definition && x.definition.id !== b.definition?.id) || (x.status && x.status !== "completed")) return false;
+        const time = Date.parse(x.queueTime ?? "");
+        return !Number.isFinite(queued) || !Number.isFinite(time) || time <= queued;
+      }).slice(0, history);
+      const results = await pool(builds, ADO_PARALLEL, async p => {
+        const faults: UnreadTestResults[] = [];
+        let names: Set<string> | undefined;
         try {
           const earlier = await failedResults(c, p.id, 200);
-          unread.push(...earlier.unread);
-          prior.push(new Set(earlier.groups.flatMap((g) => g.results.map(nameOf))));
+          faults.push(...earlier.unread);
+          names = new Set(earlier.groups.flatMap((g) => g.results.map(nameOf)));
         } catch (e) {
-          unread.push({ build: p.id, reason: unreadReason(e) });
+          faults.push({ build: p.id, reason: unreadReason(e) });
         }
+        return { names, faults };
+      });
+      for (const { names, faults } of results) {
+        unread.push(...faults);
+        if (names) prior.push(names);
       }
     } catch (e) {
       unread.push({ build: run, reason: `history: ${unreadReason(e)}` });
@@ -200,55 +221,25 @@ export async function coverage(c: AdoClient, ctx: Ctx, v: Flags, run: number): P
 }
 
 function queueParams(b: Build): Record<string, unknown> {
-  let p: unknown;
-  try {
-    p = b.parameters ? JSON.parse(b.parameters) : undefined;
-  } catch {
-    p = undefined;
-  }
-  const entries = p && typeof p === "object" && !Array.isArray(p) ? Object.entries(p) : [];
+  const entries = queueEntries(b.parameters);
   return {
     ...Object.fromEntries(entries.map(([k, x]) => [k, x !== null && typeof x === "object" ? x : String(x)])),
     ...b.templateParameters,
   };
 }
 
-const SECRET_PARAM = /pass|secret|token|key|pwd|credential|connection[_-]?string|authorization|signature|client[_-]?assertion/i;
-
-function displayParam(key: string, value: unknown, declaredSecrets?: ReadonlySet<string>): unknown {
-  if (SECRET_PARAM.test(key) || declaredSecrets?.has(key.toLowerCase())) return "***";
-  if (typeof value === "string") {
-    if (/^\s*[{\[]/.test(value)) {
-      try {
-        const parsed: unknown = JSON.parse(value);
-        const shown = displayParam("", parsed, declaredSecrets);
-        if (!isDeepStrictEqual(parsed, shown)) return JSON.stringify(shown);
-      } catch { /* an ordinary string: redact recognized credentials below */ }
-    }
-    return redact(value);
-  }
-  if (Array.isArray(value)) return value.map(item => displayParam("", item, declaredSecrets));
-  if (value && typeof value === "object")
-    return Object.fromEntries(Object.entries(value).map(([name, item]) => [redact(name), displayParam(name, item, declaredSecrets)]));
-  return value;
-}
-
 const paramText = (value: unknown) => typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
-
-/** These reads can echo parameter values in service errors; preserve the diagnosis after redaction. */
-const readParameterFacts = <T>(read: Promise<T>): Promise<T> => read.catch((e: unknown) => {
-  if (e instanceof Error) e.message = redact(e.message);
-  throw e;
-});
 
 export async function vars(c: AdoClient, ctx: Ctx, v: Flags, run: number): Promise<void> {
   const b = await readParameterFacts(getBuild(c, run));
-  const def = await readParameterFacts(c.get<{ variables?: Record<string, { value?: string; isSecret?: boolean; allowOverride?: boolean }>; variableGroups?: { id: number; name?: string }[] }>(`build/definitions/${b.definition?.id}`));
-  const declaredSecrets = new Set(Object.entries(def.variables ?? {}).filter(([, x]) => x.isSecret).map(([name]) => name.toLowerCase()));
-  const defined = Object.entries(def.variables ?? {}).map(([k, x]) => ({
-    name: redact(k), value: displayParam(k, x.value ?? "", declaredSecrets), secret: !!x.isSecret || SECRET_PARAM.test(k),
+  if (!b.definition?.id) throw new DpekError(`run ${run} has no pipeline definition`);
+  const def = await parameterDefinition(c, b.definition.id);
+  const declaredSecrets = displaySecrets(b, def);
+  const defined = Object.entries(secretNames(def?.variables) ? def.variables ?? {} : {}).map(([k, x]) => ({
+    name: redact(k), value: displayParam(k, x.value ?? "", declaredSecrets),
+    secret: !declaredSecrets || declaredSecrets.has(k.toLowerCase()) || SECRET_PARAM.test(k),
   }));
-  const groups = (def.variableGroups ?? []).map((g) => g.name ?? String(g.id));
+  const groups = (def?.variableGroups ?? []).map((g) => g.name ?? String(g.id));
   const q = Object.fromEntries(Object.entries(queueParams(b)).map(([k, value]) => [redact(k), displayParam(k, value, declaredSecrets)]));
   const sys = { "Build.SourceBranch": b.sourceBranch, "Build.SourceVersion": b.sourceVersion, "Build.Reason": b.reason, "Build.BuildNumber": b.buildNumber, "Build.RequestedFor": b.requestedFor?.displayName };
   emit(ctx, v, { run, pipeline: b.definition?.name, variables: defined, variableGroups: groups, queueTimeParameters: q, system: sys }, [
@@ -270,24 +261,6 @@ async function comparePair<T>(ids: readonly [number, number], read: (id: number)
   });
 }
 
-async function compareSecrets(c: AdoClient, builds: Build[]): Promise<Set<string> | undefined> {
-  const ids = [...new Set(builds.map(b => b.definition?.id))];
-  if (ids.some(id => typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)) return undefined;
-  const lists = await pool(ids, Math.min(2, ADO_PARALLEL), async id => {
-    try {
-      const d = await c.get<{ id?: number; variables?: Record<string, { isSecret?: boolean }> }>(`build/definitions/${id}`);
-      if (d?.id !== undefined && d.id !== id) return undefined;
-      const vars = d?.variables;
-      if (!vars || typeof vars !== "object" || Array.isArray(vars)) return undefined;
-      const entries = Object.entries(vars);
-      if (entries.some(([, v]) => !v || typeof v !== "object" || Array.isArray(v) ||
-        (v.isSecret !== undefined && typeof v.isSecret !== "boolean"))) return undefined;
-      return entries.filter(([, v]) => v.isSecret).map(([name]) => name.toLowerCase());
-    } catch { return undefined; }
-  });
-  return lists.every(list => list !== undefined) ? new Set(lists.flat()) : undefined;
-}
-
 export async function compare(c: AdoClient, ctx: Ctx, v: Flags, a: number, b2: number): Promise<void> {
   const ids = [a, b2] as const;
   const [A, B] = await comparePair(ids, id => readParameterFacts(getBuild(c, id)));
@@ -306,7 +279,8 @@ export async function compare(c: AdoClient, ctx: Ctx, v: Flags, a: number, b2: n
   const paramChanges = paramNames.map(redact);
   const data = { a: { run: a, result: A.result, commit: A.sourceVersion }, b: { run: b2, result: B.result, commit: B.sourceVersion }, commits, parameterChanges: paramChanges, stages: stageRows };
   if (v.json) return void ctx.out(JSON.stringify(data));
-  const declaredSecrets = paramNames.some(k => !SECRET_PARAM.test(k)) ? await compareSecrets(c, [A, B]) : new Set<string>();
+  const flags = runSecrets(A, B);
+  const declaredSecrets = flags && await compareSecrets(c, [A.definition, B.definition], paramNames, flags);
   const parameters = !paramNames.length ? "none" : declaredSecrets === undefined
     ? `${paramChanges.join(", ")} (values hidden: pipeline variables could not be verified)`
     : paramNames.map((k) => `${redact(k)}: ${paramText(displayParam(k, pa[k], declaredSecrets) ?? "-")} -> ${paramText(displayParam(k, pb[k], declaredSecrets) ?? "-")}`).join("; ");

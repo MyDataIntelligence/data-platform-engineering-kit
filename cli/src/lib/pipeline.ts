@@ -1375,7 +1375,8 @@ export async function pipelineRerun(ctx: Ctx, o: { run?: string; allowApply?: bo
   if (own) return { id: own.id, pipeline, branch, queued: false };
   // A definition can be pointed at another repository after the original run. Check the
   // live id before writing. A matching display name on its own cannot authorize a queue.
-  const checked = await client.get<import("./tfGuard.js").PipelineDefinition>(`build/definitions/${failed.definition.id}`);
+  const { displaySecrets, parameterDefinition, rejectMaskedInput } = await import("./pipelineParameters.js");
+  const checked = await parameterDefinition(client, failed.definition.id);
   const owner = identity(checked?.repository?.id);
   if (checked?.id !== failed.definition.id || !owner || !repoBuildFilter(owner).repositoryId ||
       (checked.repository?.type !== undefined && identity(checked.repository.type) !== "tfsgit") ||
@@ -1383,6 +1384,10 @@ export async function pipelineRerun(ctx: Ctx, o: { run?: string; allowApply?: bo
       !(await belongs({ id: failed.id, repository: { id: owner } })))
     throw new DpekError("cannot confirm the current pipeline definition belongs to this repository. No run queued.");
   if (checked.name && checked.name !== pipeline) refuseNeverTouchPipelineAt(ctx.cwd, "starts", checked.name, checked.id);
+  if (failed.templateParameters) {
+    const secrets = displaySecrets(failed, checked);
+    for (const [name, value] of Object.entries(failed.templateParameters)) rejectMaskedInput(name, value, secrets);
+  }
   // an agent: no parameters copied into a Terraform pipeline, and an apply pipeline only after the user's yes (--allow-apply)
   await (await import("./tfGuard.js")).guardTfPipeline(ctx, client, root, checked, { what: "opnieuw gestart", params: Object.keys(failed.templateParameters ?? {}).length > 0, allowApply: o.allowApply, checked });
   const b = await client.post<Build>("build/builds", {

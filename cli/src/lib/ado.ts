@@ -189,7 +189,7 @@ export class AdoClient {
   async request<T = any>(
     method: string,
     path: string,
-    opts: { query?: Query; body?: unknown; raw?: boolean; orgLevel?: boolean; contentType?: string; rawBody?: Uint8Array; headers?: Record<string, string> } = {},
+    opts: { query?: Query; body?: unknown; raw?: boolean; orgLevel?: boolean; contentType?: string; rawBody?: Uint8Array; headers?: Record<string, string>; cache?: "no-store" } = {},
   ): Promise<{ data: T; headers: Headers }> {
     const fullUrl = this.url(path, opts.query, opts.orgLevel);
     const bodyText = opts.rawBody !== undefined ? `${opts.rawBody.length} bytes` : summarizeBody(opts.body);
@@ -206,6 +206,7 @@ export class AdoClient {
     const sendOnce = () => this.fetchFn(fullUrl, {
       signal: AbortSignal.timeout(limit),
       method,
+      ...(opts.cache ? { cache: opts.cache } : {}),
       headers: {
         Authorization: auth,
         Accept: opts.raw ? "text/plain" : "application/json",

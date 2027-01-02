@@ -14,7 +14,7 @@ const runs = [12, 13].map((id, i) => get(new RegExp(`/build/builds/${id}\\?`), {
     sameObject: i === 0 ? { color: "red", limit: 3 } : { limit: 3, color: "red" },
   },
 }));
-const definition = get(/build\/definitions\/3\?/, { variables: {
+const definition = get(/build\/definitions\/3\?/, { id: 3, variables: {
   fromDefinition: { isSecret: true, value: hidden[2] }, displayName: { value: "Receipt report" },
 } });
 const timelines = get(/build\/builds\/1[23]\/timeline\?/, { records: [] });

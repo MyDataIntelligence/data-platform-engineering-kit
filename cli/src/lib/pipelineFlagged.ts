@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { displayParam } from "./pipelineParameters.js";
 
 /**
  * The parameters `dpek pipeline since-green` found to differ between a red run and the green run it was compared with, kept
@@ -65,7 +66,7 @@ export function noteFlagged(env: NodeJS.ProcessEnv, run: number, pipeline: strin
 /** What since-green flagged for this run of this pipeline, if it was run for it on this PC. */
 export function readFlagged(env: NodeJS.ProcessEnv, run: number, pipeline: string): Record<string, Flagged> {
   const e = readAll(env)[String(run)];
-  return e && e.pipeline === pipeline ? e.params : {};
+  return e?.pipeline === pipeline && e.params && typeof e.params === "object" && !Array.isArray(e.params) ? e.params : {};
 }
 
 /**
@@ -73,13 +74,15 @@ export function readFlagged(env: NodeJS.ProcessEnv, run: number, pipeline: strin
  * @example reuseWarnings(124, { workspace: { red: "integration_test", green: "feature_x" } }, { workspace: "integration_test" }, [])
  * // ["parameter workspace=integration_test is reused unchanged: dpek pipeline since-green --run 124 flagged it (the green run had feature_x); if it is the cause, the new run fails the same way. Override it: --set workspace=<value>"]
  */
-export function reuseWarnings(run: number, flagged: Record<string, Flagged>, sent: Record<string, string>, changed: string[]): string[] {
+export function reuseWarnings(run: number, flagged: Record<string, Flagged>, sent: Record<string, string>, changed: string[], secrets?: ReadonlySet<string> | null): string[] {
   const out: string[] = [];
   for (const [name, f] of Object.entries(flagged)) {
+    // Older files can contain raw secrets. Never quote a hidden value or a malformed entry.
+    if (!/^[\w.-]+$/.test(name) || displayParam("", name) !== name || typeof f?.red !== "string" || typeof f.green !== "string") continue;
     const key = Object.keys(sent).find((k) => k.toLowerCase() === name.toLowerCase());
-    if (changed.some((c) => c.toLowerCase() === name.toLowerCase())) continue;
-    const value = key ? sent[key] : "(none)";
-    if (value !== f.red) continue;
+    if (!key || changed.some((c) => c.toLowerCase() === name.toLowerCase())) continue;
+    const value = sent[key];
+    if (value !== f.red || [value, f.green].some(v => /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v) || displayParam(name, v, secrets) !== v)) continue;
     out.push(`parameter ${name}=${value} is reused unchanged: dpek pipeline since-green --run ${run} flagged it (the green run had ${f.green}); if it is the cause, the new run fails the same way. Override it: --set ${name}=<value>`);
   }
   return out;

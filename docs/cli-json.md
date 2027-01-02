@@ -402,6 +402,25 @@ far); wait for the run: dpek wait --run N, then read the log again" (or "the ste
 `{id,pipeline,state,finished,currentStage,currentStep,startedAt,finishedAt,durationSeconds,failedStage,failedStep,tests:{failed,total}|null,webUrl}`;
 `tests` only for a finished red run.
 
+`dpek pipeline tests --run N --history H --json` compares failures with up to H earlier completed builds of the same pipeline.
+An unreadable test run or history sets `complete: false`, lists `unread[]` in build and test-run order, and suppresses `flaky`.
+
+`dpek pipeline since-green --run N --json` compares typed template parameters before masking sensitive values in
+`green.differs[]` and `proof.differs[]`. The two comparisons share one live definition check when an unmasked value
+could be shown. If variable metadata is unavailable or the reported definition revisions disagree, the differences
+list parameter names with `values hidden`. Those values stay out of saved rerun hints. The same rules apply to the
+comparison in `pipeline logs --failed`. Missing checkouts or unverified repository branches set `repositoriesIncomplete: true`
+on the affected comparison. In that case the known commits alone cannot rule out a code change.
+
+`pipeline show`, `pipeline vars` and `pipeline run-again --plan` use the current definition directly, bypassing the disk cache.
+They mask sensitive parameter names and values that match known credential formats, including nested JSON values.
+A secret flag from the run or its definition also hides the value. If the definition cannot be verified or revisions differ,
+all parameter values are hidden. The form returns `***` for a hidden parameter, `null` for its choices and `null` with
+`isSecret: true` for a hidden variable. Supply only deliberate edits in `--changes-file`. A rerun reads the original inputs
+again. An earlier secret variable is omitted unless explicitly overridden. An override retains its secret flag.
+Both rerun commands stop before submitting a masked secret. A public wildcard such as `***` remains valid
+when its metadata confirms that the value is public. Missing or inconsistent metadata can prevent a rerun.
+
 `dpek pipeline run-again --run N --plan`: the rerun form. Parameter types and allowed values and the stage dependencies come from the
 pipeline YAML at the run's commit (`dependencySource: "yaml"`; otherwise each stage needs the one before it, `"order"`). A stage can be
 skipped (`canSkip`) only when no other stage depends on it; `requiredBy` names those that do.

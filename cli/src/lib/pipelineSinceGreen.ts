@@ -3,16 +3,20 @@
 // same branch, else on the target branch (staging), and per repository the run checked out the commits and pull requests
 // in between, the ones named in the error first.
 import { basename } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { shortBranch, type AdoClient } from "./ado.js";
 import type { Ctx } from "./context.js";
+import { redact } from "./fabric-redact.js";
 import { errorLines, parseRunRef, pipelineLogsWithClient, runClientFor, type Build } from "./pipeline.js";
+import { compareSecrets, displayParam, readParameterFacts, runSecrets } from "./pipelineParameters.js";
 import { commitsBetween, groupChanges, pullRequestsOf, short, storyText, type Change } from "./sinceGreen.js";
 import { loadTeamNear, teamTargetFor } from "./team.js";
 
 /** How many succeeded runs per branch are read to find the last one before the failed run. */
 const LOOK_BACK = 20;
 
-type RunBuild = Build & { repository?: { id?: string; name?: string } };
+type Variables = Record<string, { isSecret?: boolean }>;
+type RunBuild = Build & { variables?: Variables; definition?: Build["definition"] & { revision?: number; variables?: Variables } };
 
 export interface RunRepo {
   alias: string;
@@ -50,6 +54,8 @@ export interface GreenRef {
   why: string;
   /** what else differs from the red run (parameters, repository branches); empty: like for like */
   differs: string[];
+  /** Some repository inputs could not be compared. Equal known commits cannot rule out a code change. */
+  repositoriesIncomplete?: true;
 }
 
 export interface SinceGreen {
@@ -69,23 +75,52 @@ export interface SinceGreen {
  * @example await runRepos(client, build) // [{ alias: "self", name: "cdp_central_repo", version: "4e1a9b0..." }, { alias: "developers", name: "cdp_developers", ... }]
  */
 export async function runRepos(c: AdoClient, b: RunBuild): Promise<RunRepo[]> {
+  return (await readCheckouts(c, b)).repos;
+}
+
+type RepoBranch = Pick<RunRepo, "name" | "ref" | "id"> & { alias?: string };
+interface Checkouts<T extends RepoBranch = RunRepo> {
+  repos: T[];
+  incomplete?: boolean;
+  definition?: { id: number; revision?: number; secrets: string[] };
+}
+
+/** Reuse the run response for secret flags. Keep the known commits even when the resource list is unavailable. */
+async function readCheckouts(c: AdoClient, b: RunBuild): Promise<Checkouts> {
   const out: RunRepo[] = [];
+  const result: Checkouts = { repos: out };
   if (b.sourceVersion) out.push({ alias: "self", id: b.repository?.id, name: b.repository?.name ?? "self", version: b.sourceVersion, ref: b.sourceBranch });
-  if (!b.definition?.id) return out;
+  if (!b.definition?.id) return { ...result, incomplete: true };
   try {
     type Res = { repository?: { id?: string; fullName?: string; name?: string }; version?: string; refName?: string };
-    const r = await c.get<{ resources?: { repositories?: Record<string, Res> } }>(`pipelines/${b.definition.id}/runs/${b.id}`, { "api-version": "7.1" });
-    for (const [alias, x] of Object.entries(r.resources?.repositories ?? {})) {
-      if (!x?.version) continue;
-      if (alias === "self") {
-        if (!out.length) out.push({ alias, id: x.repository?.id, name: b.repository?.name ?? "self", version: x.version, ref: x.refName ?? b.sourceBranch });
+    type Run = { id?: number; pipeline?: { id?: number; revision?: number }; resources?: { repositories?: Record<string, Res> }; variables?: Variables };
+    const r = await c.get<Run>(`pipelines/${b.definition.id}/runs/${b.id}`, { "api-version": "7.1" });
+    const { id, revision } = b.definition;
+    const flags = runSecrets(b, r);
+    if ((r.id === undefined || r.id === b.id) && (r.pipeline?.id === undefined || r.pipeline.id === id) &&
+        (revision === undefined || r.pipeline?.revision === undefined || r.pipeline.revision === revision) &&
+        flags) {
+      result.definition = { id, revision: revision === undefined ? r.pipeline?.revision : revision, secrets: [...flags] };
+    }
+    const listed = r.resources?.repositories;
+    if (!listed || typeof listed !== "object" || Array.isArray(listed)) result.incomplete = true;
+    else for (const [alias, x] of Object.entries(listed)) {
+      if (alias === "self" && b.sourceVersion) continue;
+      if (typeof x?.version !== "string" || !x.version.trim()) {
+        result.incomplete = true;
         continue;
       }
-      out.push({ alias, id: x.repository?.id, name: (x.repository?.fullName ?? x.repository?.name ?? alias).split("/").pop()!, version: x.version, ref: x.refName });
+      if (alias === "self") {
+        out.unshift({ alias, id: x.repository?.id, name: b.repository?.name ?? "self", version: x.version, ref: x.refName ?? b.sourceBranch });
+        continue;
+      }
+      const ref = typeof x.refName === "string" && x.refName.trim() ? x.refName : undefined;
+      out.push({ alias, id: x.repository?.id, name: (x.repository?.fullName ?? x.repository?.name ?? alias).split("/").pop()!, version: x.version, ref });
     }
   } catch {
-    /* the pipelines API does not answer: only the run's own repository */
+    result.incomplete = true;
   }
+  if (out[0]?.alias !== "self") result.incomplete = true;
   // a resource listed without its name: the repository's name, once
   for (const r of out) {
     if (r.id && (r.name === r.alias || r.name === "self")) {
@@ -96,12 +131,12 @@ export async function runRepos(c: AdoClient, b: RunBuild): Promise<RunRepo[]> {
       }
     }
   }
-  return out;
+  return result;
 }
 
 /** Succeeded runs of the definition on `branch`, newest first (only those queued before run `before`). */
 async function greenRuns(c: AdoClient, definition: number, branch: string, before: number): Promise<RunBuild[]> {
-  const r = await c.get<{ value?: RunBuild[] }>("build/builds", { definitions: definition, branchName: branch, resultFilter: "succeeded", queryOrder: "queueTimeDescending", $top: LOOK_BACK });
+  const r = await readParameterFacts(c.get<{ value?: RunBuild[] }>("build/builds", { definitions: definition, branchName: branch, resultFilter: "succeeded", queryOrder: "queueTimeDescending", $top: LOOK_BACK }));
   return (r.value ?? []).filter((b) => b.id < before && b.result === "succeeded").sort((x, y) => y.id - x.id);
 }
 
@@ -130,8 +165,28 @@ export async function runTests(c: AdoClient, build: number): Promise<RunTests | 
   }
 }
 
-/** How many green runs per branch are compared in detail (each costs one read). */
+/** How many green runs per branch are considered, including parameter mismatches. */
 const LIKE_FOR_LIKE = 8;
+
+type TemplateParameters = RunBuild["templateParameters"];
+
+/** An empty optional input and an omitted one are equivalent. Compare typed values before formatting or masking. */
+const param = (values: TemplateParameters, key: string) =>
+  values && Object.hasOwn(values, key) && values[key] !== "" ? values[key] : undefined;
+
+function changedParameters(red: TemplateParameters, green: TemplateParameters): string[] {
+  const keys = [...new Set([...Object.keys(red ?? {}), ...Object.keys(green ?? {})])];
+  return keys.filter(k => !isDeepStrictEqual(param(red, k), param(green, k))).sort();
+}
+
+function parameterDifference(key: string, a: unknown, b: unknown, secrets: Set<string>): string {
+  const show = (v: unknown) => v === undefined ? "(none)" : typeof v === "string" ? v : JSON.stringify(v);
+  const left = displayParam(key, a, secrets), right = displayParam(key, b, secrets);
+  // Distinguish e.g. false and "false" without quoting ordinary workspace names used by run-again.
+  const ambiguous = typeof left !== typeof right && show(left) === show(right);
+  const text = (v: unknown) => ambiguous && typeof v === "string" ? JSON.stringify(v) : show(v);
+  return `parameter ${redact(key)}: ${text(left)} in the red run, ${text(right)} in the green run`;
+}
 
 /**
  * What differs between two runs besides the code: their parameters (a workspace, an environment) and the branch each
@@ -139,28 +194,65 @@ const LIKE_FOR_LIKE = 8;
  * @example runDifferences({ workspace: "integration_test" }, { workspace: "feature_x" }, [{ name: "cdp_central_repo" }, { name: "cdp_developers", ref: "refs/heads/staging" }], [{ name: "cdp_central_repo" }, { name: "cdp_developers", ref: "refs/heads/feature/1" }])
  * // ["parameter workspace: integration_test in the red run, feature_x in the green run", "cdp_developers branch: staging in the red run, feature/1 in the green run"]
  */
-export function runDifferences(red: Record<string, unknown> | undefined, green: Record<string, unknown> | undefined, redRepos: Pick<RunRepo, "name" | "ref">[], greenRepos: Pick<RunRepo, "name" | "ref">[]): string[] {
-  const out: string[] = [];
-  const show = (v: unknown) => (v === undefined || v === "" ? "(none)" : typeof v === "string" ? v : JSON.stringify(v));
-  for (const k of [...new Set([...Object.keys(red ?? {}), ...Object.keys(green ?? {})])].sort()) {
-    if (show(red?.[k]) !== show(green?.[k])) out.push(`parameter ${k}: ${show(red?.[k])} in the red run, ${show(green?.[k])} in the green run`);
-  }
-  // the run's own branch is what is compared (the same branch, else the target); the other repositories' branches must match
-  for (const r of redRepos.slice(1)) {
-    const g = greenRepos.find((x) => x.name === r.name);
-    if (!g) out.push(`${r.name}: not checked out in the green run`);
-    else if (r.ref && g.ref && r.ref !== g.ref) out.push(`${r.name} branch: ${shortBranch(r.ref)} in the red run, ${shortBranch(g.ref)} in the green run`);
-  }
-  return out;
+export function runDifferences(red: TemplateParameters, green: TemplateParameters, redRepos: RepoBranch[], greenRepos: RepoBranch[]): string[] {
+  return [...parameterDifferences(red, green, changedParameters(red, green), new Set()),
+    ...checkoutDifferences({ repos: redRepos }, { repos: greenRepos }).differs];
 }
 
-type Picked = { green: RunBuild; repos: RunRepo[]; why: string; differs: string[] };
+function sameRepo(a: RepoBranch, b: RepoBranch): boolean {
+  if ((a.alias === "self") !== (b.alias === "self")) return false;
+  if (a.id && b.id) return a.id === b.id;
+  return a.name === b.name || !!a.alias && a.alias === b.alias && (a.name === a.alias || b.name === b.alias);
+}
+
+/** Use the same pairing for the branch check and the commit comparison. A checkout can only be used once. */
+function takeCheckout<T extends RepoBranch>(r: T, remaining: T[]): T | undefined {
+  let i = r.alias ? remaining.findIndex(g => sameRepo(r, g) && r.alias === g.alias) : -1;
+  if (i < 0) i = remaining.findIndex(g => sameRepo(r, g) && r.ref === g.ref);
+  if (i < 0) i = remaining.findIndex(g => sameRepo(r, g));
+  return i < 0 ? undefined : remaining.splice(i, 1)[0];
+}
+
+type Differences = Pick<GreenRef, "differs" | "repositoriesIncomplete">;
+
+function parameterDifferences(red: TemplateParameters, green: TemplateParameters, keys: string[], secrets: Set<string> | undefined): string[] {
+  // Only verified values may have the format that run-again saves for reuse warnings.
+  if (!secrets) return keys.map(k => `parameter ${redact(k)} changed (values hidden)`);
+  return keys.map(k => parameterDifference(k, param(red, k), param(green, k), secrets));
+}
+
+function checkoutDifferences(after: Checkouts<RepoBranch>, before: Checkouts<RepoBranch>): Differences {
+  const differs: string[] = [];
+  let incomplete = after.incomplete || before.incomplete;
+  if (after.incomplete) differs.push("repository checkouts could not be verified for the red run");
+  if (before.incomplete) differs.push("repository checkouts could not be verified for the green run");
+  const remaining = [...before.repos];
+  for (const [i, r] of after.repos.entries()) {
+    const g = takeCheckout(r, remaining);
+    if (!g) {
+      incomplete = true;
+      if (!before.incomplete) differs.push(`${r.name}: not checked out in the green run`);
+      continue;
+    }
+    // The branch of the pipeline's own repository may differ when comparing with the target.
+    if (r.alias === "self" || !r.alias && i === 0) continue;
+    if (!r.ref || !g.ref) {
+      incomplete = true;
+      differs.push(`${r.name}: checkout branch could not be verified`);
+    } else if (r.ref !== g.ref) differs.push(`${r.name} branch: ${shortBranch(r.ref)} in the red run, ${shortBranch(g.ref)} in the green run`);
+  }
+  if (remaining.length) incomplete = true;
+  if (!after.incomplete) for (const g of remaining) differs.push(`${g.name}: not checked out in the red run`);
+  return incomplete ? { differs, repositoriesIncomplete: true } : { differs };
+}
+
+type Picked = { green: RunBuild; before: Checkouts; keys: string[]; why: string } & Differences;
 
 /**
  * The green run to compare with: like for like first (same parameters, same branch per repository) on the same branch, then
  * on the target branch; else the newest green run on the same branch, else on the target, with what differs.
  */
-async function pickGreen(c: AdoClient, run: RunBuild, runRepoList: Promise<RunRepo[]>, target: string): Promise<Picked | undefined> {
+async function pickGreen(c: AdoClient, run: RunBuild, runRepoList: Promise<Checkouts>, target: string): Promise<Picked | undefined> {
   const branch = shortBranch(run.sourceBranch ?? "");
   const places = [
     ...(run.sourceBranch ? [{ ref: run.sourceBranch, before: run.id, why: `green run on ${branch}` }] : []),
@@ -169,10 +261,16 @@ async function pickGreen(c: AdoClient, run: RunBuild, runRepoList: Promise<RunRe
   let fallback: Picked | undefined;
   for (const p of places) {
     for (const g of (await greenRuns(c, run.definition!.id, p.ref, p.before)).slice(0, LIKE_FOR_LIKE)) {
-      const repos = await runRepos(c, g);
-      const differs = runDifferences(run.templateParameters, g.templateParameters, await runRepoList, repos);
-      if (!differs.length) return { green: g, repos, why: `last like-for-like ${p.why} (same parameters and repository branches)`, differs };
-      fallback ??= { green: g, repos, why: `no like-for-like green run found: the last ${p.why}`, differs };
+      // Only the first fallback needs its repository differences even when the parameters already differ.
+      const keys = changedParameters(run.templateParameters, g.templateParameters);
+      if (fallback && keys.length) continue;
+      const before = await readCheckouts(c, g);
+      const after = await runRepoList;
+      const diff = checkoutDifferences(after, before);
+      if (!keys.length && !diff.differs.length) return { green: g, before, keys, why: `last like-for-like ${p.why} (same parameters and repository branches)`, ...diff };
+      fallback ??= { green: g, before, keys, why: `no like-for-like green run found: the last ${p.why}`, ...diff };
+      // Another green run cannot fill in missing checkout information for the red run.
+      if (after.incomplete || after.repos.some(r => r.alias !== "self" && !r.ref)) return fallback;
     }
   }
   return fallback;
@@ -220,7 +318,7 @@ function readResult<T>(result: PromiseSettledResult<T>): T {
 
 export async function pipelineSinceGreen(ctx: Ctx, o: { run: string; project?: string; org?: string; target?: string }): Promise<SinceGreen> {
   const { client } = await runClientFor(ctx, o);
-  const run = await client.get<RunBuild>(`build/builds/${parseRunRef(o.run)}`);
+  const run = await readParameterFacts(client.get<RunBuild>(`build/builds/${parseRunRef(o.run)}`));
   return compareSinceGreen(ctx, client.limited(), run, undefined, o.target);
 }
 
@@ -235,15 +333,14 @@ export async function compareSinceGreen(ctx: Ctx, client: AdoClient, run: Build,
 
   // like for like first: the same parameters and repository branches (a run in another workspace is apples and pears)
   const target = targetOverride ?? teamTargetFor(loadTeamNear(ctx.cwd), run.repository?.name ?? client.remote.repo, branch) ?? "staging";
-  const resources = runRepos(client, run);
+  const resources = readCheckouts(client, run);
   const [lines, inputs, baseline] = await Promise.allSettled([log, resources, pickGreen(client, run, resources, target)]);
   const errors = readResult(lines);
   const after = readResult(inputs);
   const picked = readResult(baseline);
   const data: SinceGreen = { run: info, errors, repos: [], notes: [] };
   if (!picked) return { ...data, notes: [`no green run of ${pipeline} on ${branch}${branch !== target ? ` or ${target}` : ""} in the last ${LOOK_BACK}: nothing to compare`] };
-  const { green, repos: before } = picked;
-  data.green = { id: green.id, branch: shortBranch(green.sourceBranch ?? ""), commit: green.sourceVersion ?? "", finished: green.finishTime, why: picked.why, differs: picked.differs };
+  const { green, before, keys, ...comparison } = picked;
   const words = errorWords(errors);
   // The comparison and the proof run can share exact Git objects in this report.
   // Build/test state, PR links and failed file reads still have their own reads.
@@ -255,16 +352,30 @@ export async function compareSinceGreen(ctx: Ctx, client: AdoClient, run: Build,
   data.repos = readResult(changes);
   const evidence = readResult(tests);
   if (evidence) data.tests = evidence.tests;
-  if (evidence?.best) {
+  // Only the selected runs can expose parameter values. Share all their flags and one definition
+  // check, including a refusal, between the main comparison and the independent test evidence.
+  const repos = evidence?.best && await readCheckouts(client, evidence.best.b);
+  const proofKeys = evidence?.best ? changedParameters(run.templateParameters, evidence.best.b.templateParameters) : [];
+  const selected = (repos ? [after, before, repos] : [after, before]).map(s => s.definition);
+  const secrets = selected.every(d => d?.id === run.definition?.id)
+    ? await compareSecrets(client, selected, [...keys, ...proofKeys], new Set(selected.flatMap(d => d?.secrets ?? [])))
+    : undefined;
+  const differences = (b: RunBuild, names: string[], diff: Differences) =>
+    [...parameterDifferences(run.templateParameters, b.templateParameters, names, secrets), ...diff.differs];
+  data.green = {
+    id: green.id, branch: shortBranch(green.sourceBranch ?? ""), commit: green.sourceVersion ?? "", finished: green.finishTime,
+    ...comparison, differs: differences(green, keys, comparison),
+  };
+  if (evidence?.best && repos) {
     const { b, passed } = evidence.best;
-    const repos = await runRepos(client, b);
+    const proof = checkoutDifferences(after, repos);
     data.proof = {
       id: b.id,
       branch: shortBranch(b.sourceBranch ?? ""),
       commit: b.sourceVersion ?? "",
       finished: b.finishTime,
       why: `the failing tests passed here (${passed.length}/${evidence.tests.missing.length})`,
-      differs: runDifferences(run.templateParameters, b.templateParameters, after, repos),
+      ...proof, differs: differences(b, proofKeys, proof),
       passed,
       repos: await diffRepos(client, repos, after, words, observedFiles),
     };
@@ -282,7 +393,7 @@ async function testEvidence(client: AdoClient, run: number, definition: number, 
   const tests = { red, ...(g ? { green: g } : {}), missing };
   let best: { b: RunBuild; passed: string[] } | undefined;
   if (missing.length) {
-    const candidates = (await client.get<{ value?: RunBuild[] }>("build/builds", { definitions: definition, resultFilter: "succeeded", queryOrder: "queueTimeDescending", $top: LOOK_BACK })).value ?? [];
+    const candidates = (await readParameterFacts(client.get<{ value?: RunBuild[] }>("build/builds", { definitions: definition, resultFilter: "succeeded", queryOrder: "queueTimeDescending", $top: LOOK_BACK }))).value ?? [];
     for (const b of candidates.filter((x) => x.id < run && x.id !== green).slice(0, LIKE_FOR_LIKE)) {
       const t = await runTests(client, b.id);
       const passed = missing.filter((m) => t?.passed.includes(m));
@@ -294,14 +405,15 @@ async function testEvidence(client: AdoClient, run: number, definition: number, 
 }
 
 /** Per repository of the red run: the commits and pull requests since the green run, the ones named in the error first. */
-async function diffRepos(client: AdoClient, before: RunRepo[], after: RunRepo[], words: string[], observedFiles: Map<string, string[]>): Promise<RepoDiff[]> {
+async function diffRepos(client: AdoClient, before: Checkouts, after: Checkouts, words: string[], observedFiles: Map<string, string[]>): Promise<RepoDiff[]> {
   const out: RepoDiff[] = [];
-  for (const a of after) {
-    const b = before.find((x) => (a.id && x.id === a.id) || x.alias === a.alias || x.name === a.name);
+  const remaining = [...before.repos];
+  for (const a of after.repos) {
+    const b = takeCheckout(a, remaining);
     const diff: RepoDiff = { name: a.name, before: b?.version ?? "", after: a.version, changed: !!b && b.version !== a.version, changes: [] };
     out.push(diff);
     if (!b) {
-      diff.unread = "not in the green run";
+      diff.unread = before.incomplete ? "green checkout could not be verified" : "not in the green run";
       continue;
     }
     if (!diff.changed) continue;
@@ -344,7 +456,10 @@ function repoLines(repos: RepoDiff[], pad = ""): string[] {
   return lines;
 }
 
-const notAlike = (g: GreenRef, pad = "") => (g.differs.length ? [`${pad}NOT like for like, besides the code: ${g.differs.join("; ")}. Say this before blaming a change; these can be the cause themselves`] : []);
+function notAlike(g: GreenRef, pad = ""): string[] {
+  if (g.repositoriesIncomplete) return [`${pad}The repository comparison is incomplete (${g.differs.join("; ")}). Verify the checkouts before drawing conclusions about the code.`];
+  return g.differs.length ? [`${pad}NOT like for like, besides the code: ${g.differs.join("; ")}. Say this before blaming a change; these can be the cause themselves`] : [];
+}
 
 /** The text of `dpek pipeline since-green`. */
 export function formatSinceGreen(d: SinceGreen): string {
@@ -358,7 +473,8 @@ export function formatSinceGreen(d: SinceGreen): string {
     lines.push(`tests: ${t.red.total} in the red run (${t.red.failed.length} failed: ${list(t.red.failed)})${t.green ? `, ${t.green.total} in run ${d.green.id}` : ""}${t.missing.length ? `; not passed in run ${d.green.id} (not in its test set, or not run): ${list(t.missing)}, so it proves nothing for them` : ""}`);
   }
   lines.push(...repoLines(d.repos));
-  if (!d.repos.some((r) => r.changed)) lines.push(`no repository changed since the green run: the cause is outside the code (${d.green.differs.length ? "the differences above, " : ""}data, environment${d.tests?.missing.length ? ", the larger test set" : ""}); compare the two runs' logs. Running the red run again only helps against flakiness`);
+  if (!d.green.repositoriesIncomplete && d.repos.length && d.repos.every(r => !r.changed && !r.unread))
+    lines.push(`no repository changed since the green run: the cause is outside the code (${d.green.differs.length ? "the differences above, " : ""}data, environment${d.tests?.missing.length ? ", the larger test set" : ""}); compare the two runs' logs. Running the red run again only helps against flakiness`);
   if (d.proof) {
     lines.push(`the failing tests passed in run ${d.proof.id} on ${d.proof.branch} (${when(d.proof)}): ${list(d.proof.passed)}; compare with it too`);
     lines.push(...notAlike(d.proof, "  "), ...repoLines(d.proof.repos, "  "));
