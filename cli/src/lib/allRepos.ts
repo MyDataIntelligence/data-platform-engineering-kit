@@ -11,7 +11,7 @@ import { appendJournal, tellingLine } from "./journal.js";
 import { parallelRepos, perRepository } from "./parallel.js";
 import { INCOMPLETE_BUILDS } from "./pipeline.js";
 import { customSetPath, findSet, reposWithBranch, type SetInfo } from "./setInfo.js";
-import { getStatus, setFoldersLine, type Status } from "./status.js";
+import { getStatus, prListRead, setFoldersLine, type Status } from "./status.js";
 import { isProtected, loadTeam, teamOrStop } from "./team.js";
 import { targetHere } from "./baseBranch.js";
 import { trace } from "./trace.js";
@@ -168,7 +168,7 @@ function rowOf(name: string, dir: string, s: Status | undefined, local: RepoStat
     repo: name,
     changed: n ? `${n} file(s)` : "no",
     pushed: s?.unpushed ? `${s.unpushed} ahead` : local?.tracking?.ref === `origin/${s?.branch}` ? (local.tracking.behind ? `${local.tracking.behind} behind` : "tracked") : "?",
-    pr: s?.pr ? `!${s.pr.id} ${s.pr.status}${s.pr.draft ? " (draft)" : ""}` : s?.activePrIds ? "ambiguous" : s?.signedIn && s.reachable !== false && !s.warnings.some(w => w.startsWith("pull request:")) ? "none" : "?",
+    pr: s?.pr ? `!${s.pr.id} ${s.pr.status}${s.pr.draft ? " (draft)" : ""}` : s?.activePrIds ? "ambiguous" : s && prListRead(s) ? "none" : "?",
     pipeline: s && !s.activePrIds ? s.checks : "?",
     result,
     failed,
@@ -278,8 +278,8 @@ export async function runAllRepos(name: string, args: string[], ctx: Ctx, regist
       status = await getStatus(child, {
         onLocal: git => { local = git; },
         onActive: pr => { active = pr; },
-        // Skipped checkouts still need live branch, PR, build and review data. Only JSON shows their story.
-        omitStoryDetails: !json && !failed && (skipped || (commitPr && !!child.allRepos?.createdPr)),
+        // Keep live PR, build and review data. The text table only needs the story ID from each branch.
+        omitStoryDetails: !json && !failed && (name === "status" || skipped || (commitPr && !!child.allRepos?.createdPr)),
       });
     } catch (e) {
       // An unavailable follow-up status must never turn a completed write into a failed write.

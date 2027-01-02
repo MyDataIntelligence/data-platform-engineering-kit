@@ -4,7 +4,7 @@ import { freshRefSha, git, gitRaw } from "./git.js";
 import { resolvePr } from "./pr.js";
 import { shortBranch, type AdoClient } from "./ado.js";
 import { parallelOf } from "./pool.js";
-import { matchesPrRepository, prIdIn, readPrPair } from "./prRef.js";
+import { isBranchPr, matchesPrRepository, prIdIn, readPrPair } from "./prRef.js";
 
 export interface ChangesOpts {
   pr?: string;
@@ -34,6 +34,15 @@ interface FileChange {
 
 const short = (s: string) => s.slice(0, 7);
 
+/** Only show and look up well-formed branch names in local test advice. */
+function testBranch(ref: string): string {
+  if (typeof ref !== "string" || !ref.startsWith("refs/heads/")) return "";
+  const name = shortBranch(ref);
+  return !/[\p{C}\p{Z}~^:?*\\[]/u.test(name) && !name.startsWith("-") && !name.includes("@{") &&
+    !name.includes("..") && !name.endsWith(".") &&
+    name.split("/").every(p => p && !p.startsWith(".") && !p.endsWith(".lock")) ? name : "";
+}
+
 function has(root: string, sha: string): boolean {
   return gitRaw(root, ["cat-file", "-e", `${sha}^{commit}`]).status === 0;
 }
@@ -62,23 +71,28 @@ export async function prChanges(ctx: Ctx, o: ChangesOpts): Promise<string> {
   if (o.tests && !matchesPrRepository(client, pr)) throw new DpekError("PR repository differs from the checkout");
   const its = iterations.sort((a, b) => a.id - b.id);
   const last = its[its.length - 1];
-  const src = shortBranch(pr.sourceRefName);
-  const tgt = shortBranch(pr.targetRefName);
+  const branch = o.tests ? testBranch : shortBranch;
+  const src = branch(pr.sourceRefName);
+  const tgt = branch(pr.targetRefName);
 
   if (o.filesOnly || o.tests) {
     if (!last) throw new DpekError(`PR !${id} has no iteration to list`);
     const { changesOf } = await import("./review.js");
     const files = await changesOf(client, id, last);
     // A previous merge source need not identify this iteration. Never label it as the tested commit.
-    const { validSha } = await import("./pipeline.js");
+    const { headCommit, validSha } = await import("./pipeline.js");
     const source = last.sourceRefCommit?.commitId;
     const merged = pr.lastMergeSourceCommit?.commitId;
     const head = validSha(source) ? source : null;
     const lastMergeSource = !head && validSha(merged) ? merged : undefined;
+    // The branch can already be ahead of the iteration. Keep this live comparison separate.
+    const sourceHead = o.tests && !head && src && tgt && src !== tgt &&
+      isBranchPr(client, pr, `refs/heads/${src}`) && matchesPrRepository(client, pr, true)
+      ? await headCommit(client, { source: pr.sourceRefName, pr }) : undefined;
     const checkout = freshRefSha(root, "HEAD") ?? null;
     if (o.tests) {
       const { suggestPrTests } = await import("./prTestSelection.js");
-      return suggestPrTests(root, { id, source: src, target: tgt, iteration: last.id, head, lastMergeSource, checkout, files }, o.json);
+      return suggestPrTests(root, { id, source: src, target: tgt, iteration: last.id, head, lastMergeSource, sourceHead, checkout, files }, o.json);
     }
     if (o.json) return JSON.stringify({ id, source: src, target: tgt, iteration: last.id, head, lastMergeSource, checkout, files });
     return [

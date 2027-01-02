@@ -59,6 +59,13 @@ Each check has `heading`, `text` and a Boolean `checked` as marked by the PR aut
 Both counts are null if no checklist was found. `phase` is `planned`, `review`, `abandoned` or `unknown`.
 Check deployment independently. This command never executes the actions.
 
+## `dpek pr changes --pr 42 --tests --json`
+
+`tests` lists local suggestions for the changed files. Check `unknown` for gaps.
+When the iteration commit is unavailable, `head` and `checkoutMatchesHead` stay null.
+Only then does `checkoutMatchesSource` compare the checkout commit with the live source branch of an active PR
+in the same repository. It is null if the comparison cannot be verified. The branch may have moved since the iteration.
+
 ## `dpek pr explain [--pr <n|url>] --json`
 
 Without a number the current source branch must have one unambiguous active PR. The CLI

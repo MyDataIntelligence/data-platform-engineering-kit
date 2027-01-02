@@ -66,6 +66,7 @@ export interface StepInput {
   branch: string;
   story: Status["story"];
   pr: { id: number; draft: boolean } | null;
+  prListUnavailable?: boolean;
   checks: Checks;
   openThreads: number;
   dirty: boolean;
@@ -100,6 +101,7 @@ export function nextStep(s: StepInput): { done: string[]; next: string } {
   if (s.dirty) return { done, next: 'commit the open changes: dpek commit --type <type> --subject "..." (add --push to publish), then continue (implement)' };
   // what the journal knows, not what origin has now (no fetch here): said as the advice of that refusal
   if (s.unpushed > 0 && s.pushWayOut) return { done, next: `the last push was refused (origin's branch and this checkout had gone apart): ${s.pushWayOut}` };
+  if (s.prListUnavailable && !s.pr) return { done, next: "PR list could not be read. Check access and run dpek status again." };
   if (s.unpushed > 0 && !s.pr) return { done, next: "push the branch and create the PR (dpek pr create)" };
   if (!s.pr) {
     return { done, next: "implement the story, then create the PR (dpek pr create)" };
@@ -203,7 +205,8 @@ export async function getStatus(ctx: Ctx, o: {
   if (activePrIds) warnings.push("pipeline and review threads: multiple active PRs share this branch");
   // the work item could not be read (not signed in, no access): the title the set file keeps, else "(unknown)"
   const setTitle = storyId && !wi?.title ? findSet(ctx.cwd)?.storyTitle : undefined;
-  const story = storyId ? { id: storyId, title: wi?.title ?? (setTitle || "(unknown)"), state: wi?.state ?? "?" } : null;
+  // The next step depends on the branch ID even when the caller omits story details.
+  const story = branchStory ? { id: branchStory, title: wi?.title ?? (setTitle || "(unknown)"), state: wi?.state ?? "?" } : null;
 
   const pr = active ?? done;
   const verified = sel && (changedPr ? { builds: [], uncertain: true } : await summaryBuilds(client, sel));
@@ -249,6 +252,7 @@ export async function getStatus(ctx: Ctx, o: {
     branch,
     story,
     pr: active ? { id: active.pullRequestId, draft: !!active.isDraft } : null,
+    prListUnavailable: !read,
     checks,
     openThreads,
     dirty,
@@ -300,13 +304,18 @@ export function setFoldersLine(paths: Record<string, string>): string {
   return `Repository folders (use these paths as they are, never type or change one): ${Object.entries(paths).map(([n, p]) => `${n} = ${p}`).join("; ")}`;
 }
 
+/** No result means no PR only when the branch query succeeded. */
+export function prListRead(s: Status): boolean {
+  return s.signedIn && s.reachable !== false && !s.warnings.some(w => w.startsWith("pull request:"));
+}
+
 export function formatStatus(s: Status): string {
   const L: string[] = [];
   L.push(`${s.repo} @ ${s.branch}`);
   if (s.set) L.push(`Set: ${s.set.story ? `story-${s.set.story}` : (s.set.group ?? s.set.branch)} with ${s.set.repos.map((n) => (s.set!.branches?.[n] ? `${n} (${s.set!.branches[n]})` : n)).join(", ")}: use --all-repos with commit, pr create, pr update, pipeline follow and status to do every repository at once${s.set.total > s.set.repos.length ? `; ${s.set.total - s.set.repos.length} repository(ies) in the set file have no worktree: dpek worktree repair` : ""}`);
   if (s.set) L.push(setFoldersLine(s.set.paths));
   L.push(s.story ? `Story: ${s.story.id} ${s.story.title} [${s.story.state}]` : "Story: none linked");
-  L.push(s.pr ? `PR: !${s.pr.id} ${s.pr.title} [${s.pr.status}${s.pr.draft ? ", draft" : ""}] ${s.pr.url}` : s.activePrIds ? `PR: multiple active PRs (${s.activePrIds.map((id) => `!${id}`).join(", ")})` : s.reachable === false ? "PR: unknown (Azure DevOps was not reached)" : "PR: none");
+  L.push(s.pr ? `PR: !${s.pr.id} ${s.pr.title} [${s.pr.status}${s.pr.draft ? ", draft" : ""}] ${s.pr.url}` : s.activePrIds ? `PR: multiple active PRs (${s.activePrIds.map((id) => `!${id}`).join(", ")})` : s.reachable === false ? "PR: unknown (Azure DevOps was not reached)" : prListRead(s) ? "PR: none" : "PR: unknown");
   if (s.pipeline.length) L.push(`Pipeline: ${s.pipeline.map((p) => `${p.name} ${p.state}`).join("; ")}`);
   if (s.pr) L.push(`Open threads: ${s.openThreads}`);
   if (s.review) L.push(s.review);
