@@ -190,7 +190,7 @@ describe("a parameter since-green flagged, reused unchanged by run-again", () =>
     get(/repositories\/repo-a-id\/commits\?/, { value: [{ commitId: sha("bbb2222"), comment: "Rename the table" }] }),
     get(/commits\/bbb2222\w*\/changes/, { changes: [{ item: { path: "/models/orders.sql" } }] }),
     { method: "POST", match: /pullrequestquery/, respond: () => ({ body: { results: [] } }) },
-    get(/build\/definitions\/9\?/, { id: 9 }),
+    get(/build\/definitions\/9\?/, { id: 9, variables: {} }),
     get(/test\/runs\?/, { value: [] }),
   ];
   const queue: Route = { method: "POST", match: /pipelines\/9\/runs\?/, respond: () => ({ body: { id: 51 } }) };

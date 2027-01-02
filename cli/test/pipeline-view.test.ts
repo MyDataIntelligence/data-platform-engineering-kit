@@ -422,6 +422,228 @@ describe("dpek pipeline show / poll / log", () => {
   });
 });
 
+describe("pipeline parameter display", () => {
+  const yaml = `
+parameters:
+  - name: region
+    default: hidden-default
+    values: [hidden-red, hidden-choice]
+  - name: apiToken
+    type: boolean
+  - name: clientSecret
+    type: number
+  - name: config
+    type: object
+    default: { visible: dev, nested: [{ password: hidden-nested }] }
+`;
+  const config = JSON.stringify({ visible: "dev", nested: [{ region: "hidden-inner" }] });
+  const templateParameters = { region: "hidden-red", apiToken: "false", clientSecret: "17", config, workspace: "integration_test" };
+  const routes = (): Route[] => [
+    { match: /build\/definitions\/7\?/, respond: () => ({ body: { ...DEF, variables: {
+      ...DEF.variables, ReGiOn: { isSecret: true, value: "hidden-definition" }, accessKey: { allowOverride: true, value: "hidden-key" },
+    } } }) },
+    { match: /\/items\?/, respond: () => ({ body: { content: yaml } }) },
+    ...baseRoutes(build(2046, { templateParameters, parameters: JSON.stringify({ REGION: "hidden-queue", accessKey: "hidden-settable" }) })),
+  ];
+  const again = ["pipeline", "run-again", "--run", "2046"];
+  const queue: Route = { method: "POST", match: /pipelines\/7\/runs\?/, respond: () => ({ body: { id: 2050 } }) };
+
+  it("masks parameters, queue values, nested JSON and YAML choices without additional reads", async () => {
+    for (const args of [["pipeline", "show", "--run", "2046"], [...again, "--plan"]]) {
+      const w = world(routes());
+      const result = await json(args, w);
+      expect([...w.lines, ...w.errs].join("\n")).not.toContain("hidden-");
+      expect(result.parameters).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: "region", value: "***" }),
+        expect.objectContaining({ name: "apiToken", value: "***" }),
+        expect.objectContaining({ name: "clientSecret", value: "***" }),
+        expect.objectContaining({ name: "config", value: JSON.stringify({ visible: "dev", nested: [{ region: "***" }] }) }),
+        expect.objectContaining({ name: "workspace", value: "integration_test" }),
+      ]));
+      expect(result.variables.find((v: any) => v.name === "accessKey")).toMatchObject({ isSecret: true, value: null });
+      if (args.includes("--plan")) {
+        expect(result.parameters[0]).toMatchObject({ default: "***", values: null });
+        expect(result.parameters[3].default).toEqual({ visible: "dev", nested: [{ password: "***" }] });
+        expect(w.f.calls).toHaveLength(5);
+      }
+      expect(w.f.calls.filter(c => c.url.includes("build/definitions/"))).toHaveLength(1);
+      expect(w.f.calls.every(c => c.method === "GET")).toBe(true);
+    }
+  });
+
+  it.each(["wrong", "missing", "malformed", "outdated", "unreadable"])("show keeps run details but withholds values when metadata is %s", async problem => {
+    const definition = { ...DEF, id: problem === "wrong" ? 77 : 7, revision: problem === "outdated" ? 10 : 9,
+      variables: problem === "missing" ? undefined : problem === "malformed" ? { area: { isSecret: "no" } } : {} };
+    const w = world([
+      { match: /build\/definitions\/7\?/, respond: () => problem === "unreadable"
+        ? { status: 403, body: { message: "no access" } } : { body: definition } },
+      ...baseRoutes(build(2046, { definition: { id: 7, name: "orders-ci", revision: 9 },
+        templateParameters: { area: "hidden-area" }, parameters: JSON.stringify({ path: "hidden-path" }) })),
+    ]);
+    const result = await json(["pipeline", "show", "--run", "2046"], w);
+    expect([...w.lines, ...w.errs].join("\n")).not.toContain("hidden-");
+    expect(result.parameters).toEqual([{ name: "area", value: "***" }]);
+    expect(result.variables.find((v: any) => v.name === "path")).toMatchObject({ isSecret: true, value: null });
+    expect(w.f.calls.filter(c => c.url.includes("build/definitions/"))).toHaveLength(1);
+    expect(w.f.calls.every(c => c.method === "GET")).toBe(true);
+  });
+
+  it.each(["build", "embedded", "changed", "queue"])("honours flags on the %s definition for every read and validation", async where => {
+    const flags = { rEgIoN: { isSecret: true } };
+    const extra = {
+      variables: where === "build" ? flags : undefined,
+      parameters: where === "queue" ? JSON.stringify({ REGION: null }) : undefined,
+      definition: { id: 7, name: "orders-ci", revision: 9, variables: where === "embedded" ? flags : undefined },
+      templateParameters,
+    };
+    const data: Route[] = [
+      { match: /build\/definitions\/7\?/, respond: () => ({ body: { ...DEF, revision: where === "changed" ? 10 : 9 } }) },
+      { match: /\/items\?/, respond: () => ({ body: { content: yaml } }) },
+      ...baseRoutes(build(2046, extra)),
+    ];
+    const vars = ["pipeline", "vars", "--run", "2046"];
+    for (const args of [["pipeline", "show", "--run", "2046"], [...again, "--plan"], [...vars, "--json"], vars]) {
+      const w = world(data);
+      if (args.includes("vars") && !args.includes("--json")) {
+        expect(await main(args, w.ctx, commands), w.errs.join("\n")).toBe(0);
+        expect(w.lines.join("\n")).toContain("queue-time region = ***");
+      } else {
+        const answer = await json(args, w);
+        if (args.includes("vars")) expect(answer.queueTimeParameters.region).toBe("***");
+      }
+      const text = [...w.lines, ...w.errs].join("\n");
+      expect(text).not.toContain("hidden-");
+      expect(text.includes("integration_test")).toBe(where !== "changed");
+      expect(w.f.calls.filter(c => c.url.includes("build/definitions/"))).toHaveLength(1);
+    }
+    const w = world(data);
+    expect(await main([...again, "--set", "typo=unused"], w.ctx, commands)).not.toBe(0);
+    expect(w.errs.join("\n")).toContain("nothing started");
+    expect(w.errs.join("\n")).not.toContain("hidden-");
+    expect(w.f.calls.every(c => c.method === "GET")).toBe(true);
+  });
+
+  it.each(["build", "embedded", "queue"])("keeps a %s secret private when the current definition allows public overrides", async where => {
+    const flags = { rEgIoN: { isSecret: true } };
+    const data: Route[] = [
+      queue,
+      { match: /build\/definitions\/7\?/, respond: () => ({ body: { ...DEF, revision: 10, variables: {
+        region: { isSecret: false, value: "new-default", allowOverride: true },
+        filter: { isSecret: false, value: "all", allowOverride: true },
+      } } }) },
+      ...baseRoutes(build(2046, {
+        definition: { id: 7, name: "orders-ci", revision: 9, variables: where === "embedded" ? flags : undefined },
+        variables: where === "build" ? flags : undefined,
+        parameters: JSON.stringify({ REGION: where === "queue" ? null : "hidden-before", filter: "orders" }),
+      })),
+    ];
+    for (const replace of [false, true]) {
+      const w = world(data);
+      await json(replace ? [...again, "--set", "Region=hidden-new"] : again, w);
+      expect([...w.lines, ...w.errs].join("\n")).not.toContain("hidden-");
+      const posts = w.f.calls.filter(c => c.method === "POST");
+      expect(posts).toHaveLength(1);
+      expect(posts[0].body.variables).toEqual({ filter: { value: "orders" },
+        ...(replace ? { region: { value: "hidden-new", isSecret: true } } : {}) });
+    }
+  });
+
+  it("stops a masked source before a write and allows a real override while retaining public wildcard values", async () => {
+    const data: Route[] = [
+      queue,
+      { match: /build\/definitions\/7\?/, respond: () => ({ body: { ...DEF, variables: {
+        pattern: { value: "***", isSecret: false, allowOverride: true },
+        filter: { isSecret: false },
+      } } }) },
+      ...baseRoutes(build(2046, { templateParameters: { apiToken: "***", filter: "***" } })),
+    ];
+    const blocked = world(data);
+    expect(await main(again, blocked.ctx, commands)).toBe(1);
+    expect(blocked.errs.join("\n")).toContain("masked pipeline input");
+    expect(blocked.f.calls.every(c => c.method === "GET")).toBe(true);
+    const replaced = world(data);
+    await json([...again, "--set", "apiToken=hidden-actual"], replaced);
+    const posts = replaced.f.calls.filter(c => c.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toMatchObject({
+      templateParameters: { apiToken: "hidden-actual", filter: "***" },
+      variables: { pattern: { value: "***" } },
+    });
+    expect([...replaced.lines, ...replaced.errs].join("\n")).not.toContain("hidden-");
+  });
+
+  it("refuses a mask from a changes file, nested parameter or explicit variable without publishing it", async () => {
+    const dir = tmp();
+    const w = world([queue, ...routes()]);
+    for (const changes of [
+      { parameters: { config: { nested: [{ region: "***" }] } } },
+      { parameters: { config: JSON.stringify({ password: "***" }) } },
+      { parameters: { workspace: "https://example.invalid/data?sig=<redacted>" } },
+      { variables: { DB_PASSWORD: "***" } },
+    ]) {
+      write(dir, "changes.json", JSON.stringify(changes));
+      w.errs.length = 0;
+      expect(await main([...again, "--changes-file", join(dir, "changes.json")], w.ctx, commands)).toBe(1);
+      expect(w.errs.join("\n")).toContain("masked pipeline input");
+    }
+    expect(w.f.calls.every(c => c.method === "GET")).toBe(true);
+  });
+
+  it("does not send queue data to an inconsistent definition", async () => {
+    const w = world([
+      { match: /build\/definitions\/7\?/, respond: () => ({ body: { ...DEF, id: 8 } }) },
+      ...routes(),
+    ]);
+    expect(await main(again, w.ctx, commands)).not.toBe(0);
+    expect(w.errs.join("\n")).toContain("nothing started");
+    expect(w.errs.join("\n")).not.toContain("hidden-");
+    expect(w.f.calls.every(c => c.method === "GET")).toBe(true);
+  });
+
+  it("rejects bad input without repeating the value or disclosing other parameters", async () => {
+    const w = world(routes());
+    for (const set of ["=hidden-value", "apiToken hidden-value", "typo=hidden-value", "apiToken=hidden-value", "clientSecret=hidden-value", "REGION=hidden-value"]) {
+      expect(await main([...again, "--set", set], w.ctx, commands)).toBe(1);
+    }
+    const dir = tmp();
+    write(dir, "bad.json", '{"parameters":{"apiToken":hidden-input}}');
+    expect(await main([...again, "--changes-file", join(dir, "bad.json")], w.ctx, commands)).toBe(1);
+    expect(w.errs.join("\n")).toContain("workspace=integration_test");
+    expect([...w.lines, ...w.errs].join("\n")).not.toContain("hidden-");
+    expect(w.f.calls.some(c => c.method === "POST")).toBe(false);
+  });
+
+  it("filters legacy warnings but copies the real inputs and sends explicit overrides", async () => {
+    const w = world([queue, ...routes()]);
+    write(w.ctx.env.DPEK_HOME!, "pipeline-flagged-params.json", JSON.stringify({
+      2046: { pipeline: "orders-ci", params: {
+        REGION: { red: "hidden-red", green: "hidden-green" }, clientSecret: { red: "17", green: "hidden-old" },
+        config: { red: config, green: "hidden-config" }, broken: null, wrong: { red: "(none)", green: {} },
+        earlier: { red: "(none)", green: "hidden-obsolete" },
+        WORKSPACE: { red: "integration_test", green: '{"token":"hidden-prior"}' },
+        Workspace: { red: "integration_test", green: "one\nhidden-injected" },
+        workspace: { red: "integration_test", green: "feature_12" },
+      } },
+    }));
+    const result = await json([...again, "--set", "DB_PASSWORD=hidden-new", "--set", "apiToken=true"], w);
+    expect(result.warnings).toEqual([expect.stringContaining("workspace=integration_test")]);
+    expect(w.errs).toEqual([`warning: ${result.warnings[0]}`]);
+    expect([...w.lines, ...w.errs].join("\n")).not.toContain("hidden-");
+    const post = w.f.calls.filter(c => c.method === "POST");
+    expect(post).toHaveLength(1);
+    expect(post[0].body.templateParameters).toEqual({ ...templateParameters, apiToken: "true" });
+    expect(post[0].body.variables).toMatchObject({ accessKey: { value: "hidden-settable" }, DB_PASSWORD: { value: "hidden-new", isSecret: true } });
+  });
+
+  it("does not echo submitted secrets from a service validation error", async () => {
+    const w = world([{ ...queue, respond: () => ({ status: 400, body: { message: "Invalid input hidden-red" } }) }, ...routes()]);
+    expect(await main(again, w.ctx, commands)).toBe(1);
+    expect(w.errs.join("\n")).toContain("Check Azure DevOps");
+    expect([...w.lines, ...w.errs].join("\n")).not.toContain("hidden-");
+    expect(w.f.calls.filter(c => c.method === "POST")).toHaveLength(1);
+  });
+});
+
 describe("dpek pipeline run-again", () => {
   it("--plan: parameters with types, variables, stages that may be skipped, the newer commit", async () => {
     const b = build(2046, { result: "failed", templateParameters: { runIntegration: "false", pythonVersion: "3.11", environment: "dev" } });

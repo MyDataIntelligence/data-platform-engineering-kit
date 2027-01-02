@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+import { cachedFetch, newAdoCacheProcess } from "../src/lib/adoCache.js";
+import { repoClient } from "../src/lib/context.js";
 import { ADO_PARALLEL } from "../src/lib/pool.js";
 import { main } from "../src/router.js";
 import { ctxFor, fakeFetch, makeRepo, type Route } from "./helpers.js";
@@ -56,6 +58,28 @@ it.each(["denied", "missing", "foreign"])("compare shows names only when the sec
   expect(result.text).toContain("parameters that differ: env, RefCode, scoped");
   expect(result.text).toContain("values hidden");
   expect(result.text).not.toContain("test -> dev");
+  expect(w.f.calls.filter(c => c.url.includes("/definitions/"))).toHaveLength(2);
+});
+
+it("ignores an earlier public definition and keeps the sensitive check out of the disk cache", async () => {
+  let secret = false;
+  const w = fixture({ match: true }, [{
+    match: /definitions\/3\?/, respond: () => ({ body: { id: 3, variables: {
+      RefCode: { isSecret: secret }, region: { isSecret: secret },
+    } } }),
+  }]);
+  const { ctx } = w.c;
+  ctx.fetch = cachedFetch(w.f.fn, ctx.env);
+  const client = repoClient(ctx).client;
+  const cached = await client.get("build/definitions/3");
+  newAdoCacheProcess();
+  secret = true;
+  const result = await w.run();
+  expect(result.code, result.error).toBe(0);
+  expect(result.text).toContain("RefCode: *** -> ***");
+  for (const value of w.privateValues) expect(result.text).not.toContain(value);
+  newAdoCacheProcess();
+  expect(await client.get("build/definitions/3")).toEqual(cached);
   expect(w.f.calls.filter(c => c.url.includes("/definitions/"))).toHaveLength(2);
 });
 

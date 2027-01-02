@@ -6,7 +6,9 @@ import { AdoClient, branchRef, matchesAddress, parseRemote, shortBranch, type Ad
 import { makeAuth } from "./auth.js";
 import type { Ctx } from "./context.js";
 import { DpekError } from "./errors.js";
+import { redact } from "./fabric-redact.js";
 import { runCommit, validSha } from "./pipeline.js";
+import { type DefVar, displayParam, displaySecrets, parameterDefinition, queueEntries, readParameterFacts, rejectMaskedInput, runSecrets, secretNames } from "./pipelineParameters.js";
 import { freshBranchRef, freshRefSha, remoteUrl } from "./git.js";
 import { findLinks, readableLog, type ReadableLog } from "./pipelineLog.js";
 import { readUtf8, refuseNeverTouchPipelineAt } from "./team.js";
@@ -31,7 +33,8 @@ export interface RawBuild {
   sourceVersion?: string;
   reason?: string;
   requestedFor?: { id?: string; displayName?: string };
-  definition?: { id: number; name: string };
+  definition?: { id: number; name: string; revision?: number; variables?: Record<string, DefVar> };
+  variables?: Record<string, DefVar>;
   repository?: { id?: string; name?: string; type?: string };
   triggerInfo?: Record<string, string>;
   templateParameters?: Record<string, string>;
@@ -608,12 +611,6 @@ async function yamlAt(client: AdoClient, def: { process?: { yamlFilename?: strin
 
 // ---- variables ------------------------------------------------------------------------------------------------------
 
-interface DefVar {
-  value?: string;
-  isSecret?: boolean;
-  allowOverride?: boolean;
-}
-
 export interface VarRow {
   name: string;
   value: string | null;
@@ -622,25 +619,25 @@ export interface VarRow {
 }
 
 /** Definition variables merged with the queue-time values of the run; a secret never carries its value. */
-export function variablesOf(defVars: Record<string, DefVar> | undefined, queueTime: string | undefined): VarRow[] {
-  let q: Record<string, unknown> = {};
-  try {
-    q = queueTime ? (JSON.parse(queueTime) as Record<string, unknown>) : {};
-  } catch {
-    q = {};
-  }
+export function variablesOf(defVars: Record<string, DefVar> | undefined, queueTime: string | undefined, marked?: ReadonlySet<string>): VarRow[] {
   const rows = new Map<string, VarRow>();
-  for (const [name, v] of Object.entries(defVars ?? {})) rows.set(name.toLowerCase(), { name, value: v.isSecret ? null : (v.value ?? ""), isSecret: !!v.isSecret, settable: !!v.allowOverride });
-  for (const [name, v] of Object.entries(q)) {
+  for (const [name, v] of Object.entries(defVars ?? {})) {
+    const isSecret = !!v.isSecret || !!marked?.has(name.toLowerCase());
+    rows.set(name.toLowerCase(), { name, value: isSecret ? null : (v.value ?? ""), isSecret, settable: !!v.allowOverride });
+  }
+  for (const [name, v] of queueEntries(queueTime)) {
     const known = rows.get(name.toLowerCase());
-    if (known) {
-      if (!known.isSecret) known.value = v === null || v === undefined ? known.value : String(v);
-    } else {
-      const secretish = v === null || v === undefined; // Azure DevOps leaves the value of a queue-time secret out
-      rows.set(name.toLowerCase(), { name, value: secretish ? null : String(v), isSecret: secretish, settable: name.toLowerCase() === "system.debug" });
-    }
+    const isSecret = !!known?.isSecret || !!marked?.has(name.toLowerCase()) || v === null;
+    rows.set(name.toLowerCase(), { name: known?.name ?? name, value: isSecret ? null : String(v), isSecret,
+      settable: known?.settable ?? name.toLowerCase() === "system.debug" });
   }
   return [...rows.values()];
+}
+
+/** Keep the queue inputs intact. A hidden variable has no editable value in the form. */
+function shownVariables(rows: VarRow[], secrets: ReadonlySet<string> | null): VarRow[] {
+  return rows.map(v => v.isSecret || displayParam(v.name, v.value, secrets) !== v.value
+    ? { ...v, value: null, isSecret: true } : v);
 }
 
 /** Template parameter values as text; Azure DevOps writes booleans as True/False, YAML and the bar use true/false. */
@@ -934,11 +931,11 @@ export async function pipelineVerify(ctx: Ctx, o: { run: number; step: string; b
 export async function pipelineShow(ctx: Ctx, o: { run: number; /** --step: the step or job that is "the test" for the phase line */ step?: string } & RunPlace): Promise<RunDetail> {
   const client = await runClient(ctx, o);
   const now = ctx.now?.() ?? Date.now();
-  const b = await client.get<RawBuild>(`build/builds/${o.run}`);
+  const b = await readParameterFacts(client.get<RawBuild>(`build/builds/${o.run}`));
   const state = runState(b);
   const recs = (await client.get<{ records?: Rec[] }>(`build/builds/${o.run}/timeline`).catch(() => ({ records: [] as Rec[] }))).records ?? [];
   const def = b.definition?.id
-    ? await client.get<{ variables?: Record<string, DefVar>; process?: { yamlFilename?: string }; repository?: { id?: string; type?: string } }>(`build/definitions/${b.definition.id}`).catch(() => undefined)
+    ? await parameterDefinition(client, b.definition.id).then(d => d?.id === b.definition?.id ? d : undefined).catch(() => undefined)
     : undefined;
   const yaml = def ? await yamlAt(client, def, b.sourceVersion) : undefined;
   const tree = treeOf(recs, (r, j) => recUrl(client, o.run, r, j), yaml?.stageDeps, now);
@@ -959,6 +956,8 @@ export async function pipelineShow(ctx: Ctx, o: { run: number; /** --step: the s
   const firstJob = tree.flatMap((s) => s.jobs).find((j) => j.agent);
   const sha = b.sourceVersion;
   const cur = currentOf(recs);
+  const variables = variablesOf(secretNames(def?.variables) ? def?.variables : undefined, b.parameters);
+  const secrets = displaySecrets(b, def);
   return {
     // first in the answer: a queued run, or one that failed while it prepared, was reported as "the test runs"
     phase: phaseOf(state, tree, cur, stop, o.step),
@@ -983,8 +982,8 @@ export async function pipelineShow(ctx: Ctx, o: { run: number; /** --step: the s
       webUrl: b._links?.web?.href ?? runUrl(client, b.id),
     },
     stages: tree,
-    parameters: Object.entries(paramValues(b.templateParameters)).map(([name, value]) => ({ name, value })),
-    variables: variablesOf(def?.variables, b.parameters).map(({ name, value, isSecret }) => ({ name, value, isSecret })),
+    parameters: Object.entries(paramValues(b.templateParameters)).map(([name, value]) => ({ name, value: String(displayParam(name, value, secrets)) })),
+    variables: shownVariables(variables, secrets).map(({ name, value, isSecret }) => ({ name, value, isSecret })),
     summary: {
       text: summaryText(state, tree, cur, stop, tests, first, firstError),
       stoppedStage: stop?.stage.name ?? null,
@@ -1142,10 +1141,17 @@ async function branchCommits(client: AdoClient, repoId: string | undefined, bran
   }
 }
 
-async function loadPlan(ctx: Ctx, client: AdoClient, run: number): Promise<{ plan: RunAgainPlan; build: RawBuild }> {
-  const b = await client.get<RawBuild>(`build/builds/${run}`);
+async function loadPlan(ctx: Ctx, client: AdoClient, run: number): Promise<{ plan: RunAgainPlan; build: RawBuild; secrets: Set<string> | null }> {
+  const b = await readParameterFacts(client.get<RawBuild>(`build/builds/${run}`));
   if (!b.definition?.id) throw new DpekError(`run ${run} has no pipeline definition`);
-  const def = await client.get<{ variables?: Record<string, DefVar>; process?: { yamlFilename?: string }; repository?: { id?: string; type?: string } }>(`build/definitions/${b.definition.id}`);
+  const def = await parameterDefinition(client, b.definition.id);
+  if (!def || def.id !== b.definition.id || (def.variables !== undefined && !secretNames(def.variables)))
+    throw new DpekError(`run ${run} has an invalid pipeline definition, nothing started`);
+  // An old secret stays private even when the current definition makes it editable as a public variable.
+  const marked = runSecrets(b);
+  if (!marked) throw new DpekError(`run ${run} has invalid variable metadata, nothing started`);
+  const variables = variablesOf(def.variables, b.parameters, marked);
+  const secrets = displaySecrets(b, def, marked);
   const yaml = await yamlAt(client, def, b.sourceVersion);
   const recs = (await client.get<{ records?: Rec[] }>(`build/builds/${run}/timeline`).catch(() => ({ records: [] as Rec[] }))).records ?? [];
   const timelineStages = recs.filter((r) => r.type === "Stage" && r.name !== "__default").sort(byOrder).map((r) => ({ identifier: r.identifier ?? r.name, name: r.name }));
@@ -1164,11 +1170,12 @@ async function loadPlan(ctx: Ctx, client: AdoClient, run: number): Promise<{ pla
   for (const [k, v] of Object.entries(tp)) if (!params.some((p) => p.name === k)) params.push({ name: k, displayName: null, type: "string", default: null, values: null, value: String(v) });
   return {
     build: b,
+    secrets,
     plan: {
       run: { id: b.id, pipeline: { id: b.definition.id, name: b.definition.name }, branch, sourceBranch: b.sourceBranch ?? "", commit: sha ? { id: sha, short: sha.slice(0, 7), message: own } : null },
       latestCommit: head && !prRun ? { id: head.commitId, short: head.commitId.slice(0, 7), message: firstLine(head.comment), newerCount: idx >= 0 ? idx : null } : null,
       parameters: params,
-      variables: variablesOf(def.variables, b.parameters),
+      variables,
       stages: planStages(stageList, yaml?.stageDeps),
       dependencySource: yaml?.stageDeps ? "yaml" : "order",
     },
@@ -1187,7 +1194,8 @@ export function readChanges(file: string | undefined): Changes {
   try {
     c = JSON.parse(readUtf8(file));
   } catch (e) {
-    throw new DpekError(`--changes-file ${file} is not JSON: ${(e as Error).message}`);
+    // A JSON parser may include an excerpt of the submitted values in its error.
+    throw new DpekError(`--changes-file ${file} is not JSON${e instanceof SyntaxError ? "" : ": " + (e as Error).message}`);
   }
   if (!c || typeof c !== "object" || Array.isArray(c)) throw new DpekError('--changes-file must hold { "parameters": {}, "variables": {}, "skipStages": [] }');
   const x = c as Changes;
@@ -1196,7 +1204,7 @@ export function readChanges(file: string | undefined): Changes {
 }
 
 /** Checks the changed parameters against their YAML type and allowed values; returns the full set to queue with. */
-export function mergeParameters(plan: PlanParam[], changes: Record<string, unknown> = {}): { all: Record<string, string>; changed: string[] } {
+export function mergeParameters(plan: PlanParam[], changes: Record<string, unknown> = {}, secrets?: ReadonlySet<string> | null): { all: Record<string, string>; changed: string[] } {
   const all: Record<string, string> = {};
   for (const p of plan) if (p.value !== null) all[p.name] = p.value;
   const changed: string[] = [];
@@ -1206,11 +1214,14 @@ export function mergeParameters(plan: PlanParam[], changes: Record<string, unkno
     const name = p?.name ?? k;
     let v = typeof raw === "object" && raw !== null ? JSON.stringify(raw) : String(raw);
     if (p?.type === "boolean") {
-      if (!/^(true|false)$/i.test(v)) throw new DpekError(`parameter ${name} is a boolean: use true or false, not '${v}'`);
+      if (!/^(true|false)$/i.test(v)) throw new DpekError(`parameter ${name} is a boolean: use true or false`);
       v = v.toLowerCase();
     }
-    if (p?.type === "number" && Number.isNaN(Number(v))) throw new DpekError(`parameter ${name} is a number, not '${v}'`);
-    if (p?.values?.length && !p.values.includes(v)) throw new DpekError(`parameter ${name} allows ${p.values.join(", ")}, not '${v}'`);
+    if (p?.type === "number" && Number.isNaN(Number(v))) throw new DpekError(`parameter ${name} is a number`);
+    if (p?.values?.length && !p.values.includes(v)) {
+      const allowed = displayParam(name, p.values, secrets);
+      throw new DpekError(Array.isArray(allowed) ? `parameter ${name} allows ${allowed.join(", ")}` : `invalid choice for parameter ${name}`);
+    }
     if (all[name] !== v) changed.push(name);
     all[name] = v;
   }
@@ -1252,15 +1263,26 @@ export interface RunAgainResult {
  */
 export async function pipelineRunAgain(ctx: Ctx, o: { run: number; plan?: boolean; commit?: string; changesFile?: string; /** --set name=value (repeatable) */ set?: string[]; allowApply?: boolean } & RunPlace): Promise<RunAgainPlan | RunAgainResult> {
   const client = await runClient(ctx, o);
-  const { plan, build } = await loadPlan(ctx, client, o.run);
-  if (o.plan) return plan;
+  const { plan, build, secrets } = await loadPlan(ctx, client, o.run);
+  if (o.plan) return {
+    ...plan,
+    parameters: plan.parameters.map(p => {
+      const values = displayParam(p.name, p.values, secrets);
+      return { ...p, value: p.value === null ? null : String(displayParam(p.name, p.value, secrets)),
+        default: p.default === null ? null : displayParam(p.name, p.default, secrets),
+        values: Array.isArray(values) ? values : null };
+    }),
+    variables: shownVariables(plan.variables, secrets),
+  };
   refuseNeverTouchPipelineAt(ctx.cwd, "runs again", plan.run.pipeline.name, plan.run.pipeline.id);
-  const changes = applySets(plan, o.set ?? [], readChanges(o.changesFile));
+  const changes = applySets(plan, o.set ?? [], readChanges(o.changesFile), secrets);
   const commitMode = o.commit ?? "same";
   if (!["same", "latest"].includes(commitMode)) throw new DpekError("--commit must be same or latest");
   const skipped = checkSkips(plan.stages, changes.skipStages ?? []);
-  const params = mergeParameters(plan.parameters, changes.parameters);
+  const params = mergeParameters(plan.parameters, changes.parameters, secrets);
   const vars = mergeVariables(plan.variables, changes.variables);
+  for (const [name, value] of Object.entries(params.all)) rejectMaskedInput(name, value, secrets);
+  for (const [name, v] of Object.entries(vars.send)) rejectMaskedInput(name, v.value, v.isSecret ? null : secrets);
   const version = commitMode === "same" ? plan.run.commit?.id : (plan.latestCommit?.id ?? undefined);
   const refName = plan.run.sourceBranch || branchRef(plan.run.branch);
   // an agent: a Terraform pipeline gets no parameters, variables or skipped stages, and an apply pipeline starts only after the user's yes
@@ -1279,9 +1301,15 @@ export async function pipelineRunAgain(ctx: Ctx, o: { run: number; plan?: boolea
   };
   // a parameter `dpek pipeline since-green` named as differing for this run, copied unchanged: said in one line (the run starts)
   const { readFlagged, reuseWarnings } = await import("./pipelineFlagged.js");
-  const warnings = reuseWarnings(o.run, readFlagged(ctx.env, o.run, plan.run.pipeline.name), params.all, params.changed);
+  const warnings = reuseWarnings(o.run, readFlagged(ctx.env, o.run, plan.run.pipeline.name), params.all, params.changed, secrets);
   for (const w of warnings) ctx.err(`warning: ${w}`);
-  const r = await client.post<{ id: number; name?: string; _links?: { web?: { href?: string } } }>(`pipelines/${plan.run.pipeline.id}/runs`, body);
+  const r = await client.post<{ id: number; name?: string; _links?: { web?: { href?: string } } }>(`pipelines/${plan.run.pipeline.id}/runs`, body).catch((e: unknown) => {
+    // Azure validation messages can quote the submitted value without its name. Preserve the error type.
+    const hidden = Object.entries(params.all).some(([k, v]) => displayParam(k, v, secrets) !== v) ||
+      Object.entries(vars.send).some(([k, v]) => v.isSecret || displayParam(k, v.value, secrets) !== v.value);
+    if (e instanceof Error) e.message = hidden ? "Could not confirm the pipeline run. Check Azure DevOps before retrying." : redact(e.message);
+    throw e;
+  });
   return {
     id: r.id,
     number: r.name ?? null,
@@ -1300,21 +1328,28 @@ export async function pipelineRunAgain(ctx: Ctx, o: { run: number; plan?: boolea
  * run does not have is refused with the names it has (a typo would start an hour's run with the old value).
  * @example applySets(plan, ["workspace=feature_x"], {}).parameters // { workspace: "feature_x" }
  */
-export function applySets(plan: Pick<RunAgainPlan, "run" | "parameters" | "variables">, sets: string[], changes: Changes): Changes {
+export function applySets(plan: Pick<RunAgainPlan, "run" | "parameters" | "variables">, sets: string[], changes: Changes, secrets: ReadonlySet<string> | null = new Set(plan.variables.filter(v => v.isSecret).map(v => v.name.toLowerCase()))): Changes {
   if (!sets.length) return changes;
   const parameters: Record<string, unknown> = { ...(changes.parameters ?? {}) };
   const variables: Record<string, unknown> = { ...(changes.variables ?? {}) };
   const settable = plan.variables.filter((x) => x.settable);
   for (const s of sets) {
     const at = s.indexOf("=");
-    if (at < 1) throw new DpekError(`--set needs name=value, not '${s}' (parameters of run ${plan.run.id}: ${plan.parameters.map((x) => x.name).join(", ") || "none"})`);
+    if (at < 1) {
+      const known = plan.parameters.some(p => p.name === s) || settable.some(v => v.name === s);
+      throw new DpekError(`--set needs name=value${known ? `, not '${s}'` : ""} (parameters of run ${plan.run.id}: ${plan.parameters.map(x => x.name).join(", ") || "none"})`);
+    }
     const name = s.slice(0, at).trim();
     const value = s.slice(at + 1);
     const p = plan.parameters.find((x) => x.name.toLowerCase() === name.toLowerCase());
     const v = p ? undefined : settable.find((x) => x.name.toLowerCase() === name.toLowerCase());
     if (p) parameters[p.name] = value;
     else if (v) variables[v.name] = value;
-    else throw new DpekError(`run ${plan.run.id} has no parameter '${name}': nothing started. Its parameters: ${plan.parameters.map((x) => `${x.name}=${x.value ?? ""}`).join(", ") || "none"}${settable.length ? `; variables that may be set: ${settable.map((x) => x.name).join(", ")}` : ""}`);
+    else {
+      const label = /^[\w.-]+$/.test(name) ? redact(name) : "***";
+      const list = plan.parameters.map(x => `${x.name}=${displayParam(x.name, x.value ?? "", secrets)}`).join(", ");
+      throw new DpekError(`run ${plan.run.id} has no parameter '${label}': nothing started. Its parameters: ${list || "none"}${settable.length ? `; variables that may be set: ${settable.map(x => x.name).join(", ")}` : ""}`);
+    }
   }
   return { ...changes, parameters, variables };
 }

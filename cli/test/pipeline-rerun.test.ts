@@ -51,6 +51,20 @@ describe("dpek pipeline rerun: the run of the pushed fix in one command", () => 
     expect(f.calls.some(c => c.method === "POST")).toBe(false);
   });
 
+  it("refuses a masked parameter before queuing the pushed fix", async () => {
+    const { dir } = world();
+    const original = { ...failed, templateParameters: { region: "***" } };
+    const f = fakeFetch([
+      { match: /build\/definitions\/3\?/, respond: () => ({ body: { ...failed.definition, repository: owner, variables: { Region: { isSecret: true } } } }) },
+      ...live(),
+      { match: /build\/builds\/40/, respond: () => ({ body: original }) },
+      { match: /build\/builds\?/, respond: () => ({ body: { value: [original] } }) },
+    ]);
+    await expect(pipelineRerun(ctxFor(dir, f.fn).ctx, { run: "40" })).rejects.toThrow(/masked pipeline input/);
+    expect(f.calls.every(c => c.method === "GET")).toBe(true);
+    expect(f.calls.filter(c => c.url.includes("/build/definitions/"))).toHaveLength(1);
+  });
+
   it("preserves template parameters and skips a run with different inputs at the same revision", async () => {
     const { dir, head } = world();
     const templateParameters = { scope: ["component"], deploy: false };

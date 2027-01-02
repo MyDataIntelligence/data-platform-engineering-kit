@@ -23,7 +23,7 @@ import { isRestWrite } from "./trace.js";
  *   the live state; the cache only saves the repeat between processes.
  * - A command that writes reads pull requests, work items and runs live (setAdoCacheMode); so does one that waits for them
  *   to change (readLiveState).
- * - `--fresh` (any command) or `DPEK_ADO_CACHE=0` skips the cache. No credential is kept: the request's Authorization header is
+ * - `--fresh` (any command), `DPEK_ADO_CACHE=0` or `cache: "no-store"` on one request skips the cache. The Authorization header is
  *   never stored, and an answer that looks like it holds a token or a secret is not stored at all.
  */
 
@@ -245,7 +245,7 @@ export function cachedFetch(base: typeof fetch, env: NodeJS.ProcessEnv, now: () 
       return res;
     }
     const kind = kindOfPath(at.apiPath);
-    if (!kind || !on(env)) return base(input, init);
+    if (!kind || init?.cache === "no-store" || !on(env)) return base(input, init);
     const file = fileOf(dirOf(env), kind, url);
     const t = now();
     const state = decision.getStore();
