@@ -107,11 +107,49 @@ describe("verified helper imports and connection bindings", () => {
     mkdirSync(job.consumer.dir, { recursive: true });
     job.skipLakehouses = ["transform"];
     job.vars = { ...job.vars, "Build.Repository.Name": "test-repo", "Build.SourcesDirectory": job.sources };
-    write(job.dir, "central/fabric_cicd.py", `def publish_all_items(workspace, **kwargs):
+    write(job.dir, "central/fabric_cicd.py", `import os
+assert os.environ["DEFAULT_API_ROOT_URL"] == "https://api.fabric.microsoft.com"
+def publish_all_items(workspace, **kwargs):
     print(kwargs["item_name_exclude_regex"])
 `);
     const script = join(central, "publish_all_items.py");
+    write(job.dir, "central/requests.py", `class exceptions:
+    ConnectionError = ConnectionError
+    Timeout = TimeoutError
+class Session:
+    def send(self):
+        raise ConnectionError('https://private.invalid/?token=private-value') from TimeoutError('private-value')
+`);
     write(job.dir, "central/publish_all_items.py", `import fabric_cicd
+import requests, http.client, sys, os
+api = 'api.powerbi.com'
+regional = 'wabi-west-europe-e-primary-redirect.analysis.windows.net'
+path = '/v1/operations/12345678-1234-1234-1234-123456789abc'
+def check_request(host, method, url, allowed, port=443):
+    try:
+        sys.audit('socket.getaddrinfo', host, port)
+        http.client.HTTPSConnection(host, port).putrequest(method, url)
+    except PermissionError:
+        assert not allowed
+    else:
+        assert allowed
+root = '/v1/workspaces/' + os.environ['WORKSPACE_ID'] + '/'
+for host in [api, regional]:
+    check_request(host, 'GET', '/v1/workspaces', True)
+    for method in ['POST', 'PUT', 'PATCH', 'DELETE']:
+        check_request(host, method, root+'items/example', True)
+    check_request(host, 'POST', '/v1/workspaces/other/items', False)
+    for suffix in ['git/updateFromGit', 'roleAssignments', '../other/items']:
+        check_request(host, 'POST', root+suffix, False)
+check_request(regional, 'GET', path, True)
+check_request(regional, 'GET', path+'/result', True)
+check_request(regional, 'POST', path, False)
+check_request(regional, 'GET', path, False, 80)
+check_request(regional+'.invalid', 'GET', path, False)
+try:
+    requests.Session().send()
+except ConnectionError:
+    pass
 class Workspace:
     repository_items = {"Lakehouse": ["transform"], "Notebook": ["orders"]}
 fabric_cicd.publish_all_items(Workspace(), item_name_exclude_regex="^generated$")
@@ -122,10 +160,13 @@ fabric_cicd.publish_all_items(Workspace(), item_name_exclude_regex="^generated$"
       WORKSPACE_ID: "$(WORKSPACE_ID)", ACCESS_TOKEN: "$(ACCESS_TOKEN)", FABRIC_CICD_ENVIRONMENT: "dev",
       FABRIC_REPOSITORY_DIRECTORY: "$(Build.SourcesDirectory)/$(Build.Repository.Name)",
     } }, script, args: [] } as unknown as Action;
-    await executePython(process.env, "python", job, action, events as any, { getConnectionBindings: () => ({}), token: async () => "test-token" } as any);
+    await executePython(process.env, "python", job, action, events as any, { id: job.vars.WORKSPACE_ID, getConnectionBindings: () => ({}), token: async () => "test-token" } as any);
     expect(seen.join("\n")).toContain("^generated$");
     expect(seen.join("\n")).toMatch(/transform/);
     expect(seen.join("\n")).toMatch(/DPEK: preserving skipped Lakehouse item/);
+    expect(seen.join("\n")).toContain("HTTP failure: ConnectionError -> TimeoutError");
+    expect(seen.join("\n")).toContain("PermissionError: Write outside the verified feature workspace");
+    expect(seen.join("\n")).not.toMatch(/private-value|private\.invalid/);
   });
   it("keeps an explicitly skipped Lakehouse out of ID requirements and publication bindings", async () => {
     const { job } = basic();
