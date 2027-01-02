@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, relative, resolve } from "node:path";
+import { basename } from "node:path";
 import { isMap, isScalar, isSeq, LineCounter, parseDocument } from "yaml";
 import { parseRemote, type AdoClient, type AdoRemote } from "./ado.js";
 import { withLiveReads } from "./adoCache.js";
 import { repoClientAt, type Ctx } from "./context.js";
 import { renameInPlace, withFileLock } from "./fileLock.js";
 import { freshBranchRef, freshRefSha, git, remoteUrl, repoRoot } from "./git.js";
+import { pipelineFile } from "./pipelineAdvice.js";
 import { resolveRepoDirs } from "./repos.js";
 import { loadTeam, refuseNeverTouchPipelineAt } from "./team.js";
 import { trace } from "./trace.js";
@@ -62,6 +63,7 @@ interface Declared {
   alias: string;
   name: string;
   ref: string;
+  externalRef?: string;
   line: number;
   resource?: Resource;
   start?: number;
@@ -93,6 +95,10 @@ function declarations(file: string, text: string, origin: AdoRemote): Declared[]
     const ref = node === undefined ? "refs/heads/main" : isScalar(node) && typeof node.value === "string" ? node.value : "";
     const d: Declared = { alias, name: typeof name === "string" && /^[\p{L}\d_ ./-]+$/u.test(name) ? name : "(dynamic)", ref: "", line };
     if (item.get("type") !== "git" || item.has("endpoint") || d.name === "(dynamic)") {
+      // Display only an explicit literal. Never assume a provider's default or use this value for a selection.
+      if (node !== undefined) {
+        try { branchName(ref); d.externalRef = ref; } catch { /* No known branch to display. */ }
+      }
       d.issue = "External, dynamic or non-Azure repository. Inspect its provider.";
       return d;
     }
@@ -254,8 +260,7 @@ export async function pipelineRefs(ctx: Ctx, input: string, o: Options = {}): Pr
     fail("A server preview needs --preview --definition <id>, without --write or --no-fetch.");
   if (o.definition !== undefined && !o.preview) fail("--definition belongs to --preview.");
   const root = repoRoot(ctx.cwd);
-  const selectedFile = resolve(root, input);
-  const file = yamlPath(relative(root, selectedFile).replace(/\\/g, "/"));
+  const file = pipelineFile(root, ctx.cwd, input);
   const path = inside(root, file);
   const branch = freshBranchRef(root)?.slice(11) || "HEAD";
   const head = freshRefSha(root, "HEAD");
@@ -316,7 +321,8 @@ export async function pipelineRefs(ctx: Ctx, input: string, o: Options = {}): Pr
   for (const d of inputs) {
     const value = selectionsByAlias[d.alias];
     const current = d.resource?.ref;
-    const ref: Ref = { alias: d.alias, name: d.name, ref: d.ref, selected: value ?? current ?? d.ref,
+    const declared = d.externalRef ?? d.ref;
+    const ref: Ref = { alias: d.alias, name: d.name, ref: declared, selected: value ?? current ?? declared,
       line: d.line, editable: !d.issue && !!d.resource, branches: [], issue: d.issue,
       source: value ? "Temporary selection" : `${file}:${d.line}` };
     report.refs.push(ref);

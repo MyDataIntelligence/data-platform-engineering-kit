@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ctxFor, fakeFetch, makeRepo, sh, write } from "./helpers.js";
 import { main } from "../src/router.js";
-import { adviceFor, advise, localTips, pipelineFiles, pickTips, renderAdvice, yamlTips } from "../src/lib/pipelineAdvice.js";
+import { adviceFor, adviceForText, advise, localTips, pipelineFiles, pickTips, renderAdvice, yamlTips } from "../src/lib/pipelineAdvice.js";
 import { runTips } from "../src/lib/pipelineHints.js";
 import { reviewShow } from "../src/lib/review.js";
 import { guidelinesCheck, guidelinesShow } from "../src/lib/guidelines.js";
@@ -31,6 +31,32 @@ steps:
 `;
 
 describe("Azure YAML advice outside deployment", () => {
+  it("treats matrix entries as variables while still checking the job's parallel limit", () => {
+    const source = `trigger: none
+jobs:
+  - job: Verify
+    strategy:
+      matrix:
+        east: { deployment: east, template: east.yml }
+        west: { deployment: west, template: west.yml }
+    steps:
+      - script: echo $(deployment)
+`;
+    const report = adviceForText("ci.yml", source);
+    expect(report).toMatchObject({ jobs: 1, steps: 1, templates: [], findings: [{ rule: "parallel-limit" }] });
+    expect(adviceForText("ci.yml", source.replace("strategy:", "strategy:\n      maxParallel: 2")).findings).toEqual([]);
+  });
+
+  it("flags empty entry lists without assuming a template or an expression expands to nothing", () => {
+    const tips = (file: string, text: string) => adviceForText(file, text).findings.filter(f => f.rule === "no-steps");
+    for (const key of ["steps", "jobs", "stages"])
+      expect(tips("ci.yml", "trigger: [main]\n" + key + ": []\n")).toMatchObject([{ line: 2 }]);
+    expect(tips("templates/optional.yml", "steps: []\n")).toEqual([]);
+    expect(tips("ci.yml", "trigger: none\nextends: {template: base.yml}\n")).toEqual([]);
+    expect(tips("ci.yml", "trigger: none\nsteps: [{template: build.yml}]\n")).toEqual([]);
+    expect(tips("ci.yml", "trigger: none\nsteps: ${{ parameters.buildSteps }}\n")).toEqual([]);
+  });
+
   it("suggests grouping only when the target is statically shared and explains when to keep retries separate", () => {
     const [tip] = yamlTips("build.yml", grouped);
     expect(tip).toMatchObject({ rule: "group-deployments", line: 5, file: "build.yml" });
