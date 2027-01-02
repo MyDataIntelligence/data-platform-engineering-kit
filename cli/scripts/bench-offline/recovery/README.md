@@ -2,24 +2,46 @@
 
 Use this comparison to check what the CLI saved, preserved, or refused. It uses two local packages and disposable fixtures. The scenarios run the built CLI, real Git commands and local tests. A simulator provides the service responses. No OpenCode account, model request, Azure account or live tenant is involved.
 
-## Run one case
+**Start with a lost response.** A timeout can mean the service saved the change but the answer never reached the CLI. Check the final text and history before deciding whether a retry is safe.
 
-Use Linux with Node 22+, Python 3.10+, Git and Bubblewrap with user namespaces. Use trusted builds. From `cli/`, prepare the dependencies, candidate and a local copy of the public baseline. The first and third commands can contact npm.
+- To see the outcomes for shipped packages, open the [CLI 1.8.2 recovery results](../../../../docs/benchmarks/1.8.2/README.md#how-to-read-the-results). The comparison below uses **1.4.0** as its pinned baseline and your local build as the candidate.
+- To try the failure yourself, [run one case](#run-one-case). To cover concurrent edits and template errors, [repeat the groups](#repeat-the-groups).
+- For ordinary workflow timings, use the [offline CLI benchmark](../README.md). For short commands, [compare startup and help](#measure-startup-and-help).
+
+## Prepare the baseline
+
+Use Linux with Node.js 22+, Python 3.10+, Git, GNU tar, sha256sum and Bubblewrap with user namespaces. From `cli/`, install and build the candidate. Package preparation can contact npm.
 
 ```sh
 npm ci --ignore-scripts
 npm run build
-npm pack --ignore-scripts data-platform-engineering-kit@1.4.0
 ```
 
-Run the following offline. The baseline uses the same pinned archive and package checks as the [agent comparison](../../bench-agents/README.md#repeat-the-registered-main-comparison). With an unpacked 1.4.0 installation use `--baseline <directory>` in place of `--tarball`. To select a different local candidate, add `--kit <directory>`.
+### Unpack CLI 1.4.0
+
+Stay in `cli/` for the rest of the examples. Use a fresh directory, check the exact public package before extracting it and share the candidate's installed dependencies. Keep this shell open so `$baseline` still points to the verified package. Stop if the checksum fails.
 
 ```sh
-archive=data-platform-engineering-kit-1.4.0.tgz
-npm run --silent bench -- --recovery --group story --case lost_after --tarball "$archive"
+set -eu
+baseline=$(mktemp -d)
+npm pack --ignore-scripts --pack-destination "$baseline" data-platform-engineering-kit@1.4.0
+archive="$baseline/data-platform-engineering-kit-1.4.0.tgz"
+printf '%s  %s\n' e2e971a9375ec5658cf1b3c14cbd309b51ce425eb3d0bd7fc9f570255e14bc96 "$archive" | sha256sum -c -
+tar -xzf "$archive" --strip-components=1 -C "$baseline"
+ln -s "$PWD/node_modules" "$baseline/node_modules"
 ```
 
-The simulator saves a story update, then returns a timeout. We check the resulting description, untouched fields and history. Running the failed request again without checking the story can duplicate its history.
+The runner verifies the CLI and agent pack again. A bare `--tarball` requires a dependency graph matching the 1.4.0 lockfile. CLI 1.8.2 has a different graph. Use `--baseline "$baseline"` here and in the [agent comparison](../../bench-agents/README.md#repeat-the-registered-main-comparison).
+
+## Run one case
+
+After [preparing the baseline](#prepare-the-baseline), run the case offline. To select a different local candidate, add `--kit <directory>`.
+
+```sh
+npm run --silent bench -- --recovery --group story --case lost_after --baseline "$baseline"
+```
+
+The simulator saves a story update, then returns a timeout. We check the resulting description, untouched fields and history. Running the failed request again without checking the story can duplicate its history. With the verified 1.4.0 baseline and the 1.8.2 build, expect `lost_after` to show `0/1` for A and `1/1` for P. The result on A is a recorded failure of the older CLI. A setup error instead exits with code 2 before this row appears.
 
 ## Repeat the groups
 
@@ -31,7 +53,7 @@ do
   repeats=5
   if [ "$group" = local ]; then repeats=9; fi
   code=0
-  npm run --silent bench -- --recovery --tarball "$archive" --group "$group" --repeat "$repeats" --json > "$group.json" || code=$?
+  npm run --silent bench -- --recovery --baseline "$baseline" --group "$group" --repeat "$repeats" --json > "$group.json" || code=$?
   printf '%s exit %s\n' "$group" "$code"
   if [ "$code" -gt 1 ]; then break; fi
 done
@@ -57,10 +79,10 @@ For each topic compare the same case and repetition on A and P. Count requests a
 
 ### First and repeated starts
 
-Use the local archive from the setup above, a quiet Linux machine and a Node build with `module.enableCompileCache()`.
+Use the unpacked baseline from the setup above, a quiet Linux machine and a Node build with `module.enableCompileCache()`.
 
 ```sh
-npm run --silent bench -- --recovery --group startup --tarball "$archive" --repeat 8
+npm run --silent bench -- --recovery --group startup --baseline "$baseline" --repeat 8
 ```
 
 Add `--case version` for a quick check. Other choices are `pr-help`, `test-help`, `team`, `guidelines` and `test`. With no selection, eight repetitions measure 288 processes across six tasks, two packages and three settings. Each uses a fresh Git fixture, home and process. Both packages run first equally often.
@@ -83,7 +105,7 @@ Build the inventory from the [route counters](../README.md#which-cli-paths-do-th
 
 ```sh
 npm run --silent bench -- --routes --json > routes.json
-npm run --silent bench -- --recovery --group help --routes routes.json --repeat 5 --tarball "$archive" --json > help.json
+npm run --silent bench -- --recovery --group help --routes routes.json --repeat 5 --baseline "$baseline" --json > help.json
 ```
 
 Compare like-for-like output classes. A general help page can be valid even when it offers less detail than a targeted response. Review unknown names, empty output, timeouts and errors separately. A completed help inventory exits with 0. Its classifications and timings are diagnostic and do not establish that the underlying actions work.

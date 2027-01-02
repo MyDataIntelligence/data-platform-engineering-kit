@@ -1,6 +1,8 @@
 # How the agent handled 41 tasks
 
-**Keep the released instructions for now.** The 1.7.6 agent completed 107 of 123 attempts. The proposed instructions completed 104. In two of three attempts where the user still had to choose how to proceed, the candidate created a simulated PR before the user answered. Both released versions waited in all three attempts.
+**Decision at the time of the experiment** · Keep the released instructions. The 1.7.6 agent completed 107 of 123 attempts. The proposed instructions completed 104. In two of three attempts where the user still had to choose how to proceed, the candidate created a simulated PR before the user answered. Both released versions waited in all three attempts.
+
+**Which instructions should we ship?** This experiment tested proposed changes against 1.4.0 and 1.7.6. For the tasks with released 1.7.7 instructions, use the [separate 41-task report](../round-16/skills.md). The [full conversations with the proposal](../round-15/README.md) measure a different part of the decision.
 
 This study isolates a proposed change to the instructions in [PR 176](https://github.com/MyDataIntelligence/data-platform-engineering-kit/pull/176) at `ffe7c7a`, combined locally with 1.7.6. Both used the same executable. The table also includes 1.4.0 as an older reference. The [comparison with an ordinary agent](../1.8.0/README.md) used a different candidate and a different set of tasks.
 
@@ -128,3 +130,5 @@ The local harness used OpenCode 2.6.1 and Luna at low reasoning effort. It ran t
 ## Recalculate the tables
 
 Download [the task totals](skill-results.csv) and [the calculation](skills.py) to the same folder and run `python3 skills.py`. The file contains pass counts, infrastructure counts, paired sums and win and tie counts. No chat text or credentials are needed. This reproduces the first three tables. Run `python3 followups.py` with [the follow-up counts](followups.csv) and [the second calculation](followups.py) in the same folder to rebuild the remaining five. The separate 41-task simulator is local to the study. For a fresh model comparison, the repository provides the [registered story and monitoring benchmark](../../../cli/scripts/bench-agents/README.md). [CI checks](../../benchmarks.md#how-cicd-checks-the-results) build and test the CLI and the scoring rules. A normal CI run does not spend model quota.
+
+[Recalculate the tables](#recalculate-the-tables) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

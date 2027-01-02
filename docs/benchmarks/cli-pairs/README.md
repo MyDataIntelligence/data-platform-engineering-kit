@@ -2,6 +2,8 @@
 
 These four checks compare CLI behaviour on temporary projects. The timing tests use a simulated service delay per request. Local Git, process startup where indicated and the measured CLI code are real. No language model or live service is involved. See [the full agent study](../round-16/README.md) for user messages, model tokens and complete conversations.
 
+**Using CLI 1.8.2?** Start with the [examples for stories, reviews and builds](../../releases/1.8.2.md). The four comparisons below isolate individual changes. Use [the released packages](../1.8.2/README.md) to compare 1.8.2 with 1.8.1 across 14 workflows.
+
 ## What changes in practice?
 
 | Job | Observed benefit | Cost or limitation |
@@ -53,3 +55,5 @@ The reference is the [1.8.1 release](https://github.com/MyDataIntelligence/data-
 - **Evidence and reply.** Run the same updated executable as two commands and then as one. Its inputs include the reviewed commit and current reply reference. Measure the first attempt and retry with full and partial service receipts, with the same delays, repetitions and reversed order. Time includes process startup and excludes the initial read. The decision threshold was at least 5% less time in each order for the full first receipt at 25 ms, with no extra service request on that path. The short first receipt allows one additional read. Repeated evidence and duplicate replies fail the check. The combined command added 11 bytes to its output. An earlier run with file-based Git reads disabled showed four additional Git processes on the first attempt. Test on the target machine before assuming fewer processes overall.
 - **Diagnosis.** Check 18 inputs in both JSON and text. The fixture verifies the source, exact excerpt, line numbers where reliable, run link, redaction and identical request sequences. Earlier experiments failed on the treatment of blank lines and decoration of long or marked lines. The follow-up checks each spelling independently and keeps the original failures separate.
 - **Discussion.** For each of 15 inputs, compare waiting alone and reading the complete thread. The latter follows an explicit hint or reads the source when text is missing. Both sides must preserve message content and usable references. The extra context is limited to 900 UTF-8 bytes including labels. An earlier larger preview increased wait-only output by 54.7%. A displayed reference never grants permission to reply.
+
+[Verify the published results](#verify-the-published-results) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

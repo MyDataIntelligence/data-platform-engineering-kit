@@ -2,6 +2,8 @@
 
 When a user gives a PR number or URL, the CLI can read the PR details and the first page of its threads at the same time. It checks the address first. If the command has to discover the PR, that lookup still comes first. `DPEK_PARALLEL=1` keeps the reads sequential.
 
+**Have a PR number?** Use `dpek comments get --pr 42` to load open discussions. This [CLI 1.7.7 change](../1.7.7/README.md) overlaps the first lookups. The [1.7.6 comparison](../1.7.6/README.md) measures a different step, loading the files mentioned in the comments.
+
 These timings cover the handler in a running Node.js process. Each example uses one or six files and an additional comment on the first file. Each pair returned the same JSON and made the same GET requests in the simulated service. The faster path can still issue one extra read if the PR lookup itself fails. It never uses the second response to hide a failed lookup.
 
 **With 25 ms per request**, loading comments took 78 → 52 ms on one file and 129 → 104 ms on six. A review without a diff took 129 → 104 ms on one file and 181 → 156 ms on six. With no artificial delay, the average for one of the four cases was 0.03 ms slower. All 48 pairs with a delay finished sooner.
@@ -37,3 +39,5 @@ bash docs/benchmarks/pr-reads/compare.sh ../dpek-read-pairs
 ```
 
 The [script](compare.sh) checks out the common baseline in separate temporary copies. It takes the four changed source files from the exact Git tree measured here. No PR is created or modified.
+
+[Repeat the comparison](#repeat-the-comparison) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

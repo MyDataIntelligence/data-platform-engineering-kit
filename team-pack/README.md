@@ -1,22 +1,31 @@
 # Data Platform Engineering Kit team pack
 
-The files a team keeps in its own repository: team settings, templates and a hook for your own guidelines. The generic
-skills and the CLI stay outside the repository (`dpek skills install`).
+**Set up the team's workflow once per repository.** When a colleague asks for a story or PR, DPEK uses the branch rules, language and templates you reviewed together. Each person installs the CLI and skills on their own computer with `dpek skills install` after installing the npm package.
 
-Two ways to get them:
+## Set up a repository with CLI 1.8.2
 
-1. Run `dpek init` in the repository. It copies exactly these files (without overwriting anything), fills in the
-   organization, project, repository and default branch from the git remote, and opens a pull request.
-2. Copy these folders into the root of your repository yourself, adjust `team.yaml`, and open a pull request.
+In a checkout with an Azure DevOps remote, start with `dpek team show` to see which settings already apply and where they came from. If the team has already configured the repository, run `dpek doctor` and use the existing files.
 
-| File | What it is |
-|---|---|
-| `.agents/skills/_shared/references/team.yaml` | Team settings, every key explained. Replace the example values (`ferron-test`, `test-project`). |
-| `.agents/skills/_shared/assets/story-template.md`, `commit-template.txt` | Story and commit templates in Dutch. |
-| `.agents/skills/_shared/assets/*.en.*`, `.azuredevops/pull_request_template.en.md` | English variants: delete the Dutch file and remove `.en` from the name. `dpek init --language en` does this for you. |
-| `.agents/skills/_shared/prompts/<action>.md` (optional) | Your own team prompt for an agent action (`story-run`, `story-criteria`, `story-test-fabric`, ...): it replaces the default of dpek for every story. Start from `dpek prompt render <action> --id <n>` or the defaults in the dpek repository (`prompts/`). |
-| `.azuredevops/pull_request_template.md` | Pull request template (Dutch). Skip it if your repository already has one. |
-| `.github/guidelines/<topic>.md` (`.en.md` in English) | Generic starter guidelines: maintaining-guidance, python, logging, testing, azure-pipelines-yaml, pull-requests. `dpek init` writes the ones the repository's files call for, each with an instruction that links to it; later `dpek guidelines init [--only ...]`. Fill in the `TODO:` places. |
-| `.github/instructions/dpek.instructions.md`, `.github/guidelines/dpek.md` | Example hook for your own guidelines (GitHub Copilot instructions plus a guideline file listed under `guidelines:` in `team.yaml`). Only copied by hand; `dpek init` does not write them. |
+1. Run `dpek team setup`. Review the detected repository, default branch, work item states and open questions. Use the suggested `dpek team set` commands for your answers.
+2. Run `dpek init` to propose the missing files in a pull request. Choose `dpek init --language en` for English or `dpek init --language nl` for Dutch. Existing templates stay in place.
+3. Review the proposal. Check the target branch, required evidence and language. Replace example values and complete the guideline placeholders before merging.
+4. After pulling the merged files, run `dpek doctor` and `dpek team show --missing`. Try asking your agent to plan a story and check that it uses your team's choices.
 
-After copying run `dpek doctor`. Change the files later through a pull request.
+For a **local change only**, `dpek init --no-pr` writes files in your checkout. Inspect the changes with `git status` and open the PR yourself. You can also copy the relevant files below by hand. Keep them at the same paths relative to the repository root.
+
+## What to review
+
+| File in your repository | What your team decides |
+| --- | --- |
+| [`.agents/skills/_shared/references/team.yaml`](.agents/skills/_shared/references/team.yaml) | Set your project, repositories, branch rules and language. Replace the sample values `ferron-test` and `test-project` when copying by hand. |
+| [Story template](.agents/skills/_shared/assets/story-template.md) and [commit template](.agents/skills/_shared/assets/commit-template.txt) | Choose which sections a story needs and how to format a commit. These files are in Dutch. |
+| [`.azuredevops/pull_request_template.md`](.azuredevops/pull_request_template.md) | Set the sections reviewers expect. Keep your existing PR template if you have one. |
+| [English story](.agents/skills/_shared/assets/story-template.en.md), [commit](.agents/skills/_shared/assets/commit-template.en.txt) and [PR](.azuredevops/pull_request_template.en.md) templates | When copying manually, use the English versions without the `.en` suffix in the destination filenames. |
+| [`.github/guidelines/`](.github/guidelines/) | Review guidance for testing, Python, logging, Azure Pipelines, PRs and maintaining the rules. DPEK selects the relevant starters. Add others later with `dpek guidelines init`. |
+| [Example Copilot instruction](.github/instructions/dpek.instructions.md) and [example guideline](.github/guidelines/dpek.md) | Copy these optional examples manually and list your own guideline under `guidelines:` in `team.yaml`. |
+
+## Override a team prompt
+
+For a workflow that needs different instructions, inspect `dpek prompt render story-run --id 123` using one of your stories. Keep story-specific details out of the shared file. Place the reusable instructions in `.agents/skills/_shared/prompts/story-run.md`. This replaces the default for every story, so keep planning, approvals and final evidence checks in the team prompt. Use the same pattern for `story-criteria` or `story-test-fabric`.
+
+Review later changes through a pull request so the whole team can see which default will change.

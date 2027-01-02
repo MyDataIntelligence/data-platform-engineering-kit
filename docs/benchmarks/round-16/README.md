@@ -2,6 +2,8 @@
 
 **Average agent time fell from 197 to 116 seconds.** In 23 comparisons both agents delivered a working change. DPEK used less time and fewer tool calls in all 23. It used fewer total tokens in 22 and more service requests in every pair. The ordinary agent needed 56 reminders and explanations, DPEK needed none. These results cover two end-to-end workflows under simulated service conditions.
 
+**What counts as a user message?** The scripted user can ask for the next step, give approval, remind the agent of a rule or explain it. [See which messages disappeared](#how-much-did-users-repeat), [compare the four models](#results-by-workflow-and-model) or [inspect what each agent received](#what-each-agent-received). The [CLI 1.8.2 report](../1.8.2/README.md) measures commands separately.
+
 **The registered result is insufficient evidence.** Six groups qualified for a retry after technical faults. Five retries yielded a complete group. One Sol build and review group was incomplete again. The assessment uses 31 verified groups out of 32 and accounts for all 152 attempts. The observed reductions in time and tool calls exceeded their numerical thresholds. The token saving fell 0.8 percentage points short. The missing group prevents a conclusion on the full set.
 
 ## Work delivered
@@ -171,3 +173,5 @@ python3 -IB ../describe.py ../results ../descriptive
 ```
 
 The public records contain numeric observations and registered labels. Raw conversations, account details and local logs stay private.
+
+[Check the numbers](#check-the-numbers) · [Benchmark guide](../../benchmarks.md) · [DPEK overview](../../../README.md)

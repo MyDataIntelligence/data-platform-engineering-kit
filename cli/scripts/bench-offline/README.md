@@ -1,6 +1,18 @@
-# Offline CLI benchmark
+# Test the DPEK CLI without a live service
 
-From the CLI package, with Node 22 or later, Git and a built CLI:
+**Run the real CLI against a disposable project.** Check whether a workflow produced the right files, PR and test evidence before comparing time or request counts. The services are simulated. No model or Azure account is needed.
+
+| Your goal | What to run from `cli/` |
+| --- | --- |
+| Check the published [CLI 1.8.2 results](../../../docs/benchmarks/1.8.2/README.md) and earlier reports | `npm run bench:reports` reads the saved data. You need Python 3. |
+| Try a small example after building | `npm run bench -- --case combined,split,late-proof` compares three ways of preparing a PR. |
+| Measure the same work at three service delays | `npm run bench -- --matrix` exercises 14 scenarios. |
+| Check a timeout, retry or competing edit | [Run a recovery case](recovery/README.md) and inspect what the simulated service saved. |
+| Measure agent time, user messages or tokens | [Preview the separate agent benchmark](../bench-agents/README.md). |
+
+## Run your first comparison
+
+From `cli/` in a source checkout, use Node.js 22+ and Git. Install dependencies once with `npm ci`, which may contact npm. Build the CLI, then choose one example below. The first run after the build exercises the default cases.
 
 ```sh
 npm run build
@@ -13,7 +25,7 @@ node scripts/bench-offline/run.mjs --case hook-watch --json
 node scripts/bench-offline/run.mjs --case pipeline-diagnosis --delay 25 --json
 ```
 
-The default run exercises eleven scenarios. Each starts in a new temporary Git repository with an Azure DevOps-shaped origin rewritten by Git to a private, file-only bare repository. The CLI is the built `dist/cli.js`, not a recreated implementation. The fixture uses a private home, Git config, temporary folders and compile cache; it sets a synthetic PAT and disables maintenance, external authentication, ADO cache and optional Sonar integration. The built-in Node test runner runs real tests on a synthetic CSV exporter. No packages, servers, local listeners, real accounts, or credentials are required.
+The default run exercises eleven scenarios. Each starts in a new temporary Git repository with an Azure DevOps-shaped origin rewritten by Git to a private, file-only bare repository. The runner calls the built `dist/cli.js`. The fixture uses a private home, Git config, temporary folders and compile cache. It sets a synthetic PAT and disables maintenance, external authentication, the Azure DevOps cache and optional Sonar integration. The built-in Node test runner runs real tests on a synthetic CSV exporter. No packages, servers, local listeners, real accounts, or credentials are required.
 
 | Scenario | What the benchmark verifies |
 |---|---|
