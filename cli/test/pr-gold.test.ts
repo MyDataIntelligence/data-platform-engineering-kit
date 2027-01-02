@@ -305,6 +305,59 @@ describe("dpek pr tests add", () => {
     return { ...w, threads, run };
   }
 
+  const goodCount = { totalTests: 12, passedTests: 12 };
+  it.each([
+    { why: "another page", headers: { "x-ms-continuationtoken": "more" } },
+    { why: "range header", headers: { "content-range": "items 0-0/2" } },
+    { why: "partial response", status: 206 },
+    { why: "missing run", data: { count: 2, value: [goodCount] } },
+    { why: "page token in data", data: { continuationToken: "more", value: [goodCount] } },
+    { why: "missing counts", data: { value: [goodCount, {}] } },
+    { why: "unknown passes", data: { value: [goodCount, { totalTests: 3 }] } },
+    { why: "too many passes", data: { value: [{ totalTests: 2, passedTests: 3 }] } },
+    { why: "negative passes", data: { value: [{ totalTests: 1, passedTests: -1 }] } },
+    { why: "string counts", data: { value: [{ totalTests: "2", passedTests: 2 }] } },
+    { why: "unfinished tests", data: { value: [{ ...goodCount, state: "InProgress" }] } },
+    { why: "count overflow", data: { value: [goodCount, { totalTests: Number.MAX_SAFE_INTEGER, passedTests: 0 }] } },
+  ] satisfies { why: string; headers?: Record<string, string>; status?: number; data?: unknown }[])(
+    "keeps the build without claiming complete test counts for $why", async sample => {
+      const result: { headers?: Record<string, string>; status?: number; data?: unknown } = sample;
+      const routes = buildRoutes(build());
+      routes[1].respond = () => ({ status: result.status, headers: result.headers, body: result.data ?? { value: [goodCount] } });
+      const w = world(D, "language: en\n", routes);
+      const ev = await evidenceFromBuild(repoClient(w.ctx).client, 55, "");
+      expect(ev).toMatchObject({ link: EV.link, result: "pass" });
+      expect(ev.detail).toBeUndefined();
+      expect(w.calls).toHaveLength(2);
+    });
+
+  it("counts completed test runs once, including runs with zero passes", async () => {
+    const w = world(D, "language: en\n", buildRoutes(build(), [goodCount, { totalTests: 1, passedTests: 0, state: "Completed" }]));
+    expect((await evidenceFromBuild(repoClient(w.ctx).client, 55, "")).detail).toBe("12/13 tests");
+    expect(w.calls).toHaveLength(2);
+  });
+
+  it.each(["1", "2"])("rejects a partial build before collecting counts at DPEK_PARALLEL=%s", async parallel => {
+    const routes = buildRoutes(build());
+    routes[0].respond = () => ({ body: build(), status: 206 });
+    const w = world(D, "language: en\n", routes);
+    w.ctx.env.DPEK_PARALLEL = parallel;
+    const code = await main(["pr", "tests", "add", "--pr", "7", "--from-run", "55", "--checked", "Export orders", "--actual", "2 rows"], w.ctx);
+    expect(code).toBe(1);
+    expect(w.errs.join("\n")).toContain("complete response");
+    expect(w.calls).toHaveLength(2);
+    expect(w.patches).toEqual([]);
+  });
+
+  it("leaves an identical row untouched without skipping a changed row", async () => {
+    const w = withDetails(() => w.patches.length ? { description: w.patches.at(-1).description } : {});
+    const args = ["pr", "tests", "add", "--pr", "7", "--from-run", "55", "--checked", "Export", "--actual"];
+    for (const seen of ["2 rows", "2 rows", "3 rows"]) expect(await main([...args, seen], w.ctx), w.errs.join("\n")).toBe(0);
+    expect(w.patches).toHaveLength(2);
+    expect(w.patches[0].description).toContain("2 rows");
+    expect(w.patches[1].description).toContain("3 rows");
+  });
+
   function observe(w: ReturnType<typeof world>, parallel: string, delayed: string) {
     const fetch = w.ctx.fetch;
     const events: string[] = [];

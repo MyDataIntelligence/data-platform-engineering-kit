@@ -10,6 +10,7 @@ import { getPr } from "../src/lib/ado.js";
 import { cachedFetch, newAdoCacheProcess, setAdoCacheMode } from "../src/lib/adoCache.js";
 import { repoClient } from "../src/lib/context.js";
 import { updatePr, type UpdateOpts } from "../src/lib/pr.js";
+import { prTestsAdd } from "../src/lib/prGold.js";
 import { TEAM_FILE } from "../src/lib/team.js";
 import { ctxFor, makeRepo, sh, tmp, write } from "./helpers.js";
 import { ADO_URL } from "./world.js";
@@ -71,6 +72,28 @@ function world() {
   }
   return { clients, calls, extra, pending, release, prs, config, sources, options, listed, lists: () => lists, change: () => { active = [prs[1]]; } };
 }
+
+it.each([true, false])("keeps a test row and another writer's observation without a detail comment (row first %s)", async rowFirst => {
+  const w = world();
+  const row = (index: number) => prTestsAdd(w.clients[index], {
+    pr: "42", link: "https://example.invalid/export", name: "Order export", checked: "Export orders", actual: "Two orders were exported",
+  });
+  const evidence = (index: number) => updatePr(w.clients[index], w.options(index));
+  const a = rowFirst ? row(0) : evidence(0);
+  await Promise.race([w.pending.done, a]);
+  const b = rowFirst ? evidence(1) : row(1);
+  try {
+    await Promise.race([b, delay(120)]);
+  } finally {
+    w.release.open();
+  }
+  await Promise.all([a, b]);
+  expect(w.prs[0].description).toContain(rowFirst ? second : first);
+  expect(w.prs[0].description).toContain("Two orders were exported");
+  expect(w.prs[0].description).toContain("Prior proof.");
+  expect(w.calls.filter(c => c.includes(" PATCH "))).toEqual(["0 PATCH 42", "1 PATCH 42"]);
+  expect(w.calls.lastIndexOf("1 GET 42")).toBeGreaterThan(w.calls.indexOf("0 PATCH 42"));
+});
 
 it.each(["KK", "EE", "KE"])("reads the previous writer's text inside the lock (%s)", async pair => {
   const w = world();
