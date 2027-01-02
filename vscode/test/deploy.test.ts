@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -138,7 +138,7 @@ describe("Deployment controls", () => {
     mkdirSync(tree, { recursive: true });
     const file = join(tree, "check.yaml");
     writeFileSync(file, "safe\n");
-    expect(await snapshotFile(root, run.id, file)).toBe(file);
+    expect(await snapshotFile(root, run.id, file)).toBe(realpathSync.native(file));
     for (const bad of ["check.yaml", tree, join(tree, "missing"), join(dir, "check.yaml")]) {
       expect(await snapshotFile(root, run.id, bad)).toBeUndefined();
     }

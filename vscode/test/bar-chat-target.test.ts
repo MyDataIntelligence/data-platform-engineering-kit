@@ -145,7 +145,11 @@ describe("an action whose chat is not there", () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "opencode.cmd"), "@echo off\r\n");
     expect(await opencodeInstalled({ PATH: `C:\\nowhere;"${dir}"`, PATHEXT: ".COM;.EXE;.BAT;.CMD" }, "win32")).toBe(true);
-    writeFileSync(join(dir, "opencode"), "#!/bin/sh\n");
-    expect(await opencodeInstalled({ PATH: `/nowhere:${dir}` }, "linux")).toBe(true);
+    // A drive letter would split a synthetic POSIX PATH in the middle.
+    const relative = mkdtempSync("dpek-posix-path-");
+    try {
+      writeFileSync(join(relative, "opencode"), "#!/bin/sh\n");
+      expect(await opencodeInstalled({ PATH: `/nowhere:${relative}` }, "linux")).toBe(true);
+    } finally { rmSync(relative, { recursive: true, force: true }); }
   });
 });
