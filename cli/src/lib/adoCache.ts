@@ -16,7 +16,7 @@ import { isRestWrite } from "./trace.js";
  * - repositories, projects, teams, the signed-in user: 1 day; iterations: 1 hour
  *
  * Rules:
- * - Only GET answers with status 200 are kept, in `<config home>/ado-cache/`, at most 512 KB each and 200 files (oldest go first).
+ * - Only GET answers with status 200 and no range are kept, in `<config home>/ado-cache/`, at most 512 KB each and 200 files (oldest go first).
  * - Every write (POST/PUT/PATCH/DELETE that is not a query) and every git push drops the kinds it can change, so the next read
  *   is fresh. A write dpek does not know drops the whole cache.
  * - An answer kept by this same dpek process is not served back to it: polling commands (`wait`, `pipeline follow`) always see
@@ -138,7 +138,10 @@ export function newAdoCacheProcess(): void {
 const dirOf = (env: NodeJS.ProcessEnv) => join(configHome(env), "ado-cache");
 const on = (env: NodeJS.ProcessEnv) => mode !== "off" && env.DPEK_ADO_CACHE !== "0";
 
+// Older entries dropped Content-Range and empty continuation headers. Their absence cannot be verified.
+const CACHE_VERSION = 2;
 interface Entry {
+  version: number;
   t: number;
   by: string;
   status: number;
@@ -179,7 +182,7 @@ export function dropAdoCacheAfterPush(): void {
 function read(file: string, kind: Kind, now: number): Entry | undefined {
   try {
     const e = JSON.parse(readFileSync(file, "utf8")) as Entry;
-    if (e.by === processId || now - e.t > kind.ttlMs || now < e.t) return undefined;
+    if (e.version !== CACHE_VERSION || e.status !== 200 || e.by === processId || now - e.t > kind.ttlMs || now < e.t) return undefined;
     return e;
   } catch {
     return undefined;
@@ -214,8 +217,16 @@ function prune(dir: string, now: number): void {
   }
 }
 
+// A polling or live read may have bypassed an older full answer for this exact URL.
+function discard(file: string) {
+  try { unlinkSync(file); } catch { /* a missing or locked cache file must not fail the read */ }
+}
+
 function store(env: NodeJS.ProcessEnv, file: string, e: Entry, now: number): void {
-  if (e.body.length > MAX_BODY || SECRET.test(e.body)) return;
+  if (e.body.length > MAX_BODY || SECRET.test(e.body) || Object.values(e.headers).some(value => SECRET.test(value))) {
+    if (Object.hasOwn(e.headers, "x-ms-continuationtoken")) discard(file);
+    return;
+  }
   try {
     const dir = dirOf(env);
     mkdirSync(dir, { recursive: true });
@@ -260,14 +271,17 @@ export function cachedFetch(base: typeof fetch, env: NodeJS.ProcessEnv, now: () 
       return new Response(hit.body, { status: hit.status, headers: hit.headers });
     }
     const res = await base(input, init);
-    if (res.status !== 200) return res;
     const ctype = res.headers.get("content-type") ?? "";
-    if (!ctype.includes("json")) return res;
+    if (res.status === 206 || (res.status === 200 && (res.headers.has("content-range") || /^multipart\//i.test(ctype)))) {
+      discard(file);
+      return res;
+    }
+    if (res.status !== 200 || !ctype.includes("json")) return res;
     const body = await res.text();
     const headers: Record<string, string> = { "content-type": ctype };
     const cont = res.headers.get("x-ms-continuationtoken");
-    if (cont) headers["x-ms-continuationtoken"] = cont;
-    store(env, file, { t, by: processId, status: res.status, headers, body }, t);
+    if (cont !== null) headers["x-ms-continuationtoken"] = cont;
+    store(env, file, { version: CACHE_VERSION, t, by: processId, status: res.status, headers, body }, t);
     return new Response(body, { status: res.status, headers: res.headers });
   }) as typeof fetch;
 }
