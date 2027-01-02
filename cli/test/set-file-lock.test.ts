@@ -1,10 +1,15 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readSetFile, repoBranch, setRepoBranchInPlace, withSetLock, writeAtomic, writeSetMeta } from "../src/lib/setFile.js";
 import { syncRepoName } from "../src/lib/workspaceNames.js";
 import { tmp } from "./helpers.js";
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, openSync: vi.fn(fs.openSync) };
+});
 
 describe("set file writers (review G)", () => {
   it("writeAtomic never falls back to writing in place: the error stays and the old file is untouched", () => {
@@ -18,23 +23,55 @@ describe("set file writers (review G)", () => {
     expect(existsSync(`${target}.${process.pid}.tmp`)).toBe(false);
   });
 
-  it("one writer at a time, across processes: a writer waits for a lock another process holds, and a stale lock is taken over", () => {
+  it("waits for the other process, releases the lock and can take it again immediately", () => {
     const dir = tmp("dpek-lock-");
     const lock = join(dir, ".dpek-set.lock");
     // another process (another window) holds the lock for 400 ms
-    const code = `const fs=require("fs");fs.writeFileSync(${JSON.stringify(lock)},"other");setTimeout(()=>{fs.rmSync(${JSON.stringify(lock)});},400);`;
+    const code = `const fs=require("fs");fs.writeFileSync(${JSON.stringify(lock)},process.pid+" "+Date.now());setTimeout(()=>{fs.rmSync(${JSON.stringify(lock)});},400);`;
     spawn(process.execPath, ["-e", code], { stdio: "ignore", detached: true }).unref();
-    while (!existsSync(lock)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    const deadline = Date.now() + 3000;
+    while (!existsSync(lock) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    expect(existsSync(lock)).toBe(true);
     const t0 = Date.now();
     let ran = 0;
     withSetLock(dir, () => (ran = Date.now() - t0));
     expect(ran).toBeGreaterThanOrEqual(250);
     expect(existsSync(lock)).toBe(false);
-    // stale: older than 10 seconds, a writer that crashed
+    withSetLock(dir, () => expect(existsSync(lock)).toBe(true));
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("takes over a stale lock left by a crashed process", () => {
+    const dir = tmp("dpek-stale-");
+    const lock = join(dir, ".dpek-set.lock");
     writeFileSync(lock, "1 1");
     utimesSync(lock, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
     expect(withSetLock(dir, () => "ran")).toBe("ran");
     expect(existsSync(lock)).toBe(false);
+  });
+
+  it.each(["EPERM", "EACCES", "EBUSY"])("never writes unlocked while an earlier lock is disappearing (%s)", (code) => {
+    const dir = tmp("dpek-release-");
+    const lock = join(dir, ".dpek-set.lock");
+    vi.mocked(openSync).mockImplementationOnce(() => { throw Object.assign(new Error("busy"), { code }); });
+    const write = vi.fn(() => expect(existsSync(lock)).toBe(true));
+    withSetLock(dir, write);
+    expect(write).toHaveBeenCalledOnce();
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("reports a persistent access error without running the writer", () => {
+    const dir = tmp("dpek-denied-");
+    const denied = Object.assign(new Error("denied"), { code: "EACCES" });
+    const write = vi.fn();
+    const now = vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValue(3001);
+    try {
+      vi.mocked(openSync).mockImplementationOnce(() => { throw denied; });
+      expect(() => withSetLock(dir, write)).toThrow(denied);
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("a held lock keeps a second writer out until it is released", () => {

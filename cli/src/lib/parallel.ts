@@ -189,7 +189,7 @@ export async function pushPrSource(cwd: string, branch: string, head: string, no
   }
   checkPrSource(cwd, branch, head, updated);
   try {
-    if (!trace.dryRun && !(await upstreamIsOrigin(cwd, branch))) await gitAsync(cwd, trackOrigin(branch));
+    if (!trace.dryRun) await ensureOriginUpstream(cwd, branch);
   } catch {
     throw new DpekError(`${updated ? "pushed" : "already on origin"}, PR not changed: cannot set the upstream of '${branch}'. Check the remote tracking configuration.`);
   }
@@ -200,12 +200,16 @@ export async function pushPrSource(cwd: string, branch: string, head: string, no
 export async function pushIfNeededAsync(cwd: string, branch: string, noVerify = false, head = freshRefSha(cwd, "HEAD"), target?: PrPushTarget): Promise<boolean> {
   if (!head) throw new DpekError("cannot identify HEAD before PR creation");
   if (originSha(cwd, branch) === head) {
-    if (!(await upstreamIsOrigin(cwd, branch))) await gitAsync(cwd, trackOrigin(branch));
+    await ensureOriginUpstream(cwd, branch);
     return false;
   }
   const r = await pushPrSource(cwd, branch, head, noVerify, false, target);
   if (r.status !== 0) throw new DpekError(`git push failed: ${gitErrorLine(r.stderr)}`);
   return r.pushed;
+}
+
+export async function ensureOriginUpstream(cwd: string, branch: string) {
+  if (!(await upstreamIsOrigin(cwd, branch))) await gitAsync(cwd, trackOrigin(branch));
 }
 
 /**

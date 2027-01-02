@@ -6,7 +6,7 @@ import { lineWriter, sleepWhileRead } from "./lib/output.js";
 
 const argv = process.argv.slice(2);
 // An agent hook and the local commit preview return their answer only, without update checks, refresh or repair.
-const skipMaintenance = argv[0] === "hook" || (argv[0] === "commit" && argv.includes("--preview"));
+const skipMaintenance = argv[0] === "deploy" || argv[0] === "hook" || (argv[0] === "commit" && argv.includes("--preview"));
 startPerf(process.env, argv);
 const t0 = performance.now();
 // output piped to a reader that stops early (| head) is dropped from there on, never a Node stack trace (lib/output.ts)

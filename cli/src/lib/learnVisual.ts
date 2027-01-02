@@ -15,6 +15,7 @@ import { notebookLineage } from "./learnMore.js";
 import { isPartialClone } from "./partialClone.js";
 import { spawnSync } from "./proc.js";
 import { findSet } from "./setInfo.js";
+import { adviceField, adviceSection, localTips } from "./pipelineAdvice.js";
 
 type Scope = "solution" | "item" | "repo" | "chain";
 interface Request { scope?: Scope; repos?: string[]; file?: string }
@@ -255,11 +256,12 @@ export function commitPreview(ctx: Ctx, json: boolean): string {
     return { path, status, names: identifiers.slice(0, 6), limited: identifiers.length > 6 };
   });
   const result = { language: teamLanguage(team), prLanguage: prLanguage(team), files: repo.changed, changes, limited: repo.limited || changes.some((c) => c.limited) };
-  if (json) return JSON.stringify(result);
+  const tips = localTips(root, changes.map(c => c.path));
+  if (json) return JSON.stringify({ ...result, ...adviceField(tips) });
   const lines = [`Working changes vs HEAD, ${result.files} file(s). Commit language: ${result.language ?? "follow the user"}. PR language: ${result.prLanguage}.`];
   for (const c of changes) lines.push(`${c.status} ${c.path}${c.names.length ? " " + c.names.join(", ") : ""}`.slice(0, 160));
   if (result.limited) lines.push("Partial list. Check the relevant diff if unclear.");
-  return lines.join("\n");
+  return lines.join("\n") + adviceSection(tips);
 }
 
 export function visualFacts(ctx: Ctx, request: Request): Visual {

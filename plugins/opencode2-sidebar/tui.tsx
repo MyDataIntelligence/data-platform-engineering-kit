@@ -3,9 +3,14 @@
 // or on manual refresh. Pictures read local facts only on demand. No model or extra work while a tab is hidden.
 import { receipt, report, resumeSource, stopSource } from "./transfer.ts"
 import { contextMenu } from "./project-context.ts"
+import { pipelineAdvice } from "./pipeline-advice.ts"
+import { pipelineBranches } from "./pipeline-refs.ts"
 import { preferenceBrowser } from "./preference-browser.ts"
 import { preferenceReview, userMessages } from "./chat-preferences.ts"
 import { budgetEditor } from "./budget.ts"
+import { deployment } from "./deploy-controller.ts"
+import { deployButton, unavailable, type DeployView } from "./deploy.ts"
+import { codeInspection, deployPanel } from "./deploy-panel.tsx"
 import { overviewControls } from "./overview.tsx"
 import { activity, allowOnce, overrideHint, overview, savedBudget, savedTasks, taskDetails, type ChatBudget } from "./summary.ts"
 import { createExplorer } from "./explore.ts"
@@ -38,6 +43,15 @@ function dpek(directory: string, args: string[], input?: string, env?: NodeJS.Pr
     const win = process.platform === "win32"
     const child = execFile("dpek", win ? args.map(winArg) : args, { cwd: directory, env, timeout: 90_000, windowsHide: true, shell: win, maxBuffer: 16 * 1024 * 1024 }, (error: Error | null, stdout: string, stderr: string) => { // NOSONAR
       if (!error) return done(String(stdout))
+      if (args[0] === "deploy" || (args[0] === "pipeline" && args[1] === "refs")) {
+        const reply = firstJson<{ error?: unknown; issues?: string[]; run?: { state?: string } }>(String(stdout))
+        if (reply?.error || reply?.issues?.length || reply?.run?.state) return done(String(stdout))
+        const err = firstJson<{ error?: unknown }>(String(stderr))
+        if (err?.error) return done(JSON.stringify({ error: err.error }))
+        const failed = error as NodeJS.ErrnoException & { killed?: boolean }
+        return done(JSON.stringify({ error: failed.code === "ENOENT" ? "DPEK ontbreekt op PATH. Installeer de CLI en herstart OpenCode." :
+          failed.killed ? "Geen antwoord binnen 90 seconden. Ververs de status voordat je opnieuw start." : unavailable }))
+      }
       lastFailure = `dpek ${args.slice(0, 2).join(" ")}: ${String(stderr || error.message).trim().split("\n").filter(Boolean).pop() ?? "failed"}`.slice(0, 160)
       done(undefined)
     })
@@ -96,7 +110,7 @@ export default Plugin.define({
     const toggle = (key: "preferencesOpen" | "folded" | "reposOpen" | "filesOpen" | "threadsOpen" | "jobsOpen" | "fabricOpen") => void updateView((d) => void (d[key] = !d[key])).catch(() => {})
     let preferenceRevision = 0
     const readStarted: Record<string, number> = {}
-    let busy = false
+    let reading: string | undefined
     let again = false
     const lastLiveOf: Record<string, number> = {}
     const told = new Set<string>()
@@ -107,9 +121,9 @@ export default Plugin.define({
     let timer: ReturnType<typeof setTimeout> | undefined
 
     const refresh = async () => {
-      if (busy) return void (again = true)
-      busy = true
+      if (reading !== undefined) return void (again = true)
       const dir = curDir()
+      reading = dir
       readStarted[dir] = Date.now()
       const revision = preferenceRevision
       // the first read is live too: --live goes to Azure DevOps only when the branch has a PR
@@ -126,12 +140,16 @@ export default Plugin.define({
       const was = states()[dir]
       if (next && revision !== preferenceRevision) next.preferences = was?.preferences
       if (next) {
+        // A click before the first read used a temporary panel key without branch or story.
+        const opening = !was && curDir() === dir ? context.ui.panel.current() : undefined
+        const resume = opening?.name === PANEL && explorer.forSession(opening.sessionID).panel().page === "deploy" ? opening.sessionID : undefined
         const same = was?.branch === next.branch && was?.story === next.story && was?.pr?.id === next.pr?.id && was?.pr?.url === next.pr?.url
         if (!same && !live) lastLiveOf[dir] = 0
         setState(dir, live || !same ? next : { ...next, storyUrl: was?.storyUrl, checks: was?.checks, threads: was?.threads, fabric: was?.fabric ?? next.fabric })
+        if (resume && isCurrent(dir, resume)) openDeploy(resume)
       }
       lastReadOf[dir] = Date.now()
-      busy = false
+      reading = undefined
       if (again) {
         again = false
         void refresh()
@@ -144,10 +162,10 @@ export default Plugin.define({
       timer = setTimeout(() => void refresh(), QUIET_MS)
     }
 
-    // Initial tab or a new working directory. One read for all four surfaces.
+    // A tab opened in the same folder can share its in-flight first read. A different folder still queues a read.
     createEffect(() => {
       const dir = curDir()
-      if (!states()[dir]) void refresh()
+      if (!states()[dir] && reading !== dir) void refresh()
     })
     // "zet deze sessie door in een nieuwe": the agent ran `dpek handoff --new-chat`; this TUI opens that new chat at once, in a
     // tab of its own, with the handover as its first message after the source has stopped
@@ -536,6 +554,66 @@ export default Plugin.define({
       execFile(o.cmd, o.args, { windowsHide: true }, (e: Error | null) => e && fail("de browser openen")(e.message)) // NOSONAR
       context.ui.toast.show({ message: `dpek: ${label.toLowerCase()} in je browser`, duration: 3000 })
     }
+    const [deployView, showDeploy] = createSignal<DeployView>({})
+    const button = createMemo(() => deployButton(deployView()))
+    const Deploy = deployPanel(context, color)
+    const inspectCode = codeInspection(context, color)
+    const advice = pipelineAdvice(context.ui, dpek, isCurrent, () => state()?.branch)
+    const showAdvice = (dir: string, id: string) => advice(dir, id).catch(fail("pipelineadvies openen"))
+    const showBranches = pipelineBranches({
+      inspectCode,
+      ui: context.ui, cli: dpek, current: isCurrent, branch: () => state()?.branch,
+      saved: id => {
+        soon(true)
+        if (context.ui.panel.current()?.name === PANEL && explorer.forSession(id).panel().page === "deploy") openDeploy(id)
+      },
+      validated: id => openDeploy(id),
+    })
+    const deploy = deployment({
+      inspectCode,
+      branches: showBranches,
+      advice: showAdvice,
+      ui: context.ui, cli: dpek, current: isCurrent, show: showDeploy, refresh: () => soon(true),
+      visible: (id, push) => {
+        const panel = context.ui.panel.current()
+        return panel?.name === PANEL && panel.sessionID === id && (push || explorer.forSession(id).panel().page === "deploy")
+      },
+      link: url => openUrl(url, "deployment"),
+      // The CLI's reviewed prompt includes constraints after the log fragment. Preserve the complete draft.
+      draft: (id, text, fix) => explorer.forSession(id).editDraft(fix ? "Alleen lokaal oplossen en testen. Geen push of deploy." : "Alleen onderzoeken. Geen wijzigingen.", text),
+      commit: async (id, args) => {
+        context.keymap.dispatch("pane.focus.left")
+        await context.client.session.command({ sessionID: id, name: "commit", text: args })
+      },
+    })
+    createEffect(() => {
+      const route = context.ui.router.current()
+      deploy.attach(curDir(), route.type === "session" ? route.sessionID : "", state()?.branch, state()?.deploy, readStarted[curDir()])
+    })
+    const stopBranch = data.on("vcs.branch.updated", event => {
+      const route = context.ui.router.current()
+      if (route.type !== "session" || (event.location?.directory ?? directory) !== curDir() || event.data.branch === state()?.branch) return
+      // The first branch event can arrive while the initial sidebar read is already in flight.
+      if (reading === curDir() && !state()) return
+      deploy.attach(curDir(), route.sessionID, event.data.branch)
+      soon(true)
+    })
+    const onFocus = () => deploy.focus(true)
+    const onBlur = () => deploy.focus(false)
+    const terminal = context.renderer as unknown as { on?: (e: string, f: () => void) => void; off?: (e: string, f: () => void) => void }
+    terminal?.on?.("focus", onFocus)
+    terminal?.on?.("blur", onBlur)
+    const openDeploy = (id: string) => {
+      if (!isCurrent(curDir(), id)) return
+      openPage(id, "deploy")
+      // The mouse can leave focus in the prompt when the panel was already open.
+      setImmediate(() => {
+        const panel = context.ui.panel.current()
+        if (panel?.sessionID !== id || panel.name !== PANEL || explorer.forSession(id).panel().page !== "deploy") return
+        context.keymap.dispatch("pane.focus.right")
+        void deploy.act(id, "refresh")
+      })
+    }
     /** A criterion: what proves it (or why it is red), and its links to open: the PR, the run, the story. */
     const showCriterion = (c: Criterion) => {
       const links = evidenceLinks(`${c.evidence ?? ""} ${c.reason ?? ""}`, state()?.pr?.url)
@@ -618,6 +696,8 @@ export default Plugin.define({
       </box>
     )
     const send = (sessionID: string, a: Action) => {
+      if (a.command === "pipeline-refs") return void showBranches(curDir(), sessionID)
+      if (a.command === "pipeline-advise") return void showAdvice(curDir(), sessionID)
       if (a.command === "vscode") return void vscode(sessionID)
       if (a.command === "open-url") return openUrl(a.text, a.label)
       if (a.command === "check") return void runCheck(sessionID)
@@ -631,6 +711,21 @@ export default Plugin.define({
       mode: "global",
       commands: [
         { id: "dpek.panel", title: "dpek: paneel open/dicht", group: "dpek", palette: true, slash: { name: "dpek" }, run: () => void togglePanel() },
+        { id: "dpek.deploy", title: "dpek: deployment openen", group: "dpek", palette: true, slash: { name: "dpek-deploy" }, run: () => {
+          const route = context.ui.router.current()
+          if (route.type === "session") openDeploy(route.sessionID)
+          else context.ui.toast.show({ message: "Open eerst een gesprek in een Git-repository." })
+        } },
+        { id: "dpek.pipeline-advise", title: "dpek: pipelineadvies voor deze repo", group: "dpek", palette: true, slash: { name: "dpek-pipelineadvies" }, run: () => {
+          const route = context.ui.router.current()
+          if (route.type === "session") void showAdvice(curDir(), route.sessionID)
+          else context.ui.toast.show({ message: "Open eerst een gesprek in een Git-repository." })
+        } },
+        { id: "dpek.pipeline-refs", title: "dpek: pipelinebranches bekijken en kiezen", group: "dpek", palette: true, slash: { name: "dpek-pipelinebranches" }, run: () => {
+          const route = context.ui.router.current()
+          if (route.type === "session") void showBranches(curDir(), route.sessionID)
+          else context.ui.toast.show({ message: "Open eerst een gesprek in een Git-repository." })
+        } },
         { id: "dpek.context", title: "dpek: AGENTS.md en skills", group: "dpek", palette: true, slash: { name: "dpek-context" }, run: () => {
           const route = context.ui.router.current()
           if (route.type === "session") showContext(route.sessionID)
@@ -1035,16 +1130,20 @@ export default Plugin.define({
         return (
           <Show when={factsOf(props.sessionID)?.transfer} fallback={
             <Composer exit={() => void toggleChat(props.sessionID)} info={info()} columns={cols()} inspect={() => inspectOverview(props.sessionID, info())}
+              button={button()} deploy={() => openDeploy(props.sessionID)}
               open={() => openPage(props.sessionID)} start={transfer => void startChat(props.sessionID, transfer)} />
           }>
             {result => <box>
               <text fg={color("muted")}>{report(result())}</text>
-              <box flexDirection="row" gap={2}>
+              <box flexDirection="row" gap={1} flexWrap="wrap">
                 <Show when={result().next}>{id => <box onMouseUp={() => context.ui.router.navigate({ type: "session", sessionID: id() })}>
                   <text fg={color("info")}>[Open vervolg]</text>
                 </box>}</Show>
-                <box onMouseUp={() => void toggleChat(props.sessionID)}><text fg={color("info")}>[Hervat]</text></box>
                 <box onMouseUp={() => void startChat(props.sessionID)}><text fg={color("info")}>[+ Nieuw]</text></box>
+                <box flexDirection="row" gap={1}>
+                  <box onMouseUp={() => openDeploy(props.sessionID)}><text fg={color(button().tone)}>[{button().label}]</text></box>
+                  <box onMouseUp={() => void toggleChat(props.sessionID)}><text fg={color("info")}>[Hervat]</text></box>
+                </box>
               </box>
             </box>}
           </Show>
@@ -1080,10 +1179,13 @@ export default Plugin.define({
         const pick = (id?: number) => id && setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]))
         const chosenAction = () => reviewOnly((state()?.threads ?? []).filter((t) => t.id && chosen().includes(t.id)))
         const press = (a: Action) => {
+          if (a.command === "commit" && a.text === "--push" && (state()?.deploy?.supported || state()?.branch?.startsWith("feature/"))) {
+            return void deploy.act(props.sessionID, "push", !state()?.dirty)
+          }
           send(props.sessionID, a)
           if (!a.aside && !a.local) context.keymap.dispatch("pane.focus.left")
         }
-        const keys = [..."0123456789abcedhilmnopqstuvwxyz-"]
+        const keys = [..."0123456789abcedhilmnopqstuvwxyz-.="]
         // the keyboard: ↑ ↓ (or k j) walk the rows, Enter opens or folds, space ticks a comment
         type Stop = { id: string; enter: () => void; space?: () => void }
         const stops = createMemo<Stop[]>(() => {
@@ -1129,12 +1231,17 @@ export default Plugin.define({
           if (opening && !fabricOf()[curDir()]) void loadFabric()
         }
         const refreshPanel = () => {
+          if (page() === "deploy") return void deploy.act(props.sessionID, "refresh")
           if (page() === "visual") return void x.reload()
           lastLiveOf[curDir()] = 0
           void refresh()
         }
         const acts = () => actions(state(), busyOf(props.sessionID))
-        const { Navigation, Questions, Visual, Work, More, invoke } = pageControls(context, x, state, acts, press, narrow)
+        const { Navigation, Questions, Visual, Work, More, invoke: navigate } = pageControls(context, x, state, acts, press, narrow, () => openDeploy(props.sessionID))
+        const invoke = (key: string) => {
+          if (page() === "deploy" && !"0blmv.".includes(key)) return void deploy.act(props.sessionID, key)
+          navigate(key)
+        }
         const changeOption = (step: number): void | false => {
           if (page() !== "visual" || !x.picture().diagram) return false
           const n = x.picture().diagram!.options.length
@@ -1412,6 +1519,9 @@ export default Plugin.define({
               <Show when={page() === "btw"}>
                 <scrollbox ref={scrolling} flexGrow={1}><Questions /></scrollbox>
               </Show>
+              <Show when={page() === "deploy"}>
+                <scrollbox ref={scrolling} flexGrow={1}><Deploy view={deployView()} invoke={invoke} /></scrollbox>
+              </Show>
               <Show when={page() === "visual"}>
                 <scrollbox ref={scrolling} flexGrow={1}><Visual /></scrollbox>
               </Show>
@@ -1441,6 +1551,10 @@ export default Plugin.define({
 
     return () => {
       budgetRead++
+      deploy.dispose()
+      stopBranch()
+      terminal?.off?.("focus", onFocus)
+      terminal?.off?.("blur", onBlur)
       stopTurn()
       stopTool()
       stopHandoff()

@@ -22,7 +22,7 @@ export interface StepLog {
   result?: string;
 }
 
-const CMD = /##vso\[([A-Za-z.]+)((?:\s+[^\]]*)?)\](.*)$/;
+const CMD = /##vso\[([A-Za-z.]+)((?:\s+[^\]]*)?)\](.*)$/i;
 
 function props(s: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -37,15 +37,18 @@ function props(s: string): Record<string, string> {
 const yes = (v: string | undefined) => !!v && v.toLowerCase() === "true";
 
 /** One output line; returns what it says (also adds it to `log`). */
-export function readLine(line: string, log: StepLog): void {
+export function readLine(line: string, log: StepLog, secrets?: Set<string>): void {
   const m = CMD.exec(line.replace(/\r$/, ""));
   if (!m) return;
   const cmd = m[1].toLowerCase();
   const p = props(m[2]);
-  const body = m[3];
+  const body = m[3].replace(/%0A/gi, "\n").replace(/%0D/gi, "\r").replace(/%AZP25/gi, "%");
+  if (cmd === "task.setsecret" || (cmd === "task.setvariable" && yes(p.issecret))) {
+    for (const piece of [m[3], body, ...body.split(/\r?\n/)]) if (piece) secrets?.add(piece);
+  }
   if (cmd === "task.setvariable" && p.variable) log.variables.push({ name: p.variable, value: body, secret: yes(p.issecret), output: yes(p.isoutput) });
   else if (cmd === "task.logissue") log.issues.push({ type: (p.type ?? "").toLowerCase() === "warning" ? "warning" : "error", text: body.trim() });
-  else if (cmd === "task.complete" && p.result) log.result = p.result;
+  else if (cmd === "task.complete" && p.result && (!log.result || /^succeeded$/i.test(log.result) || /^failed$/i.test(p.result))) log.result = p.result;
 }
 
 export function readLog(text: string): StepLog {
@@ -67,6 +70,6 @@ export function masker(secrets: () => Iterable<string>): (s: string) => string {
 /** A line a reader sees: logging commands that set a secret show *** as value. */
 export function maskCommandLine(line: string): string {
   const m = CMD.exec(line);
-  if (!m || m[1].toLowerCase() !== "task.setvariable" || !yes(props(m[2]).issecret)) return line;
+  if (!m || !(m[1].toLowerCase() === "task.setsecret" || m[1].toLowerCase() === "task.setvariable" && yes(props(m[2]).issecret))) return line;
   return line.slice(0, line.length - m[3].length) + "***";
 }

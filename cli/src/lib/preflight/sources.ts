@@ -43,27 +43,30 @@ export const preflightBase = (root: string): string => dpekDir(root, "preflight"
 const SNAPSHOT_DATE = "2000-01-01T00:00:00Z";
 
 /** A commit of the working tree as it is now, made with a temporary index: the user's index and files are not touched. */
-export function snapshotCommit(root: string, base: string): { commit: string; head: string } {
+export function snapshotCommit(root: string, base: string, options?: { exclude: string[]; staged?: boolean; only?: string[] }): { commit: string; head: string } {
   const head = gitRaw(root, ["rev-parse", "HEAD"]).stdout.trim();
   if (!head) throw new DpekError("this repository has no commit yet: commit once, then run dpek preflight");
   mkdirSync(base, { recursive: true });
   const index = join(base, "snapshot.index");
   rmSync(index, { force: true });
-  const env = { GIT_INDEX_FILE: index };
+  const env = { GIT_INDEX_FILE: index, ...(options ? { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: join(base, "no-hooks"), GIT_CONFIG_KEY_1: "core.fsmonitor", GIT_CONFIG_VALUE_1: "false" } : {}) };
   try {
     // a copy of the real index keeps its file stats, so `git add` only hashes what changed; the real index is never written.
     // The copy keeps the index's own mtime too: git compares a file whose stat matches by content only when it changed
     // in the same second as that mtime (racy git), and a copy with a new mtime (Linux, macOS) would miss such an edit
     const real = gitRaw(root, ["rev-parse", "--git-path", "index"]).stdout.trim();
     const realPath = real ? resolve(root, real) : "";
-    if (realPath && existsSync(realPath)) {
+    if (!options?.only && realPath && existsSync(realPath)) {
       copyFileSync(realPath, index);
       const st = statSync(realPath);
       utimesSync(index, st.atime, st.mtime);
-    } else must(root, ["read-tree", "HEAD"], env);
-    must(root, ["add", "-A", "--", "."], env);
+    } else must(root, ["read-tree", head], env);
+    if (!options?.staged) {
+      const paths = options?.only?.map(file => `:(literal)${file}`) ?? ["."];
+      must(root, ["add", "-A", "--", ...paths, ...(options?.exclude ?? [])], env);
+    }
     const tree = must(root, ["write-tree"], env);
-    if (tree === must(root, ["rev-parse", "HEAD^{tree}"])) return { commit: head, head };
+    if (tree === must(root, ["rev-parse", `${head}^{tree}`])) return { commit: head, head };
     // fixed dates: the same working tree on the same HEAD is the same commit, so setup (keyed on it) does not run again
     const who = { GIT_AUTHOR_NAME: "dpek preflight", GIT_AUTHOR_EMAIL: "preflight@dpek.invalid", GIT_COMMITTER_NAME: "dpek preflight", GIT_COMMITTER_EMAIL: "preflight@dpek.invalid", GIT_AUTHOR_DATE: SNAPSHOT_DATE, GIT_COMMITTER_DATE: SNAPSHOT_DATE };
     return { commit: must(root, ["commit-tree", tree, "-p", head, "-m", "dpek preflight snapshot (working tree)"], who), head };

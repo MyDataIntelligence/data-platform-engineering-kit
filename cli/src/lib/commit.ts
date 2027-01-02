@@ -10,7 +10,7 @@ import { gitFolders } from "./gitFiles.js";
 import { addedConflictMarkers, conflictsOfMerge, holdsConflictMarkers, isTextFile, mergeEnd, operationInProgress, operationNextStep } from "./gitOperation.js";
 import { readSetFile } from "./setFile.js";
 import { saveOutput } from "./dpekDir.js";
-import { gitAsync, gitRawAsync, pushPrSource } from "./parallel.js";
+import { ensureOriginUpstream, gitAsync, gitRawAsync, pushPrSource } from "./parallel.js";
 import { bindPrPushTarget, type PrPushTarget } from "./prPushTarget.js";
 import { trace } from "./trace.js";
 import { digestHookOutput, filesNamedBy, formatHookFailure } from "./hookDigest.js";
@@ -19,6 +19,7 @@ import { filesLine, leaveOut, leftOutLine, looksLikeSecretFile, SKIP_LEFT_OUT, s
 import { branchTargetFor, defaultTargetFor, isProtected, loadTeam, protectedRefusal, readUtf8, teamOrStop } from "./team.js";
 import { stripSignature } from "./noSignature.js";
 import type { PrCreateReuse } from "./pr.js";
+import { deploymentMessage } from "./deploy/push.js";
 
 interface PrOptions {
   /** Optional inputs that must survive a retry after a failed commit hook. */
@@ -228,7 +229,9 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }, i
   const root = repoRoot(ctx.cwd);
   const merging = stopWhileUnresolved(root, () => protectedHere(root));
   const branch = isolated?.branch ?? currentBranch(root);
+  const deploy = ctx.deployment;
   const checkBranch = () => {
+    if (deploy && !isolated) deploy.guard(deploy.target.head);
     if (isolated && freshBranchRef(root)) throw new DpekError("The isolated checkout changed branches before the commit.");
     if (o.publication && (o.publication.branch !== branch || freshBranchRef(root) !== `refs/heads/${branch}`))
       throw new DpekError("not committed or pushed: the checkout changed branches before the commit");
@@ -395,16 +398,27 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }, i
         throw e;
       }
     }
+    if (deploy) await deploy.check(head);
     const pushEnv = tested ? hookEnv(root, { SKIP: [...skip, ...tested.ids].join(",") }) : env;
     if (pushHooks.length && !o.json) ctx.out(`git hooks running on push: ${pushHooks.join(", ")}`);
     const t1 = Date.now();
     const r = o.publication
       ? await pushPrSource(root, branch, head, !!o.noVerify, o.publication.createOnly, o.publication.target, pushEnv)
-      : await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `HEAD:refs/heads/${branch}`], pushEnv, () => {
+      : await gitRawAsync(root, ["push", ...(o.noVerify ? ["--no-verify"] : []), "--set-upstream", "origin", `${deploy ? head : "HEAD"}:refs/heads/${branch}`], pushEnv, () => {
+          deploy?.guard(head);
           if (freshRefSha(root, "HEAD") !== head || freshBranchRef(root) !== `refs/heads/${branch}`)
             throw new DpekError(`${lead}. Not pushed: the branch or commit changed during checks.`);
         });
     const ms = Date.now() - t1;
+    if (deploy && await deploy.confirm(head, r.status === 0)) {
+      // A pinned SHA refspec does not identify a local branch to --set-upstream.
+      // A local tracking issue must not obscure the verified push and its run.
+      if (!o.publication) {
+        try { await ensureOriginUpstream(root, branch); }
+        catch { ctx.err(`Push confirmed. Check the upstream configuration for ${branch}. Do not repeat the push.`); }
+      }
+      return { pushed: true, ms, head };
+    }
     if (r.status === 0) return { pushed: "pushed" in r ? !!r.pushed : true, ms, head };
     const output = [r.stdout, r.stderr].filter(Boolean).join("\n");
     if (o.publication?.createOnly && /stale info/i.test(output))
@@ -435,7 +449,8 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }, i
   };
 
   // a merge whose result equals this branch still has its commit to make: that ends the merge
-  if (staged.length === 0 && !merging) {
+  const marker = !!(o.push && !staged.length && !merging && deploy?.marker(deploy.target.head));
+  if (staged.length === 0 && !merging && !marker) {
     // the commit is already there and only the push is left (a pre-push hook stopped it last time)
     if (o.push) {
       const sha = git(root, ["rev-parse", "--short", "HEAD"]);
@@ -452,7 +467,8 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }, i
 
   const storyId = o.story ?? workItemFromBranch(branch);
   const scope = o.scope ?? team.commits?.scope ?? inferScope(staged);
-  const message = formatCommit(format, { type: o.type, scope, subject, storyId });
+  const message = deploymentMessage(formatCommit(format, { type: o.type ?? (marker ? types[0] ?? "chore" : undefined), scope,
+    subject: marker ? "Run local feature deployment" : subject, storyId }), deploy?.mode);
   // The repository's hooks may run a long test suite: say so before, and how long it took after, instead of leaving a silent wait.
   const hooks = o.noVerify ? [] : activeHooks(root, COMMIT_HOOKS);
   // a commit hook that runs the test suite (pre-commit framework): only the tests of the changed files run first, then the
@@ -477,7 +493,7 @@ async function commitWork(ctx: Ctx, o: CommitOpts, said: { leftOut?: string }, i
   }
   if (hooks.length && !o.json) ctx.out(`git hooks running: ${hooks.join(", ")} (this repository's own hooks; if they run the full test suite it can take minutes)`);
   // not -q: git's own summary line "[<branch> <short sha>] <subject>" names the commit, so no rev-parse --short afterwards
-  const commitArgs = ["commit", ...(o.noVerify ? ["--no-verify"] : []), "-m", stripSignature(message)];
+  const commitArgs = ["commit", ...(marker ? ["--allow-empty"] : []), ...(o.noVerify ? ["--no-verify"] : []), "-m", stripSignature(message)];
   checkBranch();
   const t0 = Date.now();
   let r = await gitRawAsync(root, commitArgs, commitEnv);
@@ -871,6 +887,20 @@ function isTargetBranch(root: string, team: ReturnType<typeof loadTeam>, branch:
   return isProtected(team, branch, root) || ["main", "master", "staging", "develop", "development", originDefaultBranch(root)].includes(branch);
 }
 
+async function unusedFeature(root: string, subject?: string) {
+  const { slugify } = await import("./slug.js");
+  const base = `feature/${slugify(subject ?? "fix", 40)}`;
+  let name = base;
+  for (let i = 2; git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${name}`], { allowFail: true }).trim(); i++) name = `${base}-${i}`;
+  return name;
+}
+
+export async function plannedFeature(cwd: string, subject?: string) {
+  const root = gitFolders(cwd)?.root;
+  if (!root || !existsSync(join(root, "cicd/cd_pipeline.yaml"))) return;
+  if (isTargetBranch(root, teamOrStop(root, "not committed"), currentBranch(root))) return unusedFeature(root, subject);
+}
+
 /**
  * dpek commit --pr: the fast path from a fix to a pull request in one call. On a target or protected branch a feature/<subject>
  * branch is made first (the changes come along); Ruff and only the tests of the changed files run before the commit; commit
@@ -894,10 +924,8 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
     if (!git(root, ["status", "--porcelain", "--untracked-files=normal"], { allowFail: true }).trim()) throw new DpekError(`nothing to commit on ${branch}: make the fix first, then dpek commit --pr`);
     // the fix starts on the target itself: a feature branch from here, the uncommitted changes come along
     const { repoNameOf } = await import("./branch.js");
-    const { slugify } = await import("./slug.js");
-    const base = `feature/${slugify(o.subject ?? "fix", 40)}`;
-    let name = base;
-    for (let i = 2; git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${name}`], { allowFail: true }).trim(); i++) name = `${base}-${i}`;
+    const name = await unusedFeature(root, o.subject);
+    if (ctx.deployment && ctx.deployment.target.branch !== name) throw new DpekError("The proposed feature branch changed. Choose the deployment again.");
     // --target, else team.yaml (the branches.targets rule for the new branch, then defaultTarget), else the branch the fix was made on
     const rule = target ? undefined : branchTargetFor(team, name);
     target ??= rule?.target ?? defaultTargetFor(team, repoNameOf(root)) ?? branch;
@@ -977,7 +1005,7 @@ export async function commitToPr(ctx: Ctx, o: CommitToPrOpts): Promise<string> {
   const mb = same ? comparison.base : git(root, ["merge-base", `origin/${versus}`, "HEAD"], { allowFail: true }).trim();
   const size = mb ? diffSize(root, mb, same ? comparison.head : undefined) : undefined;
   const integration = pendingFunctionalTest(root, team, { files, branch, nl: team.language === "nl" });
-  const notTested = ["the whole suite (CI runs it)", ...(integration ? [integration.what] : []), ...(pr.requiredEmpty?.length ? [`template still empty: ${pr.requiredEmpty.join(", ")} (dpek pr fill)`] : [])].join("; ");
+  const notTested = [ctx.deployment?.mode === "local" ? "the whole suite ([skip ci] may suppress CI)" : "the whole suite (CI runs it)", ...(integration ? [integration.what] : []), ...(pr.requiredEmpty?.length ? [`template still empty: ${pr.requiredEmpty.join(", ")} (dpek pr fill)`] : [])].join("; ");
   const integrationPart = integration?.command ? `integration test: ${integration.command}` : "integration test: none set for this repository (team.yaml robot or pipelines)";
   if (o.json) return JSON.stringify({ ...pr, ...(note ? { note } : {}), branch, sha: committed.sha, ...(committed.paths ? { paths: committed.paths, added: committed.added ?? [] } : {}), ...(committed.leftOut ? { leftOut: committed.leftOut } : {}), tested, ruff: committed.ruff, notTested, ...(integration ? { integration } : {}), ...(size ? { diff: size } : {}) });
   const rules = await prSummaryAfterWrite(ctx);

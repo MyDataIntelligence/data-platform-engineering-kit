@@ -11,7 +11,7 @@ Open feedback now? `dpek comments get --pr 42 --context`. Read only.
 
 ## Steps
 ### Create (/pr)
-`--draft` only on request. Failed tests? Stop. Tested? First write a regular file outside the repo with the target's test heading and exact observed I/O for unchanged code. Add `--body-file <path>`. Else keep the not-run line. Redact data. For an explicitly requested set use `--all-repos --body-dir <dir>` instead, one `<repo>.md` per changed repo.
+No empty PR. `--draft` only on request. Failed tests? Stop. Tested? First write a regular file outside the repo with the test heading and exact observed I/O for unchanged code. Add `--body-file <path>`. Else keep the not-run line. Redact data. For an explicitly requested set use `--all-repos --body-dir <dir>` instead, one `<repo>.md` per changed repo.
 
 Local edits? Check status/diff/index. Reuse current `--work` PR steps only if one repo, all edits tested and in scope, else `code`.
 

@@ -15,6 +15,7 @@ import { openFacts } from "./engine";
 import { gitRun } from "./ownWindow";
 import { cli } from "./runner";
 import { headSha } from "./behind";
+import { choosePushes } from "../deployUi";
 import type { StoryHooks } from "./storyUi";
 
 /** The repositories of the set this window shows (or its one repository), by name or all. */
@@ -90,10 +91,12 @@ export function registerBatchCommands(h: StoryHooks): void {
     const repos = all.filter((r) => story.has(r.name.toLowerCase()));
     const left = all.filter((r) => !story.has(r.name.toLowerCase())).map((r) => ({ repo: r.name, ok: true, line: `${r.name}: not on a story branch of the set, left alone` }));
     if (!all.length) return [];
+    const flags = await choosePushes(repos, true);
+    if (!flags) return [];
     const setFolder = openFacts(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath).set?.folder;
     const done = repos.length
       ? await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Pushing ${repos.length} ${repos.length === 1 ? "repository" : "repositories"}...` }, () =>
-          eachRepo(repos, (r) => pushOne(gitRun, r, { protect: ["main", "master", targetInfo(r.path, r.name, { setFolder }).target, ...protectedBranches(r.path)] })),
+          eachRepo(repos, (r) => pushOne(gitRun, r, { deploy: { run: cli, flags }, protect: ["main", "master", targetInfo(r.path, r.name, { setFolder }).target, ...protectedBranches(r.path)] })),
         )
       : [];
     const results = [...done, ...left];
@@ -122,7 +125,9 @@ export function registerBatchCommands(h: StoryHooks): void {
       message = (await vscode.window.showInputBox({ title: `Commit ${repos.length} ${repos.length === 1 ? "repository" : "repositories"}`, prompt: "One message for every ticked repository (feat: what changed)", validateInput: (v) => (v.trim() ? undefined : "Enter a message") }))?.trim();
       if (!message) return [];
     }
-    const results = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Committing..." }, () => eachRepo(repos, (r) => commitOne(cli, r, message!, !!arg?.push, gitRun), 1));
+    const deploy = arg?.push ? await choosePushes(repos, false) : undefined;
+    if (arg?.push && !deploy) return [];
+    const results = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Committing..." }, () => eachRepo(repos, (r) => commitOne(cli, r, message!, !!arg?.push, gitRun, deploy), 1));
     await report(h, arg?.push ? "Commit and push all" : "Commit all", results);
     return results;
   });
@@ -146,10 +151,13 @@ export function registerPullRequestCommand(h: StoryHooks): void {
     ];
     if (!offers.some((o) => o.enabled)) return void vscode.window.showInformationMessage(`DPEK: no pull request to make. ${offers.map((o) => `${o.repo}: ${o.reason}`).join("; ")}`);
     const chosen = await vscode.window.showQuickPick(rows, { title: `Create Pull Requests for #${state.story.id}`, placeHolder: "Tick the repositories; Enter creates one pull request each", canPickMany: true });
-    const picked = (chosen ?? []).filter((c) => c.offer?.enabled).map((c) => ({ name: c.offer!.repo, path: c.offer!.path, target: sureTarget(c.offer!.path, c.offer!.repo) }));
+    const requested = (chosen ?? []).filter((c) => c.offer?.enabled).map((c) => ({ name: c.offer!.repo, path: c.offer!.path, branch: c.offer!.branch, target: sureTarget(c.offer!.path, c.offer!.repo) }));
     // closed without a choice (Escape, focus elsewhere): nothing, as a cancel; confirmed with nothing ticked: say so
     if (!chosen) return [];
-    if (!picked.length) return void vscode.window.showInformationMessage("DPEK: no repository was ticked, so no pull request was made."), [];
+    if (!requested.length) return void vscode.window.showInformationMessage("DPEK: no repository was ticked, so no pull request was made."), [];
+    const deploy = await choosePushes(requested, true);
+    if (!deploy) return [];
+    const picked = requested.map(r => ({ ...r, deploy }));
     h.log(`create pull requests: ${picked.map((p) => p.name).join(", ")}`);
     const { results, linked } = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Creating ${picked.length} pull request${picked.length === 1 ? "" : "s"}` }, (progress) => createPullRequests(cli, picked, state.story!.id, (text) => progress.report({ message: text })));
     if (linked) h.log(`create pull requests: ${linked}`);

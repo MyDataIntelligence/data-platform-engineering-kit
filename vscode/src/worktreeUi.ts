@@ -10,6 +10,8 @@ import { timed } from "./perf/probe";
 import { cleanUpCandidate, createSet, createStatusCache, lossSummary, mergedWorktrees, pushSet, removeSet, setStatuses, syncSet, type RepoStep } from "./worktrees/service";
 import { defaultSetsRoot, listSetsIn, readSet, removeRepoFromSet, setWorkspaceFile, type SetRepo, type WorktreeSet } from "./worktrees/sets";
 import { showFailure } from "./bar/failureUi";
+import { cli } from "./bar/runner";
+import { choosePushes } from "./deployUi";
 
 /**
  * Worktree sets in the Explorer: one branch, one folder, one workspace file, several repositories. The logic is the
@@ -222,10 +224,13 @@ export function registerWorktreeCommands(ctx: vscode.ExtensionContext, log: (lin
   reg("dpek.worktrees.pushSet", async (n?: Node) => {
     const set = await pickSet(n, "Push which set?");
     if (!set) return;
-    const statuses = await setStatuses(git, remote(), set);
-    const yes = await vscode.window.showWarningMessage(`Push ${set.repos.length} repo(s) of ${set.branch} to ${remote()}?${lossSummary(statuses).length ? "\n\n" + lossSummary(statuses).join("\n") : ""}`, { modal: true }, "Push");
+    const target = remote();
+    const statuses = await setStatuses(git, target, set);
+    const yes = await vscode.window.showWarningMessage(`Push ${set.repos.length} repo(s) of ${set.branch} to ${target}?${lossSummary(statuses).length ? "\n\n" + lossSummary(statuses).join("\n") : ""}`, { modal: true }, "Push");
     if (yes !== "Push") return;
-    const steps = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Pushing ${set.branch}...` }, () => pushSet(git, set, remote()));
+    const flags = await choosePushes(set.repos.map(r => ({ path: r.path, branch: r.branch ?? set.branch })), true, target);
+    if (!flags) return;
+    const steps = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Pushing ${set.branch}...` }, () => pushSet(git, set, target, { run: cli, flags }));
     provider.refresh();
     await showResult(`Push ${set.branch}`, summary(steps), steps.some((s) => s.status === "error"));
   });

@@ -4,8 +4,8 @@
  * as "cannot evaluate" so the step does not run on a guess.
  */
 
-/** `$(Name)`: letters, digits, `_` and `.` (the names Azure accepts); `$(date)` in a shell script is the same text. */
-export const MACRO = /\$\(([A-Za-z_][A-Za-z0-9_.]*)\)/g;
+/** `$(Name)`: letters, digits, `_`, `-` and `.` (the names Azure accepts); `$(date)` in a shell script is the same text. */
+export const MACRO = /\$\(([A-Za-z_][A-Za-z0-9_.-]*)\)/g;
 const TEMPLATE = /\$\{\{([\s\S]*?)\}\}/g;
 const PLAIN_REF = /^\s*(parameters|variables)(?:\.([A-Za-z_][A-Za-z0-9_.-]*)|\[\s*'([^']+)'\s*\])\s*$/;
 
@@ -123,6 +123,7 @@ export interface ConditionState {
   /** no earlier step failed */
   succeeded: boolean;
   variable: Lookup;
+  parameter?: Lookup;
 }
 
 const FUNCS = new Set(["succeeded", "always", "failed", "and", "or", "not", "eq", "ne", "startswith", "endswith", "contains", "in", "notin", "succeededorfailed", "canceled", "xor"]);
@@ -140,13 +141,13 @@ export function evalCondition(cond: string | undefined, st: ConditionState): { v
     p++;
     return x;
   };
-  const varRef = (): Val => {
+  const varRef = (lookup: Lookup): Val => {
     // variables['X'] or variables.X(.Y)
     if (peek()?.t === "[") {
       take("[");
       const k = take("str").v;
       take("]");
-      return lookupVar(k);
+      return lookupVar(k, lookup);
     }
     take(".");
     let k = take("id").v;
@@ -154,10 +155,10 @@ export function evalCondition(cond: string | undefined, st: ConditionState): { v
       take(".");
       k += `.${take("id").v}`;
     }
-    return lookupVar(k);
+    return lookupVar(k, lookup);
   };
-  const lookupVar = (k: string): Val => {
-    const v = st.variable(k);
+  const lookupVar = (k: string, lookup: Lookup): Val => {
+    const v = lookup(k);
     if (v === undefined) throw new Cannot(`variable ${k} is not known`);
     return v;
   };
@@ -169,7 +170,8 @@ export function evalCondition(cond: string | undefined, st: ConditionState): { v
     const id = x.v.toLowerCase();
     if (id === "true") return true;
     if (id === "false") return false;
-    if (id === "variables") return varRef();
+    if (id === "variables") return varRef(st.variable);
+    if (id === "parameters" && st.parameter) return varRef(st.parameter);
     if (!FUNCS.has(id) || ["canceled", "xor", "succeededorfailed", "notin"].includes(id)) throw new Cannot();
     take("(");
     const args: Val[] = [];
@@ -184,6 +186,8 @@ export function evalCondition(cond: string | undefined, st: ConditionState): { v
     return call(id, args);
   };
   const call = (f: string, a: Val[]): Val => {
+    if (["eq", "ne", "startswith", "endswith", "contains"].includes(f) && a.length !== 2) throw new Cannot();
+    if ((f === "always" && a.length) || (f === "in" && a.length < 2)) throw new Cannot();
     switch (f) {
       case "succeeded":
         if (a.length) throw new Cannot(); // succeeded('job') names other jobs

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -140,7 +140,7 @@ describe("dpek.bar.openInOwnWindow", () => {
     const before = w.files();
     h.choose = (rows) => rows.find((r) => r.label === "feature/5-other");
     await command()({ repo: "Repo With Spaces", path: w.wt });
-    expect(h.commands).toEqual([["vscode.openFolder", { fsPath: elsewhere }, { forceNewWindow: true }]]);
+    expect(h.commands).toEqual([["vscode.openFolder", { fsPath: realpathSync.native(elsewhere) }, { forceNewWindow: true }]]);
     expect(existsSync(join(w.root, "Repo With Spaces-worktrees"))).toBe(false);
     expect(w.files().every((b, i) => b.equals(before[i]))).toBe(true);
   });

@@ -1,4 +1,7 @@
 import * as path from "path";
+import type { Runner } from "../cli";
+import { deployError } from "../deployModel";
+import { pushWithDeploy, type PushFlags } from "../deployPush";
 import { cleanupCandidates, deleteLocalBranch, fetchAll, type CleanupCandidate } from "./branches";
 import { createWorktree, listWorktrees, pathKey, removeWorktree, type Outcome, type Repo } from "./core";
 import { pushRepo, syncRepo, type StepResult } from "./extras";
@@ -50,9 +53,17 @@ export async function syncSet(git: Git, set: WorktreeSet, remote: string): Promi
   return out;
 }
 
-export async function pushSet(git: Git, set: WorktreeSet, remote: string): Promise<RepoStep[]> {
+export async function pushSet(git: Git, set: WorktreeSet, remote: string, deploy?: { run: Runner; flags: PushFlags }): Promise<RepoStep[]> {
   const out: RepoStep[] = [];
-  for (const r of set.repos) out.push({ name: r.name, ...(await pushRepo(git, r.path, remote, r.branch ?? set.branch)) });
+  for (const r of set.repos) {
+    try {
+      const flags = deploy?.flags(r.path);
+      if (deploy && flags?.length) out.push({ name: r.name, status: "ok", message: await pushWithDeploy(deploy.run, r.path, flags) });
+      else out.push({ name: r.name, ...(await pushRepo(git, r.path, remote, r.branch ?? set.branch)) });
+    } catch (e) {
+      out.push({ name: r.name, status: "error", message: deployError(e) });
+    }
+  }
   return out;
 }
 

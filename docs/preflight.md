@@ -1,5 +1,7 @@
 # Preflight: the deploy job on your PC, before you push
 
+For an existing, connected feature workspace, see [Deploy and CI](deploy.md). `dpek deploy` reads the supported feature job, shows the exact sources and handles the choice before a push. The `preflight` commands below keep using your team's step lists.
+
 `dpek preflight` runs a chosen subset of the steps of the team's CD deploy job on the developer's PC, with the same
 scripts, arguments and variable names as the pipeline. The pipeline YAML is the source of truth: preflight reads its
 steps every run, so nothing has to be added to the repository that holds the pipeline and its scripts.

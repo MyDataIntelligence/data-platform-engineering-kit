@@ -1,4 +1,5 @@
 import { parallelOf } from "./pool.js";
+import { adviceField, adviceSection, pickTips, yamlTips, type Tip } from "./pipelineAdvice.js";
 import { presentation } from "./personalOutput.js";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
@@ -125,6 +126,7 @@ export async function reviewShow(ctx: Ctx, o: ShowOpts): Promise<string> {
   const maxFiles = o.maxFiles ?? 25;
   // deploy code that does by hand what fabric-cicd does (find and replace, JSON edits, id look-ups): one line per added line
   const cicd: CustomLine[] = [];
+  const pipelineTips: Tip[] = [];
   // pipeline YAML of an infra repository: always high risk for the review (the guards around apply live there)
   const tf = await import("./tfRepo.js");
   const infra = changes.some((c) => /\.tf$/i.test(c.path)) || tf.isTerraformRepo(root);
@@ -159,6 +161,7 @@ export async function reviewShow(ctx: Ctx, o: ShowOpts): Promise<string> {
       ch.removed = d.removed;
       ch.diff = d.text;
       for (const c of addedCustomLines(ch.path, before, after)) cicd.push(c);
+      pipelineTips.push(...yamlTips(ch.path, after, before));
       if (tf.isInfraPipelineYaml(ch.path, before, after, infra)) tfRisk.push({ file: ch.path, flags: tf.pipelineRisk(before, after) });
     }
   }
@@ -166,8 +169,9 @@ export async function reviewShow(ctx: Ctx, o: ShowOpts): Promise<string> {
   if (infra) for (const ch of changes) if (/(^|\/)[^/]*\.ya?ml$/i.test(ch.path) && /pipeline|azure-pipelines|\.azuredevops|cicd|deploy|infra|terraform/i.test(ch.path) && !tfRisk.some((r) => r.file === ch.path)) tfRisk.push({ file: ch.path, flags: [] });
   const threads = await getThreads(client, id, sourceCommit, true, sourceFiles && sourceCommit ? { commit: sourceCommit, files: sourceFiles } : undefined, parallel);
   const wi = pr.workItemRefs?.[0]?.id ?? workItemFromBranch(shortBranch(pr.sourceRefName));
-  if (o.json) return JSON.stringify({ pr: id, title: pr.title, status: pr.status, author: pr.createdBy?.displayName, source: shortBranch(pr.sourceRefName), target: shortBranch(pr.targetRefName), story: wi, description: pr.description ?? "", changes, threads, ...(cicd.length ? { fabricCicd: cicd } : {}), ...(tfRisk.length ? { highRisk: tfRisk } : {}) });
-  return formatShow(id, pr, wi, changes, threads, maxFiles, cicd, tfRisk, presentation(ctx, "review"));
+  const tips = pickTips(pipelineTips);
+  if (o.json) return JSON.stringify({ pr: id, title: pr.title, status: pr.status, author: pr.createdBy?.displayName, source: shortBranch(pr.sourceRefName), target: shortBranch(pr.targetRefName), story: wi, description: pr.description ?? "", changes, threads, ...(cicd.length ? { fabricCicd: cicd } : {}), ...(tfRisk.length ? { highRisk: tfRisk } : {}), ...adviceField(tips) });
+  return formatShow(id, pr, wi, changes, threads, maxFiles, cicd, tfRisk, presentation(ctx, "review")) + adviceSection(tips);
 }
 
 function formatShow(id: number, pr: PrFull, wi: string | number | undefined, changes: FileChange[], threads: ThreadView[], maxFiles: number, cicd: CustomLine[] = [], tfRisk: { file: string; flags: string[] }[] = [], style?: ReturnType<typeof presentation>): string {

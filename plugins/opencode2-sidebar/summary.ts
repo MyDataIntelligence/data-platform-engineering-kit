@@ -42,17 +42,24 @@ export function meter(n: number, total: number) {
 }
 
 /** Reserve room for the actions before cutting text. The composer can be narrower than the terminal. */
-export function composerParts(info: ReturnType<typeof overview>, columns: number) {
-  const compact = columns < 72
-  const menu = compact ? "[DPEK]" : "[Overzicht]"
-  const fresh = columns < 42 ? "[+]" : columns >= 100 ? "[+ Nieuw (leeg)]" : "[+ Nieuw]"
-  const transfer = columns < 34 ? "[↗]" : columns < 42 ? "[↗ Verder]" : "[+ Overdracht]"
-  const available = Math.max(1, columns - menu.length - fresh.length - transfer.length - 5) // mark, space and three gaps
+export function composerParts(info: ReturnType<typeof overview>, columns: number, label?: string) {
+  const stop = label ? columns < 34 ? "[■]" : "[Stop]" : ""
+  const tiny = !!label && columns < 31
+  // Keep the run counter on narrow screens whenever it fits beside the smallest controls.
+  const maxLabel = Math.max(1, columns - (tiny ? 18 : 21) - (stop ? stop.length + 1 : 0))
+  const short = label === "Controle…" ? "Check" : label?.split(" ")[0] ?? ""
+  const deploy = label ? `[${label.length <= maxLabel ? label : cut(short, maxLabel)}]` : ""
+  const room = columns - (deploy ? deploy.length + 1 : 0) - (stop ? stop.length + 1 : 0)
+  const compact = room < 72
+  const menu = tiny ? "[≡]" : compact ? "[DPEK]" : "[Overzicht]"
+  const fresh = room < (deploy ? 27 : 42) ? "[+]" : room >= 100 ? "[+ Nieuw (leeg)]" : "[+ Nieuw]"
+  const transfer = room < (deploy ? 36 : 34) ? "[↗]" : room < 42 ? "[↗ Verder]" : "[+ Overdracht]"
+  const available = Math.max(1, room - menu.length - fresh.length - transfer.length - 5) // mark, space and three gaps
   const extra = info.count ? ` · ${info.count}${compact ? "" : info.todo ? " taken" : " criteria"}` : ""
   const run = info.build?.buildId
   const shortened = run && info.primary.text.length > available ? `Run ${run}` : info.primary.text
   const status = cut(shortened, available)
-  return { status, extra: status.length + extra.length <= available ? extra : "", menu, fresh, transfer }
+  return { status, extra: status.length + extra.length <= available ? extra : "", menu, fresh, transfer, deploy, stop }
 }
 
 export interface ChatBudget {

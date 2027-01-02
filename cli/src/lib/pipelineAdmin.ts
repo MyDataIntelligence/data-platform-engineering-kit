@@ -1,4 +1,5 @@
 import { LONG_OUTPUT, saveOutput } from "./dpekDir.js";
+import { adviceField, adviceSection, pickTips, yamlTips } from "./pipelineAdvice.js";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { trace } from "./trace.js";
@@ -129,7 +130,7 @@ export async function validate(c: AdoClient, ctx: Ctx, v: Flags, ref: string, co
   const body: any = { previewRun: true, resources: { repositories: { self: { refName: `refs/heads/${typeof v.branch === "string" ? v.branch : String(d.repository?.defaultBranch ?? "main").replace("refs/heads/", "")}` } } } };
   if (typeof v.file === "string") {
     try {
-      body.yamlOverride = readFileSync(v.file, "utf8");
+      body.yamlOverride = readFileSync(resolve(ctx.cwd, v.file), "utf8");
     } catch (e) {
       throw new DpekError(`cannot read ${v.file}: ${(e as Error).message}`);
     }
@@ -147,7 +148,12 @@ export async function validate(c: AdoClient, ctx: Ctx, v: Flags, ref: string, co
       : v["show-yaml"]
         ? final
         : `pipeline '${d.name}': the YAML is valid (${lines} lines after template expansion; dpek pipeline expand prints it)${note}`;
-    emit(ctx, v, { pipeline: d.name, valid: true, finalYamlLines: lines, missingRequiredTemplates: missing, ...(file ? { finalYamlFile: file } : {}) }, text);
+    // Keep --show-yaml parseable. Expanded server line numbers have their own label.
+    const tips = v["show-yaml"] ? [] : pickTips([
+      ...(typeof v.file === "string" ? yamlTips(v.file, body.yamlOverride) : []),
+      ...yamlTips("expanded.yaml", final),
+    ]);
+    emit(ctx, v, { pipeline: d.name, valid: true, finalYamlLines: lines, missingRequiredTemplates: missing, ...(file ? { finalYamlFile: file } : {}), ...adviceField(tips) }, text + adviceSection(tips));
   } catch (e) {
     if (!(e instanceof DpekError) || !/failed \(400\)|\(400\)/.test(e.message)) throw e;
     const why = e.message.replace(/^Azure DevOps POST [^:]*: ?/, "");

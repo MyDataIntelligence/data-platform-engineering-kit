@@ -15,6 +15,7 @@ import { looksLikeSecretFile } from "./commitLeftOut.js";
 import { loadTeam, teamTargetFor, type TeamConfig } from "./team.js";
 import { readWorkItem, type WorkItemRead } from "./workitems.js";
 import { prLanguage } from "./language.js";
+import type { Tip } from "./pipelineAdvice.js";
 
 export const CONTEXT_FILES = 15;
 const MAX_FILES_SCANNED = 20_000;
@@ -44,6 +45,8 @@ export interface StoryContext {
   branches: string[];
   keywords: string[];
   files: RankedFile[];
+  pipelineReview?: string;
+  pipelineAdvice?: Tip[];
   prevention?: { count: number; matched: string[] };
   work?: { onStoryBranch: boolean; runner?: string; testHeading?: string };
 }
@@ -227,6 +230,9 @@ export async function collectStoryContext(ctx: Ctx, raw: WorkItemRead, o: Collec
   const hasPreamble = preamble && !isGap(preamble, empty) && !filled.some((s) => s.body.trim() === preamble);
   const rest = [...(hasPreamble ? [preamble] : []), ...filled.map((s) => s.body.replace(/<[^<>\n]*>/g, " "))].join("\n");
   const keywords = keywordsOf(story.title, rest);
+  const topic = story.title + "\n" + rest;
+  const pipelineWork = /\b(?:azure(?: devops)? pipelines?|ado pipelines?|ci\s*\/\s*cd|(?:ci|cd|yaml)[ _-]?pipelines?|pipelines?[ _-]?(?:ya?ml|aanpassingen?|wijzigingen?|changes?|refs?|templates?|branches?)|deploy(?:ments?|s)? (?:groeperen|grouping)|deployment jobs?|resources\.repositories|azure-pipelines?\.ya?ml)\b/i.test(topic);
+  const candidates: RankedFile[] = [];
 
   const prIds = new Set<number>();
   const linkedBranches = new Set<string>();
@@ -274,6 +280,8 @@ export async function collectStoryContext(ctx: Ctx, raw: WorkItemRead, o: Collec
       const t = touched.get(path) ?? [];
       const text = keywords.length && budget.left > 0 ? readText(r.dir, path, size, budget) : undefined;
       const { score, reason } = scoreFile({ path, text, touchedBy: t }, keywords);
+      if (pipelineWork && /\.ya?ml$/i.test(path) && (score > 0 || /(?:^|\/)(?:\.azuredevops|ci(?:cd)?|cd|pipelines?)\/|pipeline/i.test(path)))
+        candidates.push({ repo: r.name, path, score, reason });
       if (score > 0) ranked.push({ repo: r.name, path, score, reason });
     }
   }
@@ -288,6 +296,17 @@ export async function collectStoryContext(ctx: Ctx, raw: WorkItemRead, o: Collec
     keywords,
     files,
   };
+  if (pipelineWork) {
+    result.pipelineReview = "Use the pipeline skill. Check the entry YAML, templates and branch refs with dpek pipeline refs --file <yaml> and dpek pipeline advise --file <yaml>. Explain the relevant trade-off. Validate requested changes. Preserve approvals and branch policies.";
+    const { localTips, pickTips } = await import("./pipelineAdvice.js");
+    const ordered = candidates.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+    const named = ordered.filter(f => topic.toLowerCase().includes(f.path.toLowerCase()));
+    const shortlist = (named.length ? named : ordered).slice(0, 30);
+    const tips = pickTips(dirs.flatMap(r =>
+      localTips(r.dir, shortlist.filter(f => f.repo === r.name).map(f => f.path))
+        .map(t => dirs.length > 1 ? { ...t, file: r.name + "/" + t.file } : t)));
+    if (tips.length) result.pipelineAdvice = tips;
+  }
   // Story context may be reused elsewhere. Only expose matching words already in the story.
   try {
     const {preventionHint}=await import("./prevention.js");
@@ -326,6 +345,11 @@ export function formatStoryContext(details: StoryContextDetails, start?: { branc
     L.push(`Before editing, check the rules and ${n} local ${n === 1 ? "match" : "matches"} together with ${guidance}`);
   }
   L.push("", "Acceptance criteria:", ac || "(none written)");
+  if (result.pipelineReview) {
+    L.push("", result.pipelineReview);
+    for (const t of result.pipelineAdvice ?? [])
+      L.push(`- ${t.file}:${t.line} · ${t.evidence} ${t.suggestion} ${t.verify}`);
+  }
   if (prs.length) L.push("", "Linked PRs:", ...prs.map((p) => `- !${p.id} [${p.status}] ${p.title}`));
   const otherBranches = start ? result.branches.filter((b) => !start.branches.includes(b)) : result.branches;
   if (otherBranches.length) L.push("", "Linked branches:", ...otherBranches.map((b) => `- ${b}`));

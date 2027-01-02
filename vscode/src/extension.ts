@@ -15,6 +15,9 @@ import { preferenceMenu, type Preferences } from "./preferences";
 import { readJson, checkCli, CLI_VERSION_KEY, cliVersionStillKnown, CliError, INSTALL_COMMAND, makeRunner, type CachedCliVersion, type Runner } from "./cli";
 import { chatOpenArgs, copilotAgentInstalled } from "./agents";
 import { BarLoader } from "./data";
+import { DeployController } from "./deployUi";
+import { deployItem } from "./deployModel";
+import { advisePipeline } from "./pipelineAdvice";
 import { renderBody, renderError, renderPage } from "./html";
 import { popupFor } from "./popups";
 import { itemsForHead, statusItems, type BarError, type BarModel, type StatusItem, type Tone } from "./model";
@@ -98,6 +101,7 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
   private view: vscode.WebviewView | undefined;
   private last: Result | undefined;
   private refresher: Refresher;
+  private deploy: DeployController;
   private runner!: Runner;
   private loader!: BarLoader;
   private cliChecked = false;
@@ -114,6 +118,18 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
   onPublish: ((ok: boolean) => void) | undefined;
 
   constructor(private ctx: vscode.ExtensionContext) {
+    this.deploy = new DeployController(ctx, {
+      cwd: () => this.cwd,
+      runner: () => this.runner,
+      deployDir: async cwd => {
+        const gitDir = gitDirFor(cwd);
+        if (!gitDir) throw new Error("Open a Git repository first.");
+        return join(dirname(await journalFileOf(gitDir)), "deploy");
+      },
+      redraw: () => { this.renderStatusBar(); this.renderView(); },
+      log: line => this.logLine(line),
+      draft: prompt => this.sendText(prompt, true),
+    });
     this.refresher = new Refresher(
       async () => {
         const cwd = this.cwd;
@@ -140,6 +156,7 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
       vscode.window.onDidChangeWindowState((s) => {
         count("event.windowState");
         this.refresher.focused = s.focused;
+        this.deploy.visibility();
         if (s.focused) void this.refresher.request("focus");
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
@@ -198,6 +215,7 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
   /** Points the bar at a repository of the window: its own loader, and the git watcher on its HEAD. */
   private point(cwd: string | undefined): Kept {
     this.cwd = cwd;
+    this.deploy.bind(cwd);
     let k = this.kept.get(cwd ?? "");
     if (!k) {
       k = { loader: new BarLoader(this.runner, { cwd: cwd ?? "", fabric: () => !!cfg().get("fabric.enabled", true) && hasFabricConfig(cwd), fabricTtlMs: Math.max(180_000, this.intervalMs() * 3), combined: "auto" }), at: 0, tookMs: 0 };
@@ -216,7 +234,9 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
     const k = this.point(cwd);
     this.last = k.last;
     this.headBranch = undefined;
-    if (k.last) this.renderStatusBar();
+    if (k.last) {
+      this.renderStatusBar();
+    }
     else {
       // nothing known yet: the items of the other repository go, the branch comes from .git/HEAD
       for (const item of this.items.values()) item.dispose();
@@ -233,9 +253,11 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
   private async readFolder(cwd: string | undefined, k: Kept) {
     if (this.cwd !== cwd) return;
     // a checkout made while another repository was shown: .git/HEAD says so (a file, no process)
-    const head = cwd && k.last?.ok ? await readHeadBranch(cwd) : undefined;
+    const head = cwd && k.last ? await readHeadBranch(cwd) : undefined;
     if (this.cwd !== cwd) return;
-    const moved = !!head && !!k.last?.ok && head !== k.last.model.branch;
+    const known = k.last?.ok ? k.last.model.branch : k.loader.deploy?.branch;
+    const moved = !!head && !!known && head !== known;
+    if (cwd && head && head === k.loader.deploy?.branch) this.deploy.combined(cwd, k.loader.deploy, k.at);
     if (moved) {
       this.headBranch = head;
       k.loader.invalidate();
@@ -270,9 +292,11 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
       if (!gitDir && gitDirFor(this.cwd ?? "")) this.watchGit();
       // the branch at once (a file read, no process): the items of the old branch go now, not when the window has the focus again
       void readHeadBranch(this.cwd ?? "").then((b) => {
-        if (b === this.headBranch) return;
+        if (this.gitWatcherStats !== stats || b === this.headBranch) return;
         this.headBranch = b;
+        this.deploy.bind(this.cwd);
         this.renderStatusBar();
+        this.renderView();
       });
       clearTrackedTimeout(this.gitDebounce);
       this.gitDebounce = trackedTimeout("bar.gitDebounce", () => {
@@ -412,6 +436,7 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
     // the answer of a repository the user left meanwhile: kept for when it is shown again
     if (read && read.cwd !== this.cwd) return;
     this.last = r;
+    if (read && (!this.headBranch || this.loader.deploy?.branch === this.headBranch)) this.deploy.combined(read.cwd, this.loader.deploy, read.at);
     if (r.ok) this.log.appendLine(`${new Date().toISOString()} ok ${r.model.branch} pr=${r.model.pr?.id ?? "-"} checks=${r.model.checks} threads=${r.model.openThreads} fabric=${r.model.fabric ? `${r.model.fabric.failed.length} failed` : "-"}`);
     else this.log.appendLine(`${new Date().toISOString()} ${r.error.kind}: ${r.error.message}`);
     this.renderStatusBar();
@@ -468,6 +493,8 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
         r.error.kind === "missing" || r.error.kind === "old"
         ? [{ id: "story", text: `$(warning) dpek: ${r.error.kind === "missing" ? "not installed" : "update needed"}`, tooltip: r.error.message, tone: "warn", command: "dpek.showBar" }]
         : [];
+    const badge = this.deploy.badge;
+    if (badge) wanted.splice(1, 0, deployItem(badge));
     const keep = new Set(wanted.map((w) => w.id));
     for (const [id, item] of this.items) if (!keep.has(id as StatusItem["id"])) (item.dispose(), this.items.delete(id));
     wanted.forEach((w, i) => {
@@ -493,13 +520,24 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
     view.webview.onDidReceiveMessage((m: { type: string; id?: string }) => void this.onMessage(m));
     const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
     view.webview.html = renderPage(this.bodyHtml(), nonce, view.webview.cspSource, view.webview.asWebviewUri(vscode.Uri.joinPath(res, "codicon.css")).toString());
-    view.onDidChangeVisibility(() => view.visible && void this.refresher.request("focus"));
+    this.deploy.visibility(view.visible);
+    view.onDidChangeVisibility(() => {
+      this.deploy.visibility(view.visible);
+      if (view.visible) void this.refresher.request("focus");
+    });
+    view.onDidDispose(() => {
+      if (this.view === view) {
+        this.view = undefined;
+        this.deploy.visibility(false);
+      }
+    });
   }
 
   private bodyHtml(): string {
     const r = this.last;
     if (!r) return `<div class="muted">Reading status...</div>`;
-    return r.ok ? renderBody(r.model) : renderError(r.error, this.loader?.preferences);
+    const badge = this.deploy.badge;
+    return r.ok ? renderBody(r.model, Date.now(), badge) : renderError(r.error, this.loader?.preferences, badge);
   }
 
   private renderView() {
@@ -518,6 +556,7 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
 
   /** Chips open a native pick list: details and secondary actions stay out of the bar. */
   private async showPopup(chip: string) {
+    if (chip === "deploy") return void vscode.commands.executeCommand("dpek.deploy");
     if (chip === "preferences") return void vscode.commands.executeCommand("dpek.preferences");
     if (chip === "refresh") return void this.refresh();
     if (chip === "reposet") return void vscode.commands.executeCommand("dpek.reposet.open");
@@ -569,12 +608,12 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
   }
 
   /** Puts any text in the chat input (an action, or a question about a selection). */
-  async sendText(text: string): Promise<void> {
+  async sendText(text: string, privateDraft = false): Promise<void> {
     const action = { text };
     const setting = cfg().get<ChatSetting>("chatTarget", "auto");
     const term = vscode.window.terminals.find((t) => isOpencodeTerminalName(t.name));
     const target: ChatTarget = pickTarget(setting, !!term);
-    this.log.appendLine(`${new Date().toISOString()} chat ${target}: ${action.text}`);
+    if (!privateDraft) this.log.appendLine(`${new Date().toISOString()} chat ${target}: ${action.text}`);
     if (target === "opencode") {
       const t = term ?? (await this.openOpencodeTerminal());
       if (!t) return void vscode.window.showInformationMessage("Could not start opencode. Install it, or set dpek.chatTarget to copilot.");
@@ -585,7 +624,7 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
     const name = String(cfg().get("chatAgentName", "dpek"));
     const installed = copilotAgentInstalled(name, this.cwd);
     const args = chatOpenArgs(action.text, { agentName: name, agentInstalled: installed, agentMode: !!cfg().get("chatAgentMode", true) });
-    this.log.appendLine(`${new Date().toISOString()} chat.open ${JSON.stringify(args)}`);
+    if (!privateDraft) this.log.appendLine(`${new Date().toISOString()} chat.open ${JSON.stringify(args)}`);
     try {
       await vscode.commands.executeCommand("workbench.action.chat.open", args);
     } catch {
@@ -593,7 +632,7 @@ export class Bar implements vscode.WebviewViewProvider, vscode.Disposable {
         await vscode.commands.executeCommand("workbench.action.chat.open", { query: action.text, isPartialQuery: true });
       } catch (e) {
         // no chat in this VS Code (Copilot Chat missing or turned off): a click must not do nothing
-        this.log.appendLine(`${new Date().toISOString()} chat.open failed: ${(e as Error).message}`);
+        if (!privateDraft) this.log.appendLine(`${new Date().toISOString()} chat.open failed: ${(e as Error).message}`);
         const copy = "Copy text";
         const pick = await vscode.window.showInformationMessage("Could not open the chat (is Copilot Chat installed?). Copy the text, or set dpek.chatTarget to opencode.", copy);
         if (pick === copy) await vscode.env.clipboard.writeText(action.text);
@@ -709,6 +748,7 @@ export function activate(ctx: vscode.ExtensionContext) {
 function activateRest(ctx: vscode.ExtensionContext, bar: Bar, phase: (name: string) => void): BarApi {
   ctx.subscriptions.push(
     bar,
+    vscode.commands.registerCommand("dpek.pipeline.advise", (uri?: vscode.Uri) => advisePipeline(bar.runnerNow(), uri)),
     vscode.commands.registerCommand("dpek.preferences", async () => {
       try {
         // One fresh read on demand. The button itself comes from the regular, cached bar response.

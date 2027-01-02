@@ -12,6 +12,38 @@ import { pipelineList, pipelineLog, pipelinePoll, pipelineRunAgain, pipelineShow
 
 export async function run(argv: string[], ctx: Ctx): Promise<void> {
   const [sub, ...rest] = argv;
+  if (sub === "refs") {
+    const v = parse(rest, {
+      file: { type: "string" }, branches: { type: "boolean" }, set: { type: "string", multiple: true },
+      "no-fetch": { type: "boolean" }, expect: { type: "string" }, write: { type: "boolean" }, json: { type: "boolean" },
+      preview: { type: "boolean" }, definition: { type: "string" }, run: { type: "string" },
+    }).values;
+    const { pipelineRefs, renderRefs, observedRefs, showRefs } = await import("../lib/pipelineRefs.js");
+    try {
+      if (v.run !== undefined) {
+        const id = num(v.run, "--run");
+        if (!id || id < 1 || Object.keys(v).some(k => k !== "run" && k !== "json"))
+          throw new DpekError("Read actual revisions with dpek pipeline refs --run <id> [--json].");
+        const data = await observedRefs(ctx, id);
+        ctx.out(v.json ? JSON.stringify(data) : [...showRefs(data.refs), ...data.issues].join("\n"));
+      } else {
+        const data = await pipelineRefs(ctx, v.file ?? "", { ...v, noFetch: v["no-fetch"], definition: num(v.definition, "--definition") });
+        ctx.out(v.json ? JSON.stringify(data) : renderRefs(data));
+      }
+    } catch (e) {
+      const message = (await import("../lib/deploy/model.js")).problem(e);
+      if (v.json) ctx.out(JSON.stringify({ error: message, issue: message }));
+      throw Object.assign(new DpekError(message), { quiet: true });
+    }
+    return;
+  }
+  if (sub === "advise") {
+    const v = parse(rest, { file: { type: "string" }, all: { type: "boolean" }, json: { type: "boolean" } }).values;
+    const { advise, renderAdvice } = await import("../lib/pipelineAdvice.js");
+    const report = advise(ctx.cwd, v.file, v.all);
+    ctx.out(v.json ? JSON.stringify(report) : renderAdvice(report));
+    return;
+  }
   if (admin.PIPELINE_ADMIN_SUBS.includes(sub)) return admin.run(argv, ctx);
   const v = parse(rest, {
     pr: { type: "string" },
@@ -29,6 +61,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     out: { type: "string" },
     tail: { type: "string" },
     "params-file": { type: "string" },
+    "repo-ref": { type: "string", multiple: true },
+    "expect-refs": { type: "string" },
     failed: { type: "boolean" },
     json: { type: "boolean" },
     mine: { type: "boolean" },
@@ -45,6 +79,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     set: { type: "string", multiple: true },
     "allow-apply": { type: "boolean" },
   }).values;
+  if ((v["repo-ref"] || v["expect-refs"] !== undefined) && (sub !== "run" || v.name?.length !== 1 ||
+      Object.keys(v).some(k => !["name", "branch", "repo-ref", "expect-refs", "json"].includes(k))))
+    throw new DpekError("Use --repo-ref or --expect-refs for one pipeline run with --name and --branch, without parameters or other selectors.");
   if (v.run !== undefined) singleRunFlags(rest);
   if (sub === "verify") {
     const allowed = ["run", "step", "branch", "commit", "repo-dir", "project", "org", "json"];
@@ -114,7 +151,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return void ctx.out(await pipelineLogs(ctx, { run: sel.run, step: v.step, search: v.search, context, tail: num(v.tail, "--tail"), json: v.json, out: v.out, budget: LOGS_BYTES, ...place }));
   }
   if (sub === "run" && (v.name?.length ?? 0) > 1) return void ctx.out(await pipelineRunMany(ctx, { names: v.name!, branch: v.branch, paramsFile: v["params-file"], json: v.json, allowApply: v["allow-apply"] }));
-  if (sub === "run") return void ctx.out(await pipelineRun(ctx, { name: v.name?.[0], branch: v.branch, paramsFile: v["params-file"], json: v.json, allowApply: v["allow-apply"] }));
+  if (sub === "run") return void ctx.out(await pipelineRun(ctx, { name: v.name?.[0], branch: v.branch, paramsFile: v["params-file"], json: v.json, allowApply: v["allow-apply"], refs: v["repo-ref"], expectedRefs: v["expect-refs"] }));
   if (sub === "retry") {
     if (!sel.run) throw new DpekError("dpek pipeline retry needs --run <id> (see 'dpek pipeline runs')");
     return void ctx.out(await pipelineRetry(ctx, { run: sel.run, stage: v.stage, json: v.json, ...place, allowApply: v["allow-apply"] }));

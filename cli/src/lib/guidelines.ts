@@ -1,4 +1,5 @@
 import { spawnSync, withoutShell } from "./proc.js";
+import { adviceField, adviceSection, localTips } from "./pipelineAdvice.js";
 import { createHash } from "node:crypto";
 import { effectiveRules, readPrefs } from "./prefs.js";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -684,9 +685,10 @@ export function guidelinesShow(ctx: Ctx, o: { paths: string[]; json?: boolean; f
   const r = collectGuidelines(root, paths);
   // the user's own rules (dpek prefs, this PC, every repository): after the repository's, which win on a conflict
   const personal = effectiveRules(readPrefs(ctx.env), "guidelines").filter((x) => x.field !== "sql" || paths.some((path) => /\.sql$/i.test(path))).map((x) => x.text);
-  if (o.json) return JSON.stringify(personal.length ? { ...r, personal } : r);
+  const tips = localTips(root, paths);
+  if (o.json) return JSON.stringify({ ...r, ...(personal.length ? { personal } : {}), ...adviceField(tips) });
   const withPersonal = (base: string) => personal.length ? [base, "Your own rules (dpek prefs; this PC, every repository; the repository wins on a conflict):", ...personal.map((x) => `- ${x}`)].join("\n") : base;
-  const text = withPersonal(formatGuidelines(r, !o.full));
+  const text = withPersonal(formatGuidelines(r, !o.full)) + adviceSection(tips);
   // Keep the compact and full renderings distinct: a full-only read of the older logger
   // wording does not certify that the agent has seen the compact rendering of configured print scopes.
   // An empty path set is reserved for an unscoped compact rendering. Ignore only
@@ -1053,7 +1055,8 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
   const res: CheckResult = { base: target, baseReason: reason, files, findings: violations, skipped, rules, notes, codeRules };
   const code = violations.length ? 1 : 0;
   const switchedOff = switchedOffInDiff(diff);
-  if (o.json) return { text: JSON.stringify(res), code, mergeBase: mb, switchedOff };
+  const tips = localTips(root, present);
+  if (o.json) return { text: JSON.stringify({ ...res, ...adviceField(tips) }), code, mergeBase: mb, switchedOff };
   const out: string[] = [`${files.length} changed file(s) against ${target} (${reason}).`];
   if (violations.length) {
     out.push(`${violations.length} violation(s) on changed lines${ruled.length ? "; dpek commit stops on these too" : ""}:`);
@@ -1082,7 +1085,7 @@ export async function guidelinesCheck(ctx: Ctx, o: { base?: string; json?: boole
       out.push(...lines);
     }
   }
-  return { text: out.join("\n"), code, mergeBase: mb, switchedOff };
+  return { text: out.join("\n") + adviceSection(tips), code, mergeBase: mb, switchedOff };
 }
 
 /**

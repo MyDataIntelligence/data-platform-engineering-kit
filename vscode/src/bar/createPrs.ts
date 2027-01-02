@@ -1,5 +1,6 @@
 import { unfit } from "./batch";
 import type { BarRepo } from "./types";
+import type { PushFlags } from "../deployPush";
 
 /** The links of the pull requests that were made, for "Open Pull Requests" in the closing message. */
 export const madeLinks = (results: PrResult[]): string[] => results.filter((r) => r.ok && r.url).map((r) => r.url!);
@@ -46,7 +47,7 @@ type Cli = (args: string[], cwd: string) => Promise<string>;
  * the branch and names uncommitted work), then one `dpek crossrepo link-prs` so the pull requests of the story list
  * each other. A failure in one repository only fails that one.
  */
-export async function createPullRequests(cli: Cli, picked: { name: string; path: string; target?: string }[], story: number, step?: (text: string) => void): Promise<{ results: PrResult[]; linked?: string }> {
+export async function createPullRequests(cli: Cli, picked: { name: string; path: string; target?: string; deploy?: PushFlags }[], story: number, step?: (text: string) => void): Promise<{ results: PrResult[]; linked?: string }> {
   const results: PrResult[] = [];
   for (const [i, r] of picked.entries()) {
     // the progress says which repository is pushed and gets its pull request now
@@ -57,7 +58,7 @@ export async function createPullRequests(cli: Cli, picked: { name: string; path:
       continue;
     }
     try {
-      const out = await cli(["pr", "create", "--work-item", String(story), ...(r.target ? ["--target", r.target] : []), "--json"], r.path);
+      const out = await cli(["pr", "create", "--work-item", String(story), ...(r.target ? ["--target", r.target] : []), ...(r.deploy?.(r.path) ?? []), "--json"], r.path);
       const j = JSON.parse(out.slice(out.indexOf("{"))) as { id?: number; url?: string; action?: string };
       results.push({ repo: r.name, ok: true, line: `${r.name}: PR !${j.id} ${j.action ?? "created"}`, id: j.id, url: j.url });
     } catch (e) {

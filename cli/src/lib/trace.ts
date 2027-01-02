@@ -38,7 +38,7 @@ export function agentOf(env: NodeJS.ProcessEnv): string | undefined {
 
 const READ_ONLY = new Set([
   "rev-parse", "symbolic-ref", "log", "show", "ls-remote", "merge-base", "diff", "diff-tree", "status", "rev-list",
-  "for-each-ref", "ls-files", "cat-file", "describe", "blame", "fetch", "version", "--version",
+  "for-each-ref", "ls-files", "ls-tree", "cat-file", "describe", "blame", "fetch", "version", "--version",
 ]);
 
 /** Subcommand of a git invocation, skipping leading `-c k=v` / `-C dir` options. */

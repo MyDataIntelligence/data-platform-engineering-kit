@@ -47,7 +47,8 @@ Done is done only when everything below is true. If something is not true, say s
    An error in a run: a line `known fix:` with it comes first; else `dpek errors search "<error line>"`.
 3. Only the targeted tests (the files and models you touch), never the whole suite.
 4. Guidelines: once, before writing, with `dpek guidelines show --paths <files>`; no `guidelines check` after each step: `dpek commit` checks them on its own lines. It stops on a violation: fix it and commit again. A violation that stays goes in the PR as an open point, in one plain sentence.
-   Commit with dpek, small, with the story number in the message; a push is a push, without a question.
+   Make small dpek commits with the story number. Follow the requested push route. If dpek requires a deployment choice, use my explicit choice or ask once for local (push with [skip ci] and then publish to Fabric), online (push and follow) or cancel.
+   Azure Pipelines story? Use the `pipeline` skill. Inspect calling YAML, templates, triggers and refs with `dpek pipeline refs --file <yaml>` and `dpek pipeline advise --file <yaml>`. Explain each relevant benefit, trade-off and check. Validate requested changes. Keep other suggestions separate.
 5. Record the outcome per criterion: `dpek criteria record --id {{story.id}} --criterion <n> --result pass|fail --evidence <link> --reason "<why>"`.
    A criterion that did not run stays "not run yet". Never invent an outcome.
 6. A pull request to {{target}} by the team template, in {{pr.language}}, described functionally and without technical noise.

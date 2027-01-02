@@ -4,10 +4,12 @@ import { withCommentChoice, type Ctx } from "../lib/context.js";
 import { DpekError } from "../lib/errors.js";
 import { setHint } from "../lib/allRepos.js";
 import { otherChatsLine } from "../lib/otherChats.js";
+import { begin, pushFlags, withRun } from "../lib/deploy/push.js";
 
 export const COMMIT_USAGE =
   "dpek commit --preview [--json]   local file and identifier changes against HEAD, for a specific commit subject. No stage, commit or push.\n" +
-  'dpek commit --type <type> --subject "<what changed>" [--scope s] [--story id] [--push] [--only <file> ... | [--all-repos] [--no-add] [--skip-hooks id,id] [--no-verify]]\n' +
+  'dpek commit --type <type> --subject "<what changed>" [--scope s] [--story id] [--push] [--deploy local|online|cancel] [--confirm-workspace ws] [--marker-commit] [--definition N] [--only <file> ... | [--all-repos] [--no-add] [--skip-hooks ids] [--no-verify]]\n' +
+  "    Choose once per feature push, including --pr and --only. Local adds [skip ci] and may suppress normal CI. Online follows the triggered CD. --marker-commit permits an extra empty commit for unpublished changes only.\n" +
   "    Repeat --only for each changed or new regular file, relative to the repository root. Tests and hooks run in isolation. Keep other work staged or unstaged. Requires a verified test pass. Push only this commit to an existing matching origin branch.\n" +
   "    Before --push or --pr, dpek runs the Sonar check on the whole change against the target when the SonarQube CLI is available. Findings stop publication (exit 51). The staged secret check still runs before the commit.\n" +
   'dpek commit --pr --subject "<what changed>" [--summary-text "<1-2 sentences, functional>"] [--type t] [--target b] [--draft | --anyway] [--body-file <file> | --all-repos [--body-dir <folder>]] [--yes-comment]\n' +
@@ -19,6 +21,7 @@ export const COMMIT_USAGE =
 
 export function parseCommitArgs(argv: string[]) {
   const parsed = parse(argv, {
+    ...pushFlags,
     preview: { type: "boolean" },
     type: { type: "string" },
     scope: { type: "string" },
@@ -45,6 +48,8 @@ export function parseCommitArgs(argv: string[]) {
         throw new DpekError(`${argv[i]} takes no value. Omit it to leave it off. Use --subject for a literal message.`);
     }
     if (parsed.values.subject !== undefined) throw new DpekError("unexpected argument after --subject. Give the subject only once.");
+    // Both set-wide planning and the eventual commit must derive the same feature branch.
+    parsed.values.subject = parsed.positionals.join(" ");
   }
   return parsed;
 }
@@ -65,7 +70,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
     return void ctx.out(commitPreview(ctx, !!v.json));
   }
   // dpek commit --pr "<what changed>": the subject may come without --subject
-  const subject = v.subject ?? (v.pr && parsed.positionals.length ? parsed.positionals.join(" ") : undefined);
+  const subject = v.subject;
   if (parsed.positionals.length && !v.pr) throw new DpekError(`unexpected argument '${parsed.positionals[0]}': pass the message as --subject "<what changed>"`);
   const story = v.story === undefined ? undefined : Number(String(v.story).replace(/^AB#/i, ""));
   if (story !== undefined && (!Number.isInteger(story) || story <= 0)) throw new DpekError("--story must be a number");
@@ -77,11 +82,18 @@ export async function run(argv: string[], ctx: Ctx): Promise<void> {
   if (v.draft && v.anyway) throw new DpekError("choose either --draft or --anyway");
   if (v["yes-comment"] && !v.pr) throw new DpekError("--yes-comment belongs to dpek commit --pr");
   ctx = withCommentChoice(ctx, v);
-  if (v.pr) return void ctx.out(await commitToPr(ctx, { type: v.type, scope: v.scope, subject, story, noAdd: v["no-add"], noVerify: v["no-verify"], skipHooks, json: v.json, summaryText: v["summary-text"], target: v.target, draft: v.draft, anyway: v.anyway, bodyFile: v["body-file"] }));
+  if (v.pr || v.push) {
+    const planned = v.pr ? await (await import("../lib/commit.js")).plannedFeature(ctx.cwd, subject) : undefined;
+    const chosen = await begin(ctx, { ...v, subject }, !subject && !v.type, planned);
+    if (!chosen) return;
+    ctx = chosen;
+  } else if (Object.keys(pushFlags).some(k => Object.hasOwn(v, k))) throw new DpekError("Deployment flags require --push or --pr.");
+  const report = (text: string) => ctx.out(withRun(ctx, text, v.json));
+  if (v.pr) return void report(await commitToPr(ctx, { type: v.type, scope: v.scope, subject, story, noAdd: v["no-add"], noVerify: v["no-verify"], skipHooks, json: v.json, summaryText: v["summary-text"], target: v.target, draft: v.draft, anyway: v.anyway, bodyFile: v["body-file"] }));
   if (v["summary-text"] || v.target) throw new DpekError("--summary-text and --target belong to dpek commit --pr");
-  if (v.only) return void ctx.out(await commitSelected(ctx, { type: v.type, scope: v.scope, subject, story, push: v.push, json: v.json }, v.only));
+  if (v.only) return void report(await commitSelected(ctx, { type: v.type, scope: v.scope, subject, story, push: v.push, json: v.json }, v.only));
   const text = await commitChanges(ctx, { type: v.type, scope: v.scope, subject: v.subject, story, push: v.push, noAdd: v["no-add"], noVerify: v["no-verify"], skipHooks, json: v.json });
-  ctx.out(text);
+  report(text);
   const hint = v.json ? "" : setHint(ctx, "commit");
   if (hint) ctx.out(hint);
 }

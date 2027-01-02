@@ -48,9 +48,10 @@ async function readBar(argv: string[], ctx: Ctx): Promise<void> {
   // the weekly report of dpek insights, only when the user turned it on (one file check when it is off): its line is one of the events below
   if (weeklyOn(ctx.env)) weeklyTick(ctx);
   const preferences = panelPrefs(ctx.env);
+  const deploy = (await import("../lib/deploy/store.js")).barDeployment(ctx.cwd);
   const status = await read(["status"], ctx);
   if (!status.ok) {
-    ctx.out(JSON.stringify({ status: { error: status.error }, preferences }));
+    ctx.out(JSON.stringify({ status: { error: status.error }, preferences, deploy }));
     return;
   }
   const s = status.json as { signedIn?: boolean; branch?: string; pr?: { id: number; status: string } | null };
@@ -71,6 +72,7 @@ async function readBar(argv: string[], ctx: Ctx): Promise<void> {
   ctx.out(
     JSON.stringify({
       status: s,
+      deploy,
       preferences,
       checks,
       fabric: fab,

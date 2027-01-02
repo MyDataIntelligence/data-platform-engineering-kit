@@ -223,7 +223,7 @@ describe.runIf(process.platform === "win32")("dpek on Windows: a stopped call en
     for (const pid of pids()) if (alive(pid)) process.kill(pid);
     rmSync(pidsFile, { force: true });
   });
-  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
   for (const command of ["dpek", "dpek-wrap"]) {
     it(`a call at its time limit (${command === "dpek" ? "npm's shim" : "a launcher through cmd.exe"})`, async () => {

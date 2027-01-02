@@ -215,3 +215,45 @@ describe("dpek story context", () => {
     expect(lines.join("\n")).toContain("src/pipeline/render.py  (touched by branch feature/7-csv)");
   });
 });
+
+describe("pipeline work in story context", () => {
+  const cases: [string, boolean][] = [
+    ["Azure Pipelines · groepeer deployments", true],
+    ["CI/CD voor een featurebranch", true],
+    ["Wijzig de pipeline refs in delivery.yml", true],
+    ["Pas de YAML-pipeline aan", true],
+    ["Pipeline aanpassingen voor staging", true],
+    ["Pas een Fabric data pipeline aan", false],
+    ["Facturen exporteren als YAML", false],
+  ];
+  it.each(cases)("recognises the scope of %s without another API request", async (title, advise) => {
+    const { dir } = makeRepo();
+    write(dir, "delivery.yml", [
+      "trigger: none", "stages:", "- stage: Ship", "  jobs:",
+      "  - deployment: Prepare", "    environment: sample",
+      "  - deployment: Send", "    environment: sample", "    variables: {CONFIG: private-value}",
+    ].join("\n"));
+    write(dir, "cicd/other.yml", "trigger: none\nsteps: []\n");
+    sh(dir, ["add", "delivery.yml", "cicd/other.yml"]);
+    const routes: Route[] = [{ match: /_apis\/wit\/workitems\/7\?/, respond: () => ({ body: {
+      ...wiBody, fields: { ...wiBody.fields, "System.Title": title + " (delivery.yml)" }, relations: [],
+    } }) }];
+    const api = fakeFetch(routes);
+    const { ctx, lines } = ctxFor(dir, api.fn);
+    expect(await main(["story", "context", "--id", "7", "--json"], ctx)).toBe(0);
+    const r = JSON.parse(lines[0]);
+    expect(lines[0]).not.toContain("private-value");
+    expect(api.calls.map(call => call.method)).toEqual(["GET"]);
+    if (advise) {
+      expect(r.pipelineReview).toContain("dpek pipeline refs");
+      expect(r.pipelineReview).toContain("dpek pipeline advise");
+      expect(r.pipelineAdvice).toEqual([expect.objectContaining({ file: "delivery.yml", rule: "group-deployments", line: 5 })]);
+      const other = ctxFor(dir, fakeFetch(routes).fn);
+      expect(await main(["story", "context", "--id", "7"], other.ctx)).toBe(0);
+      expect(other.lines.join("\n")).toContain("delivery.yml:5");
+    } else {
+      expect(r).not.toHaveProperty("pipelineReview");
+      expect(r).not.toHaveProperty("pipelineAdvice");
+    }
+  });
+});

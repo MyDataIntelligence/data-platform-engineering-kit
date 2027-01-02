@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import * as vscode from "vscode";
 import { cli, jsonOf } from "./runner";
+import { requireLocalPush } from "../deployPush";
 import { BROWSE_UPDATE_COMMAND, BrowseMemo, vscodeRipgrep, browseArgs, browseErrorOf, pipeBrowseArgs, pushFiles, removePushFiles, runFiles, scopeOf, type BrowseError, type BrowseRunArg, type PrArg, type PushArg } from "./browse";
 import { BAR_COMMANDS } from "./types";
 import { LatestOnly, partLines, searchAllArgs, streamCli, type SearchAllArg } from "./searchAll";
@@ -86,6 +87,7 @@ export function registerBrowseCommands(reg: (id: string, f: (...a: any[]) => unk
       return bad(e);
     }
     try {
+      await requireLocalPush(cli, cwdOf(), a, [a.path]);
       return await json(files.args);
     } catch (e) {
       return browseErrorOf(e);

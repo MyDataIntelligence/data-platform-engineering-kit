@@ -30,6 +30,7 @@ export interface Thread {
 /** `dpek sidebar --json [--live]` */
 export interface Sidebar {
   repo: boolean
+  deploy?: import("./deploy.ts").DeployStatus
   preferences?: {
     mode: "auto" | "ask" | "off"
     after: number
@@ -397,6 +398,8 @@ export function actions(s: Sidebar | undefined, busy = false): Action[] {
   return [
     ...werk,
     BROWSE,
+    { label: "Pipelineadvies", command: "pipeline-advise", group: "werk", key: "q", local: true },
+    { label: "Pipelinebranches", command: "pipeline-refs", group: "werk", key: "=", local: true },
     question,
     { label: "Wat staat nog open?", command: "left", group: "btw", key: "w", aside: true },
     ...(busy ? [{ label: "Wat doet de agent?", command: "now", group: "btw" as const, key: "d", aside: true }] : []),

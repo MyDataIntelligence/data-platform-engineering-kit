@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 // the CLI's own packages (yaml) are there only where cli/ was installed too (locally); the CI job of the extension installs vscode/ only
 const cliInstalled = existsSync(join(__dirname, "..", "..", "cli", "node_modules", "yaml"));
 import { tmpdir } from "node:os";
@@ -156,7 +156,7 @@ describe("open one repository without a set (noSet)", () => {
     const rel = await placeOwn({ git: gitRun, clone: a.clone, current: "main", branch: "release/1.2", worktreeRoot: wtRoot });
     expect(rel.state).toBe("created");
     expect(sh(rel.path, "branch", "--show-current").trim()).toBe("release/1.2");
-    expect(await placeOwn({ git: gitRun, clone: a.clone, current: "main", branch: "release/1.2", worktreeRoot: wtRoot })).toMatchObject({ path: rel.path, state: "reused-worktree" });
+    expect(await placeOwn({ git: gitRun, clone: a.clone, current: "main", branch: "release/1.2", worktreeRoot: wtRoot })).toMatchObject({ path: realpathSync.native(rel.path), state: "reused-worktree" });
     const made = await placeOwn({ git: gitRun, clone: b.clone, current: "main", branch: "feature/7-x", newBranch: "feature/7-x", from: "develop", worktreeRoot: wtRoot });
     expect(made.state).toBe("created");
     expect(existsSync(join(made.path, "develop.txt"))).toBe(true);

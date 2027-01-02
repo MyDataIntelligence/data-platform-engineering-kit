@@ -25,10 +25,14 @@ function intent(words, nested) {
   if (words[i] === "pipeline" && words[i + 1] === "run" && args.filter(arg => /^--name(?:=|$)/.test(arg)).length <= 1)
     return "dpek pipeline run";
   if (words[i] === "commit") {
+    // A deployment push already has its own worker, pinned to a commit and definition.
+    let push = false;
     for (let j = i + 1; j < words.length && words[j] !== "--"; j++) {
-      if (words[j] === "--push") return "dpek commit --push";
+      if (/^--deploy(?:=|$)/.test(words[j])) return;
+      if (words[j] === "--push") push = true;
       if (/^--(?:subject|type|scope|story|skip-hooks|summary-text|target|body-file|body-dir)$/.test(words[j])) j++;
     }
+    if (push) return "dpek commit --push";
   }
 }
 

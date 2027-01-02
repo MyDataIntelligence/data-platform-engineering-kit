@@ -5,6 +5,7 @@ import { headBranchOf } from "../../../cli/src/lib/machineScan";
 import { DPEK_SET, MAKER_SET, readSetFile } from "../../../cli/src/lib/setFile";
 import { gitCommonDir } from "../../../cli/src/lib/storyWorktrees";
 import { guardLocalFiles, inventoryIgnored, localFilesProblem } from "../../../cli/src/lib/localFiles";
+import { pathKey } from "../worktrees/core";
 import { headSha, operationInProgress } from "./behind";
 import { branchesOf, worktreesOf, type GitRun, type WorktreeAt } from "./ownWindow";
 
@@ -100,7 +101,13 @@ export function finishSnapshot(s: Snapshot): Snapshot {
 }
 
 
-const key = (p: string) => resolve(p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+// Git expands Windows 8.3 names when it lists worktrees. Resolve those aliases
+// even for a missing leaf, without touching the disk for ordinary paths.
+const key = (p: string) => {
+  const full = resolve(p);
+  const name = process.platform === "win32" && /~\d+(?:[.\\/]|$)/.test(full) ? pathKey(full) : full;
+  return name.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+};
 const slug = (b: string) => b.replace(/[\\/:*?"<>|\s]+/g, "-");
 const backupDir = (source: string) => {
   const common = gitCommonDir(source);

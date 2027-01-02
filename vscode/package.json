@@ -1,8 +1,8 @@
 {
   "name": "data-platform-engineering-kit",
   "displayName": "Data Platform Engineering Kit",
-  "description": "A thin status bar and panel over the dpek CLI: story, branch, pull request, pipeline, review threads, Fabric runs and watch events. Actions open in your chat (Copilot Chat or opencode).",
-  "version": "1.1.1",
+  "description": "Track stories, branches, pull requests, pipelines and Fabric runs. Preview and follow feature deployments with the DPEK CLI.",
+  "version": "1.2.0",
   "publisher": "FerronHooi",
   "license": "MIT",
   "private": true,
@@ -64,6 +64,12 @@
       ]
     },
     "commands": [
+      { "command": "dpek.deploy", "title": "DPEK: Deploy…", "icon": "$(rocket)" },
+      { "command": "dpek.deploy.preview", "title": "DPEK: Preview Deployment Impact…", "icon": "$(preview)" },
+      { "command": "dpek.deploy.history", "title": "DPEK: Deployment History…" },
+      { "command": "dpek.deploy.logs", "title": "DPEK: Show Deployment Log" },
+      { "command": "dpek.pipeline.advise", "title": "DPEK: Suggest Azure Pipeline Improvements…", "icon": "$(lightbulb)" },
+      { "command": "dpek.pipeline.refs", "title": "DPEK: Manage Azure Pipeline Branches…", "icon": "$(git-branch)" },
       { "command": "dpek.preferences", "title": "DPEK: Persoonlijke voorkeuren (Preferences)" },
       { "command": "dpek.improve", "title": "DPEK: Verbetervoorstellen" },
       { "command": "dpek.inbox", "title": "DPEK: Story Inbox" },
@@ -1485,6 +1491,21 @@
           "command": "dpek.robot.run",
           "when": "resourceExtname == .robot",
           "group": "7_dpek@2"
+        },
+        {
+          "command": "dpek.deploy.preview",
+          "when": "resourceScheme == file && workspaceFolderCount > 0 && isWorkspaceTrusted",
+          "group": "7_dpek@3"
+        },
+        {
+          "command": "dpek.pipeline.advise",
+          "when": "resourceScheme == file && isWorkspaceTrusted && resourceExtname =~ /^\\.ya?ml$/i",
+          "group": "7_dpek@4"
+        },
+        {
+          "command": "dpek.pipeline.refs",
+          "when": "resourceScheme == file && isWorkspaceTrusted && resourceExtname =~ /^\\.ya?ml$/i",
+          "group": "7_dpek@5"
         }
       ],
       "dpek.cm.Group": [
@@ -1860,6 +1881,16 @@
         }
       ],
       "editor/context": [
+        {
+          "command": "dpek.pipeline.advise",
+          "when": "resourceScheme == file && isWorkspaceTrusted && resourceExtname =~ /^\\.ya?ml$/i",
+          "group": "9_dpek@2"
+        },
+        {
+          "command": "dpek.pipeline.refs",
+          "when": "resourceScheme == file && isWorkspaceTrusted && resourceExtname =~ /^\\.ya?ml$/i",
+          "group": "9_dpek@3"
+        },
         {
           "submenu": "dpek.cm.Editor",
           "when": "editorHasSelection && resourceScheme == file",

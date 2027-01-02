@@ -2,6 +2,15 @@
 
 One `## <version>` heading per release, one bullet per change. `dpek update` shows the bullets between the old and the new version.
 
+## 1.8.0
+
+- Preview a feature deployment with `dpek deploy --dry-run`. Inspect the YAML, revisions, checks and writes. Run supported validators locally, or publish a saved snapshot to an existing Git-connected feature workspace after confirmation.
+- Choose local, online or cancel before a deployment push. Local adds one `[skip ci]` marker, which can suppress ordinary CI for the whole push, and deploys the verified pushed commit from this PC. Online watches for the triggered run without queuing a duplicate.
+- Select another pipeline and run supported CI checks in an isolated checkout. The report lists any work that still depends on Azure DevOps or configuration review.
+- Inspect the current branch and template refs with `dpek pipeline refs`. Preview a temporary selection, review an exact YAML edit or see which revisions an Azure run actually used.
+- Get file-specific pipeline advice from `dpek pipeline advise`, story context, validation, checks and review. Failure logs can suggest the next check.
+- Follow deployment steps, read filtered logs and prepare a diagnosis or fix in OpenCode 2 and VS Code 1.2.0. Closing the editor leaves a running job intact.
+
 ## 1.7.7
 
 - `dpek pr changes --pr 42 --files-only` lists the changed paths and revision without generating a patch. Review and change summaries now include changes from later pages.

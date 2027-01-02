@@ -19,7 +19,7 @@ const SECRET_FLAG = /^--?(token|pat|password|passwd|pwd|secret|client-secret|api
 /** `--token=...`, `password=...`, `DPEK_ADO_PAT=...`. */
 const SECRET_ASSIGN = /\b((?:[A-Za-z0-9]+[_-])*(?:token|pat|password|passwd|secret|api-?key|authorization|sig)(?:[_-][A-Za-z0-9]+)*)\s*[=:]\s*("[^"]*"|'[^']*'|[^\s&"',;]+)/gi;
 /** Flags whose value is free text that may hold names or content. */
-const TEXT_FLAG = /^(-m|--message|--reply|--replies|--title|--description|--body|--comment|--text|--query|-q)$/i;
+const TEXT_FLAG = /^(-m|--message|--subject|--confirm-workspace|--reply|--replies|--title|--description|--body|--comment|--text|--query|-q)$/i;
 
 const TOKEN_PATTERNS: RegExp[] = [
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b/g,

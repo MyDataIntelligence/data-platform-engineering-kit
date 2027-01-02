@@ -10,6 +10,8 @@ Zoek vóór het plan en de eerste wijziging met `dpek insights prevent --query "
 Maak de pipeline van story #{{story.id}} ({{branch}}) groen.
 
 ## Doe
+Gaat de story over Azure Pipelines? Gebruik de skill `pipeline`. Controleer aanroepende YAML, templates, triggers en refs met `dpek pipeline refs --file <yaml>` en `dpek pipeline advise --file <yaml>`. Leg per relevant voordeel de keerzijde en de verificatie uit. Valideer de gevraagde wijziging. Houd overige adviezen apart. Vraagt dpek om een deploykeuze? Gebruik mijn expliciete keuze of vraag één keer lokaal (push met [skip ci] en daarna naar Fabric), online (push en volgen) of annuleren.
+
 1. `dpek pipeline status` en `dpek pipeline logs --failed`: lees de eerste echte fout.
    Daarna `dpek pipeline since-green --run <id>`: wat veranderde sinds de laatste groene run (zelfde branch, anders
    staging), per repository; begin bij de wijzigingen die de fout noemt. Fix alle fouten van de run in één keer.

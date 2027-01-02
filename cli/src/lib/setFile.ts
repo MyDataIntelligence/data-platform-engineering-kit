@@ -145,36 +145,42 @@ const held = new Set<string>();
 /**
  * One writer at a time for the set files of a folder, across processes (the extension of every window and the CLI): a lock
  * file created exclusively next to them. A lock older than 10 seconds is a crashed writer and is taken over. Re-entrant
- * within this process. A folder that cannot hold the lock file (not there yet, read-only) runs without it; the write then
- * says what is wrong.
+ * within this process. A missing folder can still be checked for a set. A busy lock in an existing folder must never
+ * turn into an unlocked write, including while Windows finishes deleting the previous lock.
  */
 export function withSetLock<T>(folder: string, fn: () => T): T {
   const k = resolve(folder).toLowerCase();
   if (held.has(k)) return fn();
   const p = join(folder, LOCK);
   const deadline = Date.now() + 3000;
+  let fd: number;
   for (;;) {
     try {
-      const fd = openSync(p, "wx");
-      writeSync(fd, `${process.pid} ${Date.now()}`);
-      closeSync(fd);
+      fd = openSync(p, "wx");
       break;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") return fn();
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" && !existsSync(folder)) return fn();
+      if (code !== "EEXIST" && code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw e;
       try {
-        if (Date.now() - statSync(p).mtimeMs > 10_000) {
-          rmSync(p, { force: true });
-          continue;
-        }
+        if (code === "EEXIST" && Date.now() - statSync(p).mtimeMs > 10_000) rmSync(p, { force: true });
       } catch {
-        continue;
+        // The owner may be releasing it. Keep the same deadline for the next exclusive open.
       }
-      if (Date.now() > deadline) throw new Error("the set file is being written by another window; try again in a moment");
+      if (Date.now() > deadline) {
+        if (code !== "EEXIST") throw e;
+        throw new Error("the set file is being written by another window; try again in a moment");
+      }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
     }
   }
   held.add(k);
   try {
+    try {
+      writeSync(fd, `${process.pid} ${Date.now()}`);
+    } finally {
+      closeSync(fd);
+    }
     return fn();
   } finally {
     held.delete(k);

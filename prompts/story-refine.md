@@ -9,6 +9,8 @@ produces: Een voorstel per deel; de gebruiker kiest wat wordt toegepast.
 Verfijn {{story.type}} #{{story.id}} {{story.title}}. Schrijf niets naar Azure DevOps.
 
 ## Doe
+Gaat de story over Azure Pipelines? Gebruik de skill `pipeline`. Controleer aanroepende YAML, templates, triggers en refs met `dpek pipeline refs --file <yaml>` en `dpek pipeline advise --file <yaml>`. Leg per relevant voordeel de keerzijde en de verificatie uit. Valideer de gevraagde wijziging. Houd overige adviezen apart.
+
 1. `dpek stories refine-ask --id {{story.id}}`: het antwoord heeft `proposalFile`, de gaten en de huidige secties. Lees de
    story niet opnieuw.
 2. Schrijf per deel dat je wilt veranderen een `## <kop>` uit het teamtemplate, en `## Tasks` met een regel `- <taak>` per

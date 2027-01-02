@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, promises as fs, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { cleanUpCandidate, createSet, createStatusCache, lossSummary, mergedWorktrees, pushSet, removeSet, setStatuses, syncSet } from "../src/worktrees/service";
 import { findRepos } from "../src/worktrees/core";
-import { readSet } from "../src/worktrees/sets";
+import { readSet, writeSet } from "../src/worktrees/sets";
 import { git, sh, write } from "./gitHelpers";
 
 /** Repos (each with an origin on staging) below one folder; two by default. */
@@ -35,6 +35,34 @@ function merge(repo: string) {
 }
 
 describe("worktree sets", () => {
+  it("takes the set lock before writing even when its previous removal still reports EPERM", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "dpek-release-"));
+    const lock = join(folder, ".dpek-set.lock");
+    const open = vi.spyOn(fs, "open").mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "EPERM" }));
+    try {
+      await writeSet({ schemaVersion: 1, branch: "feature/shared", slug: "shared", createdAt: "2026-01-01", updatedAt: "2026-01-01", folder, repos: [] });
+      expect(open.mock.calls.filter(([file, flags]) => file === lock && flags === "wx")).toHaveLength(2);
+      expect(existsSync(lock)).toBe(false);
+      expect((await readSet(folder))?.branch).toBe("feature/shared");
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it("reports a persistent access error without writing the set", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "dpek-denied-"));
+    const denied = Object.assign(new Error("denied"), { code: "EACCES" });
+    const open = vi.spyOn(fs, "open").mockRejectedValue(denied);
+    const now = vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValue(3001);
+    try {
+      await expect(writeSet({ schemaVersion: 1, branch: "feature/shared", slug: "shared", createdAt: "2026-01-01", updatedAt: "2026-01-01", folder, repos: [] })).rejects.toBe(denied);
+      expect(existsSync(join(folder, ".worktree-set.json"))).toBe(false);
+    } finally {
+      now.mockRestore();
+      open.mockRestore();
+    }
+  });
+
   it("scans repositories", async () => {
     const w = twoRepos();
     expect((await findRepos([join(w.root, "repos")], 1)).map((r) => r.name).sort()).toEqual(["alpha", "beta"]);

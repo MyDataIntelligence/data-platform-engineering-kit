@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -189,7 +189,8 @@ import { Bar } from "../src/extension";
 import { undoLast, withUndo } from "../src/bar/undoUi";
 
 function world() {
-  const root = mkdtempSync(join(tmpdir(), "dpek-real-budget-"));
+  // The fake file watcher must deliver the event under the same name as Git.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "dpek-real-budget-")));
   const folder = join(root, "sets", "5-x");
   mkdirSync(folder, { recursive: true });
   const repos = ["a", "b", "c", "d", "e"].map((n) => {
