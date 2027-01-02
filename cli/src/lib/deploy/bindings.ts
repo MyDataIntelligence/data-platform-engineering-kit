@@ -83,7 +83,24 @@ export function bind(job: Job, action: Action, actual: Vars) {
   const env: Vars = Object.create(null);
   const audiences: ("fabric" | "storage")[] = [];
   if (step.level === "adapter") return { cwd, args, env, audiences };
+  // Azure exposes job variables implicitly. Only pass reviewed inputs to their consumer.
+  if (op === "create") {
+    const template = inside(job.central.dir, fill("$(FABRIC_PIPELINE_TEMPLATE)"));
+    if (template !== join(job.central.dir, "pipeline_templates", "empty_pipeline.json") || !statSync(template).isFile())
+      fail("FABRIC_PIPELINE_TEMPLATE must use the shared pipeline_templates/empty_pipeline.json");
+    env.FABRIC_PIPELINE_TEMPLATE = template;
+    for (const key of ["PIPELINES_FOLDER_ID", "NOTEBOOKS_FOLDER_ID"]) {
+      if (vars[key]) env[key] = vars[key];
+    }
+  }
+  if (op === "sync_dbt_package.py" && job.parent && vars.HAS_PARENT_REPOSITORY === "TRUE" && valueOf(s.variables ?? {}, "DBT_TEMPLATE_REPOSITORY_DIRECTORY")) {
+    const parent = inside(job.sources, fill("$(DBT_TEMPLATE_REPOSITORY_DIRECTORY)"));
+    if (parent !== job.parent.dir) fail("DBT_TEMPLATE_REPOSITORY_DIRECTORY must match the pinned parent checkout");
+    env.DBT_TEMPLATE_REPOSITORY_DIRECTORY = parent;
+    env.HAS_PARENT_REPOSITORY = "TRUE";
+  }
   for (const [key, raw] of Object.entries(s.env)) {
+    if (key === "FABRIC_PIPELINE_TEMPLATE" || key === "DBT_TEMPLATE_REPOSITORY_DIRECTORY") fail(`Unexpected task override for ${key}`);
     if ((!/^[A-Z][A-Z_0-9]*$/.test(key) && !["PIPELINE_conn_ID", "DBT_conn_ID"].includes(key)) || /^(?:PATH|HOME|GIT_.*|AZURE_.*|PYTHON(?!PATH).*|LD_.*|NODE_.*|PIP_.*|HTTP.*PROXY|REQUESTS_.*|SSL_.*|BASH_ENV|COMSPEC)$/.test(key))
       fail(`Unsupported process variable ${key}`);
     if (key === "SYSTEM_ACCESSTOKEN" && op === "detect" && raw === "$(System.AccessToken)") continue;

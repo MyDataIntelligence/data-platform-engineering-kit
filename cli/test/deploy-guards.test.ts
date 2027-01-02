@@ -322,6 +322,36 @@ with zipfile.ZipFile(sys.argv[1],'w') as z:
     await expect(ws.verifyIds({ ...vars, LH_SOURCE_ID: randomUUID() })).rejects.toThrow(/LH_SOURCE_ID/);
   });
 
+  it("binds only reviewed job paths and discovered folders to their consumers", () => {
+    const { job, vars } = basic();
+    job.sources = job.dir;
+    job.central = { dir: join(job.dir, "shared") } as Job["central"];
+    job.parameters = { eventhub_env: "dev" };
+    write(job.dir, "shared/pipeline_templates/empty_pipeline.json", "{}");
+    const inputs = { ...vars, "Build.SourcesDirectory": job.dir, "detect.configListPath": "",
+      PIPELINES_FOLDER_ID: randomUUID(), NOTEBOOKS_FOLDER_ID: randomUUID() };
+    const variables = { FABRIC_PIPELINE_TEMPLATE: "$(Build.SourcesDirectory)/shared/pipeline_templates/empty_pipeline.json",
+      DBT_TEMPLATE_REPOSITORY_DIRECTORY: "$(Build.SourcesDirectory)/parent", SQL_ACCESS_TOKEN: "must-not-pass" };
+    const create = { op: "create", step: { level: "apply" }, source: { variables, env: {
+      WORKSPACE_ID: "$(WORKSPACE_ID)", ACCESS_TOKEN: "$(ACCESS_TOKEN)" } },
+      args: ["create", "--config-list", "$(detect.configListPath)", "--eventhub-namespace", "$(EVENTHUB-NAMESPACE-dev)", "--eventhub-name", "$(EVENTHUB-NAME-dev)"] } as unknown as Action;
+    expect(bind(job, create, inputs).env).toEqual({ WORKSPACE_ID: vars.WORKSPACE_ID,
+      FABRIC_PIPELINE_TEMPLATE: join(job.central.dir, "pipeline_templates", "empty_pipeline.json"),
+      PIPELINES_FOLDER_ID: inputs.PIPELINES_FOLDER_ID, NOTEBOOKS_FOLDER_ID: inputs.NOTEBOOKS_FOLDER_ID });
+    variables.FABRIC_PIPELINE_TEMPLATE = "$(Build.SourcesDirectory)/client/other.json";
+    expect(() => bind(job, create, inputs)).toThrow(/outside/);
+    delete create.source.variables!.FABRIC_PIPELINE_TEMPLATE;
+    expect(() => bind(job, create, inputs)).toThrow(/FABRIC_PIPELINE_TEMPLATE/);
+    const sync = { op: "sync_dbt_package.py", step: { level: "local" }, source: { variables, env: {} }, args: [job.consumer.dir] } as unknown as Action;
+    expect(bind(job, sync, inputs).env).toEqual({});
+    job.parent = { dir: join(job.dir, "parent") } as Job["parent"];
+    mkdirSync(job.parent!.dir);
+    const withParent = { ...inputs, HAS_PARENT_REPOSITORY: "TRUE" };
+    expect(bind(job, sync, withParent).env).toEqual({ DBT_TEMPLATE_REPOSITORY_DIRECTORY: job.parent!.dir, HAS_PARENT_REPOSITORY: "TRUE" });
+    variables.DBT_TEMPLATE_REPOSITORY_DIRECTORY = job.consumer.dir;
+    expect(() => bind(job, sync, withParent)).toThrow(/pinned parent/);
+  });
+
   it("allows only canonical central or pinned dependency import roots", () => {
     const dir = tmp();
     const sources = join(dir, "s");
