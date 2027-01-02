@@ -10,6 +10,7 @@ One `## <version>` heading per release, one bullet per change. `dpek update` sho
 - Inspect the current branch and template refs with `dpek pipeline refs`. Preview a temporary selection, review an exact YAML edit or see which revisions an Azure run actually used.
 - Get file-specific pipeline advice from `dpek pipeline advise`, story context, validation, checks and review. Failure logs can suggest the next check.
 - Follow deployment steps, read filtered logs and prepare a diagnosis or fix in OpenCode 2 and VS Code 1.2.0. Closing the editor leaves a running job intact.
+- Update the bundled YAML parser and the Fabric SQL driver to versions that address known hangs or crashes while handling input. The CLI still requires Node.js 22 or later.
 
 ## 1.7.7
 
